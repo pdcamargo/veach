@@ -60,10 +60,12 @@ math::vec3 lin(float r, float g, float b) {
 
 struct Palette {
     math::vec3 vegetation, rock, sand, soil, snow, ice, salt, lava;
+    /// An airless body's ground: regolith, darkened by space weathering whatever the rock beneath (linear albedo).
+    math::vec3 regolith;
 };
 
 /// The planet's palette: vegetation from its star (redder stars, darker and redder pigments) and a pick by the body's
-/// address; rock from its address; the rest derived. Display data.
+/// address; rock from its address; the rest derived; regolith (airless ground) from its address. Display data.
 Palette palette_of(const StarSystem& system, const RealizedBody& body) {
     const std::uint64_t h = hash(body.address, hash_id("space:surface.palette"));
     static constexpr std::array<std::array<float, 3>, 6> vegetation{{{0.55f, 0.12f, 0.22f},    // crimson
@@ -94,6 +96,14 @@ Palette palette_of(const StarSystem& system, const RealizedBody& body) {
     p.ice = methane ? lin(0.70f, 0.62f, 0.66f) : lin(0.62f, 0.76f, 0.82f);
     p.salt = lin(0.86f, 0.84f, 0.80f);
     p.lava = p.rock * 0.25f;
+    // Airless ground is dust ground by impacts and darkened by space weathering: dull grey to brown, near the Moon's
+    // 0.12 and Mercury's 0.14 albedo, never the weathered planetary rock above (iron red, serpentine green, pale tan).
+    static constexpr std::array<std::array<float, 3>, 4> regolith{{{0.120f, 0.118f, 0.112f},    // lunar grey
+                                                                   {0.135f, 0.121f, 0.104f},    // grey-brown
+                                                                   {0.118f, 0.100f, 0.082f},    // brown
+                                                                   {0.100f, 0.099f, 0.096f}}};  // dark grey
+    const std::size_t g = (h >> 32) % regolith.size();
+    p.regolith = {regolith.at(g)[0], regolith.at(g)[1], regolith.at(g)[2]};
     return p;
 }
 
@@ -227,15 +237,16 @@ std::vector<SlotPlan> plan(Biome biome, double relief, const Palette& p) {
                 {"soil", {subsurface}, p.soil},
             };
         case Biome::airless:
+            // Regolith everywhere: darker dust in the lowlands (maria), brighter highlands, rock on slopes and cliffs.
             return {
                 {"sand",
                  {{.altitude = below(rel(0.35), rel(0.55)), .slope = below(0.12f, 0.22f), .depth = on_surface()}},
-                 p.sand * 0.8f},
+                 p.regolith * 0.8f},
                 {"gravel",
                  {{.altitude = above(rel(0.3), rel(0.5)), .slope = below(0.2f, 0.3f), .depth = on_surface()}},
-                 p.rock * 1.1f},
-                {"rocky_ground", {{.slope = band(0.10f, 0.18f, 0.24f, 0.32f), .depth = on_surface()}}, p.rock},
-                {"basalt", {cliff, deep, subsurface}, p.rock * 0.6f},
+                 p.regolith * 1.2f},
+                {"rocky_ground", {{.slope = band(0.10f, 0.18f, 0.24f, 0.32f), .depth = on_surface()}}, p.regolith},
+                {"basalt", {cliff, deep, subsurface}, p.regolith * 0.85f},
             };
     }
     return {};

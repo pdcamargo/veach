@@ -773,7 +773,21 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
     for (const RenderLight& l : frame.world.lights) {
         LightRecord r;
         r.position = math::vec4(l.position, 1.0f);
-        r.direction = math::vec4(l.direction, 0.0f);
+        // w tags the lights the real-time shading evaluates per receiver (ADR 0102): sun k of the planet's sky is
+        // k + 1, reflected body k is -(k + 1); 0 for the rest.
+        const auto& sky = frame.world.sky.planet;
+        const bool sky_sun =
+            l.kind == LightKind::directional && l.sky_sun >= 0 && sky &&
+            static_cast<std::uint32_t>(l.sky_sun) <
+                std::min<std::uint32_t>(sky->sun_count, static_cast<std::uint32_t>(PlanetSky::max_suns));
+        const float tag = sky_sun            ? static_cast<float>(l.sky_sun + 1)
+                          : l.reflected >= 0 ? -static_cast<float>(l.reflected + 1)
+                                             : 0.0f;
+        r.direction = math::vec4(l.direction, tag);
+        if (sky_sun) {
+            // A directional light has no position: a sky sun's holds its illuminance at the top of the air.
+            r.position = math::vec4(sky->suns.at(static_cast<std::size_t>(l.sky_sun)).illuminance, 1.0f);
+        }
         r.radiance = math::vec4(l.radiance, 0.0f);
         r.cos_inner = l.cos_inner;
         r.cos_outer = l.cos_outer;

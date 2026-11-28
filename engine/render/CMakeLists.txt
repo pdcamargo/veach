@@ -7,6 +7,7 @@ veach_add_engine_library(render
         src/gpu_scene.cpp
         src/mesh_store.cpp
         src/realtime_renderer.cpp
+        src/reflected_light.cpp
         src/scene_renderer.cpp
         src/shadows.cpp
         src/sky_occlusion.cpp

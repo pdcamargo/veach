@@ -108,6 +108,13 @@ AmbientSun ambient_sun(SkyFrame s, float3 position, float3 camera, uint i) {
                                                    : normalize(cross(sun.up, float3(0.0, 0.0, 1.0))));
     sun.b = cross(sun.up, sun.a);
     sun.color = s.sun_colors[i].xyz * s.sun.w;
+    // Above the air the table holds the view from its top: the planet filling the lower half of the sky. From
+    // farther it is a disk whose light falls as (top / r)^2; where the planet's reflected light takes over (ADR 0102),
+    // the table fades out by twice the top's radius.
+    const float top = s.atmosphere.planet.y;
+    if (r > top) {
+        sun.color *= (top / r) * (top / r) * (s.planet_reflects != 0 ? saturate(2.0 - r / top) : 1.0);
+    }
     if (s.occluder_count > 0) {
         sun.color *= planet_sun_visible(s, p, i);
     }

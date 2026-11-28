@@ -194,8 +194,8 @@ std::array<math::vec4, 6> receiver_planes(const RenderView& view, float near, fl
 std::vector<std::uint32_t> shadowed_lights(std::span<const RenderLight> lights, std::uint32_t max) {
     std::vector<std::uint32_t> found;
     for (std::uint32_t i = 0; i < lights.size(); ++i) {
-        if (lights[i].kind == LightKind::directional && luminance(lights[i].radiance) > 0.0f &&
-            std::isfinite(luminance(lights[i].radiance))) {
+        if (lights[i].kind == LightKind::directional && lights[i].reflected < 0 &&
+            luminance(lights[i].radiance) > 0.0f && std::isfinite(luminance(lights[i].radiance))) {
             found.push_back(i);
         }
     }

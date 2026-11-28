@@ -141,6 +141,9 @@ TEST_CASE("[shadows.AC3] the two brightest directional lights cast, and points, 
     CHECK(render::shadowed_lights(lights, 1) == std::vector<std::uint32_t>{3});
     CHECK(render::shadowed_lights(lights, 7) == std::vector<std::uint32_t>{3, 4});  // at most two
     CHECK(render::shadowed_lights(lights, 0).empty());
+    // [reflected.AC6] Moonlight never casts, even alone at night: the moon's own terrain lies in its light's path.
+    lights[3].reflected = 0;
+    CHECK(render::shadowed_lights(lights, 2) == std::vector<std::uint32_t>{4, 1});
 }
 
 TEST_CASE("[shadows.AC4] a box shadows the floor under the sun, and casters outside the view's slices are not drawn") {

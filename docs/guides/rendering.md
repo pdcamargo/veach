@@ -374,6 +374,15 @@ renders the goldens with it on WARP, so non-portable Slang fails CI either way.
   replaces the camera's `SkyVisibility`. `AmbientOcclusion::sky_distance` (200 m; 0 off) tunes it;
   `VEACH_DISABLE_SKY_OCCLUSION=1` turns it off and `VEACH_SHOW_SKY_OCCLUSION=1` draws the ambient light alone on white
   surfaces. A height map cannot show air under an overhang that overlaps a solid below it, or several floors.
+- **Moonlight and planetshine** ([ADR 0102](../adr/0102-reflected-light.md), [spec](../specs/reflected-light/spec.md)):
+  a module lists the bodies that reflect a sun's light (`ResolvedSky::reflectors`, `render::ReflectedBody`: center,
+  radius, albedo, the sunlight on it); after extraction `resolve_reflected_light` keeps the sky's planet and the
+  brightest other at the camera and adds a directional `RenderLight` for each (`reflected`). The shading evaluates
+  them per lit point (`veach/sky_lights.slang`): a Lambertian sphere, (2/3) a E (R/d)² Φ(α) by the phase seen from
+  there, none on the body itself, the sky's planet only above its air (the ambient table fades out there). Moonlight
+  joins a planet's night sky as a sun without a disk. A planet's sun (`RenderLight::sky_sun`) is lit per point too:
+  through the air, past the limb, under the eclipses there; its `radiance` stays what reaches the camera, for photo
+  mode and the shadow maps. Reflected light casts no shadow map.
 - **Photo mode** ([ADR 0041](../adr/0041-photo-mode.md), [spec](../specs/photo-mode/spec.md)) path traces a camera that
   has `PhotoMode { samples_per_frame, max_bounces }`: the reference path tracer (`shaders/path_tracer.slang`), with
   BLASes and a TLAS built only for it. It accumulates while nothing changes and restarts on any change; no denoiser.

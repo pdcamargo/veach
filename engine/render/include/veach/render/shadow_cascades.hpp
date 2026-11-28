@@ -48,7 +48,9 @@ struct CascadeFit {
 /// `far`, each moved out by `margin` meters: what a cascade's shadows must fall in to be seen.
 [[nodiscard]] std::array<math::vec4, 6> receiver_planes(const RenderView& view, float near, float far, float margin);
 
-/// Indices into `lights` of the directional lights that cast shadow maps: the brightest by luminance, at most `max`.
+/// Indices into `lights` of the directional lights that cast shadow maps: the brightest by luminance (`radiance`, what
+/// reaches the camera), at most `max`. Light a body reflects never casts (ADR 0102): the body's own geometry lies
+/// between its light and every receiver.
 [[nodiscard]] std::vector<std::uint32_t> shadowed_lights(std::span<const RenderLight> lights, std::uint32_t max);
 
 }  // namespace veach::render

@@ -167,6 +167,16 @@ public:
         autopilot_ = options.autopilot || veach::env_is_one("VEACH_SLICE_AUTOPILOT");
         shots_ = veach::env("VEACH_SLICE_SHOTS").value_or("");
         read_measurement_options(world);
+        // VEACH_SLICE_TOUR=n: straight to tour view n (2 or more: they need no landing), for the lighting views.
+        if (const auto first = veach::env("VEACH_SLICE_TOUR")) {
+            const long n = std::strtol(first->c_str(), nullptr, 10);
+            tour_ = n >= 2 && n <= static_cast<long>(tour_views) ? static_cast<std::uint32_t>(n) : 0;
+        }
+        for (const vs::RealizedBody& b : u.system().bodies) {
+            if (moon_ == 0 && b.index != 0 && b.parent == home_->index && u.density(b.index) != nullptr) {
+                moon_ = b.index;  // the first moon with terrain: the moonlight and planetshine views
+            }
+        }
 
         choose_site();
         // The surface scene: in the body-fixed frame, on the LOD0 lattice point at the site (ADR 0077 decision 6).
@@ -308,12 +318,12 @@ public:
                     tour_ = 1;  // the demo's extra views (tour_view)
                 }
             }
-            if (tour_ > 0 && ++tour_frames_ == tour_hold(tour_)) {
-                shot(world, tour_name(tour_));
-                tour_frames_ = 0;
-                if (++tour_ > tour_views) {
-                    world.quit();
-                }
+        }
+        if (tour_ > 0 && ++tour_frames_ == tour_hold(tour_)) {
+            shot(world, tour_name(tour_));
+            tour_frames_ = 0;
+            if (++tour_ > tour_views) {
+                world.quit();
             }
         }
     }
@@ -703,7 +713,7 @@ private:
         }
         if (tour_ > 0) {
             camera_frame = fixed_;
-            tour_view(eye, look, up_hint);
+            tour_view(eye, look, up_hint, camera_frame);
         }
         if (camera_.parent() != camera_frame) {
             camera_.child_of(camera_frame);
@@ -733,7 +743,7 @@ private:
 
     // ---- The demo's extra views, after the landing and the dig (VEACH_SLICE_SHOTS only) ------------------------
 
-    static constexpr std::uint32_t tour_views = 9;
+    static constexpr std::uint32_t tour_views = 12;
 
     static const char* tour_name(std::uint32_t view) {
         switch (view) {
@@ -745,7 +755,10 @@ private:
             case 6: return "twilight_sun_-10";
             case 7: return "night_sun_-18";
             case 8: return "night_side_from_the_air";
-            default: return "cliff_close_up";
+            case 9: return "cliff_close_up";
+            case 10: return "moonlight";
+            case 11: return "planetshine_from_orbit";
+            default: return "planetshine_on_the_moon";
         }
     }
 
@@ -793,8 +806,22 @@ private:
         return cliff_;
     }
 
-    /// The camera for tour view `tour_`, body-fixed.
-    void tour_view(dvec3& eye, dvec3& look, dvec3& up_hint) {
+    /// The point of a sphere's surface (its up) where `light` (a unit direction from the center) stands `elevation` up,
+    /// on the great circle through it and `sun`, on the side away from the sun: night under a moon, or under the planet
+    /// on its moon.
+    [[nodiscard]] static dvec3 up_under(const dvec3& light, const dvec3& sun, double elevation) {
+        dvec3 away = -(sun - light * math::dot(sun, light));
+        away = length(away) > 1e-6 ? unit(away) : dvec3(0.0, 1.0, 0.0);
+        const double tilt = 0.5 * pi - elevation;  // from the light toward the side away from the sun
+        return unit(light * dmath::cos(tilt) + away * dmath::sin(tilt));
+    }
+
+    /// The camera for tour view `tour_`, body-fixed (the moon's frame for the planetshine views).
+    void tour_view(dvec3& eye, dvec3& look, dvec3& up_hint, veach::Entity& camera_frame) {
+        if (tour_ >= 10) {
+            moon_view(eye, look, up_hint, camera_frame);
+            return;
+        }
         if (tour_ == 9) {
             // Down the slope from the steepest ground near the site, 7 m out and 1.7 m up, looking at it.
             const dvec3 cliff = steepest_near_site();
@@ -862,6 +889,67 @@ private:
         const dvec3 horizontal = unit(sun - up * math::dot(sun, up));
         eye = up * (ground_radius(up) + 300.0);
         look = tour_ == 3 ? eye + horizontal * 1000.0 + up * 10.0 : eye - horizontal * 1000.0 + up * 577.0;
+        up_hint = up;
+    }
+
+    /// Views 10 to 12 (docs/specs/reflected-light/spec.md): moonlight on the planet's night side, the moon's dark side
+    /// lit by the planet from orbit and on its ground. Logged with the phase angles.
+    void moon_view(dvec3& eye, dvec3& look, dvec3& up_hint, veach::Entity& camera_frame) {
+        if (moon_ == 0) {
+            return;
+        }
+        const vs::StarSystem& sys = universe_->system();
+        const std::int64_t tick = universe_->tick();
+        const dvec3 star = sys.orbits.evaluate(sys.bodies.front().node, tick).position;
+        const dvec3 planet = sys.orbits.evaluate(home_->node, tick).position;
+        const vs::RealizedBody& moon = sys.bodies.at(moon_);
+        const dvec3 moon_at = sys.orbits.evaluate(moon.node, tick).position;
+        const double phase =
+            dmath::acos(std::clamp(math::dot(unit(star - moon_at), unit(planet - moon_at)), -1.0, 1.0));
+        if (tour_frames_ == 0) {
+            veach::log::info("slice", "{}: the moon's phase angle {:.1f} degrees ({:.0f} % lit) seen from {}",
+                             tour_name(tour_), phase / deg, 50.0 * (1.0 + dmath::cos(phase)), home_->name);
+        }
+        if (tour_ == 10) {
+            // On the night side, the moon up 40 degrees (less when it is near the sun, so the sun stays 25 degrees
+            // down), 100 m over the ground, looking toward the moon 15 degrees up: the moon and the moonlit ground.
+            const vs::Orientation o = orientation();
+            const dvec3 m = o.to_body(unit(moon_at - planet));
+            const dvec3 sun = o.to_body(unit(star - planet));
+            const double between = dmath::acos(std::clamp(math::dot(m, sun), -1.0, 1.0));
+            const double elevation = std::clamp(between - 25.0 * deg, 5.0 * deg, 40.0 * deg);
+            const dvec3 up = up_under(m, sun, elevation);
+            const dvec3 toward = unit(m - up * math::dot(m, up));
+            eye = up * (ground_radius(up) + 100.0);
+            look = eye + (toward * dmath::cos(15.0 * deg) + up * dmath::sin(15.0 * deg)) * 1000.0;
+            up_hint = up;
+            return;
+        }
+        camera_frame = universe_->fixed_frame(moon_);
+        const vs::Orientation o = universe_->orientation(moon_, tick);
+        const dvec3 p = o.to_body(unit(planet - moon_at));
+        const dvec3 sun = o.to_body(unit(star - moon_at));
+        if (tour_ == 11) {
+            // From 4 moon radii, between the planet and the moon's night side: the dark side under the planet's light
+            // and whatever crescent the sun lights.
+            dvec3 dark = -(sun - p * math::dot(sun, p));
+            dark = length(dark) > 1e-6 ? unit(dark) : dvec3(0.0, 1.0, 0.0);
+            const dvec3 from = unit(p * 0.8 + dark * 0.6);
+            eye = from * (moon.radius * 4.0);
+            look = dvec3(0.0);
+            up_hint = unit(math::cross(from, math::cross(dvec3(0.0, 1.0, 0.0), from)) + dvec3(0.0, 1e-3, 0.0));
+            return;
+        }
+        // On the moon's night side, the planet up 25 degrees (less near the sun) behind the camera, 3 m over the
+        // ground, looking away from it 5 degrees down: the ground lit by the planet alone, exposed for it.
+        const double between = dmath::acos(std::clamp(math::dot(p, sun), -1.0, 1.0));
+        const double elevation = std::clamp(between - 20.0 * deg, 5.0 * deg, 25.0 * deg);
+        const dvec3 up = up_under(p, sun, elevation);
+        const dvec3 toward = unit(p - up * math::dot(p, up));
+        const auto density = universe_->density(moon_);
+        const double ground = density != nullptr ? vs::surface_radius(*density, up) : moon.radius;
+        eye = up * (ground + 3.0);
+        look = eye + (-toward * dmath::cos(5.0 * deg) - up * dmath::sin(5.0 * deg)) * 1000.0;
         up_hint = up;
     }
 
@@ -1135,6 +1223,7 @@ private:
     std::string shots_;
     std::uint32_t shot_ = 0, altitude_marks_ = 0, done_frames_ = 0;
     std::uint32_t tour_ = 0, tour_frames_ = 0;  ///< the demo's extra view (0: none) and frames on it
+    std::uint32_t moon_ = 0;                    ///< home's first moon with terrain (0: none)
     veach::SkyVisibility sky_;
     double frame_ms_ = 0.0, gpu_ms_ = 0.0, last_frame_ = 0.0;
 };

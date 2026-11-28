@@ -8,12 +8,14 @@
 //                    (conservative: a mip that mixes a column and a slab is a column);
 //   sky_trace        per cell (full-resolution pixel 8i + 4), its point from the visibility
 //                    depth, moved off its surface by a texel and a half along its triangle's normal; then in 8
-//                    azimuths, 12 steps from 1 m to about 180 m, each read from the mip whose texels are about as
-//                    long as the step: each column or slab marks the elevations it hides on a 32-bin mask of 0 to 90
-//                    degrees, which becomes one arc of the same size and centroid. Three points in the air in front
-//                    of what the point sees in each azimuth (the occluder, the ground 20 and 50 degrees down) are
-//                    looked up in each shadowed light's shadow map. The ambient table is then evaluated with and
-//                    without what is hidden (veach/ambient.slang, sky_ambient_occluded) and the ratio stored;
+//                    azimuths, 21 steps from 0.3 m to about 160 m, each read from a mip whose texels reach the next
+//                    step, so no wall is stepped over (ADR 0109): each column or slab marks the elevations it hides on
+//                    a 32-bin mask of 0 to 90 degrees, which becomes one arc of the same size and centroid. Three
+//                    points in the air in front of what the point sees in each azimuth (the occluder's face, the
+//                    ground 20 and 50 degrees down) are looked up in each shadowed light's shadow map, or walked
+//                    toward the sun over the height map where no cascade covers them. The ambient table is then
+//                    evaluated with and without what is hidden (veach/ambient.slang, sky_ambient_occluded) and the
+//                    ratio stored;
 //   sky_blur         a 3 x 3 blur of the cells' ratios that never crosses a change of distance of more
 //                    than 5 %: the trace's per-pixel decisions (which texel a step lands in, which shadow-map texel a
 //                    sunlit test reads) vary from pixel to pixel on the same wall.
@@ -51,9 +53,9 @@ struct SkyParams {
 };
 [[vk::push_constant]] ConstantBuffer<SkyParams> params;
 
-static const uint sky_steps = 12;
-static const float sky_first_step = 1.0;  ///< meters: GTAO covers what is nearer
-static const float sky_step_growth = 1.6;
+static const uint sky_steps = 21;
+static const float sky_first_step = 0.4;  ///< meters: the far end of the first step
+static const float sky_step_growth = 1.35;
 static const uint sky_bins = 32;
 /// A texel's slab bottom when it has no slab: above everything, so a mip's lowest slab bottom ignores it.
 static const float sky_no_slab = 60000.0;
@@ -141,36 +143,6 @@ float sky_depth(int2 pixel) {
     return params.top.Load(int3(clamp(pixel, int2(0, 0), int2(params.size) - 1), 0));
 }
 
-/// Whether the air at `q` is in light `slot`'s sun: the shadow map of its view depth, one 2 x 2 comparison. Reads the
-/// shadow frame's fields where they are (a copy of the whole frame would hold its 8 cascades in registers).
-float sky_sunlit(uint slot, float3 q, float3 l) {
-    if (slot >= params.shadows[0].light_count) {
-        return 1.0;
-    }
-    const float4 axis = params.shadows[0].view_axis;
-    const float depth = dot(axis.xyz, q) + axis.w;
-    if (depth >= params.shadows[0].fade_end) {
-        return 1.0;
-    }
-    const uint count = params.shadows[0].cascade_count;
-    const float4 splits = params.shadows[0].splits;
-    uint c = 0;
-    while (c < count && depth > splits[c]) {
-        ++c;
-    }
-    for (; c < count; ++c) {
-        const uint layer = slot * count + c;
-        const float4x4 clip_from_render = params.shadows[0].cascades[layer].clip_from_render;
-        const float texel = params.shadows[0].cascades[layer].scale.x;
-        const float4 clip = mul(clip_from_render, float4(q + l * (2.0 * texel), 1.0));
-        const float2 uv = float2(clip.x * 0.5 + 0.5, 0.5 - clip.y * 0.5);
-        if (all(uv > float2(0.0, 0.0)) && all(uv < float2(1.0, 1.0)) && clip.z > 0.0 && clip.z < 1.0) {
-            return params.shadows[0].map.SampleCmpLevelZero(params.shadows[0].compare, float3(uv, float(layer)), clip.z);
-        }
-    }
-    return 1.0;
-}
-
 /// Whether the height map leaves direction `l` in sight from `start` (render space): a walk toward it in 10 steps out
 /// to about 70 m, over columns and clear of slabs.
 float sky_map_visible(SkyOcclusionFrame f, float3 start, float3 l) {
@@ -210,6 +182,38 @@ float sky_map_visible(SkyOcclusionFrame f, float3 start, float3 l) {
         }
     }
     return 1.0;
+}
+
+/// Whether the air at `q` is in light `slot`'s sun: the shadow map of its view depth, one 2 x 2 comparison. Reads the
+/// shadow frame's fields where they are (a copy of the whole frame would hold its 8 cascades in registers). The
+/// cascades cover what the camera sees; elsewhere (behind the camera, beyond the shadows' distance) the height map
+/// says, as for a sun no shadow map follows: read as sunlit, a cave's walls behind the camera lit its chamber.
+float sky_sunlit(SkyOcclusionFrame f, uint slot, float3 q, float3 l) {
+    if (slot >= params.shadows[0].light_count) {
+        return sky_map_visible(f, q, l);
+    }
+    const float4 axis = params.shadows[0].view_axis;
+    const float depth = dot(axis.xyz, q) + axis.w;
+    if (depth < 0.0 || depth >= params.shadows[0].fade_end) {
+        return sky_map_visible(f, q, l);
+    }
+    const uint count = params.shadows[0].cascade_count;
+    const float4 splits = params.shadows[0].splits;
+    uint c = 0;
+    while (c < count && depth > splits[c]) {
+        ++c;
+    }
+    for (; c < count; ++c) {
+        const uint layer = slot * count + c;
+        const float4x4 clip_from_render = params.shadows[0].cascades[layer].clip_from_render;
+        const float texel = params.shadows[0].cascades[layer].scale.x;
+        const float4 clip = mul(clip_from_render, float4(q + l * (2.0 * texel), 1.0));
+        const float2 uv = float2(clip.x * 0.5 + 0.5, 0.5 - clip.y * 0.5);
+        if (all(uv > float2(0.0, 0.0)) && all(uv < float2(1.0, 1.0)) && clip.z > 0.0 && clip.z < 1.0) {
+            return params.shadows[0].map.SampleCmpLevelZero(params.shadows[0].compare, float3(uv, float(layer)), clip.z);
+        }
+    }
+    return sky_map_visible(f, q, l);
 }
 
 [shader("compute")]
@@ -260,8 +264,14 @@ void sky_trace(uint3 id: SV_DispatchThreadID) {
     const float3 up = f.up.xyz;
 
     // Under a slab at the point's own texel (a ceiling, a roof): the sky straight above is hidden in every azimuth,
-    // from the slab's elevation half a texel away up to the zenith.
+    // from the slab's elevation half a texel away up to the zenith. A column there is a wall within half a texel
+    // of the point (a texel holds a wall thinner than itself where its center falls inside the wall): it hides the
+    // azimuths toward the texel's center, the wall's side, up to its top half a texel away. Left out, the steps
+    // would start past a thin wall and see the sky behind it.
     uint above = 0;
+    uint beside = 0;
+    float beside_top = 0.0;
+    float2 toward = float2(0.0, 0.0);
     {
         const int2 own = int2(floor(float2(at.x + half_width, half_width - at.y) / texel));
         if (all(own >= int2(0, 0)) && all(own < int2(size, size))) {
@@ -269,25 +279,43 @@ void sky_trace(uint3 id: SV_DispatchThreadID) {
             if (h.x > y && h.z > y && h.z < h.x) {
                 above = sky_bits(sky_bin((h.z - y) / (0.5 * texel)), sky_bins - 1);
             }
+            beside_top = h.z <= y ? h.x : h.y;
+            if (beside_top > y) {
+                beside = sky_bits(0u, sky_bin((beside_top - y) / (0.5 * texel)));
+                toward = float2((float(own.x) + 0.5) * texel - half_width, half_width - (float(own.y) + 0.5) * texel) -
+                         at;
+            }
         }
     }
     SkyArc arcs[8];
     for (uint k = 0; k < sky_azimuths; ++k) {
         const float2 direction = sky_azimuth[k];
         uint mask = above;
+        uint walls = 0;          // the bins columns hide
+        uint slabs_before = above;  // ...and slabs nearer than the first column
         float hit = 1e30;        // the near end of the first step that hid the horizon: a column (m)
         float hit_any = 1e30;    // ...or anything, a slab above too
+        float hit_top = 1e30;    // the first column's top
+        float ceiling = 1e30;    // the lowest slab bottom out to the first column, over the point
         float ground = y - 2.0;  // the ground before it: the lowest column top seen (2 m down if none)
         bool ground_seen = false;
-        float near = 0.5 * sky_first_step;
+        if (beside != 0 && dot(direction, toward) > 0.0) {
+            mask |= beside;
+            walls = beside;
+            hit = 0.5 * texel;
+            hit_top = beside_top;
+        }
+        float near = sky_first_step / sky_step_growth;
         float far = sky_first_step;
         for (uint step = 0; step < sky_steps; ++step, near = far, far *= sky_step_growth) {
-            // Each step stands for the stretch since the one before: read at its middle, from the mip whose texels are
-            // about as long, so a wall a texel thick between two steps is rarely skipped. (Coarser mips would catch
-            // every wall, but their maximum over a wider area takes in the surface's own building behind it.)
+            // Each step stands for the stretch since the one before, read at its middle from the mip whose texels are
+            // at least as long as the way to the next step's middle: consecutive reads never step over a texel, so
+            // no wall is skipped, and a texel reaches back at most 0.7 of the way to the point (a coarser mip's
+            // maximum would take in the surface's own building behind it).
             const float d = 0.5 * (near + far);
             const float2 s = at + direction * d;
-            const uint mip = uint(clamp(round(log2(far - near) - log2_texel), 0.0, float(mips - 1)));
+            const uint mip =
+                uint(clamp(ceil(log2(d * (sky_step_growth - 1.0)) - log2_texel), 0.0, float(mips - 1)));
             // Texel rows run down the map's axis_y, as the rasterizer's rows run down clip space's y.
             const int2 t = int2(floor(float2(s.x + half_width, half_width - s.y) / texel));
             if (any(t < int2(0, 0)) || any(t >= int2(size, size))) {
@@ -303,23 +331,41 @@ void sky_trace(uint3 id: SV_DispatchThreadID) {
             const float inverse_near = 1.0 / near;
             const float inverse_far = 1.0 / far;
             if (column > y) {
-                mask |= sky_bits(0u, sky_bin((column - y) * inverse_near));
-                hit = min(hit, near);
+                const uint bits = sky_bits(0u, sky_bin((column - y) * inverse_near));
+                mask |= bits;
+                walls |= bits;
                 blocked = true;
             }
-            if (h.x > y && slab > y && slab < h.x) {
-                mask |= sky_bits(sky_bin((slab - y) * inverse_far), sky_bin((h.x - y) * inverse_near));
+            const bool over = h.x > y && slab > y && slab < h.x;
+            if (over) {
+                const uint bits = sky_bits(sky_bin((slab - y) * inverse_far), sky_bin((h.x - y) * inverse_near));
+                mask |= bits;
                 hit_any = min(hit_any, near);
             }
-            if (!blocked && hit > 1e29) {
-                ground = ground_seen ? min(ground, h.y) : h.y;
-                ground_seen = true;
+            if (hit > 1e29) {
+                if (over) {
+                    slabs_before |= mask & ~walls;
+                    ceiling = min(ceiling, slab);
+                }
+                if (blocked) {
+                    hit = near;
+                    hit_top = column;
+                } else {
+                    ground = ground_seen ? min(ground, h.y) : h.y;
+                    ground_seen = true;
+                }
+            }
+            if (mask == 0xFFFFFFFFu && hit < 1e29) {
+                break;  // all hidden behind a wall: nothing farther shows (a chamber, a dug hole)
             }
         }
         // One arc of the same size and centroid as the hidden bins.
         SkyArc arc;
         arc.lo = 0.0;
         arc.hi = 0.0;
+        arc.underside = 0.0;
+        // What of the walls the slabs in front of them leave in sight: their faces; the rest is undersides.
+        const uint faces = walls & ~slabs_before;
         if (mask != 0) {
             const float count = float(countbits(mask));
             // The sum of the set bits' indices, a binary digit at a time.
@@ -340,6 +386,7 @@ void sky_trace(uint3 id: SV_DispatchThreadID) {
                 arc.lo -= arc.hi - sky_half_pi;
                 arc.hi = sky_half_pi;
             }
+            arc.underside = 1.0 - float(countbits(faces)) / count;
         }
 
         // Is what the point sees in this azimuth in each shadowed light's sun? Three points in the air just in front
@@ -348,8 +395,13 @@ void sky_trace(uint3 id: SV_DispatchThreadID) {
         const float3 horizontal = direction.x * f.axis_x.xyz + direction.y * f.axis_y.xyz;
         const float out = hit < 1e29 ? max(hit - 0.25, 0.25) : 0.0;
         const float to_occluder = hit < 1e29 ? out : max(hit_any - 0.25, 0.25);
+        // The wall's face in sight: the middle of its elevations, under its top and under any slab in front of it
+        // (the air above a cave's roof is in the sun; the wall under it is not).
+        const float face = faces != 0 ? (float(firstbithigh(faces)) + 1.0) * (0.5 * sky_half_pi / float(sky_bins))
+                                      : 0.5 * (arc.lo + arc.hi);
         float3 q[3];
-        q[0] = start + horizontal * to_occluder + up * (to_occluder * tan(min(0.5 * (arc.lo + arc.hi), 1.4)));
+        q[0] = start + horizontal * to_occluder +
+               up * min(to_occluder * tan(min(face, 1.4)), min(hit_top, ceiling) - y - 0.25);
         const float depth_below = max(y - ground, 0.3);
         [unroll]
         for (uint g = 0; g < 2; ++g) {
@@ -367,8 +419,10 @@ void sky_trace(uint3 id: SV_DispatchThreadID) {
         for (uint slot = 0; slot < 2; ++slot) {
             if (f.lights[slot].w > 0.0) {
                 const float3 l = f.lights[slot].xyz;
-                arc.lit_occluder[slot] = sky_sunlit(slot, q[0], l);
-                arc.lit_ground[slot] = 0.5 * (sky_sunlit(slot, q[1], l) + sky_sunlit(slot, q[2], l));
+                // A slab's underside faces down: no sun above the horizontal reaches it.
+                const float faces_sun = dot(l, up) > 0.0 ? 1.0 - arc.underside : 1.0;
+                arc.lit_occluder[slot] = faces_sun * sky_sunlit(f, slot, q[0], l);
+                arc.lit_ground[slot] = 0.5 * (sky_sunlit(f, slot, q[1], l) + sky_sunlit(f, slot, q[2], l));
             }
         }
         arcs[k] = arc;

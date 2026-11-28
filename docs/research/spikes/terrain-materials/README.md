@@ -29,6 +29,25 @@ from the planet's palette (vegetation crimson for this body's address, iron-red 
 | s = 1 | ![](s1_alien_orbit.png) | ![](s1_alien_landed.png) | ![](s1_alien_hole.png) | ![](s1_alien_cliff.png) |
 | s = 0.01 | ![](s0.01_alien_orbit.png) | ![](s0.01_alien_landed.png) | ![](s0.01_alien_hole.png) | ![](s0.01_alien_cliff.png) |
 
+## The airless moon
+
+The moon (b9, airless, palette colors) first came out green with pale patches, nothing like an airless body. It had
+its own surface all along; its palette was the problem. Airless bodies took the planet palette's rock pick by address
+(this one serpentine green), with "sand" in the lowlands derived from it at 1.45 times the brightness. On top of that,
+far away a palette slot showed its palette scaled by the palette's luminance over the scan's, so the color seen from
+orbit was not the ground's. Airless bodies now take regolith: space-weathered dust, grey to brown by address, albedo
+near the Moon's 0.12 (lowlands 0.8 times it, highlands 1.2 times). A palette slot's table row keeps the scan's mean, so
+from orbit it shows exactly its palette color (`[terrain_materials.AC4]`). Crops of the moon in the orbit view, 3x:
+
+| | s = 1 | s = 0.01 |
+|---|---|---|
+| Before | ![](moon_s1_before.png) | ![](moon_s0.01_before.png) |
+| After | ![](moon_s1_after.png) | ![](moon_s0.01_after.png) |
+
+With `surface_colors = "palette"` the moon is the same grey, and the home planet seen from orbit now shows its
+palette colors as the ground does (lighter than the alien orbit view above, which carried the luminance scaling):
+![](s1_alien_orbit_moon_fix.png)
+
 ## What the images show
 
 - **From orbit the biomes read**: green lowlands, snow toward the pole and on the heights, pale sand where it is dry,

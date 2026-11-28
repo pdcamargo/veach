@@ -85,6 +85,7 @@ terrain.add(frame, body, {.materials = {*(*surface)->material(store)}, .surface 
   + − × ÷ √ only. The weights are then the same bits everywhere (`[terrain_materials.AC3]` commits a hash).
 - **Color modes.** By default a slot shows its scan's color. `use_palette` paints `palette` (linear RGB) times the
   scan's luminance over its mean (`palette_contrast` scales it): the scan's light and shade in the planet's color.
+  Far away, where only the scan's mean is left, that ratio is 1: a palette body from orbit shows exactly `palette`.
 - **Look settings** on the desc: `macro_strength` (large-scale brightness variation), `height_blend` (how much the
   layers' heights decide their borders), `triplanar_sharpness`, `fade_start` / `fade_end` (detail fades by the pixel's
   footprint relative to each tile), `ao_strength`, `normal_scale`.
@@ -104,7 +105,9 @@ shows the colors of its ground.
 habitable planets; arid, cold or airless otherwise), places its roles (`space::surface_layers()`: grass, beach_sand,
 cliff, rocky_ground, snow, soil, red_sand, cracked, basalt, lava, salt, sandstone, ice, gravel, sand) with climate
 fields (temperature in °C from the body's mean, latitude and height; moisture from continental noise), and colors:
-the scans' on habitable planets, palettes from the star and the body's rock elsewhere. The creator overrides it:
+the scans' on habitable planets, palettes from the star and the body's rock elsewhere. Airless bodies take regolith
+instead of the rock pick: space-weathered dust, grey to brown, albedo near the Moon's 0.12 (darker lowlands, brighter
+highlands). The creator overrides it:
 
 ```lua
 veach.spawn("universe"):set(c.Universe, { seed = "42", system = "S:1000400100008000", scale = 0.01,

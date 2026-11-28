@@ -51,7 +51,8 @@ tests and CI must work without them.
   brightness and roughness against tiling.
 - The space toolbox MUST pick a biome set per body (temperate, arid, cold, airless) from its composition and climate,
   its climate fields (temperature, moisture) from a procgen program in planet meters, and its colors: the scans' on
-  potentially habitable planets, palettes from the star and the body elsewhere; the creator MAY force either
+  potentially habitable planets, palettes from the star and the body elsewhere (airless bodies: dull grey-to-brown
+  regolith, albedo near 0.12, whatever the planet's rock); the creator MAY force either
   (`Universe.surface_colors`).
 - Apps opt in to the material (`veach_add_terrain_material`); apps without terrain keep their pipelines.
 
@@ -89,7 +90,9 @@ gradients, material origin and transform; `IMaterial::evalSurface` for materials
   rock by depth), sum to 1, and on the slice planet are the committed bits on every platform; depth is non-zero only in
   chunks an edit touches.
 - **terrain_materials.AC4** — The toolbox gives the slice's habitable planet its scans' colors and its airless moon a
-  palette by default, and either on request; an unknown color mode is `universe.settings_invalid`.
+  palette by default, and either on request; an unknown color mode is `universe.settings_invalid`. Every airless body's
+  palette is grey to brown with a mean albedo of 0.09 to 0.15; home and moon get their own material and layer table,
+  and a palette slot's far color is its palette color.
 - **terrain_materials.AC5** — Golden `terrain_materials`: hills, cliffs, sand, snow and a dug hole with soil walls,
   over the procedural layers (no local assets); on DX12 (WARP) the scene renders without an error.
 - **terrain_materials.AC6** — The slice draws its planets with terrain materials at s = 0.01 and s = 1, from orbit to

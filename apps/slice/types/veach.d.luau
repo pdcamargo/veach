@@ -323,6 +323,8 @@ export type Universe = {
 	home: string,
 	surface_colors: string,
 	start_tick: number,
+	terrain: string,
+	planet_type: string,
 }
 export type UniverseClock = {
 	tick: number,

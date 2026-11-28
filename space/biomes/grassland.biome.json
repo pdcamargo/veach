@@ -1,0 +1,64 @@
+{
+  "$schema": "../../schemas/biome.schema.json",
+  "veach_biome": 1,
+  "id": "space:grassland",
+  "version": 1,
+  "name": "Grassland",
+  "description": "The temperate base: grass on gentle ground, rock on cliffs and deep in digs, soil under the grass; river valleys wind through it.",
+  "envelope": { "priority": 0 },
+  "features": [
+    {
+      "id": "rivers",
+      "kind": "space:canyons@1",
+      "params": { "profile": "valley", "wavelength": { "planet_m": 700000 }, "width": 0.05, "depth": { "relief": 0.06 } }
+    },
+    { "id": "caves", "kind": "space:caves@1", "enabled": false }
+  ],
+  "surface": [
+    {
+      "role": "grass",
+      "palette": "vegetation",
+      "rules": [
+        {
+          "slope": { "below": [0.1, 0.22] },
+          "depth": "surface",
+          "temperature": { "above": [-1, 4] },
+          "moisture": { "above": [0.2, 0.3] }
+        }
+      ]
+    },
+    {
+      "role": "cliff",
+      "palette": "rock",
+      "rules": [
+        { "slope": { "above": [0.16, 0.3] }, "depth": "surface" },
+        { "depth": { "above": [1.8, 3.0] }, "strength": 4 }
+      ]
+    },
+    {
+      "role": "soil",
+      "palette": "soil",
+      "rules": [
+        { "depth": { "above": [0.08, 0.3], "below": [2.0, 3.2] }, "strength": 4 },
+        { "slope": { "below": [0.1, 0.22] }, "depth": "surface", "moisture": { "below": [0.2, 0.3] }, "strength": 0.6 }
+      ]
+    }
+  ],
+  "scatter": [
+    {
+      "id": "trees",
+      "density": 0.004,
+      "rules": [{ "slope": { "below": [0.08, 0.16] }, "depth": "surface", "moisture": { "above": [0.35, 0.5] } }],
+      "items": [
+        { "generator": "space:tree@1", "params": { "branching": 3, "curvature": 0.2, "leaf": "broad" }, "weight": 3, "size_m": [6, 14], "collides": true },
+        { "model": "models/pine.glb", "weight": 1, "size_m": [8, 18], "collides": true }
+      ]
+    },
+    {
+      "id": "stones",
+      "density": 0.05,
+      "rules": [{ "slope": { "below": [0.2, 0.3] }, "depth": "surface" }],
+      "items": [{ "generator": "space:rock@1", "params": { "roundness": 0.6 }, "size_m": [0.2, 0.8] }]
+    }
+  ]
+}

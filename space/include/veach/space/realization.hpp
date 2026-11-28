@@ -74,6 +74,7 @@ struct RealizedBody {
     double gm = 0.0;                   ///< g R², m³/s²
     double sphere_of_influence = 0.0;  ///< m, a (m / M)^0.4 with gameplay masses; the star's is infinite
     double relief = 0.0;               ///< m: the planetary band's amplitude, realized
+    double relief_physical = 0.0;      ///< m: the same at s = 1 (relief = relief_physical × s_p^relief_exponent)
     /// The atmosphere realized at (s_p, s_a); empty for none. Its `top` is from the center.
     std::optional<AtmosphereRecord> atmosphere;
     double atmosphere_top = 0.0;  ///< m above `radius`; 0: no atmosphere

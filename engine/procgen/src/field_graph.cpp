@@ -24,7 +24,7 @@ namespace {
 
 using nlohmann::json;
 
-constexpr std::array<NodeType, 7> node_types{{
+constexpr std::array<NodeType, 13> node_types{{
     {"veach:fbm", 1, Op::fbm, {"p"}, {"wavelength", "octaves", "lacunarity", "gain", "amplitude"}},
     {"veach:ridge", 1, Op::ridge, {"x"}, {"offset"}},
     {"veach:remap", 1, Op::remap, {"x"}, {"from", "to"}},
@@ -32,6 +32,12 @@ constexpr std::array<NodeType, 7> node_types{{
     {"veach:blend", 1, Op::blend, {"a", "b", "t"}, {}},
     {"veach:add", 1, Op::add, {"a", "b"}, {}},
     {"veach:mul", 1, Op::mul, {"a", "b"}, {}},
+    {"veach:axis", 1, Op::axis, {"p"}, {"axis"}},
+    {"veach:window", 1, Op::window, {"x"}, {"above", "below"}},
+    {"veach:terrace", 1, Op::terrace, {"x"}, {"steps", "sharpness"}},
+    {"veach:min", 1, Op::min, {"a", "b"}, {}},
+    {"veach:max", 1, Op::max, {"a", "b"}, {}},
+    {"veach:spots", 1, Op::spots, {"p"}, {"cell", "chance", "radius"}},
 }};
 
 constexpr std::string_view unit_name(LengthUnit u) {
@@ -200,9 +206,97 @@ Result<> parse_params(const Errors& err, const json& node_json, NodeIR& node) {
                 return ok;
             }
             return take(read.number("max", 1.0), node.values[1]);
+        case Op::axis: {
+            // "x", "y" or "z": the component of the unit direction (latitude is asin of the y axis's).
+            const auto it = params.find("axis");
+            const std::string a = it != params.end() && it->is_string() ? it->get<std::string>() : std::string();
+            if (a != "x" && a != "y" && a != "z") {
+                return err.node(ErrorCode::procgen_graph_invalid, node.id, "'axis' must be \"x\", \"y\" or \"z\"",
+                                "the space toolbox's spin axis is +Y: {\"axis\": \"y\"} is the sine of the latitude");
+            }
+            node.values[0] = a == "x" ? 0.0 : (a == "y" ? 1.0 : 2.0);
+            return {};
+        }
+        case Op::window: {
+            // values: lo0, lo1, hi0, hi1, has_lo, has_hi
+            const bool has_lo = params.contains("above");
+            const bool has_hi = params.contains("below");
+            if (!has_lo && !has_hi) {
+                return err.node(ErrorCode::procgen_graph_invalid, node.id, "a window needs 'above', 'below' or both",
+                                "\"above\": [from, to] rises from 0 at from to 1 at to; \"below\": [from, to] falls "
+                                "from 1 at from to 0 at to");
+            }
+            for (const auto& [key, present, slot] : {std::tuple{"above", has_lo, 0}, std::tuple{"below", has_hi, 2}}) {
+                if (!present) {
+                    continue;
+                }
+                auto r = read.range(key);
+                if (!r) {
+                    return std::unexpected(r.error());
+                }
+                if (!((*r)[1] > (*r)[0])) {
+                    return err.node(ErrorCode::procgen_graph_invalid, node.id,
+                                    std::format("'{}' must rise: [from, to] with to > from", key),
+                                    "a window's edges are smooth ramps of nonzero width");
+                }
+                node.values[static_cast<std::size_t>(slot)] = (*r)[0];
+                node.values[static_cast<std::size_t>(slot) + 1] = (*r)[1];
+            }
+            if (has_lo && has_hi && node.values[2] < node.values[1]) {
+                return err.node(ErrorCode::procgen_graph_invalid, node.id, "'below' starts before 'above' ends",
+                                "a window is above[0] < above[1] <= below[0] < below[1]");
+            }
+            node.values[4] = has_lo ? 1.0 : 0.0;
+            node.values[5] = has_hi ? 1.0 : 0.0;
+            return {};
+        }
+        case Op::terrace: {
+            if (auto ok = take(read.number("steps", std::nullopt), node.values[0]); !ok) {
+                return ok;
+            }
+            if (auto ok = take(read.number("sharpness", 4.0), node.values[1]); !ok) {
+                return ok;
+            }
+            if (!(node.values[0] > 0.0) || !(node.values[1] >= 1.0)) {
+                return err.node(ErrorCode::procgen_graph_invalid, node.id,
+                                "'steps' must be positive and 'sharpness' at least 1",
+                                "steps are levels per unit of x; sharpness 1 is a smooth staircase, 8 flat treads "
+                                "with steep risers");
+            }
+            return {};
+        }
+        case Op::spots: {
+            auto cell = read.length("cell");
+            if (!cell) {
+                return std::unexpected(cell.error());
+            }
+            node.values[0] = cell->first;
+            node.unit = cell->second;
+            if (auto ok = take(read.number("chance", 1.0), node.values[1]); !ok) {
+                return ok;
+            }
+            auto radius = read.range("radius");
+            if (!radius) {
+                return std::unexpected(radius.error());
+            }
+            node.values[2] = (*radius)[0];
+            node.values[3] = (*radius)[1];
+            if (!(node.values[1] >= 0.0 && node.values[1] <= 1.0)) {
+                return err.node(ErrorCode::procgen_graph_invalid, node.id, "'chance' must be in [0, 1]",
+                                "the chance that a cell holds a spot");
+            }
+            if (!(node.values[2] > 0.0 && node.values[2] <= node.values[3] && node.values[3] <= 0.5)) {
+                return err.node(ErrorCode::procgen_graph_invalid, node.id,
+                                "'radius' must be [lo, hi] with 0 < lo <= hi <= 0.5",
+                                "radii are fractions of the cell: a spot never reaches past its neighbors' cells");
+            }
+            return {};
+        }
         case Op::blend:
         case Op::add:
-        case Op::mul: return {};
+        case Op::mul:
+        case Op::min:
+        case Op::max: return {};
     }
     return {};
 }
@@ -387,10 +481,11 @@ Result<FieldGraph> parse_field_graph_json(const json& doc, std::string_view sour
             }
             if (position) {
                 node.position = *kind;
-                if (node.type->op == Op::fbm && node.unit != unit_of(*kind)) {
+                if ((node.type->op == Op::fbm || node.type->op == Op::spots) && node.unit != unit_of(*kind)) {
                     return err.node(ErrorCode::procgen_graph_invalid, node.id,
-                                    std::format("'wavelength' is in {} but its position '{}' is {}",
-                                                unit_name(node.unit), ref, kind_name(*kind)),
+                                    std::format("'{}' is in {} but its position '{}' is {}",
+                                                node.type->op == Op::fbm ? "wavelength" : "cell", unit_name(node.unit),
+                                                ref, kind_name(*kind)),
                                     std::format("planet_m lengths go with p_planet and m lengths with p_local: write "
                                                 "{{\"{}\": ...}}, or connect a {} input",
                                                 unit_name(unit_of(*kind)),
@@ -497,7 +592,7 @@ Result<FieldProgram> compile(const FieldGraph& graph, const BodyConstants& body)
         }
 
         std::vector<std::uint32_t> payload;
-        const std::array<double, 5>& v = node.values;
+        const std::array<double, 6>& v = node.values;
         switch (node.type->op) {
             case Op::fbm: {
                 const double wavelength = v[0];
@@ -526,9 +621,43 @@ Result<FieldProgram> compile(const FieldGraph& graph, const BodyConstants& body)
             case Op::ridge: payload.push_back(bits(v[0])); break;
             case Op::remap:
             case Op::clamp: payload.insert(payload.end(), {bits(v[0]), bits(v[1])}); break;
+            case Op::axis:
+                // The radius only bounds the slope (lattice_bounds): 1 / |p| <= 2 / radius above half of it.
+                payload.push_back(static_cast<std::uint32_t>(v[0]));
+                push_double(payload, body.radius_planet_m > 0.0 ? body.radius_planet_m / body.planet_m_per_m : 0.0);
+                break;
+            case Op::window:
+                payload.insert(payload.end(), {bits(v[0]), bits(v[4] != 0.0 ? 1.0 / (v[1] - v[0]) : 0.0), bits(v[2]),
+                                               bits(v[5] != 0.0 ? 1.0 / (v[3] - v[2]) : 0.0),
+                                               static_cast<std::uint32_t>(v[4]), static_cast<std::uint32_t>(v[5])});
+                break;
+            case Op::terrace:
+                // steps, 1 / steps, sharpness: the riser is the last 1 / sharpness of each step.
+                payload.insert(payload.end(), {bits(v[0]), bits(1.0 / v[0]), bits(v[1])});
+                break;
+            case Op::spots: {
+                // Positions in cells: k cells per realized meter on the lattice; the sphere's radius in cells (the
+                // body's radius in the position's unit over the cell).
+                const double radius = node.position == PositionKind::p_planet
+                                          ? body.radius_planet_m
+                                          : body.radius_planet_m / body.planet_m_per_m;
+                if (!(radius > 0.0)) {
+                    return err.node(ErrorCode::procgen_graph_invalid, node.id, "veach:spots@1 needs the body's radius",
+                                    "set BodyConstants::radius_planet_m (the spots lie on that sphere)");
+                }
+                push_double(payload, (node.position == PositionKind::p_planet ? body.planet_m_per_m : 1.0) / v[0]);
+                push_double(payload, radius / v[0]);
+                const std::uint64_t node_seed = veach::hash(body.seed, hash_id(node.id));
+                payload.insert(payload.end(),
+                               {static_cast<std::uint32_t>(node_seed), static_cast<std::uint32_t>(node_seed >> 32),
+                                bits(v[1]), bits(v[2]), bits(v[3])});
+                break;
+            }
             case Op::blend:
             case Op::add:
-            case Op::mul: break;
+            case Op::mul:
+            case Op::min:
+            case Op::max: break;
         }
         program.words.insert(program.words.end(), {static_cast<std::uint32_t>(node.type->op), dst, src[0], src[1],
                                                    src[2], static_cast<std::uint32_t>(payload.size())});

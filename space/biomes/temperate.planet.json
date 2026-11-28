@@ -1,0 +1,24 @@
+{
+  "$schema": "../../schemas/planet.schema.json",
+  "veach_planet": 1,
+  "id": "space:temperate",
+  "version": 1,
+  "name": "Temperate",
+  "description": "Potentially habitable worlds: green lowlands cut by river valleys, deserts with canyons and mesas where it is dry, sandy coasts, rocky highlands, snow on the peaks and toward the poles, and scattered volcanoes.",
+  "priority": 30,
+  "when": [{ "habitable": true }, { "atmosphere": ["space:atmosphere.temperate"] }],
+  "climate": { "greenhouse_k": 33, "mean_c": [14, 24] },
+  "colors": "scanned",
+  "cave_depth_m": 500,
+  "sea_level": 0.02,
+  "features": [
+    { "id": "continents", "kind": "space:continents@1" },
+    {
+      "id": "volcanoes",
+      "kind": "space:volcanoes@1",
+      "params": { "cell": { "planet_m": 300000 }, "chance": 0.12, "radius": [0.12, 0.3], "height": { "relief": 0.45 } }
+    }
+  ],
+  "finish": [{ "id": "detail", "kind": "space:detail@1" }],
+  "biomes": ["space:grassland", "space:desert", "space:coast", "space:highlands", "space:snowfields"]
+}

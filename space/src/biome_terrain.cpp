@@ -1,0 +1,985 @@
+// veach: canonical (the lowered graph and every program made from it; the palette colors are display data)
+// A body's terrain from its planet type and biomes (biomes.hpp): feature kinds lowered to procgen field-graph nodes,
+// biomes blended by their masks in priority order, caves carved in the cave band, and the query over the same nodes.
+
+#include <veach/space/biomes.hpp>
+
+#include "surface_internal.hpp"
+
+#include <veach/core/hash.hpp>
+#include <veach/core/suggest.hpp>
+#include <veach/procgen/sandbox.hpp>
+#include <veach/space/realization.hpp>
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <format>
+#include <limits>
+
+namespace veach::space {
+
+namespace {
+
+using nlohmann::json;
+constexpr float big = std::numeric_limits<float>::max();
+
+// ---- the kinds ------------------------------------------------------------------------------------------------------
+
+constexpr std::array<std::string_view, 3> continents_params{"continent_wavelength", "mountain_wavelength", "amplitude"};
+constexpr std::array<std::string_view, 3> basins_params{"wavelength", "octaves", "amplitude"};
+constexpr std::array<std::string_view, 3> detail_params{"wavelength", "octaves", "amplitude"};
+constexpr std::array<std::string_view, 7> volcano_params{"cell",    "chance",        "radius",   "height",
+                                                         "caldera", "caldera_depth", "variation"};
+constexpr std::array<std::string_view, 5> crater_params{"cell", "chance", "radius", "depth", "rim"};
+constexpr std::array<std::string_view, 7> canyon_params{"profile", "wavelength", "octaves",  "width",
+                                                        "depth",   "steps",      "sharpness"};
+constexpr std::array<std::string_view, 6> mesa_params{"wavelength", "octaves", "threshold",
+                                                      "height",     "steps",   "sharpness"};
+constexpr std::array<std::string_view, 3> dune_params{"wavelength", "octaves", "height"};
+constexpr std::array<std::string_view, 3> flat_params{"level", "strength", "reach"};
+constexpr std::array<std::string_view, 4> cave_params{"wavelength", "octaves", "width", "size"};
+constexpr std::array<std::string_view, 2> graph_params{"nodes", "output"};
+
+constexpr std::array<FeatureKindInfo, 11> kinds{{
+    {"space:continents@1", "continents and ridged ranges in planet meters (the planetary band; fixed node ids)",
+     continents_params, true},
+    {"space:basins@1", "rolling basins in planet meters (a moon's planetary band; fixed node ids)", basins_params,
+     true},
+    {"space:detail@1", "the meter band: rocks and hummocks that never scale (fixed node id)", detail_params, true},
+    {"space:volcanoes@1", "scattered cones with a caldera (veach:spots@1)", volcano_params, false},
+    {"space:craters@1", "scattered bowls with a raised rim (veach:spots@1)", crater_params, false},
+    {"space:canyons@1", "meandering channels carved down, terraced canyons or smooth river valleys", canyon_params,
+     false},
+    {"space:mesas@1", "stepped table-top plateaus where a noise is high", mesa_params, false},
+    {"space:dunes@1", "ridged waves of sand", dune_params, false},
+    {"space:flats@1", "the ground pulled toward a level: beaches, salt pans, swamps", flat_params, false},
+    {"space:caves@1", "tunnels in the cave band below the surface, opening where they reach it", cave_params, false},
+    {"space:graph@1",
+     "your own field-graph nodes: inputs p, q, height (and temperature, moisture, altitude in a "
+     "biome); output: the new height",
+     graph_params, false},
+}};
+
+// ---- graph building -------------------------------------------------------------------------------------------------
+
+struct Builder {
+    json nodes = json::array();
+    std::string lat;  ///< the latitude node, made first: the input of constants
+
+    std::string node(const std::string& id, std::string_view type, json inputs, json params = json::object()) {
+        nodes.push_back({{"id", id}, {"type", type}, {"inputs", std::move(inputs)}, {"params", std::move(params)}});
+        return id;
+    }
+    std::string remap(const std::string& id, const std::string& x, double f0, double f1, double t0, double t1) {
+        return node(id, "veach:remap@1", {{"x", x}}, {{"from", {f0, f1}}, {"to", {t0, t1}}});
+    }
+    std::string scale(const std::string& id, const std::string& x, double k) { return remap(id, x, 0.0, 1.0, 0.0, k); }
+    std::string constant(const std::string& id, double v) { return remap(id, lat, 0.0, 1.0, v, v); }
+    std::string add(const std::string& id, const std::string& a, const std::string& b) {
+        return node(id, "veach:add@1", {{"a", a}, {"b", b}});
+    }
+    std::string mul(const std::string& id, const std::string& a, const std::string& b) {
+        return node(id, "veach:mul@1", {{"a", a}, {"b", b}});
+    }
+    std::string clamp(const std::string& id, const std::string& x, double lo, double hi) {
+        return node(id, "veach:clamp@1", {{"x", x}}, {{"min", lo}, {"max", hi}});
+    }
+    std::string blend(const std::string& id, const std::string& a, const std::string& b, const std::string& t) {
+        return node(id, "veach:blend@1", {{"a", a}, {"b", b}, {"t", t}});
+    }
+    std::string fbm(const std::string& id, const std::string& p, const json& wavelength, double octaves,
+                    double gain = 0.5, double amplitude = 1.0) {
+        json params = {{"wavelength", wavelength}, {"octaves", octaves}};
+        if (gain != 0.5) {
+            params["gain"] = gain;
+        }
+        if (amplitude != 1.0) {
+            params["amplitude"] = amplitude;
+        }
+        return node(id, "veach:fbm@1", {{"p", p}}, std::move(params));
+    }
+    std::string window(const std::string& id, const std::string& x, const TerrainWindow& w) {
+        json params = json::object();
+        if (w.lo0 > -big) {
+            params["above"] = {w.lo0, w.lo1};
+        }
+        if (w.hi0 < big) {
+            params["below"] = {w.hi0, w.hi1};
+        }
+        return node(id, "veach:window@1", {{"x", x}}, std::move(params));
+    }
+};
+
+bool restricts(const TerrainWindow& w) {
+    return w.lo0 > -big || w.hi0 < big;
+}
+
+/// What lowering a feature needs from the body.
+struct Ctx {
+    double relief = 1.0;        ///< m, realized
+    double relief_scale = 1.0;  ///< s_p^relief_exponent: planet_m heights to meters
+    std::string where;          ///< for errors: "<file> (<owner>) feature '<id>'"
+};
+
+std::unexpected<Error> invalid(const Ctx& ctx, std::string_view message, std::string hint = {}) {
+    return make_error(ErrorCode::biome_invalid, std::format("{}: {}", ctx.where, message), std::move(hint));
+}
+
+/// A horizontal length: {"planet_m": x} (scales with the planet, sampled at p) or {"m": x} (never, at q). Returns
+/// the graph's length object and the position input.
+Result<std::pair<json, std::string>> horizontal(const Ctx& ctx, const json& params, std::string_view key,
+                                                const json& fallback) {
+    const json& v = params.contains(key) ? params[std::string(key)] : fallback;
+    if (v.is_object() && v.size() == 1) {
+        for (const auto& [unit, input] : {std::pair{"planet_m", "p"}, std::pair{"m", "q"}}) {
+            if (v.contains(unit) && v[unit].is_number() && v[unit].get<double>() > 0.0) {
+                return std::pair{json{{unit, v[unit].get<double>()}}, std::string(input)};
+            }
+        }
+    }
+    return invalid(ctx,
+                   std::format("'{}' must be a positive length like {{\"planet_m\": 400000}} or {{\"m\": 80}}", key),
+                   "planet_m lengths scale with the planet (ADR 0049); m lengths never do");
+}
+
+/// A height in realized meters: {"relief": f} (of the body's relief), {"planet_m": x} (× s_p^relief_exponent) or
+/// {"m": x}.
+Result<double> height(const Ctx& ctx, const json& params, std::string_view key, const json& fallback) {
+    const json& v = params.contains(key) ? params[std::string(key)] : fallback;
+    if (v.is_object() && v.size() == 1) {
+        if (v.contains("relief") && v["relief"].is_number()) {
+            return v["relief"].get<double>() * ctx.relief;
+        }
+        if (v.contains("planet_m") && v["planet_m"].is_number()) {
+            return v["planet_m"].get<double>() * ctx.relief_scale;
+        }
+        if (v.contains("m") && v["m"].is_number()) {
+            return v["m"].get<double>();
+        }
+    }
+    return invalid(
+        ctx,
+        std::format("'{}' must be a height like {{\"relief\": 0.2}}, {{\"planet_m\": 2000}} or {{\"m\": 30}}", key),
+        "relief is a fraction of the body's relief; planet_m scales like relief (ADR 0049); m never does");
+}
+
+Result<double> number(const Ctx& ctx, const json& params, std::string_view key, double fallback, double lo, double hi) {
+    if (!params.contains(key)) {
+        return fallback;
+    }
+    const json& v = params[std::string(key)];
+    if (!v.is_number() || !(v.get<double>() >= lo && v.get<double>() <= hi)) {
+        return invalid(ctx, std::format("'{}' must be a number from {} to {}", key, lo, hi));
+    }
+    return v.get<double>();
+}
+
+Result<std::array<double, 2>> range(const Ctx& ctx, const json& params, std::string_view key,
+                                    std::array<double, 2> fallback) {
+    if (!params.contains(key)) {
+        return fallback;
+    }
+    const json& v = params[std::string(key)];
+    if (!v.is_array() || v.size() != 2 || !v[0].is_number() || !v[1].is_number()) {
+        return invalid(ctx, std::format("'{}' must be [lo, hi]", key));
+    }
+    return std::array<double, 2>{v[0].get<double>(), v[1].get<double>()};
+}
+
+#define VEACH_TRY(var, expr)                 \
+    auto var = (expr);                       \
+    if (!var) {                              \
+        return std::unexpected(var.error()); \
+    }
+
+/// What a lowered feature gives: a new height, or (caves) a cave field.
+struct Lowered {
+    std::string height;     ///< the new height node (empty for caves)
+    std::string delta;      ///< what it adds to the height (its own range only: biomes blend deltas, not heights)
+    std::string cave;       ///< the cave node: meters, positive inside a tunnel
+    double cave_min = 0.0;  ///< its lowest value (closed rock)
+};
+
+/// The names a raw graph fragment may read.
+struct FragmentInputs {
+    std::string height, temperature, moisture, altitude;
+};
+
+Result<Lowered> lower_feature(Builder& g, const Ctx& ctx, const FeatureSpec& f, const std::string& s,
+                              const std::string& h, const FragmentInputs& climate) {
+    const json& params = f.params;
+    if (f.kind == "space:continents@1") {
+        VEACH_TRY(cw, horizontal(ctx, params, "continent_wavelength", {{"planet_m", 3000000}}));
+        VEACH_TRY(mw, horizontal(ctx, params, "mountain_wavelength", {{"planet_m", 600000}}));
+        VEACH_TRY(amplitude, height(ctx, params, "amplitude", {{"relief", 1.0}}));
+        // Fixed ids: the planetary band of the legacy graph (space:terrain.rocky), bit for bit.
+        g.fbm("continents", cw->second, cw->first, 6);
+        g.fbm("mountains", mw->second, mw->first, 5);
+        g.node("ridges", "veach:ridge@1", {{"x", "mountains"}}, {{"offset", 1.0}});
+        g.remap("peaks", "ridges", 0.0, 1.0, 0.35, 1.0);
+        g.remap("land", "continents", -1.0, 1.0, 0.0, 0.6);
+        g.remap("mask_raw", "continents", 0.05, 0.3, 0.0, 1.0);
+        g.clamp("mask", "mask_raw", 0.0, 1.0);
+        g.blend("height", "land", "peaks", "mask");
+        const std::string raise = g.scale("raise", "height", *amplitude);
+        return Lowered{h.empty() ? raise : g.add(s + "sum", h, raise), raise, {}};
+    }
+    if (f.kind == "space:basins@1") {
+        VEACH_TRY(w, horizontal(ctx, params, "wavelength", {{"planet_m", 800000}}));
+        VEACH_TRY(octaves, number(ctx, params, "octaves", 6, 1, 12));
+        VEACH_TRY(amplitude, height(ctx, params, "amplitude", {{"relief", 1.0}}));
+        g.fbm("basins", w->second, w->first, *octaves);
+        const std::string raise = g.remap("basins_height", "basins", -1.0, 1.0, 0.0, *amplitude);
+        return Lowered{h.empty() ? raise : g.add(s + "sum", h, raise), raise, {}};
+    }
+    if (f.kind == "space:detail@1") {
+        VEACH_TRY(w, horizontal(ctx, params, "wavelength", {{"m", 300}}));
+        VEACH_TRY(octaves, number(ctx, params, "octaves", 8, 1, 16));
+        VEACH_TRY(amplitude, height(ctx, params, "amplitude", {{"m", 30}}));
+        g.fbm("detail", w->second, w->first, *octaves, 0.5, *amplitude);
+        const std::string down = g.scale(s + "neg", "detail", -1.0);
+        return Lowered{h.empty() ? down : g.add(s + "sum", h, down), down, {}};
+    }
+    const std::string base = h.empty() ? g.constant(s + "zero", 0.0) : h;
+    if (f.kind == "space:volcanoes@1" || f.kind == "space:craters@1") {
+        const bool volcano = f.kind == "space:volcanoes@1";
+        VEACH_TRY(cell,
+                  horizontal(ctx, params, "cell", volcano ? json{{"planet_m", 300000}} : json{{"planet_m", 120000}}));
+        VEACH_TRY(chance, number(ctx, params, "chance", volcano ? 0.12 : 0.5, 0.0, 1.0));
+        VEACH_TRY(radius, range(ctx, params, "radius", volcano ? std::array{0.12, 0.3} : std::array{0.08, 0.4}));
+        if (!((*radius)[0] > 0.0 && (*radius)[0] <= (*radius)[1] && (*radius)[1] <= 0.5)) {
+            return invalid(ctx, "'radius' must be [lo, hi] with 0 < lo <= hi <= 0.5 (fractions of the cell)");
+        }
+        const std::string v = g.node(s + "spots", "veach:spots@1", {{"p", cell->second}},
+                                     {{"cell", cell->first}, {"chance", *chance}, {"radius", *radius}});
+        std::string delta;
+        if (volcano) {
+            VEACH_TRY(top, height(ctx, params, "height", {{"relief", 0.45}}));
+            VEACH_TRY(caldera, number(ctx, params, "caldera", 0.2, 0.02, 0.6));
+            VEACH_TRY(pit_depth, number(ctx, params, "caldera_depth", 0.3, 0.0, 1.0));
+            VEACH_TRY(variation, number(ctx, params, "variation", 0.4, 0.0, 0.9));
+            // Concave flanks up to the rim at 1 - caldera, a steep-walled pit inside it.
+            const double rim = 1.0 - *caldera;
+            g.clamp(s + "rise", g.remap(s + "rise_raw", v, 0.0, rim, 0.0, 1.0), 0.0, 1.0);
+            g.mul(s + "flank", s + "rise", s + "rise");
+            g.window(s + "pit", v,
+                     TerrainWindow{static_cast<float>(rim), static_cast<float>(1.0 - 0.55 * *caldera), big, big});
+            g.add(s + "shape", s + "flank", g.scale(s + "pit_down", s + "pit", -*pit_depth));
+            // Neighbors differ in height: a noise at about the cells' size.
+            json wavelength = cell->first;
+            for (auto& [unit, value] : wavelength.items()) {
+                value = value.get<double>() * 0.8;
+            }
+            g.fbm(s + "size_noise", cell->second, wavelength, 2);
+            g.remap(s + "size", s + "size_noise", -1.0, 1.0, 1.0 - *variation, 1.0 + 0.5 * *variation);
+            g.mul(s + "sized", s + "shape", s + "size");
+            delta = g.scale(s + "lift", s + "sized", *top);
+        } else {
+            VEACH_TRY(depth, height(ctx, params, "depth", {{"relief", 0.08}}));
+            VEACH_TRY(rim, number(ctx, params, "rim", 0.35, 0.0, 2.0));
+            g.window(s + "bowl", v, TerrainWindow{0.25f, 0.75f, big, big});
+            g.window(s + "rim", v, TerrainWindow{0.0f, 0.2f, 0.2f, 0.35f});
+            g.add(s + "shape", g.scale(s + "rim_up", s + "rim", *rim), g.scale(s + "bowl_down", s + "bowl", -1.0));
+            delta = g.scale(s + "lift", s + "shape", *depth);
+        }
+        return Lowered{g.add(s + "sum", base, delta), delta, {}};
+    }
+    if (f.kind == "space:canyons@1") {
+        const std::string profile = params.value("profile", "canyon");
+        if (profile != "canyon" && profile != "valley") {
+            return invalid(ctx, std::format("'profile' is '{}'", profile),
+                           "\"canyon\" (terraced walls, a flat floor) or \"valley\" (a smooth river valley)");
+        }
+        VEACH_TRY(w, horizontal(ctx, params, "wavelength", {{"planet_m", 400000}}));
+        VEACH_TRY(octaves, number(ctx, params, "octaves", 3, 1, 8));
+        VEACH_TRY(width, number(ctx, params, "width", 0.06, 0.005, 0.5));
+        VEACH_TRY(depth, height(ctx, params, "depth", {{"relief", 0.18}}));
+        VEACH_TRY(steps, number(ctx, params, "steps", 4, 1, 16));
+        VEACH_TRY(sharpness, number(ctx, params, "sharpness", 5, 1, 32));
+        // The channel follows the noise's zero line: 1 where |n| is below 0.4 of the width, 0 beyond the width. (A
+        // window over the noise itself, not its square: the bounds stay tight enough for terrain to skip chunks.)
+        g.fbm(s + "course", w->second, w->first, *octaves);
+        const auto half = static_cast<float>(*width);
+        g.window(s + "channel", s + "course", TerrainWindow{-half, -0.4f * half, 0.4f * half, half});
+        std::string cut = s + "channel";
+        if (profile == "canyon") {
+            cut = g.node(s + "walls", "veach:terrace@1", {{"x", cut}}, {{"steps", *steps}, {"sharpness", *sharpness}});
+        }
+        const std::string delta = g.scale(s + "cut", cut, -*depth);
+        return Lowered{g.add(s + "sum", base, delta), delta, {}};
+    }
+    if (f.kind == "space:mesas@1") {
+        VEACH_TRY(w, horizontal(ctx, params, "wavelength", {{"planet_m", 150000}}));
+        VEACH_TRY(octaves, number(ctx, params, "octaves", 3, 1, 8));
+        VEACH_TRY(threshold, number(ctx, params, "threshold", 0.35, -1.0, 1.0));
+        VEACH_TRY(top, height(ctx, params, "height", {{"relief", 0.12}}));
+        VEACH_TRY(steps, number(ctx, params, "steps", 2, 1, 16));
+        VEACH_TRY(sharpness, number(ctx, params, "sharpness", 6, 1, 32));
+        g.fbm(s + "noise", w->second, w->first, *octaves);
+        g.clamp(s + "rise", g.remap(s + "rise_raw", s + "noise", *threshold, *threshold + 0.12, 0.0, 1.0), 0.0, 1.0);
+        g.node(s + "steps", "veach:terrace@1", {{"x", s + "rise"}}, {{"steps", *steps}, {"sharpness", *sharpness}});
+        const std::string delta = g.scale(s + "lift", s + "steps", *top);
+        return Lowered{g.add(s + "sum", base, delta), delta, {}};
+    }
+    if (f.kind == "space:dunes@1") {
+        VEACH_TRY(w, horizontal(ctx, params, "wavelength", {{"m", 180}}));
+        VEACH_TRY(octaves, number(ctx, params, "octaves", 2, 1, 6));
+        VEACH_TRY(top, height(ctx, params, "height", {{"m", 12}}));
+        g.fbm(s + "noise", w->second, w->first, *octaves);
+        g.node(s + "crests", "veach:ridge@1", {{"x", s + "noise"}}, {{"offset", 1.0}});
+        const std::string delta = g.remap(s + "lift", s + "crests", 0.0, 1.0, -0.5 * *top, 0.5 * *top);
+        return Lowered{g.add(s + "sum", base, delta), delta, {}};
+    }
+    if (f.kind == "space:flats@1") {
+        VEACH_TRY(level, height(ctx, params, "level", {{"relief", 0.0}}));
+        VEACH_TRY(strength, number(ctx, params, "strength", 0.7, 0.0, 1.0));
+        VEACH_TRY(reach, height(ctx, params, "reach", {{"relief", 0.1}}));
+        // strength × (level - height), toward the level, by at most `reach` (which keeps the range, and so the
+        // terrain's bounds, small).
+        g.add(s + "gap", g.constant(s + "level", *level), g.scale(s + "below", base, -1.0));
+        g.scale(s + "pull_raw", s + "gap", *strength);
+        const std::string delta = g.clamp(s + "pull", s + "pull_raw", -std::fabs(*reach), std::fabs(*reach));
+        return Lowered{g.add(s + "sum", base, delta), delta, {}};
+    }
+    if (f.kind == "space:caves@1") {
+        VEACH_TRY(w, horizontal(ctx, params, "wavelength", {{"m", 80}}));
+        VEACH_TRY(octaves, number(ctx, params, "octaves", 2, 1, 6));
+        VEACH_TRY(width, number(ctx, params, "width", 0.12, 0.01, 0.5));
+        VEACH_TRY(size, height(ctx, params, "size", {{"m", 5}}));
+        // Tubes where two noises are both near zero.
+        json w2 = w->first;
+        for (auto& [unit, value] : w2.items()) {
+            value = value.get<double>() * 0.9;
+        }
+        g.fbm(s + "a", w->second, w->first, *octaves);
+        g.fbm(s + "b", w->second, w2, *octaves);
+        g.node(s + "a2", "veach:ridge@1", {{"x", s + "a"}}, {{"offset", 0.0}});
+        g.node(s + "b2", "veach:ridge@1", {{"x", s + "b"}}, {{"offset", 0.0}});
+        g.add(s + "ab", s + "a2", s + "b2");
+        g.remap(s + "open", s + "ab", 0.0, *width * *width, *size, 0.0);
+        return Lowered{{}, {}, g.clamp(s + "tube", s + "open", -*size, *size), -*size};
+    }
+    if (f.kind == "space:graph@1") {
+        if (!params.contains("nodes") || !params["nodes"].is_array() || !params.contains("output") ||
+            !params["output"].is_string()) {
+            return invalid(ctx, "a graph feature needs \"nodes\" (field-graph nodes) and \"output\" (a node id)",
+                           "inputs it may read: p (planet meters), q (meters), height; in a biome also temperature, "
+                           "moisture and altitude");
+        }
+        std::set<std::string, std::less<>> local;
+        for (const json& n : params["nodes"]) {
+            if (!n.is_object() || !n.contains("id") || !n["id"].is_string()) {
+                return invalid(ctx, "every node of a graph feature needs a string \"id\"");
+            }
+            local.insert(n["id"].get<std::string>());
+        }
+        const auto map = [&](const std::string& ref) -> Result<std::string> {
+            if (local.contains(ref)) {
+                return s + ref;
+            }
+            if (ref == "p" || ref == "q") {
+                return ref;
+            }
+            const std::string* from = ref == "height"        ? &base
+                                      : ref == "temperature" ? &climate.temperature
+                                      : ref == "moisture"    ? &climate.moisture
+                                      : ref == "altitude"    ? &climate.altitude
+                                                             : nullptr;
+            if (from == nullptr || from->empty()) {
+                return invalid(ctx, std::format("a node reads '{}', which is not one of its nodes or inputs", ref),
+                               "inputs: p, q, height; temperature, moisture and altitude only in a biome's features");
+            }
+            return *from;
+        };
+        for (json n : params["nodes"]) {
+            n["id"] = s + n["id"].get<std::string>();
+            if (n.contains("inputs") && n["inputs"].is_object()) {
+                for (auto& [port, ref] : n["inputs"].items()) {
+                    if (!ref.is_string()) {
+                        continue;  // procgen reports it
+                    }
+                    VEACH_TRY(mapped, map(ref.get<std::string>()));
+                    ref = *mapped;
+                }
+            }
+            g.nodes.push_back(std::move(n));
+        }
+        VEACH_TRY(out, map(params["output"].get<std::string>()));
+        return Lowered{*out, g.add(s + "delta", *out, g.scale(s + "delta_neg", base, -1.0)), {}};
+    }
+    return make_error(ErrorCode::biome_unknown, std::format("{}: unknown feature kind '{}'", ctx.where, f.kind));
+}
+
+#undef VEACH_TRY
+
+/// Replaces {"hook": "name"} anywhere in `v` with the hook's output.
+Result<> substitute(json& v, const std::map<std::string, double>& outputs, const std::string& where) {
+    if (v.is_object()) {
+        if (v.size() == 1 && v.contains("hook") && v["hook"].is_string()) {
+            const auto it = outputs.find(v["hook"].get<std::string>());
+            if (it == outputs.end()) {
+                return make_error(ErrorCode::biome_invalid,
+                                  std::format("{}: reads hook output '{}', which the biome does not declare", where,
+                                              v["hook"].get<std::string>()),
+                                  "declare it in the biome's \"hook_outputs\" with a default");
+            }
+            v = it->second;
+            return {};
+        }
+        for (auto& [key, child] : v.items()) {
+            if (auto ok = substitute(child, outputs, where); !ok) {
+                return ok;
+            }
+        }
+    } else if (v.is_array()) {
+        for (json& child : v) {
+            if (auto ok = substitute(child, outputs, where); !ok) {
+                return ok;
+            }
+        }
+    }
+    return {};
+}
+
+/// Runs a biome's hook once for the body: its outputs (defaults passed in as ctx.params under the same names).
+Result<std::map<std::string, double>> run_hook(const BiomeSpec& biome, const std::string& source,
+                                               const StarSystem& system, const RealizedBody& body) {
+    procgen::Sandbox sandbox;
+    auto hook = sandbox.load(source, biome.hook);
+    if (!hook) {
+        return std::unexpected(hook.error());
+    }
+    const double s_p = system.scale.s_p;
+    const auto* record = detail::air_of(system, body);
+    const auto* physics = detail::physics_of(system, body);
+    const bool air = record != nullptr && record->present();
+    const bool habitable = physics != nullptr && physics->potentially_habitable;
+    std::vector<std::string> names;
+    std::vector<procgen::HookParam> params{
+        {"radius_m", body.radius / s_p},
+        {"gravity", body.surface_gravity},
+        {"temperature_k", detail::mean_temperature_k(system, body)},
+        {"relief_m", body.relief_physical},
+        {"habitable", habitable ? 1.0 : 0.0},
+        {"moon", body.parent != 0 ? 1.0 : 0.0},
+        {"atmosphere", air ? 1.0 : 0.0},
+    };
+    for (const auto& [name, value] : biome.hook_outputs) {
+        params.push_back({name, value});
+    }
+    std::vector<std::array<std::byte, 8>> bytes(biome.hook_outputs.size());
+    std::vector<procgen::HookOutput> outputs;
+    std::size_t i = 0;
+    for (const auto& [name, value] : biome.hook_outputs) {
+        const double d = value;
+        bytes[i] = std::bit_cast<std::array<std::byte, 8>>(d);
+        outputs.push_back({name, bytes[i]});
+        ++i;
+    }
+    // The outputs start as zeroed buffers; a hook writes each with buffer.writef64(outputs.<name>, 0, value).
+    auto ran =
+        sandbox.run(*hook, {.seed = hash(body.terrain_seed, hash_id(biome.id)), .params = params, .outputs = outputs});
+    if (!ran) {
+        return std::unexpected(
+            Error{ran.error().code,
+                  std::format("{} ({}): hook {}: {}", biome.source, biome.id, biome.hook, ran.error().message),
+                  ran.error().hint});
+    }
+    std::map<std::string, double> out;
+    i = 0;
+    for (const auto& [name, value] : biome.hook_outputs) {
+        out[name] = std::bit_cast<double>(bytes[i]);
+        ++i;
+    }
+    return out;
+}
+
+TerrainWindow intersect(const TerrainWindow& a, const TerrainWindow& b) {
+    return {std::max(a.lo0, b.lo0), std::max(a.lo1, b.lo1), std::min(a.hi0, b.hi0), std::min(a.hi1, b.hi1)};
+}
+
+TerrainWindow scaled(const TerrainWindow& w, float k) {
+    const auto s = [k](float v) {
+        return v == big || v == -big ? v : v * k;
+    };
+    return {s(w.lo0), s(w.lo1), s(w.hi0), s(w.hi1)};
+}
+
+}  // namespace
+
+std::span<const FeatureKindInfo> feature_kinds() {
+    return kinds;
+}
+
+struct PlanetTerrain::Impl {
+    struct Query {
+        procgen::FieldProgram program;
+        std::vector<std::string> names;  ///< its outputs, sorted
+    };
+    std::vector<Query> queries;
+    std::shared_ptr<const procgen::FieldProgram> climate;  ///< outputs: moisture, temperature
+    std::vector<std::string> biome_ids;                    ///< in blend order
+    std::vector<bool> masked;                              ///< whether each has an envelope
+    struct Feature {
+        std::string name;
+        int biome = -1;  ///< index in biome_ids, -1 planet-wide
+    };
+    std::vector<Feature> features;
+    bool caves = false;
+    double relief = 1.0;
+    std::map<std::string, math::vec3, std::less<>> palette;
+    std::string body_name;
+    double mean_c = 0.0;
+    double radius = 0.0;
+};
+
+Result<std::shared_ptr<const PlanetTerrain>> planet_terrain(const StarSystem& system, const RealizedBody& body,
+                                                            const BiomeCatalog& catalog,
+                                                            const TerrainOptions& options) {
+    if (!body.solid) {
+        return make_error(ErrorCode::biome_invalid, std::format("{} has no surface", body.name),
+                          "only rocky and icy bodies have terrain");
+    }
+    const PlanetTypeSpec* type = nullptr;
+    if (!options.planet_type.empty()) {
+        type = catalog.planet_type(options.planet_type);
+        if (type == nullptr) {
+            std::vector<std::string> ids;
+            for (const auto& [id, t] : catalog.planet_types()) {
+                ids.push_back(id);
+            }
+            return make_error(
+                ErrorCode::biome_unknown,
+                std::format("no planet type '{}'{}", options.planet_type, detail::suggestion(options.planet_type, ids)),
+                "leave planet_type empty to pick by the types' 'when', or name one the catalog has");
+        }
+    } else {
+        auto selected = catalog.select(system, body);
+        if (!selected) {
+            return std::unexpected(selected.error());
+        }
+        type = *selected;
+    }
+
+    auto out = std::make_shared<PlanetTerrain>();
+    auto impl = std::make_shared<PlanetTerrain::Impl>();
+    out->type_ = *type;
+    const double relief = std::max(body.relief, 1.0);
+    impl->relief = relief;
+    impl->body_name = body.name;
+    impl->radius = body.radius;
+    Ctx ctx{.relief = relief,
+            .relief_scale = body.relief_physical > 0.0 ? body.relief / body.relief_physical : 1.0,
+            .where = {}};
+
+    // The biomes in blend order: priority, then id.
+    std::vector<const BiomeSpec*> biomes;
+    for (const std::string& id : type->biomes) {
+        if (!options.disabled_biomes.contains(id)) {
+            biomes.push_back(catalog.biome(id));
+        }
+    }
+    std::stable_sort(biomes.begin(), biomes.end(), [](const BiomeSpec* a, const BiomeSpec* b) {
+        return a->envelope.priority != b->envelope.priority ? a->envelope.priority < b->envelope.priority
+                                                            : a->id < b->id;
+    });
+
+    // Hooks, then their outputs into the features' parameters.
+    std::vector<std::vector<FeatureSpec>> biome_features;
+    for (const BiomeSpec* b : biomes) {
+        std::map<std::string, double> hook_values = b->hook_outputs;
+        if (!b->hook.empty()) {
+            const std::string* source = catalog.hook_source(*b);
+            if (source == nullptr) {
+                return make_error(ErrorCode::biome_invalid, std::format("{}: hook {} was not read", b->id, b->hook));
+            }
+            auto ran = run_hook(*b, *source, system, body);
+            if (!ran) {
+                return std::unexpected(ran.error());
+            }
+            hook_values = std::move(*ran);
+        }
+        std::vector<FeatureSpec> features;
+        for (FeatureSpec f : b->features) {
+            if (!f.enabled || options.disabled_features.contains(b->id + "/" + f.id)) {
+                continue;
+            }
+            if (auto ok =
+                    substitute(f.params, hook_values, std::format("{} ({}) feature '{}'", b->source, b->id, f.id));
+                !ok) {
+                return std::unexpected(ok.error());
+            }
+            features.push_back(std::move(f));
+        }
+        biome_features.push_back(std::move(features));
+    }
+
+    Builder g;
+    g.lat = g.node("climate/lat", "veach:axis@1", {{"p", "p"}}, {{"axis", "y"}});
+    json query_outputs = json::object();
+    std::string h;  // the height so far (empty: 0)
+    std::vector<std::string> caves;
+    std::string material;
+    const auto run_planet = [&](const std::vector<FeatureSpec>& list) -> Result<> {
+        for (const FeatureSpec& f : list) {
+            const std::string name = type->id + "/" + f.id;
+            if (!f.enabled || options.disabled_features.contains(name)) {
+                continue;
+            }
+            ctx.where = std::format("{} ({}) feature '{}'", type->source, type->id, f.id);
+            const std::string scope = std::format("{}/", f.id);
+            const std::string before = h;
+            auto lowered = lower_feature(g, ctx, f, scope, h, {});
+            if (!lowered) {
+                return std::unexpected(lowered.error());
+            }
+            if (!lowered->cave.empty()) {
+                caves.push_back(lowered->cave);
+                query_outputs[std::format("f{:02}", impl->features.size())] = lowered->cave;
+            } else {
+                h = lowered->height;
+                if (f.kind == "space:continents@1") {
+                    material = g.remap("material", "height", 0.2, 0.8, 0.0, 2.0);
+                }
+                query_outputs[std::format("f{:02}", impl->features.size())] = lowered->delta;
+            }
+            impl->features.push_back({name, -1});
+            out->feature_names_.push_back(name);
+        }
+        return {};
+    };
+    if (auto ok = run_planet(type->features); !ok) {
+        return std::unexpected(ok.error());
+    }
+    if (h.empty()) {
+        h = g.constant("base/zero", 0.0);
+    }
+    const std::string h0 = h;
+
+    // The climate from the planet features' height (latitude: the spin axis is +Y).
+    const ClimateSpec& c = type->climate;
+    double mean_c = detail::mean_temperature_k(system, body) - 273.15 + c.greenhouse_k;
+    if (c.mean_c) {
+        mean_c = std::clamp(mean_c, (*c.mean_c)[0], (*c.mean_c)[1]);
+    }
+    impl->mean_c = mean_c;
+    g.mul("climate/lat2", g.lat, g.lat);
+    const std::string altitude = g.remap("climate/altitude", h0, 0.0, relief, 0.0, 1.0);
+    g.clamp("climate/alt", altitude, -0.3, 1.5);
+    g.fbm("climate/wet", "p", {{"planet_m", 1800000}}, 4);
+    g.fbm("climate/wet_fine", "p", {{"planet_m", 220000}}, 3, 0.5, 0.35);
+    g.add("climate/wetness", "climate/wet", "climate/wet_fine");
+    g.fbm("climate/warmth", "p", {{"planet_m", 700000}}, 3);
+    g.remap("climate/t_lat", "climate/lat2", 0.0, 1.0, mean_c + c.equator_c, mean_c + c.equator_c - c.pole_drop_c);
+    g.scale("climate/t_alt", "climate/alt", -c.lapse_c);
+    g.scale("climate/t_wobble", "climate/warmth", c.wobble_c);
+    g.add("climate/t_sum", "climate/t_lat", "climate/t_alt");
+    const std::string temperature = g.add("climate/temperature", "climate/t_sum", "climate/t_wobble");
+    g.remap("climate/m_base", "climate/wetness", 0.0, 1.0, 0.5, 0.95);
+    g.scale("climate/m_alt", "climate/alt", -0.15);
+    g.add("climate/m_sum", "climate/m_base", "climate/m_alt");
+    g.remap("climate/m_scaled", "climate/m_sum", 0.0, 1.0, c.moisture_bias, c.moisture_bias + c.moisture_scale);
+    const std::string moisture = g.clamp("climate/moisture", "climate/m_scaled", 0.0, 1.0);
+    const FragmentInputs climate{.temperature = temperature, .moisture = moisture, .altitude = altitude};
+
+    // The biomes, each over the height so far by its mask.
+    for (std::size_t i = 0; i < biomes.size(); ++i) {
+        const BiomeSpec& b = *biomes[i];
+        const Envelope& e = b.envelope;
+        const std::string scope = b.id + "/";
+        std::vector<std::string> windows;
+        if (restricts(e.temperature)) {
+            windows.push_back(g.window(scope + "mask_t", temperature, e.temperature));
+        }
+        if (restricts(e.moisture)) {
+            windows.push_back(g.window(scope + "mask_m", moisture, e.moisture));
+        }
+        if (restricts(e.altitude)) {
+            windows.push_back(g.window(scope + "mask_a", altitude, e.altitude));
+        }
+        if (e.patch_wavelength_planet_m > 0.0) {
+            g.fbm(scope + "patch", "p", {{"planet_m", e.patch_wavelength_planet_m}}, 3);
+            windows.push_back(g.window(scope + "mask_p", scope + "patch", e.patch_window));
+        }
+        std::string mask;
+        for (std::size_t w = 0; w < windows.size(); ++w) {
+            mask = w == 0 ? windows[w] : g.mul(std::format("{}mask{}", scope, w), mask, windows[w]);
+        }
+        impl->biome_ids.push_back(b.id);
+        impl->masked.push_back(!mask.empty());
+        query_outputs[std::format("m{:02}", i)] = mask.empty() ? g.constant(scope + "one", 1.0) : mask;
+
+        std::string hb = h;
+        std::string sum;  // the biome's deltas: h + mask × sum
+        for (const FeatureSpec& f : biome_features[i]) {
+            ctx.where = std::format("{} ({}) feature '{}'", b.source, b.id, f.id);
+            const std::string fs = scope + f.id + "/";
+            const std::string before = hb;
+            auto lowered = lower_feature(g, ctx, f, fs, hb, climate);
+            if (!lowered) {
+                return std::unexpected(lowered.error());
+            }
+            if (!lowered->cave.empty()) {
+                // Outside its biome a tunnel is closed: blend toward solid by the mask.
+                std::string cave = lowered->cave;
+                if (!mask.empty()) {
+                    cave = g.blend(fs + "masked", g.constant(fs + "closed", lowered->cave_min), cave, mask);
+                }
+                caves.push_back(cave);
+                query_outputs[std::format("f{:02}", impl->features.size())] = lowered->cave;
+            } else {
+                hb = lowered->height;
+                sum = sum.empty() ? lowered->delta : g.add(fs + "total", sum, lowered->delta);
+                query_outputs[std::format("f{:02}", impl->features.size())] = lowered->delta;
+            }
+            impl->features.push_back({b.id + "/" + f.id, static_cast<int>(i)});
+            out->feature_names_.push_back(b.id + "/" + f.id);
+        }
+        if (!sum.empty()) {
+            h = g.add(scope + "blend", h, mask.empty() ? sum : g.mul(scope + "masked", sum, mask));
+        }
+        out->biomes_.push_back(b);
+    }
+    if (auto ok = run_planet(type->finish); !ok) {
+        return std::unexpected(ok.error());
+    }
+    const std::string density = g.scale("density", h, -1.0);
+    std::string cave;
+    for (std::size_t i = 0; i < caves.size(); ++i) {
+        cave = i == 0 ? caves[i] : g.node(std::format("caves/max{}", i), "veach:max@1", {{"a", cave}, {"b", caves[i]}});
+    }
+    impl->caves = !cave.empty();
+
+    // The graphs: terrain (density, material, cave), climate (the surface's fields) and the queries.
+    const auto graph_json = [&](std::string_view id, const json& outputs) {
+        return json{{"veach_graph", 1},
+                    {"id", id},
+                    {"inputs", {{"p", "p_planet"}, {"q", "p_local"}}},
+                    {"nodes", g.nodes},
+                    {"outputs", outputs}};
+    };
+    json terrain_outputs = {{"density", density}};
+    if (!material.empty()) {
+        terrain_outputs["material"] = material;
+    }
+    if (!cave.empty()) {
+        terrain_outputs["cave"] = cave;
+    }
+    const procgen::BodyConstants constants{.seed = body.terrain_seed,
+                                           .radius_planet_m = body.radius / system.scale.s_p,
+                                           .planet_m_per_m = 1.0 / system.scale.s_p};
+    const auto compile = [&](std::string_view id, const json& outputs) -> Result<procgen::FieldProgram> {
+        auto graph = procgen::parse_field_graph(graph_json(id, outputs).dump(), std::format("{} terrain", type->id));
+        if (!graph) {
+            return std::unexpected(graph.error());
+        }
+        return procgen::compile(*graph, constants);
+    };
+    out->graph_json_ = graph_json(type->id, terrain_outputs).dump(1);
+    auto terrain_graph = procgen::parse_field_graph(out->graph_json_, std::format("{} terrain", type->id));
+    if (!terrain_graph) {
+        return std::unexpected(terrain_graph.error());
+    }
+    auto terrain = procgen::compile(*terrain_graph, constants);
+    if (!terrain) {
+        return std::unexpected(terrain.error());
+    }
+    voxel::ProgramDensitySettings settings{.shape = voxel::BaseShape::sphere,
+                                           .radius_m = body.radius,
+                                           .density_output = "density",
+                                           .material_output = material.empty() ? "" : "material"};
+    settings.material = material.empty() ? std::uint8_t{2} : std::uint8_t{0};
+    if (!cave.empty()) {
+        settings.cave_output = "cave";
+        settings.cave_depth_m = type->cave_depth_m;
+    }
+    auto made = voxel::ProgramDensity::make(std::move(*terrain), std::move(settings));
+    if (!made) {
+        return std::unexpected(made.error());
+    }
+    out->density_ = *made;
+    out->terrain_hash_ =
+        hash(terrain_graph->hash(), std::bit_cast<std::uint64_t>(cave.empty() ? 0.0 : type->cave_depth_m));
+
+    auto climate_program = compile("climate", {{"temperature", temperature}, {"moisture", moisture}});
+    if (!climate_program) {
+        return std::unexpected(climate_program.error());
+    }
+    impl->climate = std::make_shared<const procgen::FieldProgram>(std::move(*climate_program));
+
+    // Queries: a few outputs per program, so no program runs out of registers.
+    query_outputs["base"] = h0;
+    query_outputs["height"] = h;
+    query_outputs["altitude"] = altitude;
+    query_outputs["temperature"] = temperature;
+    query_outputs["moisture"] = moisture;
+    if (!cave.empty()) {
+        query_outputs["cave"] = cave;
+    }
+    json group = json::object();
+    const auto flush = [&]() -> Result<> {
+        if (group.empty()) {
+            return {};
+        }
+        auto p = compile(std::format("query{}", impl->queries.size()), group);
+        if (!p) {
+            return std::unexpected(p.error());
+        }
+        std::vector<std::string> names;
+        for (const auto& [name, ref] : group.items()) {
+            names.push_back(name);
+        }
+        impl->queries.push_back({std::move(*p), std::move(names)});
+        group = json::object();
+        return {};
+    };
+    for (const auto& [name, ref] : query_outputs.items()) {
+        group[name] = ref;
+        if (group.size() == 4) {
+            if (auto ok = flush(); !ok) {
+                return std::unexpected(ok.error());
+            }
+        }
+    }
+    if (auto ok = flush(); !ok) {
+        return std::unexpected(ok.error());
+    }
+
+    for (const std::string_view name :
+         {"vegetation", "rock", "sand", "soil", "snow", "ice", "salt", "lava", "regolith"}) {
+        impl->palette[std::string(name)] = detail::palette_color(system, body, name);
+    }
+    out->impl_ = std::move(impl);
+    return std::shared_ptr<const PlanetTerrain>(std::move(out));
+}
+
+TerrainPoint PlanetTerrain::query(const math::dvec3& position) const {
+    const Impl& m = *impl_;
+    const procgen::Lattice lattice{.spacing_m = 0.5, .origin_m = {0.0, 0.0, 0.0}};
+    const procgen::LatticePoint point{static_cast<std::int64_t>(std::floor(position.x / 0.5 + 0.5)),
+                                      static_cast<std::int64_t>(std::floor(position.y / 0.5 + 0.5)),
+                                      static_cast<std::int64_t>(std::floor(position.z / 0.5 + 0.5))};
+    std::map<std::string, double, std::less<>> v;
+    for (const Impl::Query& q : m.queries) {
+        std::vector<float> values(q.names.size());
+        procgen::evaluate(q.program, lattice, std::span(&point, 1), values);
+        for (std::size_t i = 0; i < q.names.size(); ++i) {
+            v[q.names[i]] = values[i];
+        }
+    }
+    TerrainPoint out;
+    out.base_height_m = v["base"];
+    out.height_m = v["height"];
+    out.altitude = v["altitude"];
+    out.temperature_c = v["temperature"];
+    out.moisture = v["moisture"];
+    out.cave_m = m.caves ? v["cave"] : 0.0;
+    // Weights: each biome's mask, attenuated by every biome blended over it.
+    const std::size_t n = m.biome_ids.size();
+    std::vector<double> mask(n), weight(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        mask[i] = std::clamp(v[std::format("m{:02}", i)], 0.0, 1.0);
+    }
+    double above = 1.0;
+    for (std::size_t i = n; i-- > 0;) {
+        weight[i] = (i == 0 && !m.masked[i] ? 1.0 : mask[i]) * above;
+        above *= 1.0 - (i == 0 && !m.masked[i] ? 1.0 : mask[i]);
+    }
+    double best = -1.0;
+    for (std::size_t i = 0; i < n; ++i) {
+        out.biomes.push_back({m.biome_ids[i], mask[i], weight[i]});
+        if (weight[i] > best) {
+            best = weight[i];
+            out.biome = m.biome_ids[i];
+        }
+    }
+    for (std::size_t j = 0; j < m.features.size(); ++j) {
+        const Impl::Feature& f = m.features[j];
+        double meters = v[std::format("f{:02}", j)];
+        if (f.biome >= 0) {
+            meters *= weight[static_cast<std::size_t>(f.biome)];
+        }
+        out.features.push_back({f.name, meters});
+    }
+    return out;
+}
+
+Result<TerrainSurfaceDesc> PlanetTerrain::surface(const TerrainLayerLibrary& library, bool palette) const {
+    const Impl& m = *impl_;
+    // Every biome's slots, one per role (in first-use order); a slot's rules are its biome's, inside the biome's
+    // envelope (the surface sees temperature and moisture as its fields and the altitude above the radius).
+    struct Slot {
+        std::string role;
+        SlotSpec spec;
+        std::vector<TerrainRule> rules;
+    };
+    std::vector<Slot> slots;
+    for (const BiomeSpec& b : biomes_) {
+        for (const SlotSpec& s : b.slots) {
+            auto it = std::find_if(slots.begin(), slots.end(), [&](const Slot& x) { return x.role == s.role; });
+            if (it == slots.end()) {
+                slots.push_back({s.role, s, {}});
+                it = slots.end() - 1;
+            }
+            for (TerrainRule r : s.rules) {
+                r.altitude = scaled(r.altitude, static_cast<float>(m.relief));
+                r.altitude = intersect(r.altitude, scaled(b.envelope.altitude, static_cast<float>(m.relief)));
+                r.field0 = intersect(r.field0, b.envelope.temperature);
+                r.field1 = intersect(r.field1, b.envelope.moisture);
+                it->rules.push_back(r);
+            }
+        }
+    }
+    if (slots.empty() || slots.size() > terrain_surface_slots) {
+        std::string roles;
+        for (const Slot& s : slots) {
+            roles += (roles.empty() ? "" : ", ") + s.role;
+        }
+        return make_error(ErrorCode::biome_invalid,
+                          std::format("planet type {}: its biomes use {} surface layers ({}); a body shows 1 to {}",
+                                      type_.id, slots.size(), roles, terrain_surface_slots),
+                          "share roles between biomes (each role is one slot whatever biome uses it), or drop a biome; "
+                          "more layers per body is VCH-146");
+    }
+    TerrainSurfaceDesc desc;
+    desc.name = std::format("{} {} ({}), {:.0f} C mean, relief {:.0f} m", m.body_name, type_.id,
+                            palette ? "palette" : "scanned", m.mean_c, m.relief);
+    for (const Slot& s : slots) {
+        const auto layer = detail::find_role(library, s.role);
+        if (!layer) {
+            return make_error(ErrorCode::biome_invalid,
+                              std::format("the terrain layer library has no layer for '{}'", s.role),
+                              "Name the library's layers by the toolbox's roles (veach::space::surface_layers()), or "
+                              "give it a fallback layer.");
+        }
+        const auto color = m.palette.find(s.spec.palette);
+        desc.slots.push_back(
+            {.layer = *layer,
+             .rules = s.rules,
+             .use_palette = palette,
+             .palette = (color != m.palette.end() ? color->second : math::vec3(0.5f)) * s.spec.palette_scale,
+             .roughness_scale = s.spec.roughness_scale});
+    }
+    desc.up = TerrainUp::radial;
+    desc.datum_m = m.radius;
+    auto climate = m.climate;
+    desc.fields = [climate](std::span<const math::dvec3> positions, std::span<std::array<float, 2>> out) {
+        const procgen::Lattice lattice{.spacing_m = 0.5, .origin_m = {0.0, 0.0, 0.0}};
+        std::vector<procgen::LatticePoint> points(positions.size());
+        for (std::size_t i = 0; i < positions.size(); ++i) {
+            for (int a = 0; a < 3; ++a) {
+                points[i][static_cast<std::size_t>(a)] =
+                    static_cast<std::int64_t>(std::floor(positions[i][static_cast<math::length_t>(a)] / 0.5 + 0.5));
+            }
+        }
+        std::vector<float> values(points.size() * 2);
+        procgen::evaluate(*climate, lattice, points, values);  // outputs sorted: moisture, temperature
+        for (std::size_t i = 0; i < positions.size(); ++i) {
+            out[i] = {values[positions.size() + i], values[i]};
+        }
+    };
+    return desc;
+}
+
+}  // namespace veach::space

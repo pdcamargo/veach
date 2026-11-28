@@ -1,0 +1,15 @@
+{
+  "$schema": "../../schemas/planet.schema.json",
+  "veach_planet": 1,
+  "id": "space:cold",
+  "version": 1,
+  "name": "Cold",
+  "description": "Frozen worlds with air: gravel tundra in glacial valleys, ice on the slopes, snow sheets where it is wetter, bare frozen peaks.",
+  "priority": 20,
+  "when": [{ "temperature_k": [0, 250] }],
+  "colors": "palette",
+  "cave_depth_m": 500,
+  "features": [{ "id": "continents", "kind": "space:continents@1" }],
+  "finish": [{ "id": "detail", "kind": "space:detail@1" }],
+  "biomes": ["space:tundra", "space:ice_sheet", "space:frozen_peaks"]
+}

@@ -21,8 +21,8 @@ struct NodeType {
     std::string_view name;
     std::uint32_t version;
     Op op;
-    std::array<std::string_view, 3> ports;  ///< inputs in a, b, c order; "p" is a position
-    std::array<std::string_view, 5> params;
+    std::array<std::string_view, 3> ports;   ///< inputs in a, b, c order; "p" is a position
+    std::array<std::string_view, 5> params;  ///< empty entries unused
 };
 
 /// One node with its parameters resolved to numbers (defaults applied, ranges folded where it needs no body).
@@ -30,7 +30,7 @@ struct NodeIR {
     std::string id;
     const NodeType* type = nullptr;
     std::array<std::string, 3> inputs;  ///< what each port is wired to: a node id or a graph input name
-    std::array<double, 5> values{};     ///< per op: see parse_params() in field_graph.cpp
+    std::array<double, 6> values{};     ///< per op: see parse_params() in field_graph.cpp
     LengthUnit unit = LengthUnit::planet_m;
     PositionKind position = PositionKind::p_planet;  ///< of the "p" port, if any
 };

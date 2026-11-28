@@ -1,0 +1,17 @@
+{
+  "$schema": "../../schemas/biome.schema.json",
+  "veach_biome": 1,
+  "id": "space:dust_highlands",
+  "version": 1,
+  "name": "Dust highlands",
+  "description": "An airless body's heights: brighter dust.",
+  "envelope": { "priority": 10, "altitude": { "above": [0.3, 0.5] } },
+  "surface": [
+    {
+      "role": "gravel",
+      "palette": "regolith",
+      "palette_scale": 1.2,
+      "rules": [{ "altitude": { "above": [0.3, 0.5] }, "slope": { "below": [0.2, 0.3] }, "depth": "surface" }]
+    }
+  ]
+}

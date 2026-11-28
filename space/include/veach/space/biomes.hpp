@@ -1,0 +1,271 @@
+#pragma once
+
+// Biomes and terrain features (docs/specs/biomes/spec.md, ADR 0103; guide: docs/guides/biomes.md).
+//
+// A planet's ground is creator data: a *planet type* (`<name>.planet.json`) and the *biomes* it lists
+// (`<name>.biome.json`), with optional Luau hooks (`<name>.biome.luau`). The toolbox ships built-in ones
+// (space/biomes/, compiled in); a project's `biomes/` folder overrides a built-in by id, extends one ("extends": a JSON
+// merge patch on it) or adds new ones. Humans and agents use the same files and the same API: the planet lab edits and
+// reloads them, and its MCP tools query the result.
+//
+//   planet type   which bodies it claims (`when`), its climate, its planet-wide features (the shape of the planetary
+//                 band: continents, the meter band, volcanoes...), its biomes, sea level (a seam, oceans later)
+//   biome         where it is (an envelope over temperature, moisture, altitude and an optional noise patch, and a
+//                 priority), its terrain features, its surface layers and rules (ADR 0098), its scatter sets
+//                 (declared now, placed by the scatter engine later)
+//   feature       a kind (`space:canyons@1`) with parameters, lowered to a fragment of procgen field-graph nodes
+//
+// Lowering: the planet type and its biomes become one field graph per body (terrain_graph): planet features in
+// order, then the climate from that height, then every biome's features blended over it by its mask, in priority
+// order (h = h + mask (h_biome - h)), then caves. The graph is canonical (ADR 0043): procgen's interpreter, so the
+// shape, and every collider made from it, is the same bits on every platform. A body's terrain hash is the graph's
+// hash: the identity a save pins (ADR 0055).
+
+#include <veach/core/error.hpp>
+#include <veach/core/math.hpp>
+#include <veach/procgen/field_graph.hpp>
+#include <veach/runtime/terrain_surface.hpp>
+#include <veach/voxel/density.hpp>
+
+#include <nlohmann/json.hpp>
+
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <set>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace veach::space {
+
+struct StarSystem;
+struct RealizedBody;
+
+/// The formats this build reads (`"veach_biome": 1`, `"veach_planet": 1`).
+inline constexpr std::uint32_t biome_format = 1;
+
+/// One feature of a planet type or a biome: a registered kind and its parameters.
+struct FeatureSpec {
+    std::string id;    ///< a stable name in its owner: seeds its nodes, names it in queries and toggles
+    std::string kind;  ///< "space:volcanoes@1"
+    nlohmann::json params = nlohmann::json::object();
+    bool enabled = true;
+};
+
+/// A surface slot a biome contributes (ADR 0098): a layer role with its rules. Altitude windows are in fractions
+/// of the body's relief above its datum; depth in meters; field0 is temperature (C) and field1 moisture (0 to 1).
+struct SlotSpec {
+    std::string role;
+    std::vector<TerrainRule> rules;
+    std::string palette = "rock";  ///< vegetation, rock, sand, soil, snow, ice, salt, lava, regolith
+    float palette_scale = 1.0f;
+    float roughness_scale = 1.0f;
+};
+
+/// What a scatter set places: a handmade model (an asset path or id) or a procedural generator (an id and its
+/// parameters; VCH-152), placed by the same rules. Declared now, consumed by the scatter engine (VCH-159).
+struct ScatterItem {
+    std::string model;      ///< asset path or id; empty for a generator
+    std::string generator;  ///< "space:plant@1"; empty for a model
+    nlohmann::json params = nlohmann::json::object();
+    double weight = 1.0;
+    std::array<double, 2> size_m{1.0, 1.0};
+    bool collides = false;  ///< authoritative (canonical, CPU) placement when true; visual-only otherwise
+};
+
+struct ScatterSpec {
+    std::string id;
+    double density = 0.0;  ///< instances per square meter where the rules give 1
+    std::vector<TerrainRule> rules;
+    std::vector<ScatterItem> items;
+};
+
+/// Where a biome is: smooth windows over the climate fields and the base altitude, times a noise patch.
+struct Envelope {
+    TerrainWindow temperature;  ///< C
+    TerrainWindow moisture;     ///< 0 to 1
+    TerrainWindow altitude;     ///< fraction of the relief, from the planet features' height
+    /// A patch: veach:fbm@1 in planet meters (wavelength_planet_m > 0) through `patch_window`.
+    double patch_wavelength_planet_m = 0.0;
+    TerrainWindow patch_window;
+    int priority = 0;  ///< higher biomes blend over lower ones; ties by id
+};
+
+struct BiomeSpec {
+    std::string id;
+    std::uint32_t version = 1;
+    std::string name;
+    std::string description;
+    Envelope envelope;
+    std::vector<FeatureSpec> features;
+    std::vector<SlotSpec> slots;
+    std::vector<ScatterSpec> scatter;
+    std::string hook;                            ///< a .biome.luau path, as the file wrote it
+    std::map<std::string, double> hook_outputs;  ///< the hook's outputs and their defaults
+    std::string source;                          ///< "builtin:<file>" or the project path
+    std::uint64_t content_hash = 0;              ///< of the resolved document (after extends)
+};
+
+/// One condition of a planet type's `when` (all its fields must hold; a list of them is any).
+struct BodyCondition {
+    std::vector<std::string> atmosphere;  ///< atmosphere kinds (space:atmosphere.temperate...); empty: any
+    std::optional<bool> habitable;
+    std::optional<bool> moon;
+    std::optional<std::array<double, 2>> temperature_k;  ///< mean surface temperature in [lo, hi)
+};
+
+struct ClimateSpec {
+    double greenhouse_k = 0.0;                    ///< added to the body's mean temperature
+    std::optional<std::array<double, 2>> mean_c;  ///< and clamped to this
+    double pole_drop_c = 30.0;                    ///< colder by this × sin² latitude
+    double lapse_c = 20.0;                        ///< colder by this per relief of altitude
+    double wobble_c = 6.0;                        ///< ± this from a noise
+    double equator_c = 12.0;                      ///< warmer than the mean at the equator
+    double moisture_scale = 1.0;                  ///< moisture = clamp(bias + scale × (0.5 + 0.45 n - 0.15 h))
+    double moisture_bias = 0.0;
+};
+
+struct PlanetTypeSpec {
+    std::string id;
+    std::uint32_t version = 1;
+    std::string name;
+    std::string description;
+    int priority = 0;                 ///< the first matching type by priority (then id) claims a body
+    std::vector<BodyCondition> when;  ///< empty: every body
+    ClimateSpec climate;
+    std::vector<FeatureSpec> features;  ///< planet-wide, in order, before the biomes (what the climate sees)
+    std::vector<FeatureSpec> finish;    ///< planet-wide, after the biomes (the meter detail band)
+    std::vector<std::string> biomes;
+    std::string colors = "palette";   ///< what "automatic" surface colors are on it: "scanned" or "palette"
+    double cave_depth_m = 500.0;      ///< the cave band below the generated surface (ADR 0053)
+    std::optional<double> sea_level;  ///< fraction of the relief; a seam until water exists (VCH-155)
+    std::string source;
+    std::uint64_t content_hash = 0;
+};
+
+/// A feature kind's parameter names and their meaning, for tools and errors.
+struct FeatureKindInfo {
+    std::string_view id;  ///< "space:volcanoes@1"
+    std::string_view summary;
+    std::span<const std::string_view> params;
+    bool planet_only = false;  ///< the planet type's base shape (one per planet)
+};
+[[nodiscard]] std::span<const FeatureKindInfo> feature_kinds();
+
+/// A validated set of planet types and biomes: the built-ins plus a project's files, overrides applied.
+class BiomeCatalog {
+public:
+    [[nodiscard]] const PlanetTypeSpec* planet_type(std::string_view id) const;
+    [[nodiscard]] const BiomeSpec* biome(std::string_view id) const;
+    [[nodiscard]] const std::map<std::string, PlanetTypeSpec, std::less<>>& planet_types() const { return types_; }
+    [[nodiscard]] const std::map<std::string, BiomeSpec, std::less<>>& biomes() const { return biomes_; }
+    /// The planet type that claims `body`: the highest priority whose `when` holds (ties by id); biome.unknown if
+    /// none does.
+    [[nodiscard]] Result<const PlanetTypeSpec*> select(const StarSystem& system, const RealizedBody& body) const;
+    /// Hash of every type and biome's content hash, in id order.
+    [[nodiscard]] std::uint64_t hash() const;
+    /// Hook sources by the path a biome names (read when the catalog was built).
+    [[nodiscard]] const std::string* hook_source(const BiomeSpec& biome) const;
+
+    std::map<std::string, PlanetTypeSpec, std::less<>> types_;
+    std::map<std::string, BiomeSpec, std::less<>> biomes_;
+    std::map<std::string, std::string, std::less<>> hooks_;  ///< by "<biome id>": the source
+};
+
+/// One data file: a biome or a planet type (by its "veach_biome" or "veach_planet" key), as text.
+struct BiomeFile {
+    std::string path;  ///< "builtin:<name>" or project-relative
+    std::string text;
+};
+
+/// The toolbox's built-in files (space/biomes/, compiled in).
+[[nodiscard]] std::span<const BiomeFile> builtin_biome_files();
+
+/// Reads a hook file named by a biome (path relative to the biome's file). Null: hooks can't be read.
+using HookReader = std::function<Result<std::string>(const std::string& biome_path, const std::string& hook_path)>;
+
+/// Builds a catalog: the built-ins, then `project` files over them (same id replaces, "extends" merges onto the
+/// named one). Every error is biome.invalid or biome.unknown and names the file and the fix; nothing partial is
+/// returned.
+[[nodiscard]] Result<BiomeCatalog> build_biome_catalog(std::span<const BiomeFile> project,
+                                                       const HookReader& hooks = {});
+
+/// The JSON Schemas of the two formats (written to schemas/ by `veach schemas`).
+[[nodiscard]] nlohmann::json biome_schema();
+[[nodiscard]] nlohmann::json planet_type_schema();
+
+// ---- a body's terrain from its planet type ------------------------------------------------------------------------
+
+/// What to leave out (the planet lab's switches): biome ids, and features as "<owner id>/<feature id>" (owner: the
+/// planet type's or a biome's id).
+struct TerrainOptions {
+    std::set<std::string, std::less<>> disabled_biomes;
+    std::set<std::string, std::less<>> disabled_features;
+    std::string planet_type;  ///< force this type; empty: BiomeCatalog::select
+};
+
+/// A point's ground as the biomes see it (canonical: the same programs as the terrain).
+struct TerrainPoint {
+    double base_height_m = 0.0;  ///< after the planet features (what climate and envelopes see)
+    double height_m = 0.0;       ///< the generated ground above the radius (without caves)
+    double altitude = 0.0;       ///< base height / relief
+    double temperature_c = 0.0;
+    double moisture = 0.0;
+    struct Weight {
+        std::string biome;
+        double mask = 0.0;    ///< its envelope
+        double weight = 0.0;  ///< after the biomes above it: the weights sum to 1
+    };
+    std::vector<Weight> biomes;  ///< in blend order (lowest priority first)
+    std::string biome;           ///< the largest weight
+    struct Contribution {
+        std::string feature;  ///< "<owner>/<feature id>"
+        double meters = 0.0;  ///< what it adds to the height here (negative: carves), after its biome's mask
+    };
+    std::vector<Contribution> features;
+    double cave_m = 0.0;  ///< the cave output (positive inside a tunnel), 0 without caves
+};
+
+/// One body's terrain: the lowered graph and its programs, the density for voxel terrain, the query.
+class PlanetTerrain {
+public:
+    [[nodiscard]] const PlanetTypeSpec& type() const { return type_; }
+    [[nodiscard]] std::span<const BiomeSpec> biomes() const { return biomes_; }
+    [[nodiscard]] const std::shared_ptr<const voxel::ProgramDensity>& density() const { return density_; }
+    /// The lowered field graph (JSON): what the terrain is, readable by tools.
+    [[nodiscard]] const std::string& graph_json() const { return graph_json_; }
+    /// The terrain's identity: the graph's hash with the cave band (ADR 0055 pins it).
+    [[nodiscard]] std::uint64_t terrain_hash() const { return terrain_hash_; }
+    /// Every feature as "<owner>/<id>", enabled ones only, in lowering order.
+    [[nodiscard]] std::span<const std::string> features() const { return feature_names_; }
+    /// The ground at a body-fixed position (meters; only its direction and the lattice point matter).
+    [[nodiscard]] TerrainPoint query(const math::dvec3& position) const;
+    /// The body's surface (ADR 0098) from its biomes' slots: at most six roles over every biome, found in
+    /// `library` (biome.invalid with a hint if more). `palette` paints the palette colors.
+    [[nodiscard]] Result<TerrainSurfaceDesc> surface(const TerrainLayerLibrary& library, bool palette) const;
+    /// Whether "automatic" colors are palettes on this body (its type's `colors`).
+    [[nodiscard]] bool palette_by_default() const { return type_.colors != "scanned"; }
+
+    struct Impl;
+    std::shared_ptr<const Impl> impl_;
+    PlanetTypeSpec type_;
+    std::vector<BiomeSpec> biomes_;
+    std::vector<std::string> feature_names_;
+    std::shared_ptr<const voxel::ProgramDensity> density_;
+    std::string graph_json_;
+    std::uint64_t terrain_hash_ = 0;
+};
+
+/// Lowers the body's planet type (selected or forced) and biomes into its terrain. Runs the biomes' hooks (in the
+/// generator sandbox, with the body's physical record) first. Fails with biome.invalid / biome.unknown, or with the
+/// procgen and voxel errors of a fragment that does not compile.
+[[nodiscard]] Result<std::shared_ptr<const PlanetTerrain>> planet_terrain(const StarSystem& system,
+                                                                          const RealizedBody& body,
+                                                                          const BiomeCatalog& catalog,
+                                                                          const TerrainOptions& options = {});
+
+}  // namespace veach::space

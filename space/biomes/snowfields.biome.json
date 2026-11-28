@@ -1,0 +1,16 @@
+{
+  "$schema": "../../schemas/biome.schema.json",
+  "veach_biome": 1,
+  "id": "space:snowfields",
+  "version": 1,
+  "name": "Snowfields",
+  "description": "Below freezing: snow on everything but the steepest rock.",
+  "envelope": { "priority": 40, "temperature": { "below": [-3, 0] } },
+  "surface": [
+    {
+      "role": "snow",
+      "palette": "snow",
+      "rules": [{ "slope": { "below": [0.22, 0.36] }, "depth": "surface", "temperature": { "below": [-3, 0] }, "strength": 3 }]
+    }
+  ]
+}

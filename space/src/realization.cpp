@@ -217,7 +217,8 @@ Result<StarSystem> realize(const UniverseConfig& config) {
 
         // Planetary-band relief: 6 km on planets, 3 km on moons (physical), × s_p^relief_exponent.
         if (body.solid) {
-            body.relief = (b.parent == 0 ? 6000.0 : 3000.0) * power(s_p, config.relief_exponent);
+            body.relief_physical = b.parent == 0 ? 6000.0 : 3000.0;
+            body.relief = body.relief_physical * power(s_p, config.relief_exponent);
         }
 
         // The atmosphere from its composition, then realized at (s_p, s_a).

@@ -5,6 +5,10 @@
 # (ADR 0043).
 add_library(veach_space STATIC
     src/atmosphere.cpp  # spike SP-10 (VCH-086)
+    src/biome_terrain.cpp # VCH-158: biomes and features lowered to field graphs, the point query
+    src/biomes.cpp        # VCH-158: the biome catalog (built-in and project files)
+    src/biome_module.cpp  # VCH-158: biome files as assets, hot reload, the planet MCP tools
+    "${CMAKE_CURRENT_BINARY_DIR}/builtin_biomes.cpp"
     src/backdrop.cpp      # VCH-133: the system's space backdrop
     src/clock.cpp
     src/flight.cpp        # VCH-115: governor, handoff bands, assisted flight
@@ -18,6 +22,18 @@ add_library(veach_space STATIC
     src/terrain.cpp       # VCH-115: terrain fields per body
     src/universe.cpp)     # VCH-115: UniverseModule
 add_library(veach::space ALIAS veach_space)
+
+# The built-in biomes, planet types and hooks (space/biomes/), compiled in: every app has them without files.
+file(GLOB _builtin_biomes CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/biomes/*.json"
+     "${CMAKE_CURRENT_SOURCE_DIR}/biomes/*.luau")
+list(SORT _builtin_biomes)
+add_custom_command(
+    OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/builtin_biomes.cpp"
+    COMMAND "${CMAKE_COMMAND}" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/builtin_biomes.cpp" "-DFILES=${_builtin_biomes}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/biomes/embed.cmake"
+    DEPENDS ${_builtin_biomes} "${CMAKE_CURRENT_SOURCE_DIR}/biomes/embed.cmake"
+    COMMENT "Embedding the built-in biomes"
+    VERBATIM)
 target_include_directories(veach_space PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(veach_space PUBLIC veach::veach)
 set_target_properties(veach_space PROPERTIES FOLDER "space")

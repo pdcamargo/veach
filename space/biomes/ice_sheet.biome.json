@@ -1,0 +1,12 @@
+{
+  "$schema": "../../schemas/biome.schema.json",
+  "veach_biome": 1,
+  "id": "space:ice_sheet",
+  "version": 1,
+  "name": "Ice sheet",
+  "description": "Where a cold world is wetter: snow over everything gentle.",
+  "envelope": { "priority": 10, "moisture": { "above": [0.35, 0.5] } },
+  "surface": [
+    { "role": "snow", "palette": "snow", "rules": [{ "slope": { "below": [0.18, 0.3] }, "depth": "surface", "moisture": { "above": [0.35, 0.5] } }] }
+  ]
+}

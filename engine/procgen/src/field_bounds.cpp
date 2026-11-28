@@ -129,6 +129,47 @@ std::vector<Value> pass(const FieldProgram& program, double radius) {
             }
             case Op::add: out = {a.lo + b.lo, a.hi + b.hi, a.lipschitz + b.lipschitz, a.error + b.error}; break;
             case Op::mul: out = product(a, b); break;
+            case Op::axis: {
+                // A direction's component, in [-1, 1]; its slope is 1 / |p|, at most 2 / R wherever |p| >= R / 2.
+                // Deeper (near a body's center) the slope bound does not hold, but terrain there is all rock by
+                // far more than any output's range, and variations never exceed the range.
+                const double body_radius = as_double(payload + 1);
+                const double slope = body_radius > 0.0 ? 2.0 / body_radius : 1.0e30;
+                out = {-1.0, 1.0, radius < 0.0 ? slope : slope * radius, 4.0 * float_eps};
+                break;
+            }
+            case Op::window: {
+                const double inv_lo = payload[4] != 0 ? as_float(payload[1]) : 0.0;
+                const double inv_hi = payload[5] != 0 ? as_float(payload[3]) : 0.0;
+                const double slope = 1.5 * std::max(inv_lo, inv_hi);  // smoothstep's steepest is 1.5 / width
+                out = {0.0, 1.0, slope * a.lipschitz, slope * a.error + 8.0 * float_eps};
+                break;
+            }
+            case Op::terrace: {
+                const double steps = as_float(payload[0]);
+                const double sharpness = as_float(payload[2]);
+                const double slope = 1.5 * sharpness;  // the riser's steepest, per unit of a
+                // Nondecreasing: from the floor of the step at lo to the top of the step at hi.
+                out = {std::floor(a.lo * steps) / steps, std::ceil(a.hi * steps) / steps, slope * a.lipschitz,
+                       slope * a.error};
+                break;
+            }
+            case Op::min:
+                out = {std::min(a.lo, b.lo), std::min(a.hi, b.hi), std::max(a.lipschitz, b.lipschitz),
+                       std::max(a.error, b.error)};
+                break;
+            case Op::max:
+                out = {std::max(a.lo, b.lo), std::max(a.hi, b.hi), std::max(a.lipschitz, b.lipschitz),
+                       std::max(a.error, b.error)};
+                break;
+            case Op::spots: {
+                // max over cones 1 - d / r, d on the sphere of radius R: slope 1 / r_lo per cell along the sphere,
+                // times R / |p| <= 2 above half the radius, times k cells per realized meter.
+                const double k = as_double(payload);
+                const double slope = 2.0 * k / static_cast<double>(as_float(payload[7]));
+                out = {0.0, 1.0, radius < 0.0 ? slope : slope * radius, 1.0e-6};
+                break;
+            }
         }
         if (radius >= 0.0) {
             out.lipschitz = std::min(out.lipschitz, out.hi - out.lo);  // never more than the whole range

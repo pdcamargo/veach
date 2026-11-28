@@ -38,6 +38,7 @@ add_executable(veach-tests
     sun_shadows_tests.cpp  # VCH-142: sun shadows
     space_gen_tests.cpp
     space_realization_tests.cpp  # VCH-115: the realization layer
+    biome_tests.cpp  # VCH-158: biomes and terrain features
     slice_tests.cpp  # VCH-115: the first slice, end to end (links the slice app's module)
     mcp_tools_tests.cpp
     space_tests.cpp
@@ -131,6 +132,18 @@ add_test(NAME "generated: apps/slice/types/veach.d.luau is up to date"
     COMMAND "${CMAKE_COMMAND}" -DCOMMAND=$<TARGET_FILE:veach-slice> -DOUT=${CMAKE_CURRENT_BINARY_DIR}/slice.d.luau
             -DCOMMITTED=${PROJECT_SOURCE_DIR}/apps/slice/types/veach.d.luau
             -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_lab_types.cmake")
+# The planet lab's (engine + space + lab modules): veach-planet-lab --write-types apps/planet-lab/types/veach.d.luau.
+add_test(NAME "generated: apps/planet-lab/types/veach.d.luau is up to date"
+    COMMAND "${CMAKE_COMMAND}" -DCOMMAND=$<TARGET_FILE:veach-planet-lab> -DOUT=${CMAKE_CURRENT_BINARY_DIR}/planet-lab.d.luau
+            -DCOMMITTED=${PROJECT_SOURCE_DIR}/apps/planet-lab/types/veach.d.luau
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_lab_types.cmake")
+# biomes.AC10: the planet lab starts headless on the null RHI, lowers the slice planet's biomes and rebuilds it when
+# a switch changes (the script turns the volcanoes off on frame 1).
+add_test(NAME "planet lab: starts, lowers the biomes and rebuilds on a switch"
+    COMMAND veach-planet-lab --script scripts/planet_lab_switch.luau --frames 4 --headless)
+set_tests_properties("planet lab: starts, lowers the biomes and rebuilds on a switch" PROPERTIES
+    PASS_REGULAR_EXPRESSION "rebuilt b1 \\(1 rebuilds\\)"
+    FAIL_REGULAR_EXPRESSION "\\] error ")
 # The slice's startup script at s = 0.01 on the null RHI: the universe realizes, the craft spawns in orbit.
 add_test(NAME "slice: s = 0.01 starts in orbit on the null RHI"
     COMMAND veach-slice --script scripts/slice_s0.01.luau --frames 30 --headless)

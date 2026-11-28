@@ -149,6 +149,12 @@ auto built = sandbox.build_graph(graph_source, "terrain.graph.luau");      // th
   (plus twice the error). `lattice_variation(program, r)`, the most an output changes within r (each octave by the
   smaller of its slope times r and its range), bounds the same differences, never exceeds the slope bound, and is the
   output's range far beyond every wavelength. Terrain uses both to skip chunks that cannot hold a surface (VCH-114).
+- **procgen.AC13** — The terrain-feature nodes (VCH-158, [biomes](../biomes/spec.md)): `veach:spots@1`,
+  `veach:axis@1`, `veach:window@1`, `veach:terrace@1`, `veach:min@1` and `veach:max@1` give the same bits in boxes,
+  point lists and batches of 1 and 256 (a fixed box hashes to a committed value); spots lie in [0, 1], cover part of
+  a cube face, and are a function of the direction alone; their bounds and variations hold on 4,000 point pairs
+  around a body's surface; their errors name the fix (a radius over half a cell, a cell unit that does not match its
+  position, no body radius, an unknown axis, a window that does not rise).
 
 ## Out of scope
 

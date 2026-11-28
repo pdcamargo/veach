@@ -133,7 +133,8 @@ public:
                                rhi::ResourceState state = rhi::ResourceState::shader_read);
     /// A texture that lives only within this frame (needs a TransientPool).
     GraphResource create_texture(const rhi::TextureDesc& desc);
-    /// The description of a texture in the graph (imported or transient), or null for buffers and invalid ids.
+    /// The description of a texture in the graph (imported or transient), or null for buffers and invalid ids. Valid
+    /// only until the graph's next import or create: copy what you need before adding resources.
     [[nodiscard]] const rhi::TextureDesc* texture_desc(GraphResource resource) const;
     /// Mips [first_mip, first_mip + mip_count) of `texture` (imported or transient) as a resource of their own: the
     /// graph keeps a state per mip, so one pass can read a mip while it writes the next (a HiZ pyramid, a mip chain),

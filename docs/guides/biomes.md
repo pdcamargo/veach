@@ -67,6 +67,8 @@ field. `PlanetLab.hour` holds the sun at that local time over the camera (−1 l
   "above": [0.1, 0.3]}` for scattered regions. Biomes blend in priority order: each adds its features' change of the
   ground times its mask, so a higher priority wins where it is full. A biome with no envelope is everywhere (the
   base).
+- **A tint** on a slot (`"tint": [0.3, 0.1, 0.045]`, linear) paints it that color on every body, scanned or
+  palette, over the scan's light and shade: red sandstone walls on a scanned planet.
 - **Surface slots** are terrain layers by role (`grass`, `cliff`, `soil`, `beach_sand`, `rocky_ground`, `snow`,
   `red_sand`, `cracked`, `basalt`, `lava`, `salt`, `sandstone`, `ice`, `gravel`, `sand`) with ADR 0098 rules over
   altitude (fraction of the relief), slope, depth (`"surface"` is untouched ground), temperature and moisture, and a
@@ -84,19 +86,40 @@ field. `PlanetLab.hour` holds the sun at that local time over the camera (−1 l
 | `space:detail@1` | the meter band: rocks and hummocks (planet types only, usually in `finish`) | `wavelength`, `octaves`, `amplitude` |
 | `space:volcanoes@1` | cones with a caldera, scattered | `cell`, `chance`, `radius`, `height`, `caldera`, `caldera_depth`, `variation` |
 | `space:craters@1` | bowls with a raised rim, scattered | `cell`, `chance`, `radius`, `depth`, `rim` |
-| `space:canyons@1` | meandering channels: `"canyon"` (terraced walls) or `"valley"` (smooth) | `profile`, `wavelength`, `octaves`, `width`, `depth`, `steps`, `sharpness` |
+| `space:canyons@2` | a deep meandering gorge: walls of rock layers (cliffs over benches), an inner gorge, side canyons and amphitheaters, buttes; or (`"valley"`) a smooth river valley | `profile`, `wavelength` (the course's meanders), `octaves`, `width` (rim to rim), `depth`, `widening`, `gorge`, `gorge_width`, `rim`, `buttes`, `tributaries`, `reach`, `layers`, `cliff`, `bench` |
+| `space:canyons@1` | phase 1's channels (superseded; kept for saved universes) | `profile`, `wavelength`, `octaves`, `width`, `depth`, `steps`, `sharpness` |
+| `space:ranges@1` | mountain ranges: chains of ridges along long belts, peaks and saddles, ridged spurs and gullies | `belt_wavelength`, `belt_width`, `wavelength` (ridge spacing), `height`, `octaves`, `warp`, `peaks`, `foothills` |
+| `space:rifts@1` | rifts and trenches: a long straight-sided valley between stepped fault walls, raised shoulders, a flat floor | `wavelength`, `width`, `depth`, `floor`, `steps`, `shoulder`, `segments` |
+| `space:escarpments@1` | cliff lines with layered faces; a high threshold leaves mesas and buttes | `wavelength`, `octaves`, `threshold`, `height`, `edge`, `layers`, `cliff` |
 | `space:mesas@1` | stepped table-tops where a noise is high | `wavelength`, `octaves`, `threshold`, `height`, `steps`, `sharpness` |
 | `space:dunes@1` | ridged waves | `wavelength`, `octaves`, `height` |
 | `space:flats@1` | ground pulled toward a level: beaches, salt pans, swamps | `level`, `strength`, `reach` |
-| `space:caves@1` | tunnels in the cave band, opening where they reach the surface | `wavelength`, `octaves`, `width`, `size` |
+| `space:caves@2` | cave systems: passages and chambers on rock-bed levels, opening where a slope, valley or canyon wall cuts a level | `cell`, `chance`, `radius` (the systems), `spacing` (between levels), `height`, `width`, `wavelength`, `undulation`, `chambers`, `chamber_height` |
+| `space:caves@1` | phase 1's tunnels anywhere in the band (superseded: the band cannot be proven solid) | `wavelength`, `octaves`, `width`, `size` |
 | `space:graph@1` | your own field-graph nodes ([procgen guide](procgen.md)) | `nodes`, `output` |
 
 Horizontal lengths are `{"planet_m": x}` (scale with the planet: the same landforms at every scale) or `{"m": x}`
 (never scale). Heights are `{"relief": f}` (of the body's relief), `{"planet_m": x}` (scales like relief) or
 `{"m": x}`. A feature's `"enabled": false` keeps it in the file but out of the terrain.
 
-**From scratch** with `space:graph@1`: your nodes read `p` (planet meters), `q` (meters), `height`, and in a biome
-`temperature`, `moisture` and `altitude`; `output` names the node that is the new height.
+**From scratch** with `space:graph@1`: your nodes read `p` (planet meters), `q` (meters), `ps` and `qs` (the same
+projected onto the body's sphere), `height`, and in a biome `temperature`, `moisture` and `altitude`; `output` names
+the node that is the new height. Read `ps`/`qs` for anything finer than the height it adds: a noise at `p` changes
+with the altitude it is sampled at, so a kilometer-high feature a few kilometers across folds over itself; on the
+sphere it is a heightfield ([ADR 0105](../adr/0105-landforms-on-the-sphere-and-local-box-ranges.md)).
+`veach:strata@1` turns a height into rock layers (cliffs over benches), `veach:fold@1` folds a value onto levels
+([procgen guide](procgen.md)).
+
+### Canyons that look like canyons
+
+`space:canyons@2` cuts an erosion e (0 on the plateau, 1 on the floor) that falls as 1 - x² from the river (x = 0) to
+the rim (x = 1, `width` / 2 away, breathing by `widening` along the course), adds side canyons (a second noise's zero
+lines, cut as deep as `tributaries` near the canyon and rising to the plateau by `reach` half widths) and gullies
+where the ground is already cut, ragged rims (`rim`), and lowers e where a noise is high so buttes stand (`buttes`).
+The cut surface is then layered over its absolute height (`layers` beds over the depth, each with a `cliff` share of
+hard rock and a `bench` slope), and an inner gorge cut below the floor (`gorge` of the depth, `gorge_width` of the
+half width). Color the walls with a slot on steep ground and a `tint`, the benches with one on flat ground: the beds
+show as cliff and bench bands.
 
 ```json
 { "id": "terraces", "kind": "space:graph@1", "params": { "output": "out", "nodes": [

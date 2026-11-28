@@ -1,6 +1,6 @@
 # Biomes and terrain features, and the planet lab
 
-**Status:** Implemented (phase 1; phase 2+ in the backlog)
+**Status:** Implemented (phase 1, VCH-158; phase 2, landforms and cave systems, VCH-160/161: AC11-AC13)
 **Area:** space, procgen, voxel, apps
 **Owner:** dev lead (the owner set the direction on 2026-11-28: biomes are creator data plus Luau, edited live in a
 planet lab, one API for humans and agents)
@@ -98,11 +98,23 @@ Components (planet lab): `PlanetLab {planet_type, disabled_biomes, disabled_feat
   is reported by the reload and keeps the previous catalog; a new file is found by the next rescan.
 - **biomes.AC10** — The planet lab starts headless on the null RHI, lowers the slice planet and rebuilds it when a
   script switches a feature off; its types are generated and its scripts type-check.
+- **biomes.AC11** — Cave systems (`space:caves@2`, built into the grassland and the desert): over a patch of grassland
+  some columns hold passages and most do not, passages open at the ground somewhere, the ground above is air and
+  nothing below the band is carved; a 16 m box in the band away from every system proves solid (phase 1's caves
+  cannot prove it) and its local rounding bound is no more than the global one.
+- **biomes.AC12** — The desert's canyon (`space:canyons@2`) at s = 0.1 is deeper than a quarter of the relief, its
+  walls hold at least 6 cliff steps (steeper than 50 degrees) and 20 bench steps (flatter than 9 degrees) on two
+  transects, and side canyons cut more than a tenth of the relief beyond 4 km from its deepest place.
+- **biomes.AC13** — Mountain ranges, rifts and layered mesas each change the slice planet's ground by their committed
+  share of the relief (`[biomes.AC4]`); with every new feature off the temperate planet is still the legacy terrain
+  (`[biomes.AC2]`); the screenshots, the relief previews and the streaming numbers (VCH-161: chunk jobs per second of
+  a governed descent and chunks/s, legacy against features at s = 0.01, 0.1 and 1, `veach-bench-planet`) are in the
+  [findings](../../research/spikes/biomes/README.md#phase-2-landforms).
 
 ## Out of scope
 
-Water bodies and coastline shaping (VCH-155), the scatter engine (VCH-159), more features and the lab on moons
-(VCH-160), tighter terrain bounds (VCH-161), more surface layers or fields per body (VCH-146), a visual node editor
+Water bodies and coastline shaping (VCH-155), the scatter engine (VCH-159), the remaining features and the lab on moons
+(VCH-160), a heightfield planetary band (VCH-163), more surface layers or fields per body (VCH-146), a visual node editor
 (VCH-151), vendoring biome files into saves (with persistence, ADR 0055).
 
 ## Links

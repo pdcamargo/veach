@@ -42,7 +42,10 @@ a changed hash is a version bump, never a test update (see [Changing output](#ch
 - **Every length has a unit class.** `{"planet_m": 3000000}` scales with the planet and samples `p_planet`;
   `{"m": 3}` never scales and samples `p_local`. A bare number is an error.
 - **Inputs** are positions: `p_planet` (the unscaled body-fixed position, so continents sit at the same latitude at
-  every scale) or `p_local` (realized meters, so a rock is the same size at every scale)
+  every scale) or `p_local` (realized meters, so a rock is the same size at every scale); `sphere_planet` and
+  `sphere_local` are the same projected onto the body's sphere (its direction times the radius): a node reading one
+  is a heightfield, the same at every altitude, which a feature finer than the height it raises needs
+  ([ADR 0105](../adr/0105-landforms-on-the-sphere-and-local-box-ranges.md))
   ([research 05 §5](../research/05-procgen-graph.md#5-scale-how-features-say-what-they-scale-with)).
 - **Outputs** map names to nodes. A graph may have several; a program writes them in name order.
 
@@ -62,6 +65,10 @@ a changed hash is a version bump, never a test update (see [Changing output](#ch
 | `veach:window@1` | `x` | `above` [from, to], `below` [from, to] (one or both) | smoothstep up from 0 to 1 over `above`, times smoothstep down over `below` |
 | `veach:terrace@1` | `x` | `steps` (per unit of x), `sharpness` 4 (≥ 1) | flat treads, each rising to the next over its last 1 / sharpness (a smoothstep) |
 | `veach:spots@1` | `p` | `cell` (length), `chance` 1, `radius` [lo, hi] (fractions of the cell, ≤ 0.5) | scattered cones on the body's sphere: max over spots of 1 − d / r, in [0, 1] |
+| `veach:abs@1` | `x` | | \|x\| |
+| `veach:strata@1` | `x` (a height) | `thickness` (x's units), `cliff` [0.35, 0.65], `bench` 0.2 | rock layers: added to a cut surface at height x, each layer's soft part rises at `bench` times the cut's slope and its hard part (a share in `cliff`, per layer from a hash) climbs the rest as a smoothstep cliff; in about [−T, T / 4] |
+| `veach:altitude@1` | `p` | `range` [−1e5, 1e5] | \|p\| − R in realized meters (R the body's radius), clamped |
+| `veach:fold@1` | `x` | `period` | the distance from x to the nearest multiple of `period`, in [0, period / 2] (levels, crests) |
 
 `veach:spots@1` places features (volcanoes, craters): every cell of a cubic lattice of `cell` size draws one candidate
 point from a hash of its integer coordinates, kept with probability `chance` and only if its projection onto the
@@ -115,8 +122,13 @@ constant per realized meter and a bound on the interpreter's rounding, from the 
 at a box's center, `value(c) ± (lipschitz · radius + 2 · error)` bounds the whole box: terrain streaming uses it to
 skip chunks that are all air or all rock ([voxel guide](voxel-terrain.md)). For a box of radius r,
 `pg::lattice_variation(program, r)` is tighter: each octave moves by the smaller of its slope times r and its whole
-range, so the fine octaves of a detail band stop counting once the box spans many of their wavelengths. The bounds
-are conservative by design, so split boxes until they decide.
+range, so the fine octaves of a detail band stop counting once the box spans many of their wavelengths.
+`pg::lattice_range(program, lattice, center, r)` is tighter still and is what terrain uses: the program runs at the
+center keeping every op's value, each noise becomes its value plus its variation, and interval arithmetic carries
+the ranges through the rest (a window maps its range exactly, a product scales by the other factor's range, so a
+biome's mask near 0 silences its features), with a rounding bound carried the same way (a window off its ramps
+passes no error on). On the slice planet a 16 m box's local rounding bound is 0.04 m where the global one is 1,051 m.
+The bounds are conservative by design, so split boxes until they decide.
 
 ### The Luau builder
 

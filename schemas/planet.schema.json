@@ -84,10 +84,15 @@
               "space:volcanoes@1",
               "space:craters@1",
               "space:canyons@1",
+              "space:canyons@2",
+              "space:ranges@1",
+              "space:rifts@1",
+              "space:escarpments@1",
               "space:mesas@1",
               "space:dunes@1",
               "space:flats@1",
               "space:caves@1",
+              "space:caves@2",
               "space:graph@1"
             ],
             "type": "string"
@@ -123,10 +128,15 @@
               "space:volcanoes@1",
               "space:craters@1",
               "space:canyons@1",
+              "space:canyons@2",
+              "space:ranges@1",
+              "space:rifts@1",
+              "space:escarpments@1",
               "space:mesas@1",
               "space:dunes@1",
               "space:flats@1",
               "space:caves@1",
+              "space:caves@2",
               "space:graph@1"
             ],
             "type": "string"

@@ -46,16 +46,17 @@ auto density = vx::ProgramDensity::make(std::move(*program), {
   +Y up) or `none` (the program is the whole density: caves, floating islands).
 - **One chunk per call.** `sample(key, faces, out)` evaluates the grid and the full-resolution faces with procgen's
   interpreter on the calling thread (one chunk per job, [ADR 0084](../adr/0084-amendments-from-building-procgen.md)).
-- **Bounds.** `classify(box)` proves a box all air or all rock from `procgen::lattice_bounds` and
-  `lattice_variation`, splitting it up to `classify_depth` (6) times. Streaming never samples those chunks. The
+- **Bounds.** `classify(box)` proves a box all air or all rock from `procgen::lattice_range` (the program's
+  values at the box's center carried through the op list as intervals, with local rounding bounds; ADR 0105),
+  splitting it up to `classify_depth` (6) times. Streaming never samples those chunks. The
   bounds are proven, so they are loose: keep the graph's octaves honest (an amplitude of 30 m that only ever reaches
   10 m costs sampled chunks with nothing in them).
 - **Caves** ([ADR 0053](../adr/0053-terrain-density-field.md)'s cave band): `cave_output` names an output in meters,
   positive inside a tunnel, and `cave_depth_m` (500) the band below the generated surface it may carve:
   `d = max(d, min(cave, min(-d, cave_depth_m + d)))`. Tunnels open where they reach the surface, nothing below the
-  band is carved, and classification carries the band through its bounds, so a box proves solid once it lies below
-  the band by the field's whole range (a few kilometers on the slice planet: chunks just under the band are sampled
-  when caves are on). The space toolbox's `space:caves@1` feature makes the output ([biomes guide](biomes.md)).
+  band is carved, and classification carries the band through its bounds: a box in the band proves solid where the
+  cave output's local range is closed. The space toolbox's `space:caves@2` scatters cave systems, so away from one
+  the band proves solid and only systems near a viewer are sampled ([biomes guide](biomes.md)).
 - `distance(x, y, z)` gives the unquantized field at any point, for tools and flight (find the ground by bisection).
 
 Any other source implements `vx::DensitySource` (`sample`, `classify`, `encoding`); `vx::FieldSource` wraps a C++

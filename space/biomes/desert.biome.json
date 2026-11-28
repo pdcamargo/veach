@@ -1,0 +1,51 @@
+{
+  "$schema": "../../schemas/biome.schema.json",
+  "veach_biome": 1,
+  "id": "space:desert",
+  "version": 1,
+  "name": "Desert",
+  "description": "Where a temperate world is dry and warm: sand on the flats, terraced canyons and stepped mesas.",
+  "envelope": { "priority": 10, "temperature": { "above": [1, 5] }, "moisture": { "below": [0.2, 0.3] } },
+  "features": [
+    {
+      "id": "canyons",
+      "kind": "space:canyons@1",
+      "params": { "profile": "canyon", "wavelength": { "planet_m": 400000 }, "width": 0.08, "depth": { "relief": 0.18 }, "steps": 4 }
+    },
+    {
+      "id": "mesas",
+      "kind": "space:mesas@1",
+      "params": { "wavelength": { "planet_m": 150000 }, "threshold": 0.35, "height": { "relief": 0.12 } }
+    }
+  ],
+  "surface": [
+    {
+      "role": "beach_sand",
+      "palette": "sand",
+      "rules": [
+        {
+          "slope": { "below": [0.12, 0.25] },
+          "depth": "surface",
+          "temperature": { "above": [1, 5] },
+          "moisture": { "below": [0.2, 0.3] }
+        }
+      ]
+    },
+    {
+      "role": "cliff",
+      "palette": "rock",
+      "rules": [
+        { "slope": { "above": [0.16, 0.3] }, "depth": "surface" },
+        { "depth": { "above": [1.8, 3.0] }, "strength": 4 }
+      ]
+    }
+  ],
+  "scatter": [
+    {
+      "id": "cacti",
+      "density": 0.0005,
+      "rules": [{ "slope": { "below": [0.06, 0.12] }, "depth": "surface" }],
+      "items": [{ "generator": "space:succulent@1", "params": { "arms": 3 }, "size_m": [1, 4], "collides": true }]
+    }
+  ]
+}

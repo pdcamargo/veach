@@ -1,0 +1,17 @@
+{
+  "$schema": "../../schemas/biome.schema.json",
+  "veach_biome": 1,
+  "id": "space:playa",
+  "version": 1,
+  "name": "Playa",
+  "description": "Where an arid world is less dry: cracked clay pans.",
+  "envelope": { "priority": 10, "moisture": { "above": [0.45, 0.6] } },
+  "surface": [
+    {
+      "role": "cracked",
+      "palette": "soil",
+      "palette_scale": 1.6,
+      "rules": [{ "slope": { "below": [0.12, 0.22] }, "depth": "surface", "moisture": { "above": [0.45, 0.6] } }]
+    }
+  ]
+}

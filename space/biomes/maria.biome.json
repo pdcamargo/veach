@@ -1,0 +1,17 @@
+{
+  "$schema": "../../schemas/biome.schema.json",
+  "veach_biome": 1,
+  "id": "space:maria",
+  "version": 1,
+  "name": "Maria",
+  "description": "An airless body's low plains: darker dust.",
+  "envelope": { "priority": 10, "altitude": { "below": [0.35, 0.55] } },
+  "surface": [
+    {
+      "role": "sand",
+      "palette": "regolith",
+      "palette_scale": 0.8,
+      "rules": [{ "altitude": { "below": [0.35, 0.55] }, "slope": { "below": [0.12, 0.22] }, "depth": "surface" }]
+    }
+  ]
+}

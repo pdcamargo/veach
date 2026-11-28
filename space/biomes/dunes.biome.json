@@ -1,0 +1,19 @@
+{
+  "$schema": "../../schemas/biome.schema.json",
+  "veach_biome": 1,
+  "id": "space:dunes",
+  "version": 1,
+  "name": "Dune sea",
+  "description": "Dry lowlands under ridges of sand.",
+  "envelope": { "priority": 10, "moisture": { "below": [0.45, 0.6] }, "altitude": { "below": [0.45, 0.6] } },
+  "features": [{ "id": "dunes", "kind": "space:dunes@1", "params": { "wavelength": { "m": 180 }, "height": { "m": 12 } } }],
+  "surface": [
+    {
+      "role": "red_sand",
+      "palette": "sand",
+      "rules": [
+        { "altitude": { "below": [0.45, 0.6] }, "slope": { "below": [0.14, 0.24] }, "depth": "surface", "moisture": { "below": [0.45, 0.6] } }
+      ]
+    }
+  ]
+}

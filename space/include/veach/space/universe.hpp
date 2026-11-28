@@ -22,7 +22,9 @@
 // an atmosphere, the sun from the orbit tree at its physical illuminance, the system's space backdrop
 // (veach/space/backdrop.hpp, under the creator's SpaceBackdrop settings) and auto-exposure.
 
+#include <veach/space/biomes.hpp>
 #include <veach/space/realization.hpp>
+#include <veach/space/surface.hpp>
 
 #include <veach/veach.hpp>
 
@@ -51,6 +53,11 @@ struct Universe {
     /// How the ground is colored (veach/space/surface.hpp): "" automatic (scanned colors on habitable planets,
     /// palettes elsewhere), "scanned", or "palette" (the opt-in procedural albedo everywhere).
     std::string surface_colors;
+    /// How terrain is generated: "" (the biomes: the planet type and biomes from data, docs/specs/biomes/spec.md) or
+    /// "legacy" (the first slice's fixed graphs, space:terrain.rocky and space:terrain.moon).
+    std::string terrain;
+    /// The planet type for home ("space:arid"...); empty: the catalog's choice by each type's `when`.
+    std::string planet_type;
 };
 
 /// On each body frame entity: which body and which of its two frames. Scriptable.
@@ -83,6 +90,15 @@ public:
     /// The body's terrain density and streamed terrain (home and its moons only), or null.
     [[nodiscard]] std::shared_ptr<const voxel::ProgramDensity> density(std::uint32_t body) const;
     [[nodiscard]] voxel::TerrainBody* terrain(std::uint32_t body) const;
+    /// The body's terrain from its biomes (null with Universe.terrain "legacy", or for a body without terrain).
+    [[nodiscard]] std::shared_ptr<const PlanetTerrain> planet(std::uint32_t body) const;
+    /// The options its terrain was built with.
+    [[nodiscard]] const TerrainOptions* terrain_options(std::uint32_t body) const;
+    /// Rebuilds a body's terrain from the world's biome catalog with these options (the planet lab's switches, a
+    /// reloaded catalog): a new TerrainBody and surface in its frame. The toolbox never calls it by itself: a
+    /// realized universe's terrain is genesis (ADR 0055). Fails for bodies without terrain and with the lowering's
+    /// errors (the old terrain stays).
+    Result<> rebuild_terrain(World& world, std::uint32_t body, const TerrainOptions& options);
 
     /// Local solar time (hours) and the sun's elevation (radians) at a body-fixed point on `body` at `tick`.
     struct LocalSun {
@@ -106,6 +122,11 @@ public:
     std::map<std::uint64_t, std::uint32_t> body_by_frame_;
     std::map<std::uint32_t, std::shared_ptr<const voxel::ProgramDensity>> densities_;
     std::map<std::uint32_t, std::shared_ptr<voxel::TerrainBody>> terrains_;
+    std::map<std::uint32_t, std::shared_ptr<const PlanetTerrain>> planets_;
+    std::map<std::uint32_t, TerrainOptions> options_;
+    std::shared_ptr<const TerrainLayerLibrary> library_;
+    SurfaceColors colors_ = SurfaceColors::automatic;
+    bool legacy_terrain_ = false;
     std::vector<Pose> poses_;
     std::string key_;  ///< the settings it was built from
 };

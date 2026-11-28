@@ -1,0 +1,25 @@
+{
+  "$schema": "../../schemas/biome.schema.json",
+  "veach_biome": 1,
+  "id": "space:lava_fields",
+  "version": 1,
+  "name": "Lava fields",
+  "description": "Dark lava on an arid world's heights, crowded with volcanoes.",
+  "envelope": { "priority": 30, "altitude": { "above": [0.5, 0.65] } },
+  "hook": "lava_fields.biome.luau",
+  "hook_outputs": { "volcano_chance": 0.4 },
+  "features": [
+    {
+      "id": "volcanoes",
+      "kind": "space:volcanoes@1",
+      "params": { "cell": { "planet_m": 250000 }, "chance": { "hook": "volcano_chance" }, "radius": [0.15, 0.35], "height": { "relief": 0.5 } }
+    }
+  ],
+  "surface": [
+    {
+      "role": "lava",
+      "palette": "lava",
+      "rules": [{ "altitude": { "above": [0.5, 0.65] }, "slope": { "below": [0.22, 0.32] }, "depth": "surface", "strength": 1.5 }]
+    }
+  ]
+}

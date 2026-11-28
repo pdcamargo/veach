@@ -1,0 +1,16 @@
+{
+  "$schema": "../../schemas/biome.schema.json",
+  "veach_biome": 1,
+  "id": "space:frozen_peaks",
+  "version": 1,
+  "name": "Frozen peaks",
+  "description": "A cold world's heights: bare rock.",
+  "envelope": { "priority": 20, "altitude": { "above": [0.45, 0.6] } },
+  "surface": [
+    {
+      "role": "rocky_ground",
+      "palette": "rock",
+      "rules": [{ "altitude": { "above": [0.45, 0.6] }, "slope": { "below": [0.24, 0.32] }, "depth": "surface", "strength": 1.2 }]
+    }
+  ]
+}

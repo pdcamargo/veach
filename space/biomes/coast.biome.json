@@ -1,0 +1,17 @@
+{
+  "$schema": "../../schemas/biome.schema.json",
+  "veach_biome": 1,
+  "id": "space:coast",
+  "version": 1,
+  "name": "Coast",
+  "description": "The lowest warm ground, near sea level: flattened toward the shore, sandy.",
+  "envelope": { "priority": 20, "altitude": { "below": [0.01, 0.035] }, "temperature": { "above": [1, 4] } },
+  "features": [{ "id": "beaches", "kind": "space:flats@1", "params": { "level": { "relief": 0.012 }, "strength": 0.6 } }],
+  "surface": [
+    {
+      "role": "beach_sand",
+      "palette": "sand",
+      "rules": [{ "altitude": { "below": [0.01, 0.035] }, "slope": { "below": [0.12, 0.22] }, "depth": "surface", "temperature": { "above": [1, 4] } }]
+    }
+  ]
+}

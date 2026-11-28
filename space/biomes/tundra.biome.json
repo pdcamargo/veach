@@ -1,0 +1,35 @@
+{
+  "$schema": "../../schemas/biome.schema.json",
+  "veach_biome": 1,
+  "id": "space:tundra",
+  "version": 1,
+  "name": "Tundra",
+  "description": "The cold base: gravel on the flats, ice on the slopes, basalt cliffs, soil below; broad glacial valleys.",
+  "envelope": { "priority": 0 },
+  "features": [
+    {
+      "id": "valleys",
+      "kind": "space:canyons@1",
+      "params": { "profile": "valley", "wavelength": { "planet_m": 900000 }, "width": 0.09, "depth": { "relief": 0.1 } }
+    }
+  ],
+  "surface": [
+    {
+      "role": "gravel",
+      "palette": "rock",
+      "palette_scale": 1.2,
+      "rules": [{ "slope": { "below": [0.18, 0.3] }, "depth": "surface", "moisture": { "below": [0.35, 0.5] } }]
+    },
+    { "role": "ice", "palette": "ice", "rules": [{ "slope": { "above": [0.12, 0.2], "below": [0.28, 0.36] }, "depth": "surface" }] },
+    {
+      "role": "basalt",
+      "palette": "rock",
+      "palette_scale": 0.7,
+      "rules": [
+        { "slope": { "above": [0.16, 0.3] }, "depth": "surface" },
+        { "depth": { "above": [1.8, 3.0] }, "strength": 4 }
+      ]
+    },
+    { "role": "soil", "palette": "soil", "rules": [{ "depth": { "above": [0.08, 0.3], "below": [2.0, 3.2] }, "strength": 4 }] }
+  ]
+}

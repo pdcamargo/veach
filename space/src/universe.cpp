@@ -6,6 +6,7 @@
 #include <veach/physics/module.hpp>
 #include <veach/space/atmosphere.hpp>
 #include <veach/space/backdrop.hpp>
+#include <veach/space/biome_module.hpp>
 #include <veach/space/clock.hpp>
 #include <veach/space/gen/address.hpp>
 #include <veach/space/orrery.hpp>
@@ -34,9 +35,9 @@ math::dquat quat_of(const Orientation& o) {
 }
 
 std::string key_of(const Universe& u) {
-    return std::format("{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}", u.seed, u.system, u.scale, u.orbit_scale,
+    return std::format("{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}", u.seed, u.system, u.scale, u.orbit_scale,
                        u.atmosphere_exponent, u.relief_exponent, u.gravity, u.day, u.habitability_bias, u.home,
-                       u.start_tick, u.surface_colors);
+                       u.start_tick, u.surface_colors, u.terrain, u.planet_type);
 }
 
 Result<UniverseConfig> config_of(const Universe& u) {
@@ -85,6 +86,84 @@ void write_poses(World& world, UniverseWorld& u, std::int64_t tick) {
     }
 }
 
+/// The world's biome catalog, or the built-ins'.
+std::shared_ptr<const BiomeCatalog> catalog_of(const World& world) {
+    if (const auto* biomes = services(world).find<Biomes>(); biomes != nullptr && biomes->catalog()) {
+        return biomes->catalog();
+    }
+    static const std::shared_ptr<const BiomeCatalog> builtin = [] {
+        auto made = build_biome_catalog({});
+        if (!made) {
+            log::error("space", made.error());
+            return std::shared_ptr<const BiomeCatalog>{};
+        }
+        return std::make_shared<const BiomeCatalog>(std::move(*made));
+    }();
+    return builtin;
+}
+
+/// A body's terrain (legacy graphs or its biomes), its TerrainBody, and its surface when there is a renderer.
+Result<> make_terrain(World& world, UniverseWorld& u, const RealizedBody& b, const TerrainOptions& options) {
+    const StarSystem& system = u.system();
+    std::shared_ptr<const voxel::ProgramDensity> density;
+    std::shared_ptr<const PlanetTerrain> planet;
+    if (u.legacy_terrain_) {
+        auto made = terrain_density(system, b);
+        if (!made) {
+            return std::unexpected(made.error());
+        }
+        density = *made;
+    } else {
+        const auto catalog = catalog_of(world);
+        if (catalog == nullptr) {
+            return make_error(ErrorCode::biome_invalid, "the built-in biomes did not load",
+                              "this is a toolbox bug: the log has the built-in catalog's error");
+        }
+        auto made = planet_terrain(system, b, *catalog, options);
+        if (!made) {
+            return std::unexpected(made.error());
+        }
+        planet = *made;
+        density = planet->density();
+    }
+    TerrainLook look;
+    auto* store = services(world).find<render::MeshStore>();
+    if (u.library_ != nullptr && store != nullptr) {
+        Result<TerrainSurfaceDesc> desc = std::unexpected(Error{});
+        if (planet != nullptr) {
+            const bool palette = u.colors_ == SurfaceColors::palette ||
+                                 (u.colors_ == SurfaceColors::automatic && planet->palette_by_default());
+            desc = planet->surface(*u.library_, palette);
+        } else {
+            desc = surface_desc(system, b, *u.library_, u.colors_);
+        }
+        auto surface = desc ? TerrainSurface::make(u.library_, std::move(*desc))
+                            : Result<std::shared_ptr<const TerrainSurface>>(std::unexpected(desc.error()));
+        auto material = surface ? (*surface)->material(*store) : Result<AssetId>(std::unexpected(surface.error()));
+        if (!material) {
+            return std::unexpected(material.error());
+        }
+        look = {.materials = {*material}, .surface = *surface};
+        log::info("space", "{}: terrain surface {}", b.name, (*surface)->desc().name);
+    }
+    if (planet != nullptr) {
+        log::info("space", "{}: planet type {}, {} biomes, {} features, terrain hash {:016x}", b.name,
+                  planet->type().id, planet->biomes().size(), planet->features().size(), planet->terrain_hash());
+    }
+    u.densities_[b.index] = density;
+    u.planets_[b.index] = planet;
+    u.options_[b.index] = options;
+    voxel::TerrainSettings ts;
+    ts.octree = voxel::OctreeBounds::around_origin(density->max_extent() + 16.0);
+    ts.lambda = 4.0;
+    auto terrain = std::make_shared<voxel::TerrainBody>(density, ts);
+    u.terrains_[b.index] = terrain;
+    if (auto* bodies = services(world).find<TerrainBodies>()) {
+        bodies->add(u.fixed_frame(b.index), terrain, std::move(look));
+    }
+    return {};
+}
+
 void build(World& world, Entity e, UniverseWorld& u, const Universe& settings) {
     const std::string key = key_of(settings);
     if (u.ready()) {
@@ -101,7 +180,12 @@ void build(World& world, Entity e, UniverseWorld& u, const Universe& settings) {
         log::error("space", parsed_colors.error());
         return;
     }
-    const SurfaceColors colors = *parsed_colors;
+    if (!settings.terrain.empty() && settings.terrain != "legacy") {
+        log::error("space", Error{ErrorCode::universe_settings_invalid,
+                                  std::format("Universe.terrain '{}' is not a terrain generator", settings.terrain),
+                                  "Use \"\" (the biomes) or \"legacy\" (the first slice's fixed graphs)."});
+        return;
+    }
     auto config = config_of(settings);
     auto realized = config ? realize(*config) : Result<StarSystem>(std::unexpected(config.error()));
     if (!realized) {
@@ -139,17 +223,16 @@ void build(World& world, Entity e, UniverseWorld& u, const Universe& settings) {
     write_poses(world, u, settings.start_tick);
     e.set(UniverseClock{.tick = settings.start_tick, .rate = 1});
 
-    // Terrain on home and its moons, in their body-fixed frames, each with its surface (surface.hpp): the game's layer
-    // library (the TerrainLayers service) or the toolbox's procedural one. Only with a renderer: a server streams
-    // the shapes alone.
-    auto* bodies = services(world).find<TerrainBodies>();
-    auto* store = services(world).find<render::MeshStore>();
-    std::shared_ptr<const TerrainLayerLibrary> library;
-    if (store != nullptr) {
+    // Terrain on home and its moons, in their body-fixed frames, each with its surface (surface.hpp, biomes.hpp): the
+    // game's layer library (the TerrainLayers service) or the toolbox's procedural one. Only with a renderer: a
+    // server streams the shapes alone.
+    u.colors_ = *parsed_colors;
+    u.legacy_terrain_ = settings.terrain == "legacy";
+    if (services(world).find<render::MeshStore>() != nullptr) {
         if (const auto* layers = services(world).find<TerrainLayers>(); layers != nullptr && layers->library) {
-            library = layers->library;
+            u.library_ = layers->library;
         } else if (auto made = load_terrain_library(surface_layers(), {}, services(world).get<JobSystem>())) {
-            library = *made;
+            u.library_ = *made;
         } else {
             log::error("space", made.error());
         }
@@ -158,34 +241,13 @@ void build(World& world, Entity e, UniverseWorld& u, const Universe& settings) {
         if (!b.solid || (b.index != home->index && b.parent != home->index)) {
             continue;
         }
-        auto density = terrain_density(*system, b);
-        if (!density) {
-            log::error("space", density.error());
-            continue;
+        TerrainOptions options;
+        if (b.index == home->index) {
+            options.planet_type = settings.planet_type;
         }
-        u.densities_[b.index] = *density;
-        voxel::TerrainSettings ts;
-        ts.octree = voxel::OctreeBounds::around_origin((*density)->max_extent() + 16.0);
-        ts.lambda = 4.0;
-        auto terrain = std::make_shared<voxel::TerrainBody>(*density, ts);
-        u.terrains_[b.index] = terrain;
-        if (bodies == nullptr) {
-            continue;
+        if (auto made = make_terrain(world, u, b, options); !made) {
+            log::error("space", made.error());
         }
-        TerrainLook look;
-        if (library != nullptr) {
-            auto desc = surface_desc(*system, b, *library, colors);
-            auto surface = desc ? TerrainSurface::make(library, std::move(*desc))
-                                : Result<std::shared_ptr<const TerrainSurface>>(std::unexpected(desc.error()));
-            auto material = surface ? (*surface)->material(*store) : Result<AssetId>(std::unexpected(surface.error()));
-            if (material) {
-                look = {.materials = {*material}, .surface = *surface};
-                log::info("space", "{}: terrain surface {}", b.name, (*surface)->desc().name);
-            } else {
-                log::error("space", material.error());
-            }
-        }
-        bodies->add(u.fixed_frame(b.index), terrain, std::move(look));
     }
 
     // Gravity: each body frame gets its own body's g R² (ADR 0059's dominant body, in that body's frame).
@@ -380,6 +442,26 @@ std::shared_ptr<const voxel::ProgramDensity> UniverseWorld::density(std::uint32_
     return it == densities_.end() ? nullptr : it->second;
 }
 
+std::shared_ptr<const PlanetTerrain> UniverseWorld::planet(std::uint32_t body) const {
+    const auto it = planets_.find(body);
+    return it == planets_.end() ? nullptr : it->second;
+}
+
+const TerrainOptions* UniverseWorld::terrain_options(std::uint32_t body) const {
+    const auto it = options_.find(body);
+    return it == options_.end() ? nullptr : &it->second;
+}
+
+Result<> UniverseWorld::rebuild_terrain(World& world, std::uint32_t body, const TerrainOptions& options) {
+    if (!ready() || !terrains_.contains(body)) {
+        return make_error(ErrorCode::universe_system_invalid, std::format("body {} has no terrain", body),
+                          "terrain exists on home and its moons");
+    }
+    // Keep the old terrain if the new one fails: make_terrain replaces only on success.
+    UniverseWorld& u = *this;
+    return make_terrain(world, u, system_->bodies.at(body), options);
+}
+
 voxel::TerrainBody* UniverseWorld::terrain(std::uint32_t body) const {
     const auto it = terrains_.find(body);
     return it == terrains_.end() ? nullptr : it->second.get();
@@ -418,6 +500,7 @@ render::AtmosphereParams render_medium(const AtmosphereRecord& r) {
 UniverseModule::UniverseModule(World& world) {
     world.module<UniverseModule>();
     world.import<OrreryModule>();  // UniverseClock's reflection
+    world.import<BiomeModule>();   // the biome catalog (built-ins and the project's biomes/)
     world.component<Universe>()
         .member(&Universe::seed, "seed")
         .member(&Universe::system, "system")
@@ -431,6 +514,8 @@ UniverseModule::UniverseModule(World& world) {
         .member(&Universe::home, "home")
         .member(&Universe::surface_colors, "surface_colors")
         .member(&Universe::start_tick, "start_tick")
+        .member(&Universe::terrain, "terrain")
+        .member(&Universe::planet_type, "planet_type")
         .add<Scriptable>();
     world.component<CelestialFrame>()
         .member(&CelestialFrame::body, "body")

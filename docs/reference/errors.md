@@ -293,6 +293,27 @@ The ECS binding logs it too when a `RigidBody` is not a direct child of a frame 
 is not the physics world's `tick() + 2`: `TerrainBody::update_colliders` was called with another clock. The colliders
 still install before step `tick() + 2`; pass `physics.tick()` so that both areas agree on when they land (ADR 0077,
 K = 2).
+## biome.invalid
+
+**A biome or planet type file is malformed: an unknown field, a bad window, a feature parameter out of range.**
+
+Biomes and planet types are JSON files ([biomes spec](../specs/biomes/spec.md), [guide](../guides/biomes.md)): the
+toolbox's built-ins in `space/biomes/` and a project's own in `biomes/`. The message names the file, the id and the
+field; the hint says what is allowed there (an unknown field gets a did-you-mean). Common causes: a window that does
+not rise (`"above": [0.3, 0.1]`), a feature parameter its kind does not have, a length without a unit class
+(`{"planet_m": ...}` or `{"m": ...}`; heights also take `{"relief": ...}`), a planet type whose biomes need more than
+six surface layers (one body shows six, VCH-146), a hook without `hook_outputs`. A failing reload keeps the previous
+catalog: the planet does not change until the file is fixed.
+
+## biome.unknown
+
+**A biome, planet type or feature kind that no file or build defines was named.**
+
+A planet type lists a biome id that no file defines, a feature names a kind this build lacks (kinds are versioned,
+`space:canyons@1`), `extends` names a missing id, `Universe.planet_type` or the planet lab's `planet_type` names no
+type, or no planet type's `when` holds for a body. The message suggests the closest id; the `planet_biomes` MCP tool
+lists the catalog.
+
 ## universe.settings_invalid
 
 **A universe's creator settings are out of range or were changed after it was realized.**

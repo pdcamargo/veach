@@ -6,6 +6,7 @@ veach_add_engine_library(render
         src/bloom.cpp
         src/gpu_scene.cpp
         src/mesh_store.cpp
+        src/ocean.cpp
         src/realtime_renderer.cpp
         src/reflected_light.cpp
         src/scene_renderer.cpp

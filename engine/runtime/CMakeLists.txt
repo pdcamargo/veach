@@ -5,6 +5,7 @@ veach_add_engine_library(runtime
         src/frames_tool.cpp
         src/mcp_server.cpp
         src/mcp_tools.cpp
+        src/ocean.cpp
         src/physics_tools.cpp
         src/replay.cpp
         src/terrain.cpp
@@ -12,5 +13,5 @@ veach_add_engine_library(runtime
         src/terrain_surface.cpp
         src/terrain_colliders.cpp
     PUBLIC_DEPS veach::ecs veach::platform veach::asset veach::script veach::rhi veach::render veach::voxel
-        veach::physics
+        veach::physics veach::water
     PCH <flecs.h> <nlohmann/json.hpp>)

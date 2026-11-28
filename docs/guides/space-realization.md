@@ -135,6 +135,7 @@ or, without one, the toolbox's procedural stand-ins.
 | Scenes | surface scene below 500 m above the ground, free flight above 750 m; entry at most 150 m/s |
 | Assist | target = sticks × cap in the heading frame; `a = (target − v) / 0.5 s − g`, at most 40 m/s² |
 | Heading | up follows −ĝ (0.15 s), forward transported by projection, never from north |
+| Drag | `½ ρ ‖v − w‖² C_d A` against the canonical wind `w` (C_d A 8 m²), a force beside the assist's: the [weather](weather.md) |
 
 ## Tests
 

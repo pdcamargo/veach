@@ -37,6 +37,12 @@ the climate saw, temperature, moisture, each biome's mask and weight, what each 
 field. `PlanetLab.hour` holds the sun at that local time over the camera (−1 lets the clock run);
 `PlanetLab.planet_type` forces a type on the home planet.
 
+Without the renderer, `veach-bench-planet` (release preset) reads the same terrain on the CPU: `preview --find
+space:desert/canyons --size-km 8` writes a shaded relief of the place and its profile at true scale (shape checks in
+seconds), `mouths --lat .. --lon ..` lists cave mouths and chambers to aim the lab's camera at, and `stream` measures
+a governed descent's chunk demand and chunks/s (all take `--scale` and `--biomes DIR`, a folder of biome files layered
+over the built-ins).
+
 ## A biome
 
 ```json

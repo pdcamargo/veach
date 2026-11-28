@@ -442,7 +442,7 @@ Result<Lowered> lower_ranges(Builder& g, const Ctx& ctx, const json& params, con
     double amplitude = 1.0, total = 0.0;
     for (int o = 0; o < static_cast<int>(*octaves); ++o) {
         const std::string os = std::format("{}r{}", s, o);
-        g.fbm(os + "_n", at, times(lw->first, 1.5 / std::pow(2.0, o)), 1);
+        g.fbm(os + "_n", at, times(lw->first, 1.5 * amplitude), 1);  // amplitude is 0.5^o, exactly
         g.node(os + "_ridge", "veach:ridge@1", {{"x", os + "_n"}}, {{"offset", 1.0}});
         std::string term = os + "_ridge";
         if (!weight.empty()) {

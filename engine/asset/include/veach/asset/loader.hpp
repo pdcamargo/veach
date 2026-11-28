@@ -48,7 +48,8 @@ public:
 
     /// Stable name, written to .meta files ("luau-script").
     [[nodiscard]] virtual std::string_view name() const = 0;
-    /// Claimed extensions including the dot (".luau").
+    /// Claimed extensions including the dot (".luau"), possibly compound (".biome.json"): a file goes to the loader
+    /// whose claimed extension is the longest one its name ends with.
     [[nodiscard]] virtual std::span<const std::string_view> extensions() const = 0;
     [[nodiscard]] virtual AssetTypeKey asset_type() const = 0;
     [[nodiscard]] virtual Result<std::shared_ptr<const void>> load_erased(const LoadContext& ctx) const = 0;

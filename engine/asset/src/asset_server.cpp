@@ -30,15 +30,20 @@ void AssetServer::add_loader(std::unique_ptr<AssetLoader> loader) {
 }
 
 const AssetLoader* AssetServer::find_loader(const fs::Path& path) const {
-    const std::string ext = path.extension().string();
+    // The longest claimed extension the file name ends with: ".biome.json" wins over ".json", ".biome.luau" over
+    // ".luau".
+    const std::string name = path.filename().string();
+    const AssetLoader* best = nullptr;
+    std::size_t best_length = 0;
     for (const auto& loader : loaders_) {
         for (std::string_view claimed : loader->extensions()) {
-            if (claimed == ext) {
-                return loader.get();
+            if (claimed.size() > best_length && name.size() > claimed.size() && name.ends_with(claimed)) {
+                best = loader.get();
+                best_length = claimed.size();
             }
         }
     }
-    return nullptr;
+    return best;
 }
 
 AssetId AssetServer::fail(const fs::Path& path, AssetTypeKey type, Error error) {

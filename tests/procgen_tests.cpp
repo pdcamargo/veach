@@ -438,3 +438,146 @@ TEST_CASE("[procgen.AC12] lattice bounds and variations hold every evaluated val
         CHECK(steepest > 0.005 * b.lipschitz);
     }
 }
+
+namespace {
+
+/// The terrain-feature nodes on one graph (VCH-154): spots in planet meters, a
+/// latitude window, terraces and the min and max of two of them. Earth-sized:
+/// 6,000 km in planet meters at s = 0.01 (planet_m_per_m 100).
+constexpr std::string_view features_json = R"({
+  "veach_graph": 1, "id": "test:features", "inputs": { "p": "p_planet" },
+  "nodes": [
+    { "id": "cones", "type": "veach:spots@1", "inputs": { "p": "p" },
+      "params": { "cell": { "planet_m": 200000 }, "chance": 0.7, "radius": [0.2, 0.45] } },
+    { "id": "lat", "type": "veach:axis@1", "inputs": { "p": "p" }, "params": { "axis": "y" } },
+    { "id": "tropics", "type": "veach:window@1", "inputs": { "x": "lat" },
+      "params": { "above": [-0.5, -0.3], "below": [0.3, 0.5] } },
+    { "id": "noise", "type": "veach:fbm@1", "inputs": { "p": "p" },
+      "params": { "wavelength": { "planet_m": 300000 }, "octaves": 3 } },
+    { "id": "steps", "type": "veach:terrace@1", "inputs": { "x": "noise" }, "params": { "steps": 4, "sharpness": 6 } },
+    { "id": "low", "type": "veach:min@1", "inputs": { "a": "cones", "b": "steps" } },
+    { "id": "high", "type": "veach:max@1", "inputs": { "a": "low", "b": "tropics" } }
+  ],
+  "outputs": { "cones": "cones", "high": "high", "tropics": "tropics", "steps": "steps" }
+})";
+
+}  // namespace
+
+TEST_CASE(
+    "[procgen.AC13] terrain-feature nodes: spots, axis, window, terrace, "
+    "min and max") {
+    const pg::BodyConstants body{.seed = 42, .radius_planet_m = 6.0e6, .planet_m_per_m = 100.0};
+    const pg::FieldProgram p = program_of(features_json, body);
+    REQUIRE(p.outputs.size() == 4);
+
+    // A sample is a function of its point: boxes, batches of 256 and 1, and point
+    // lists give the same bits.
+    const std::int64_t r = 120'000;  // 60 km in LOD0 units: the realized radius at s = 0.01
+    const pg::LatticeBox box{.first = {r - 4000, -2000, -2000}, .step = 64, .count = {24, 24, 24}};
+    const std::vector<float> a = eval_box(p, box);
+    const std::vector<float> b = eval_box(p, box, {.batch = 1});
+    CHECK(bit_equal(a, b));
+    std::vector<pg::LatticePoint> points;
+    for (std::size_t i = 0; i < box.size(); i += 7) {
+        points.push_back(box.point(i));
+    }
+    std::vector<float> single(points.size() * 4);
+    pg::evaluate(p, lod0, points, single);
+    int mismatched = 0;
+    for (std::size_t k = 0; k < points.size(); ++k) {
+        for (std::size_t o = 0; o < 4; ++o) {
+            mismatched += single[o * points.size() + k] != a[o * box.size() + k * 7];
+        }
+    }
+    CHECK(mismatched == 0);
+    INFO(std::format("features 0x{:016X}", hash_floats(a)));
+    CHECK(hash_floats(a) == 0xAB72F0A0FE08D8A0ull);
+
+    // Spots: in [0, 1], some cones and some bare ground, on the cube-face domain
+    // too.
+    const pg::FaceRegion face{
+        .center = {1.0f, 0.0f, 0.0f}, .right = {0.0f, 0.0f, 1.0f}, .up = {0.0f, 1.0f, 0.0f}, .resolution = 128};
+    std::vector<float> f(face.size() * 4);
+    pg::evaluate(p, face, f);
+    int inside = 0;
+    float top = 0.0f;
+    for (std::size_t i = 0; i < face.size(); ++i) {
+        const float cone = f[i];  // outputs sorted: cones, high, steps, tropics
+        CHECK(cone >= 0.0f);
+        CHECK(cone <= 1.0f);
+        inside += cone > 0.0f ? 1 : 0;
+        top = std::max(top, cone);
+    }
+    INFO("covered " << inside << " of " << face.size());
+    CHECK(inside > static_cast<int>(face.size() / 20));
+    CHECK(inside < static_cast<int>(face.size() * 3 / 4));
+    CHECK(top > 0.8f);
+    // A heightfield: the same direction half again as far out gives the same cone
+    // height.
+    const std::array<pg::LatticePoint, 2> along{{{r, 3000, 1000}, {r * 3 / 2, 4500, 1500}}};
+    std::vector<float> two(8);
+    pg::evaluate(p, lod0, along, two);
+    CHECK(two[0] == two[1]);
+
+    // Bounds hold around the surface, and the variation never exceeds the range.
+    const std::vector<pg::FieldBound> bounds = pg::lattice_bounds(p);
+    HashStream pick = HashStream::make(13, "procgen.features", 0);
+    std::vector<pg::LatticePoint> pairs;
+    for (int k = 0; k < 4000; ++k) {
+        const pg::LatticePoint q{r + pick.range(-2000, 2000), pick.range(-40000, 40000), pick.range(-40000, 40000)};
+        const std::int64_t step = pick.range(1, 4096);
+        pairs.push_back(q);
+        pairs.push_back({q[0], q[1] + step, q[2] + (k % 2 == 0 ? step : 0)});
+    }
+    std::vector<float> out(pairs.size() * 4);
+    pg::evaluate(p, lod0, pairs, out);
+    for (std::size_t o = 0; o < 4; ++o) {
+        const pg::FieldBound& bound = bounds[o];
+        int outside = 0, steep = 0;
+        for (std::size_t i = 0; i < pairs.size(); i += 2) {
+            const float u = out[o * pairs.size() + i];
+            const float v = out[o * pairs.size() + i + 1];
+            outside += u < bound.lo - bound.error || u > bound.hi + bound.error ? 1 : 0;
+            double d2 = 0.0;
+            for (std::size_t ax = 0; ax < 3; ++ax) {
+                const double d = static_cast<double>(pairs[i + 1][ax] - pairs[i][ax]) * lod0.spacing_m;
+                d2 += d * d;
+            }
+            const double change = std::fabs(static_cast<double>(v) - static_cast<double>(u)) - 2.0 * bound.error;
+            steep += change > bound.lipschitz * std::sqrt(d2) ||
+                             change > pg::lattice_variation(p, std::sqrt(d2))[o] * (1.0 + 1e-9)
+                         ? 1
+                         : 0;
+        }
+        INFO("output " << p.outputs[o].name);
+        CHECK(outside == 0);
+        CHECK(steep == 0);
+        CHECK(pg::lattice_variation(p, 1.0e9)[o] <= (bound.hi - bound.lo) * (1.0 + 1e-9));
+    }
+
+    // Errors name the fix.
+    const auto spots_with = [](std::string_view params) {
+        return std::format(
+            R"({{"veach_graph": 1, "id": "t", "inputs": {{"p": "p_local"}}, "nodes": [
+            {{"id": "s", "type": "veach:spots@1", "inputs": {{"p": "p"}}, "params": {{{}}}}}],
+            "outputs": {{"s": "s"}}}})",
+            params);
+    };
+    CHECK(compile_error(spots_with(R"("cell": {"m": 100}, "radius": [0.2, 0.7])")).message.find("0.5") !=
+          std::string::npos);
+    CHECK(compile_error(spots_with(R"("cell": {"planet_m": 100}, "radius": [0.2, 0.3])")).message.find("cell") !=
+          std::string::npos);
+    const Error no_radius = compile_error(spots_with(R"("cell": {"m": 100}, "radius": [0.2, 0.3])"));
+    CHECK(no_radius.hint.find("radius_planet_m") != std::string::npos);
+    const Error axis = compile_error(
+        R"({"veach_graph": 1, "id": "t", "inputs": {"p": "p_local"}, "nodes": [
+        {"id": "a", "type": "veach:axis@1", "inputs": {"p": "p"}, "params": {"axis": "w"}}], "outputs": {"a": "a"}})");
+    CHECK(axis.code == ErrorCode::procgen_graph_invalid);
+    CHECK(axis.hint.find("latitude") != std::string::npos);
+    const Error window = compile_error(
+        R"({"veach_graph": 1, "id": "t", "inputs": {"p": "p_local"}, "nodes": [
+        {"id": "n", "type": "veach:fbm@1", "inputs": {"p": "p"}, "params": {"wavelength": {"m": 4}, "octaves": 1}},
+        {"id": "w", "type": "veach:window@1", "inputs": {"x": "n"}, "params": {"above": [0.5, 0.2]}}],
+        "outputs": {"w": "w"}})");
+    CHECK(window.message.find("rise") != std::string::npos);
+}

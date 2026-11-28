@@ -8,6 +8,7 @@
 #include <veach/procgen/field_graph.hpp>
 
 #include <veach/core/assert.hpp>
+#include <veach/core/hash.hpp>
 #include <veach/core/jobs.hpp>
 
 #include <algorithm>
@@ -153,6 +154,13 @@ struct Batch {
 };
 
 struct FaceDomain {
+    /// The unit direction of sample i, in double.
+    static bool direction(const Batch& b, std::size_t i, double& x, double& y, double& z) {
+        x = b.x[i];
+        y = b.y[i];
+        z = b.z[i];
+        return true;
+    }
     static void octave(const Batch& b, float* __restrict out, std::size_t n, float f, double /*lattice_f*/, float a,
                        std::uint32_t seed) {
         const float* __restrict px = b.x;
@@ -165,6 +173,18 @@ struct FaceDomain {
 };
 
 struct LatticeDomain {
+    /// The unit direction of sample i from the lattice origin, in double; false at the origin itself.
+    static bool direction(const Batch& b, std::size_t i, double& x, double& y, double& z) {
+        const double len = std::sqrt(b.px[i] * b.px[i] + b.py[i] * b.py[i] + b.pz[i] * b.pz[i]);
+        if (!(len > 0.0)) {
+            x = y = z = 0.0;
+            return false;
+        }
+        x = b.px[i] / len;
+        y = b.py[i] / len;
+        z = b.pz[i] / len;
+        return true;
+    }
     static void octave(const Batch& b, float* __restrict out, std::size_t n, float /*face_f*/, double f, float a,
                        std::uint32_t seed) {
         const double* __restrict px = b.px;
@@ -191,6 +211,84 @@ void fbm_kernel(const Batch& b, float* __restrict out, std::size_t n, const std:
         Domain::octave(b, out, n, frequency, as_double(lattice_f + 2 * o), amplitude, payload[5 + o]);
         frequency = frequency * lacunarity;
         amplitude = amplitude * gain;
+    }
+}
+
+/// smoothstep from 0 at e0 to 1 at e0 + 1 / inv: plain float arithmetic, the same on every evaluator.
+inline float smooth_ramp(float x, float e0, float inv) {
+    const float t = std::min(std::max((x - e0) * inv, 0.0f), 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+/// veach:spots@1 at one point s on the sphere of radius R, in cells: the largest 1 - d / r over the spots near it.
+/// Every cell c of the cubic lattice draws one candidate point (its corner plus a jitter from hash(seed, c)), kept
+/// with probability `chance` and only if its projection onto the sphere stays in c; a kept spot has radius r (a
+/// fraction of the cell, from a second hash) around that projection. r <= 0.5, so only the cells within r of s can
+/// hold a spot that reaches it: at most the 27 around s. Double, + - * / sqrt floor and integer hashing (ADR 0043).
+inline double spot_value(double sx, double sy, double sz, double radius_cells, std::uint64_t seed, double chance,
+                         double r_lo, double r_hi) {
+    const double bx = std::floor(sx);
+    const double by = std::floor(sy);
+    const double bz = std::floor(sz);
+    const double reach2 = r_hi * r_hi;
+    double best = 0.0;
+    for (int dz = -1; dz <= 1; ++dz) {
+        for (int dy = -1; dy <= 1; ++dy) {
+            for (int dx = -1; dx <= 1; ++dx) {
+                const double cx = bx + dx;
+                const double cy = by + dy;
+                const double cz = bz + dz;
+                // Distance from s to the cell's box: a spot in it lies inside the box.
+                const double ex = std::max(std::max(cx - sx, 0.0), sx - (cx + 1.0));
+                const double ey = std::max(std::max(cy - sy, 0.0), sy - (cy + 1.0));
+                const double ez = std::max(std::max(cz - sz, 0.0), sz - (cz + 1.0));
+                if (ex * ex + ey * ey + ez * ez >= reach2) {
+                    continue;
+                }
+                const auto ix = static_cast<std::int64_t>(cx);
+                const auto iy = static_cast<std::int64_t>(cy);
+                const auto iz = static_cast<std::int64_t>(cz);
+                const std::uint64_t h = veach::hash(seed, static_cast<std::uint64_t>(ix),
+                                                    static_cast<std::uint64_t>(iy), static_cast<std::uint64_t>(iz));
+                if (static_cast<double>(h >> 48) * (1.0 / 65536.0) >= chance) {
+                    continue;
+                }
+                const double px = cx + (static_cast<double>(h & 0xFFFFu) + 0.5) * (1.0 / 65536.0);
+                const double py = cy + (static_cast<double>((h >> 16) & 0xFFFFu) + 0.5) * (1.0 / 65536.0);
+                const double pz = cz + (static_cast<double>((h >> 32) & 0xFFFFu) + 0.5) * (1.0 / 65536.0);
+                const double len = std::sqrt(px * px + py * py + pz * pz);
+                const double tx = px * (radius_cells / len);
+                const double ty = py * (radius_cells / len);
+                const double tz = pz * (radius_cells / len);
+                if (std::floor(tx) != cx || std::floor(ty) != cy || std::floor(tz) != cz) {
+                    continue;  // the sphere does not pass through this cell where its candidate is
+                }
+                const double qx = sx - tx;
+                const double qy = sy - ty;
+                const double qz = sz - tz;
+                const double d = std::sqrt(qx * qx + qy * qy + qz * qz);
+                const std::uint64_t h2 = mix64(h ^ 0xD1B54A32D192ED03ULL);
+                const double r = r_lo + (r_hi - r_lo) * (static_cast<double>(h2 >> 11) * (1.0 / 9007199254740992.0));
+                best = std::max(best, 1.0 - d / r);
+            }
+        }
+    }
+    return best;
+}
+
+template <class Domain>
+void spots_kernel(const Batch& b, float* __restrict out, std::size_t n, const std::uint32_t* payload) {
+    const double radius_cells = as_double(payload + 2);
+    const std::uint64_t seed = std::uint64_t{payload[4]} | (std::uint64_t{payload[5]} << 32);
+    const double chance = as_float(payload[6]);
+    const double r_lo = as_float(payload[7]);
+    const double r_hi = as_float(payload[8]);
+    for (std::size_t i = 0; i < n; ++i) {
+        double x = 0.0, y = 0.0, z = 0.0;
+        out[i] = Domain::direction(b, i, x, y, z)
+                     ? static_cast<float>(spot_value(x * radius_cells, y * radius_cells, z * radius_cells, radius_cells,
+                                                     seed, chance, r_lo, r_hi))
+                     : 0.0f;
     }
 }
 
@@ -247,6 +345,55 @@ void run(const FieldProgram& program, Batch& b, std::size_t n) {
                     d[i] = ra[i] * rb[i];
                 }
                 break;
+            case Op::axis: {
+                const std::uint32_t axis = payload[0];
+                for (std::size_t i = 0; i < n; ++i) {
+                    double x = 0.0, y = 0.0, z = 0.0;
+                    static_cast<void>(Domain::direction(b, i, x, y, z));
+                    d[i] = static_cast<float>(axis == 0 ? x : (axis == 1 ? y : z));
+                }
+                break;
+            }
+            case Op::window: {
+                const float lo0 = as_float(payload[0]);
+                const float lo_inv = as_float(payload[1]);
+                const float hi0 = as_float(payload[2]);
+                const float hi_inv = as_float(payload[3]);
+                const bool has_lo = payload[4] != 0;
+                const bool has_hi = payload[5] != 0;
+                for (std::size_t i = 0; i < n; ++i) {
+                    const float up = has_lo ? smooth_ramp(ra[i], lo0, lo_inv) : 1.0f;
+                    const float down = has_hi ? 1.0f - smooth_ramp(ra[i], hi0, hi_inv) : 1.0f;
+                    d[i] = up * down;
+                }
+                break;
+            }
+            case Op::terrace: {
+                // y = a * steps; each step k is flat, then rises to k + 1 over its last 1 / sharpness (a smoothstep).
+                const float steps = as_float(payload[0]);
+                const float inv_steps = as_float(payload[1]);
+                const float sharpness = as_float(payload[2]);
+                for (std::size_t i = 0; i < n; ++i) {
+                    const float y = ra[i] * steps;
+                    const float k = std::floor(y);
+                    const float f = y - k;
+                    float g = std::min(std::max((f - 1.0f) * sharpness + 1.0f, 0.0f), 1.0f);
+                    g = g * g * (3.0f - 2.0f * g);
+                    d[i] = (k + g) * inv_steps;
+                }
+                break;
+            }
+            case Op::min:
+                for (std::size_t i = 0; i < n; ++i) {
+                    d[i] = std::min(ra[i], rb[i]);
+                }
+                break;
+            case Op::max:
+                for (std::size_t i = 0; i < n; ++i) {
+                    d[i] = std::max(ra[i], rb[i]);
+                }
+                break;
+            case Op::spots: spots_kernel<Domain>(b, d, n, payload); break;
         }
         pc += op_header_words + w[pc + 5];
     }

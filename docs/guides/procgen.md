@@ -57,6 +57,19 @@ a changed hash is a version bump, never a test update (see [Changing output](#ch
 | `veach:blend@1` | `a`, `b`, `t` | | a + t (b − a) |
 | `veach:add@1` | `a`, `b` | | a + b |
 | `veach:mul@1` | `a`, `b` | | a · b |
+| `veach:min@1`, `veach:max@1` | `a`, `b` | | min(a, b), max(a, b) |
+| `veach:axis@1` | `p` | `axis` "x", "y" or "z" | p[axis] / \|p\|: a component of the direction (the space toolbox's +Y gives sin latitude) |
+| `veach:window@1` | `x` | `above` [from, to], `below` [from, to] (one or both) | smoothstep up from 0 to 1 over `above`, times smoothstep down over `below` |
+| `veach:terrace@1` | `x` | `steps` (per unit of x), `sharpness` 4 (≥ 1) | flat treads, each rising to the next over its last 1 / sharpness (a smoothstep) |
+| `veach:spots@1` | `p` | `cell` (length), `chance` 1, `radius` [lo, hi] (fractions of the cell, ≤ 0.5) | scattered cones on the body's sphere: max over spots of 1 − d / r, in [0, 1] |
+
+`veach:spots@1` places features (volcanoes, craters): every cell of a cubic lattice of `cell` size draws one candidate
+point from a hash of its integer coordinates, kept with probability `chance` and only if its projection onto the
+body's sphere (`BodyConstants::radius_planet_m`) stays in that cell; each kept spot is a cone of radius `radius`
+around the projection. A spot reaches at most half a cell, so a sample checks the 27 cells around its own direction:
+a pure function of the direction, the same at any radius (a heightfield feature). Its slope bound assumes |p| ≥ R / 2;
+deeper samples are bounded by the range, which is what terrain classification uses there. The biome system lowers
+creator features to these nodes ([biomes guide](biomes.md)).
 
 More nodes (density primitives, domain warp, coarse-map sampling) and a registry for C++ modules are VCH-121.
 

@@ -50,6 +50,15 @@ enum class Op : std::uint32_t {
     blend = 5,  ///< veach:blend@1  a + c * (b - a)
     add = 6,    ///< veach:add@1    a + b
     mul = 7,    ///< veach:mul@1    a * b
+    // Terrain features and masks (docs/specs/biomes/spec.md, VCH-154):
+    axis = 8,      ///< veach:axis@1      payload: axis, radius (double)   p[axis] / |p|: a component of the direction
+    window = 9,    ///< veach:window@1    payload: lo0, 1/(lo1-lo0), hi0, 1/(hi1-hi0), has_lo, has_hi
+                   ///<                   smoothstep(lo0, lo1, a) * (1 - smoothstep(hi0, hi1, a))
+    terrace = 10,  ///< veach:terrace@1   payload: steps, 1/steps, sharpness   stepped a (see field_eval.cpp)
+    min = 11,      ///< veach:min@1       min(a, b)
+    max = 12,      ///< veach:max@1       max(a, b)
+    spots = 13,    ///< veach:spots@1     payload: k, R (doubles), seed (2 words), chance, radius lo, radius hi
+                   ///<                   scattered cones on a sphere, max over the spots (see field_eval.cpp)
 };
 
 inline constexpr std::uint32_t op_header_words = 6;

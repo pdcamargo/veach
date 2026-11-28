@@ -83,6 +83,10 @@ struct CraftParams {
     /// The cruise drive hands over to the thrusters at the atmosphere top at the speed they can brake from with this
     /// deceleration over the atmosphere's depth: v = √(2 a h_top).
     double entry_braking = 20.0;
+    /// m²: the drag coefficient times the frontal area (the slice's 4 × 2 m box face, C_d about 1). The air's drag
+    /// is a force the physics applies, not part of the assist's command: the assist closes on its target velocity
+    /// against it like against any other push, so wind drifts and buffets a craft by what its authority leaves.
+    double drag_area = 8.0;
 };
 
 struct FlightState {
@@ -105,6 +109,12 @@ struct FlightCommand {
 /// The cruise drive's speed limit at `altitude`: under the governor's cruise cap, and falling to the thrusters'
 /// entry speed at the atmosphere top (`top`, above the radius).
 [[nodiscard]] double cruise_limit(const Governor& g, const CraftParams& p, double altitude, double height, double top);
+
+/// ADR 0059's aerodynamic drag, ½ ρ |v − w|² C_d A against the air's motion: the force (N) on a craft moving at
+/// `velocity` through air of `density` (kg/m³) that blows at `wind` (both surface-relative, body-fixed, m/s; the
+/// canonical weather's, veach/space/weather.hpp). Zero in vacuum.
+[[nodiscard]] math::dvec3 drag_force(const CraftParams& p, double density, const math::dvec3& velocity,
+                                     const math::dvec3& wind);
 
 /// ADR 0059's assisted Newtonian model with the cruise drive above the atmosphere top (`top`): stick input becomes
 /// a target velocity within the cap; cruise flies at it, the thrusters close on it within their authority and

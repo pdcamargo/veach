@@ -1,0 +1,88 @@
+# Weather
+
+The canonical weather of every body with an atmosphere ([spec](../specs/weather/spec.md),
+[ADR 0111](../adr/0111-canonical-weather.md)): wind, pressure, temperature, clouds, precipitation and its kind, dust and
+ash, storms and the forecast. It is data: the toolbox computes the channels, a game decides what rain or a storm does
+([ADR 0106](../adr/0106-water-and-weather-owner-decisions.md)). Wind pushes craft through flight's drag.
+
+The weather is a pure function of the universe seed, the body and the tick. Every machine computes the same bits, so
+nothing is sent or saved; any tick, past or a year ahead, is one evaluation; the forecast is the same function later.
+
+## Reading it
+
+**Luau**, in any app with a universe (`UniverseModule`: the slice, the planet lab, your game):
+
+```luau
+local veach = require("@veach")
+local w = veach.call("weather_at", { latitude = 12.5, longitude = -40 })      -- 10 m above the ground, now
+if w.storm_kind == "thunderstorm" then ... end
+local f = veach.call("forecast", { latitude = 12.5, longitude = -40, count = 8, step_hours = 3 })
+for _, step in f.forecast do veach.log.info(`{step.hours_ahead} h: {step.condition}`) end
+```
+
+**MCP** (`veach-planet-lab --mcp` or `veach-slice --mcp`): the same three tools with the same JSON.
+
+**C++**:
+
+```cpp
+auto& weather = veach::services(world).get<veach::space::Weather>();
+veach::space::WeatherSample s = weather.sample(body, position_body_fixed, height_above_ground, tick);
+veach::space::WeatherModel::Air air = weather.air(body, position, height, tick);  // wind (with gusts) and density
+```
+
+For many points at one tick, take the model and the tick once: `auto m = weather.model(body); auto w = m->at(tick);`
+then `m->sample(w, p, h)` per point (`m->cells(w)` gives all 6,144 sim cells).
+
+## The functions
+
+| Function | Arguments | Returns |
+|---|---|---|
+| `weather_at` | `body?` ("b1"; default home), `latitude?`, `longitude?` (degrees) or `position?` ([x, y, z] body-fixed m), `height?` (m above the ground, default 10), `tick?` (string; default now) | `{body, tick, latitude, longitude, atmosphere, condition, cell, height, wind: {speed, from_deg, east, north, vector}, wind_mean, wind_10m, gust, pressure_hpa, pressure_anomaly_hpa, temperature_c, surface_temperature_c, humidity, cloud_cover, cloud_type, cloud_base_m, cloud_top_m, precipitation_mm_h, precipitation_kind, airborne, airborne_kind, storm, storm_kind, visibility_m, air_density}` |
+| `forecast` | as `weather_at` but `from_tick?` instead of `tick`, `step_hours?` (default 3), `count?` (1-240, default 8) | `{body, latitude, longitude, height, from_tick, step_ticks, forecast: [{tick, hours_ahead, condition, temperature_c, wind_speed, wind_from_deg, gust, cloud_cover, precipitation_mm_h, precipitation_kind, storm_kind, pressure_hpa, visibility_m}]}` |
+| `weather_systems` | `body?`, `tick?` | `{body, tick, atmosphere, condensable, acidic, dusty, cells_per_hemisphere, hadley_edge_deg, subsolar_latitude_deg, thermal_equator_deg, systems: [{slot, kind, latitude, longitude, radius_km, radius_physical_km, wind, peak_wind, pressure_anomaly_hpa, life, storm, born_tick, dies_tick}]}` |
+
+`wind.from_deg` is where the wind blows from, clockwise from north (meteorology's convention). `wind` includes gusts
+(what a craft feels); `wind_mean` is without them; both are at `height`. Values:
+
+- `condition`: `vacuum`, `clear`, `partly_cloudy`, `mostly_cloudy`, `overcast`, `fog`, a precipitation kind
+  (`heavy_rain` at 8 mm/h and more), `dust`, `ash_fall`, or a storm kind.
+- `precipitation_kind`: `none`, `rain`, `sleet`, `snow`, `acid_rain`, `methane_rain`, `methane_snow`,
+  `carbon_dioxide_snow`. `precipitation_mm_h` is liquid-equivalent.
+- `airborne_kind`: `none`, `dust`, `ash`; `airborne` is 0 to 1.
+- `storm_kind`: `none`, `gale`, `thunderstorm`, `tropical_cyclone`, `blizzard`, `dust_storm`, `ash_storm`; `storm` is 0
+  to 1.
+
+## What makes it
+
+- **Bands from rotation.** Each hemisphere has n circulation cells (Held-Hou: 3 on an Earth-like rotator, 1 on a slow
+  one, up to 7 on fast ones): trade easterlies, westerlies, polar easterlies, jets aloft, pressure belts, all following
+  the thermal equator (the seasons come from the rails).
+- **Moving highs and lows**, and tropical cyclones where the climate is warm and wet: seeded per slot by the counter
+  hash, born, drifting with the steering wind and dying in closed form. Lows turn counterclockwise in the north.
+- **Climate** from the biomes' temperature and moisture fields per sim cell when the body has a planet terrain, else
+  a closed form; the season, the afternoon's convection and the systems' lift on top.
+- **What condenses** from the atmosphere: water (rain, sleet, snow; acid rain when CO2 is 1 % or more), methane (rain
+  or snow), CO2 frost; dust on dry worlds above a wind threshold that follows the air's density; ash from a per-cell
+  eruption schedule on volcanic ground.
+- **Scale:** the weather map is the physical planet's (s = 0.01 shows Earth's map, with Earth's timing); winds are
+  physical m/s; heights in the air follow s_a.
+
+## Seeing it
+
+The planet lab draws it from orbit ([biomes guide](biomes.md#the-planet-lab)):
+
+```sh
+build/debug/apps/planet-lab/veach-planet-lab --window --script scripts/planet_lab_weather.luau
+```
+
+V cycles the overlay (`all`, `wind`, `precipitation`, `pressure`, off), N and M move the weather shown 6 hours back
+and ahead; or set `PlanetLab.weather` and `PlanetLab.weather_hours` over MCP. The readout (`PlanetLabReadout`) gives
+the condition, wind and precipitation under the camera. Colors: wind blue (calm) to red (22 m/s and more); rain blue,
+sleet light blue, snow white, acid rain lime, methane orange and peach, CO2 snow pale blue, dust tan, ash grey, storms
+magenta; lows red, highs blue, tropical cyclones magenta. Screenshots: [findings](../research/weather/README.md).
+
+## Changing it
+
+The model is canonical (`space/src/weather.cpp`): only `veach::dmath`, `veach::hash` and + − × ÷ √. Any change moves
+the committed hashes in `tests/weather_tests.cpp` ([weather.AC2]) and, through the craft's drag, the slice's: update
+them on purpose, with the reason in the commit.

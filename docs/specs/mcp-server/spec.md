@@ -74,6 +74,7 @@ values are decimal strings ([ADR 0046](../../adr/0046-64-bit-values-across-luau-
 | Tool | Arguments | Returns |
 |---|---|---|
 | `orrery_state` | `system?` (`sol`, `earthlike`, `reference`), `scale?`, `tick?` (string), `body?`, `latitude?`, `longitude?` (degrees) | `{system, scale, tick, source, star, bodies: [{name, parent, model, position, velocity, distance_to_parent, distance_to_star, radius, orbit: {period_s, phase}, spin: {sidereal_period_s, phase, local_solar_time_at_prime_meridian, subsolar_point}}], sun?: {elevation, azimuth, local_solar_time, distance, direction_enu}}`: the SP-04 preset at a tick, computed on the spot. Defaults follow the world's `Orrery` and its `UniverseClock`, else Sol at J2000.0 |
+| `weather_at`, `forecast`, `weather_systems` | see the [weather guide](../../guides/weather.md) | The canonical weather of a realized universe's bodies (VCH-154): registered by `WeatherModule` (`space/src/weather_module.cpp`) in apps with a universe (the slice, the planet lab), and callable from Luau as `veach.call(name, args)` with the same results |
 | `generate_system` | `seed` (string), `address` (`"S:<16 hex>"`), `habitability_bias?` | `{address, seed, coords, cell_origin_ly, cell_edge_ly, stages: {"space:system": {version, hash}, "space:body.physics": {...}}, star, disk_*, snow_line_m, hz_*, planet_count, bodies: [{index, address, parent, composition, mass_kg, ..., orbit, physics}], violations: [string]}`: SP-05's S1 and B1 records |
 
 ```cpp

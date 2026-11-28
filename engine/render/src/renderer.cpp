@@ -12,6 +12,7 @@
 #include <veach/render/png.hpp>
 
 #include "atmosphere.hpp"
+#include "scene_records.hpp"
 #include "veach_render_shaders.hpp"
 
 #include <algorithm>
@@ -258,6 +259,10 @@ math::mat4 jittered_view_projection(const math::mat4& view_projection, math::vec
     return offset * view_projection;
 }
 
+std::uint32_t forward_surface_id(std::uint64_t key) {
+    return surface_id(key);
+}
+
 std::pair<std::uint32_t, std::uint32_t> target_size(const RenderWorld& world) {
     return {world.target_width != 0 ? world.target_width : 1280, world.target_height != 0 ? world.target_height : 720};
 }
@@ -357,6 +362,9 @@ Renderer::Renderer(rhi::Device& device) : device_(device), pool_(device), readba
             }
             if (const DarkAdaptation* dark = world.entity(id).try_get<DarkAdaptation>()) {
                 view.dark_adaptation = *dark;
+            }
+            if (const SealedInterior* sealed = world.entity(id).try_get<SealedInterior>(); sealed && sealed->sealed) {
+                view.medium.kind = Medium::interior;
             }
             if (no_bloom || view.photo_mode) {
                 view.bloom.intensity = 0.0f;
@@ -581,10 +589,22 @@ void Renderer::render() {
         [](PassContext&) {});
 
     FrameBlackboard blackboard;
-    const FrameContext frame{
-        device_,     render_world_, color,
-        width,       height,        render_world_.views.empty() ? nullptr : &render_world_.views.front(),
-        &readbacks_, &uploads_,     &blackboard};
+    std::vector<RenderFeature*> prepared;
+    for (std::size_t i = 0; i < features_.size(); ++i) {
+        if (prepared_[i]) {
+            prepared.push_back(features_[i].get());
+        }
+    }
+    const FrameContext frame{.device = device_,
+                             .world = render_world_,
+                             .scene_color = color,
+                             .width = width,
+                             .height = height,
+                             .view = render_world_.views.empty() ? nullptr : &render_world_.views.front(),
+                             .readbacks = &readbacks_,
+                             .uploads = &uploads_,
+                             .blackboard = &blackboard,
+                             .features = prepared};
     for (std::size_t i = 0; i < features_.size(); ++i) {
         if (prepared_[i]) {
             features_[i]->record(graph, frame);
@@ -826,6 +846,7 @@ RenderModule::RenderModule(World& world) {
         .member(&SunShadows::cascades, "cascades")
         .member(&SunShadows::resolution, "resolution")
         .add<Scriptable>();
+    world.component<SealedInterior>().member(&SealedInterior::sealed, "sealed").add<Scriptable>();
     world.observer<const SceneInstance>("SpawnSceneInstances")
         .event(flecs::OnSet)
         .each([](Entity e, const SceneInstance& instance) { spawn_scene(e, instance); });

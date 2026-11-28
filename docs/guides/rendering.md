@@ -89,6 +89,32 @@ Rules:
 - See what the graph decided: `--log-level debug` prints `RenderGraph::describe()` (order, culled passes,
   barriers) whenever it changes.
 
+## The transparent stage: forward surfaces
+
+Surfaces that are not in the visibility buffer (water now; glass and particles later) draw in ADR 0060's transparent
+stage ([ADR 0110](../adr/0110-canonical-water-foundations.md)): override `RenderFeature::record_transparent`. The
+real-time renderer calls it for every prepared feature, in registration order, after opaque shading and before
+temporal AA, inside its own `record` (so possibly before your feature's `record` of the same frame: do your compute
+there or in whichever of the two runs first). `TransparentStage` hands you:
+
+- the targets: `radiance` (rgba16_float, pre-exposed, alpha 1 on a surface), `motion` (rg16_float, previous minus
+  current UV without the jitter), `visibility` (rg32_uint) and `depth` (reverse-Z): draw with `view_projection` (the
+  jittered one), test `greater` and write depth, write `{render::forward_surface_bit | forward_surface_id(key), 0}`
+  into visibility so temporal AA keeps your surface's history;
+- the shade pass's lighting: the `SkyFrame`, the lights, the sun shadow maps and the exposure state, declared at once
+  by `read_lighting(builder)`; the same Slang functions as `realtime_shade.slang` (`punctual_irradiance`,
+  `sky_light_irradiance`, `ambient_light`, `aerial_perspective`) light the surface like the opaque scene;
+- with `reads_opaque_copy()` returning true, `opaque_radiance` and `opaque_depth`: the scene before the stage, for
+  refraction and depth fades.
+
+The sun shadow maps are fitted to the opaque depth before the stage, so a surface far above the opaque one under it
+(water over a sea floor) reads them wrongly; the ocean does not read them yet (VCH-155). `shaders/ocean.slang` and
+`src/ocean.cpp` are the working example.
+
+**The camera's medium.** `RenderView::medium` says what the camera is in: `air` by default, `interior` for a camera
+with a `SealedInterior` component, `water` (with its depth) when a module's extractor finds it under a water surface
+(the toolbox's ocean does). Underwater rendering will read it.
+
 ## Depth, culling and integer targets
 
 A graphics pass declares its attachments; the pipeline states how it uses them:

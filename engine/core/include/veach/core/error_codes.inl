@@ -74,7 +74,7 @@ VEACH_ERROR(physics_invalid_transfer, "physics.invalid_transfer",
 VEACH_ERROR(physics_collider_tick, "physics.collider_tick",
             "Terrain colliders were made for another tick than the physics world is at")
 VEACH_ERROR(biome_invalid, "biome.invalid",
-            "A biome or planet type file is malformed: an unknown field, a bad window, a feature parameter out of range")
+            "A biome or planet type file is malformed: an unknown field, a bad window, a parameter out of range")
 VEACH_ERROR(biome_unknown, "biome.unknown",
             "A biome, planet type or feature kind that no file or build defines was named")
 VEACH_ERROR(universe_settings_invalid, "universe.settings_invalid",

@@ -295,7 +295,7 @@ still install before step `tick() + 2`; pass `physics.tick()` so that both areas
 K = 2).
 ## biome.invalid
 
-**A biome or planet type file is malformed: an unknown field, a bad window, a feature parameter out of range.**
+**A biome or planet type file is malformed: an unknown field, a bad window, a parameter out of range.**
 
 Biomes and planet types are JSON files ([biomes spec](../specs/biomes/spec.md), [guide](../guides/biomes.md)): the
 toolbox's built-ins in `space/biomes/` and a project's own in `biomes/`. The message names the file, the id and the

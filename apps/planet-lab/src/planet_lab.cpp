@@ -105,6 +105,7 @@ struct Lab {
     std::string error;
     std::int64_t rebuilds = 0;
     double ground = 0.0;  ///< under the camera, smoothed
+    double sea = 0.0;     ///< the sea's surface under the camera, above the radius (0: none)
 
     /// Every feature of the type and its biomes, enabled in the data, in lowering order.
     static std::vector<std::string> all_features(const vs::BiomeCatalog& c, const vs::PlanetTypeSpec& t) {
@@ -264,6 +265,15 @@ struct Lab {
             ground_m = vs::surface_radius(*density, up) - home.radius;
         }
         ground = ground_m;
+        // Over a sea, above its still level (the tide; the waves move under a steady camera, ADR 0110).
+        sea = 0.0;
+        if (const auto ocean = u.ocean(home.index)) {
+            const std::int64_t tick = u.tick();
+            if (const auto h = ocean->height_at(up * home.radius, tick)) {
+                sea = ocean->desc().radius_m - home.radius + *h;
+                ground_m = std::max(ground_m, ocean->desc().radius_m - home.radius + ocean->tide_at(up, tick));
+            }
+        }
         const double h = cam.heading * deg, p = cam.pitch * deg;
         const dvec3 forward =
             north_at(cam.latitude, cam.longitude) * dmath::cos(h) + east_at(cam.longitude) * dmath::sin(h);
@@ -284,6 +294,7 @@ struct Lab {
         r.error = error.empty() && biomes != nullptr && biomes->error() ? biomes->error()->message : error;
         r.rebuilds = rebuilds;
         r.ground_m = ground;
+        r.sea_m = sea;
         if (const auto planet = u.planet(u.home().index)) {
             const vs::TerrainPoint p = planet->query(up_at(cam.latitude, cam.longitude) * (u.home().radius + ground));
             r.planet_type = planet->type().id;
@@ -355,6 +366,7 @@ PlanetLabModule::PlanetLabModule(veach::World& world) {
         .member(&PlanetLabReadout::feature, "feature")
         .member(&PlanetLabReadout::feature_m, "feature_m")
         .member(&PlanetLabReadout::ground_m, "ground_m")
+        .member(&PlanetLabReadout::sea_m, "sea_m")
         .member(&PlanetLabReadout::temperature_c, "temperature_c")
         .member(&PlanetLabReadout::moisture, "moisture")
         .member(&PlanetLabReadout::terrain_hash, "terrain_hash")

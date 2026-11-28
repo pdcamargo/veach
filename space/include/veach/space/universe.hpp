@@ -23,6 +23,7 @@
 // (veach/space/backdrop.hpp, under the creator's SpaceBackdrop settings) and auto-exposure.
 
 #include <veach/space/biomes.hpp>
+#include <veach/space/ocean.hpp>
 #include <veach/space/realization.hpp>
 #include <veach/space/surface.hpp>
 
@@ -58,6 +59,16 @@ struct Universe {
     std::string terrain;
     /// The planet type for home ("space:arid"...); empty: the catalog's choice by each type's `when`.
     std::string planet_type;
+    /// The tides' height multiplier (ADR 0106): tides keep their real heights in meters at every scale, times this.
+    double tide = 1.0;
+};
+
+/// The spike's stand-in for the weather core's wind (VCH-154, docs/specs/water/spec.md): on the Universe entity, the
+/// same wind everywhere over home's sea, by speed and heading relative to local north. The weather core replaces it
+/// through UniverseWorld::set_wind. Scriptable.
+struct WindStub {
+    double speed = 8.0;     ///< m/s, 10 m above the surface
+    double heading = 90.0;  ///< degrees from north toward east: where the wind blows to
 };
 
 /// On each body frame entity: which body and which of its two frames. Scriptable.
@@ -92,6 +103,11 @@ public:
     [[nodiscard]] voxel::TerrainBody* terrain(std::uint32_t body) const;
     /// The body's terrain from its biomes (null with Universe.terrain "legacy", or for a body without terrain).
     [[nodiscard]] std::shared_ptr<const PlanetTerrain> planet(std::uint32_t body) const;
+    /// The body's canonical sea (veach/space/ocean.hpp): null without terrain from biomes or without a sea level in
+    /// its planet type. Built with its terrain (rebuild_terrain rebuilds it).
+    [[nodiscard]] std::shared_ptr<const water::Ocean> ocean(std::uint32_t body) const;
+    /// The wind the body's sea reads (the weather core's, VCH-154; until then the WindStub's). Null: calm.
+    void set_wind(std::uint32_t body, std::shared_ptr<const water::WindField> wind);
     /// The options its terrain was built with.
     [[nodiscard]] const TerrainOptions* terrain_options(std::uint32_t body) const;
     /// Rebuilds a body's terrain from the world's biome catalog with these options (the planet lab's switches, a
@@ -127,6 +143,9 @@ public:
     std::map<std::uint32_t, std::shared_ptr<const voxel::ProgramDensity>> densities_;
     std::map<std::uint32_t, std::shared_ptr<voxel::TerrainBody>> terrains_;
     std::map<std::uint32_t, std::shared_ptr<const PlanetTerrain>> planets_;
+    std::map<std::uint32_t, std::shared_ptr<const water::Ocean>> oceans_;
+    std::map<std::uint32_t, std::shared_ptr<const water::WindField>> winds_;
+    double tide_multiplier_ = 1.0;
     std::map<std::uint32_t, TerrainOptions> options_;
     std::shared_ptr<const TerrainLayerLibrary> library_;
     SurfaceColors colors_ = SurfaceColors::automatic;

@@ -13,6 +13,7 @@ add_library(veach_space STATIC
     src/clock.cpp
     src/flight.cpp        # VCH-115: governor, handoff bands, assisted flight
     src/mcp_tools.cpp
+    src/ocean.cpp         # VCH-155: a body's sea: sea level, the ocean mask, tides from the rails
     src/orbit.cpp
     src/orrery.cpp
     src/presets.cpp

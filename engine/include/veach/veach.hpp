@@ -36,8 +36,10 @@
 #include <veach/script/script_runtime.hpp>
 
 #include <veach/render/mesh_store.hpp>
+#include <veach/render/ocean.hpp>
 #include <veach/render/renderer.hpp>
 
 #include <veach/runtime/config.hpp>
 #include <veach/runtime/engine.hpp>
+#include <veach/runtime/ocean.hpp>
 #include <veach/runtime/terrain.hpp>

@@ -32,7 +32,7 @@ cave: unoccluded aerial perspective filled the chamber with haze brighter than i
   `SkyVisibility` component on the camera; without one the camera is in the open.
 - A surface MUST read each cell of the volume at its own fraction of that cell's span where the cell's ray ends as
   its own does (both at the ground, or both at the shell's exit), and at its own distance along the cell's ray where
-  they end differently (across the horizon, from inside; ADR 0110): no haze from a thousand km of air on a wall a few
+  they end differently (across the horizon, from inside; ADR 0111): no haze from a thousand km of air on a wall a few
   meters away.
 - The engine MUST offer a way to measure sky visibility from static geometry (`physics::sky_visibility`).
 - Transmittance and multiple-scattering tables MUST be built only when a medium is new or was evicted from a small
@@ -109,7 +109,7 @@ None.
 - ADRs: [0063](../../adr/0063-astronomical-rendering.md), [0076](../../adr/0076-amendments-from-sp-10.md),
   [0082](../../adr/0082-amendments-from-sp-14.md), [0090](../../adr/0090-rhi-texture-kinds-updates-and-raster-state.md),
   [0092](../../adr/0092-aerial-perspective-follows-the-air.md), [0094](../../adr/0094-twilight-precision.md),
-  [0110](../../adr/0110-aerial-cells-read-by-how-their-rays-end.md)
+  [0111](../../adr/0111-aerial-cells-read-by-how-their-rays-end.md)
 - Backlog: VCH-135 (this), VCH-136 (follow-ups), VCH-169 (the line at the horizon)
 - Guides: [rendering](../../guides/rendering.md), [space realization](../../guides/space-realization.md),
   [Luau API](../../guides/luau-api.md)

@@ -40,6 +40,10 @@
 #include <string_view>
 #include <vector>
 
+namespace veach {
+class JobSystem;
+}
+
 namespace veach::space {
 
 struct StarSystem;
@@ -247,6 +251,9 @@ public:
     [[nodiscard]] std::span<const std::string> features() const { return feature_names_; }
     /// The ground at a body-fixed position (meters; only its direction and the lattice point matter).
     [[nodiscard]] TerrainPoint query(const math::dvec3& position) const;
+    /// TerrainPoint::height_m at many body-fixed positions (query's values, canonical), in fixed chunks on `jobs`
+    /// when given (the same bits on any thread count). The ocean mask's ground (ocean.hpp).
+    [[nodiscard]] std::vector<float> heights(std::span<const math::dvec3> positions, JobSystem* jobs = nullptr) const;
     /// The body's surface (ADR 0098) from its biomes' slots: at most six roles over every biome, found in
     /// `library` (biome.invalid with a hint if more). `palette` paints the palette colors.
     [[nodiscard]] Result<TerrainSurfaceDesc> surface(const TerrainLayerLibrary& library, bool palette) const;

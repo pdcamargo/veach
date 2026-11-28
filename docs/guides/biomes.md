@@ -153,7 +153,9 @@ The highest-priority type whose `when` holds claims a body (`atmosphere` kinds, 
 `temperature_k` [lo, hi)); a type without `when` claims whatever is left. The climate: temperature is the body's mean
 (plus `greenhouse_k`, clamped to `mean_c`) + `equator_c` − `pole_drop_c` sin² latitude − `lapse_c` × altitude ±
 `wobble_c`; moisture is a continental noise, a little drier up high, times `moisture_scale` plus `moisture_bias`.
-`sea_level` is recorded for water (VCH-155); nothing floods yet.
+`sea_level` (a fraction of the relief above the radius) sets the body's sea: the ocean is the ground below it that
+reaches the open sea, a cut-off hollow below it stays dry (nothing floods, ADR 0106). The built-in temperate type's
+ground is almost all above its 0.02: see the [water guide](water.md) for a planet type with seas.
 
 ## Override, extend, add
 

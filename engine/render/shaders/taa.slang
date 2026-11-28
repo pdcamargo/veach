@@ -30,6 +30,7 @@ static const uint taa_auto_exposure = 2u;     ///< flags: the exposure ratio is 
 static const uint no_geometry = 0xFFFFFFFFu;  ///< the visibility buffer's clear value
 static const uint id_mask = 0x00FFFFFFu;      ///< meta.x: the surface id in the low 24 bits, samples above
 static const uint sky_id = 0x00FFFFFFu;       ///< the sky's surface id (render::surface_id never makes it)
+static const uint forward_surface = 0x80000000u;  ///< visibility.x of a forward surface: its id below (ADR 0110)
 static const uint max_samples = 255u;
 static const float fp16_max = 65504.0;
 static const float sky_depth = 3.0e38;  ///< the linear depth the history keeps for the sky
@@ -188,7 +189,9 @@ void taa_resolve(uint3 id: SV_DispatchThreadID, uint3 group: SV_GroupID, uint in
 
     // ---- this pixel's surface, and where it was.
     const uint2 visible = params.visibility.Load(int3(pixel, 0));
-    const uint surface = visible.x == no_geometry ? sky_id : (params.instances[visible.x].id & id_mask);
+    const uint surface = visible.x == no_geometry                ? sky_id
+                         : (visible.x & forward_surface) != 0u ? (visible.x & id_mask)
+                                                                : (params.instances[visible.x].id & id_mask);
     const float depth = tile_depth[local.y][local.x];
     const float linear_depth = depth > 0.0 ? params.near_plane / depth : sky_depth;
     const float2 uv = (float2(pixel) + 0.5) / float2(params.size);

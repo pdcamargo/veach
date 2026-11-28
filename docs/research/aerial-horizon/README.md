@@ -1,6 +1,6 @@
 # The bright line at the horizon's height (VCH-169)
 
-[ADR 0110](../../adr/0110-aerial-cells-read-by-how-their-rays-end.md). A thin bright line crossed near-ground shots
+[ADR 0111](../../adr/0111-aerial-cells-read-by-how-their-rays-end.md). A thin bright line crossed near-ground shots
 exactly at the horizon's height, over walls and terrain in front of it: SP-14's cave
 ([dark adaptation](../dark-adaptation/README.md), [bloom](../bloom/README.md)) and the biome spike's canyon walls
 ([biomes](../spikes/biomes/README.md)).

@@ -180,6 +180,22 @@ struct DarkAdaptation {
     float highlight_max_pull = 2.0f;
 };
 
+/// What a camera is in (ADR 0060's camera_medium, docs/specs/water/spec.md): what underwater rendering (VCH-155) and
+/// the air's effects read. RenderView::medium.
+enum class Medium : std::uint8_t {
+    air,       ///< a body's air, or the default
+    vacuum,    ///< above every atmosphere
+    water,     ///< below a water surface
+    interior,  ///< inside a sealed, dry volume: whatever is outside
+};
+
+/// On a camera entity: the camera is inside a sealed, dry volume (a base below the sea, a ship's cabin): its medium
+/// is `interior` whatever water is outside (ADR 0106: sealed interiors stay dry, nothing floods). Gameplay sets and
+/// removes it. Visual only: it changes how the camera's view is drawn, nothing in the simulation. Scriptable.
+struct SealedInterior {
+    bool sealed = true;  ///< false: as if it were not there
+};
+
 /// On a camera entity: the sun shadows of the real-time renderer (docs/specs/sun-shadows/spec.md, ADR 0095). The
 /// brightest directional lights (`suns` of them, at most two) cast cascaded shadow maps from the camera out to
 /// `distance` meters, fading out over its last fifth; beyond it, and for every other light, geometry casts no shadow.

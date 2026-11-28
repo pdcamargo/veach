@@ -1,4 +1,4 @@
-# 0110: Aerial perspective reads each cell by how its ray ends: the span fraction alike, the distance across the horizon
+# 0111: Aerial perspective reads each cell by how its ray ends: the span fraction alike, the distance across the horizon
 
 Date: 2026-11-28
 

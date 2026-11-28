@@ -42,6 +42,21 @@ static_assert(rhi::parameters_match<HizParams>(veach_render_shaders::layout::hiz
                                                 VEACH_PARAM(HizParams, source_size),
                                                 VEACH_PARAM(HizParams, target_size)}));
 
+/// Mirrors TransparentCopyParams in shaders/transparent_copy.slang.
+struct TransparentCopyParams {
+    rhi::DescriptorHandle radiance;
+    rhi::DescriptorHandle depth;
+    rhi::DescriptorHandle radiance_out;
+    rhi::DescriptorHandle depth_out;
+    std::array<std::uint32_t, 2> size{};
+    std::array<std::uint32_t, 2> pad{};
+};
+static_assert(rhi::parameters_match<TransparentCopyParams>(
+    veach_render_shaders::layout::transparent_copy,
+    {VEACH_PARAM(TransparentCopyParams, radiance), VEACH_PARAM(TransparentCopyParams, depth),
+     VEACH_PARAM(TransparentCopyParams, radiance_out), VEACH_PARAM(TransparentCopyParams, depth_out),
+     VEACH_PARAM(TransparentCopyParams, size), VEACH_PARAM(TransparentCopyParams, pad)}));
+
 /// Mirrors ClassifyParams in shaders/classify.slang.
 struct alignas(16) ClassifyParams {
     math::mat4 inverse_view_projection{1.0f};
@@ -322,6 +337,7 @@ struct RealtimeRenderer::Impl {
     History history;
     rhi::PipelineHandle taa_pipeline;
     rhi::PipelineHandle taa_sharpen_pipeline;
+    rhi::PipelineHandle transparent_copy;  ///< the transparent stage's opaque copy
     rhi::SamplerHandle linear_clamp;
 
     // Spike SP-14 (VCH-090): auto-exposure, created when a view first asks for it.
@@ -672,6 +688,11 @@ Result<> RealtimeRenderer::prepare(rhi::Device& device, const SceneShaders& shad
     if (auto made = compute(veach_render_shaders::taa(), "taa_sharpen", {8, 8, 1}, s.taa_sharpen_pipeline); !made) {
         return made;
     }
+    if (auto made =
+            compute(veach_render_shaders::transparent_copy(), "transparent_copy", {8, 8, 1}, s.transparent_copy);
+        !made) {
+        return made;
+    }
     auto sampler = device.create_sampler({rhi::Filter::linear, rhi::AddressMode::clamp});
     if (!sampler) {
         return std::unexpected(sampler.error());
@@ -790,9 +811,10 @@ void RealtimeRenderer::record(RenderGraph& graph, const FrameContext& frame, con
     const GraphResource depth =
         graph.create_texture({width, height, rhi::Format::depth32_float,
                               rhi::TextureUsage::depth_target | rhi::TextureUsage::sampled, "visibility depth"});
-    const GraphResource radiance =
-        graph.create_texture({width, height, rhi::Format::rgba16_float,
-                              rhi::TextureUsage::storage | rhi::TextureUsage::sampled, "radiance"});
+    // A color target too: the transparent stage draws into it.
+    const GraphResource radiance = graph.create_texture(
+        {width, height, rhi::Format::rgba16_float,
+         rhi::TextureUsage::storage | rhi::TextureUsage::sampled | rhi::TextureUsage::color_target, "radiance"});
     if (frame.blackboard != nullptr) {
         frame.blackboard->set("visibility", visibility);
         frame.blackboard->set("depth", depth);
@@ -1132,6 +1154,69 @@ void RealtimeRenderer::record(RenderGraph& graph, const FrameContext& frame, con
                 ctx.cmd.dispatch_indirect(ctx.buffer(bin_args), bin * dispatch_record);
             }
         });
+
+    // ---- the transparent stage (ADR 0060, ADR 0110): forward surfaces into the same targets, before temporal AA, so
+    // they have depth, motion and surface ids like opaque geometry.
+    if (!frame.features.empty()) {
+        TransparentStage stage{
+            .view = &view,
+            .view_projection = jittered,
+            .previous_view_projection = previous_view_projection,
+            .jitter_uv = {view.jitter.x / static_cast<float>(width), view.jitter.y / static_cast<float>(height)},
+            .width = width,
+            .height = height,
+            .radiance = radiance,
+            .motion = motion,
+            .visibility = visibility,
+            .depth = depth,
+            .sky = scene.sky,
+            .lights = scene.lights,
+            .light_count = scene.light_count,
+            .shadows = shadow_maps.frame,
+            .exposure_state = exposure_state,
+            .read_lighting = [read_geometry = scene.read_geometry, read_sky = scene.read_sky, map = shadow_maps.map,
+                              occluders = shadow_maps.occluders, exposure = exposure_state](PassBuilder& b) {
+                read_geometry(b);
+                read_sky(b);
+                for (const std::optional<GraphResource>& r : {map, occluders, exposure}) {
+                    if (r) {
+                        b.read(*r);
+                    }
+                }
+            }};
+        if (std::ranges::any_of(frame.features, [](const RenderFeature* f) { return f->reads_opaque_copy(); })) {
+            const GraphResource copy =
+                graph.create_texture({width, height, rhi::Format::rgba16_float,
+                                      rhi::TextureUsage::storage | rhi::TextureUsage::sampled, "opaque radiance"});
+            const GraphResource copy_depth =
+                graph.create_texture({width, height, rhi::Format::r32_float,
+                                      rhi::TextureUsage::storage | rhi::TextureUsage::sampled, "opaque depth"});
+            graph.add_compute_pass(
+                "transparent: opaque copy",
+                [&](PassBuilder& b) {
+                    b.read(radiance);
+                    b.read(depth);
+                    b.write(copy, rhi::ResourceState::shader_write);
+                    b.write(copy_depth, rhi::ResourceState::shader_write);
+                },
+                [radiance, depth, copy, copy_depth, width, height, pipeline = s.transparent_copy](PassContext& ctx) {
+                    TransparentCopyParams p{
+                        .radiance = ctx.device.descriptor(ctx.texture(radiance)),
+                        .depth = ctx.device.descriptor(ctx.texture(depth)),
+                        .radiance_out = ctx.device.descriptor(ctx.texture(copy), rhi::View::storage),
+                        .depth_out = ctx.device.descriptor(ctx.texture(copy_depth), rhi::View::storage),
+                        .size = {width, height}};
+                    ctx.cmd.set_pipeline(pipeline);
+                    ctx.cmd.set_parameters(p);
+                    ctx.cmd.dispatch((width + 7) / 8, (height + 7) / 8);
+                });
+            stage.opaque_radiance = copy;
+            stage.opaque_depth = copy_depth;
+        }
+        for (RenderFeature* feature : frame.features) {
+            feature->record_transparent(graph, frame, stage);
+        }
+    }
 
     // ---- temporal AA (ADR 0061): this frame blended with its reprojected history, in pre-exposed radiance, before
     // the backdrop, metering and the display transform.

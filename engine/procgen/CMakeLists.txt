@@ -11,3 +11,9 @@ veach_add_engine_library(procgen
         src/stage.cpp
     PUBLIC_DEPS veach::core
     PRIVATE_DEPS Luau.VM Luau.Compiler nlohmann_json::nlohmann_json)
+# Terrain sampling evaluates dozens of noise octaves per sample: unoptimized, a debug planet takes minutes to stream
+# and its tests time out. Debug builds optimize this area as they do Jolt (VeachDependencies.cmake); results are
+# unchanged, since the strict floating-point flags still apply (ADR 0043). Clang only: MSVC's /O2 conflicts with /RTC1.
+if(NOT MSVC)
+    target_compile_options(veach_procgen PRIVATE $<$<CONFIG:Debug>:-O2>)
+endif()

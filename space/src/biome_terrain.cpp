@@ -7,6 +7,7 @@
 #include "surface_internal.hpp"
 
 #include <veach/core/hash.hpp>
+#include <veach/core/jobs.hpp>
 #include <veach/core/suggest.hpp>
 #include <veach/procgen/sandbox.hpp>
 #include <veach/space/realization.hpp>
@@ -1238,6 +1239,46 @@ Result<std::shared_ptr<const PlanetTerrain>> planet_terrain(const StarSystem& sy
     }
     out->impl_ = std::move(impl);
     return std::shared_ptr<const PlanetTerrain>(std::move(out));
+}
+
+std::vector<float> PlanetTerrain::heights(std::span<const math::dvec3> positions, JobSystem* jobs) const {
+    const Impl& m = *impl_;
+    std::vector<float> out(positions.size(), 0.0f);
+    const procgen::Lattice lattice{.spacing_m = 0.5, .origin_m = {0.0, 0.0, 0.0}};
+    for (const Impl::Query& q : m.queries) {
+        const auto at = std::find(q.names.begin(), q.names.end(), "height");
+        if (at == q.names.end()) {
+            continue;
+        }
+        const auto column = static_cast<std::size_t>(at - q.names.begin());
+        const std::size_t outputs = q.names.size();
+        const auto run = [&](std::size_t begin, std::size_t end) {
+            std::vector<procgen::LatticePoint> points;
+            points.reserve(end - begin);
+            for (std::size_t i = begin; i < end; ++i) {
+                const math::dvec3& p = positions[i];
+                points.push_back({static_cast<std::int64_t>(std::floor(p.x / 0.5 + 0.5)),
+                                  static_cast<std::int64_t>(std::floor(p.y / 0.5 + 0.5)),
+                                  static_cast<std::int64_t>(std::floor(p.z / 0.5 + 0.5))});
+            }
+            std::vector<float> values(points.size() * outputs);
+            procgen::evaluate(q.program, lattice, points, values);
+            for (std::size_t i = 0; i < points.size(); ++i) {
+                out[begin + i] = values[column * points.size() + i];  // planar
+            }
+        };
+        constexpr std::size_t grain = 512;
+        if (jobs != nullptr) {
+            jobs->parallel_for("planet heights", positions.size(), grain,
+                               [&](std::size_t begin, std::size_t end) { run(begin, end); });
+        } else {
+            for (std::size_t b = 0; b < positions.size(); b += grain) {
+                run(b, std::min(b + grain, positions.size()));
+            }
+        }
+        break;
+    }
+    return out;
 }
 
 TerrainPoint PlanetTerrain::query(const math::dvec3& position) const {

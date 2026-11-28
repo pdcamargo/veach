@@ -3,6 +3,7 @@
 #include <veach/runtime/terrain_surface.hpp>
 
 #include <veach/core/jobs.hpp>
+#include <veach/core/log.hpp>
 #include <veach/render/mesh_store.hpp>
 #include <veach/rhi/types.hpp>
 
@@ -52,6 +53,16 @@ Result<std::shared_ptr<const TerrainSurface>> TerrainSurface::make(std::shared_p
                               std::format("terrain surface '{}' uses layer {}; the library has {}", desc.name, s.layer,
                                           library->layers().size()),
                               "Find layers by name with TerrainLayerLibrary::find.");
+        }
+    }
+    for (std::size_t s = 0; s < desc.slots.size(); ++s) {
+        const auto far = std::ranges::count_if(desc.slots[s].rules,
+                                               [](const TerrainRule& r) { return r.strength * r.depth.at(0.0) > 0.0; });
+        if (far > static_cast<std::ptrdiff_t>(terrain_far_rules)) {
+            log::warn("terrain",
+                      "terrain surface '{}': slot {} has {} rules that show on untouched ground; far terrain "
+                      "evaluates the first {} (ADR 0104)",
+                      desc.name, s, far, terrain_far_rules);
         }
     }
     return std::make_shared<const TerrainSurface>(std::move(library), std::move(desc));

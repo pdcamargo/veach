@@ -133,6 +133,17 @@ math::dvec3 vertical_optical_depth(const AtmosphereRecord& r) {
            r.absorption * tent(0.0, thickness);
 }
 
+math::dvec3 planet_albedo(const AtmosphereRecord& r) {
+    const double thickness = r.top - r.radius;
+    const math::dvec3 total = vertical_optical_depth(r);
+    const math::dvec3 scattering = r.rayleigh * exponential_column(r.rayleigh_height, thickness) +
+                                   r.mie_scattering * exponential_column(r.mie_height, thickness);
+    const math::dvec3 absorbing = math::max(total - scattering, math::dvec3(0.0));
+    const math::dvec3 direct = math::exp(-total);
+    return r.ground_albedo * direct * direct +
+           0.5 * (math::dvec3(1.0) - math::exp(-scattering)) * math::exp(-absorbing);
+}
+
 Composition earth_air() {
     Composition c;
     c.gases = {{"N2", 0.7808}, {"O2", 0.2095}, {"Ar", 0.0093}, {"CO2", 0.0004}};

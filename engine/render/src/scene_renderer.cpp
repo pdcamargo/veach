@@ -769,7 +769,12 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
     for (const RenderLight& l : frame.world.lights) {
         LightRecord r;
         r.position = math::vec4(l.position, 1.0f);
-        r.direction = math::vec4(l.direction, 0.0f);
+        // w tags the lights the real-time shading evaluates per receiver (ADR 0102): sun k of the planet's sky is
+        // k + 1, reflected body k is -(k + 1); 0 for the rest.
+        const float tag = l.sky_sun >= 0     ? static_cast<float>(l.sky_sun + 1)
+                          : l.reflected >= 0 ? -static_cast<float>(l.reflected + 1)
+                                             : 0.0f;
+        r.direction = math::vec4(l.direction, tag);
         r.radiance = math::vec4(l.radiance, 0.0f);
         r.cos_inner = l.cos_inner;
         r.cos_outer = l.cos_outer;

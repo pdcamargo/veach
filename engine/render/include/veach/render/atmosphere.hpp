@@ -91,6 +91,9 @@ struct PlanetSun {
     math::vec3 direction{0.0f, 1.0f, 0.0f};  ///< toward the sun, world
     math::vec3 illuminance{0.0f};            ///< lux at the top of the atmosphere, per channel
     float angular_radius = 0.004625f;        ///< radians
+    /// Light a body reflects (a moon, ADR 0102): scattered by the air like a sun's, but no disk is drawn (the body is)
+    /// and no occluder eclipses it.
+    bool reflected = false;
     bool operator==(const PlanetSun&) const = default;
 };
 

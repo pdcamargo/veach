@@ -79,9 +79,12 @@ struct SkyFrame {
     /// sky's light times x: caves and interiors get no haze, and it returns beyond them.
     float4 occlusion;
     uint occluder_count;
-    uint pad2;
-    uint pad3;
-    uint pad4;
+    uint reflected_suns;   ///< bit i: sun i is light a body reflects (a moon, ADR 0102): no disk, never eclipsed
+    uint reflector_count;  ///< the frame's reflected light (render::ResolvedSky::reflected, veach/sky_lights.slang)
+    uint planet_reflects;  ///< 1: the planet is one of them: its ambient table fades out above its air
+    float4 reflector_center[2];  ///< xyz = the body's center from the camera (km), w = its radius (km)
+    float4 reflector_light[2];   ///< xyz = (2/3) albedo x its sun's illuminance (lux), w = the sky planet's air top
+    float4 reflector_sun[2];     ///< xyz = from the body toward its sun
 };
 
 // ---- spheres ---------------------------------------------------------------------------------------------------
@@ -517,6 +520,9 @@ float disk_visible(float3 p, float3 l, float sun_radius, float4 occluder) {
 /// The visible fraction of sun `i`'s disk from `p`, past every occluder (eclipses per sample, ADR 0076 decision 2).
 /// Overlapping occluders multiply, which is exact when at most one covers the disk.
 float planet_sun_visible(SkyFrame s, float3 p, uint i) {
+    if ((s.reflected_suns & (1u << i)) != 0) {
+        return 1.0;  // a moon's light: the moon is among the occluders, and nothing else eclipses it noticeably
+    }
     float visible = 1.0;
     for (uint k = 0; k < s.occluder_count; ++k) {
         visible *= disk_visible(p, s.sun_directions[i].xyz, s.sun_directions[i].w, s.occluders[k]);
@@ -833,7 +839,7 @@ float3 planet_sky_radiance(SkyFrame s, float3 direction, bool with_sun) {
         } else if (with_sun) {
             for (uint i = 0; i < s.sun_count; ++i) {
                 const float radius = s.sun_directions[i].w;
-                if (dot(direction, s.sun_directions[i].xyz) > cos(radius)) {
+                if ((s.reflected_suns & (1u << i)) == 0 && dot(direction, s.sun_directions[i].xyz) > cos(radius)) {
                     l += t * s.sun_colors[i].xyz / (2.0 * atmosphere_pi * (1.0 - cos(radius)));
                 }
             }

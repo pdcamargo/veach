@@ -509,7 +509,10 @@ ShadowRenderer::Output ShadowRenderer::record(RenderGraph& graph, const FrameCon
     // and occlusion from the light in two phases, as the camera's (ADR 0093): phase 1 tests last frame's map of the
     // cascade, phase 2 what phase 1 rejected against this frame's. VEACH_SHADOW_NO_RECEIVERS=1 and
     // VEACH_SHADOW_NO_OCCLUSION=1 turn either off, to compare.
+    // The depth's size is copied: imports below may grow the graph's resource list and move its descriptors.
     const rhi::TextureDesc* depth_desc = graph.texture_desc(depth);
+    const math::uvec2 depth_size =
+        depth_desc != nullptr ? math::uvec2(depth_desc->width, depth_desc->height) : math::uvec2(0u);
     const bool masked = depth_desc != nullptr && !env_is_one("VEACH_SHADOW_NO_RECEIVERS");
     const bool occlusion = !env_is_one("VEACH_SHADOW_NO_OCCLUSION");
     const std::uint32_t pyramid_size = std::clamp(std::bit_floor(resolution / pyramid_texels), 16u, 256u);
@@ -755,7 +758,7 @@ ShadowRenderer::Output ShadowRenderer::record(RenderGraph& graph, const FrameCon
     };
     const PyramidParams pyramid_params{
         .inverse_view_projection = inverse_depth_projection,
-        .size = {depth_desc != nullptr ? depth_desc->width : 0u, depth_desc != nullptr ? depth_desc->height : 0u},
+        .size = {depth_size.x, depth_size.y},
         .mask_size = pyramid_size,
         .levels = pyramid_levels,
         .layer_stride = layer_stride,

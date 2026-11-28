@@ -69,13 +69,34 @@ Result<std::shared_ptr<const ProgramDensity>> ProgramDensity::make(procgen::Fiel
                           std::format("a sphere's radius must be positive, got {} m", settings.radius_m),
                           "Set ProgramDensitySettings::radius_m, in meters.");
     }
+    std::ptrdiff_t cave = -1;
+    if (!settings.cave_output.empty()) {
+        cave = find(settings.cave_output);
+        if (cave < 0) {
+            return make_error(ErrorCode::voxel_density_invalid,
+                              std::format("the field program has no output '{}'", settings.cave_output),
+                              std::format("Set cave_output to one of its outputs ({}), or leave it empty.", outputs()));
+        }
+        if (!(settings.cave_depth_m > 0.0)) {
+            return make_error(ErrorCode::voxel_density_invalid,
+                              std::format("cave_depth_m is {} m; it must be positive", settings.cave_depth_m),
+                              "The cave band reaches this far below the generated surface (ADR 0053: 500 m by "
+                              "default).");
+        }
+    }
     if (settings.classify_depth < 0 || settings.classify_depth > 7) {
         return make_error(ErrorCode::voxel_density_invalid,
                           std::format("classify_depth is {}; it must be 0 to 7", settings.classify_depth),
                           "6 is the default: half-cell pieces at the box's level.");
     }
-    return std::make_shared<const ProgramDensity>(std::move(program), std::move(settings),
-                                                  static_cast<std::size_t>(density), material);
+    auto made = std::make_shared<ProgramDensity>(std::move(program), std::move(settings),
+                                                 static_cast<std::size_t>(density), material);
+    made->cave_index_ = cave;
+    if (cave >= 0) {
+        made->cave_bound_ = procgen::lattice_bounds(made->program_)[static_cast<std::size_t>(cave)];
+        made->margin_ += 2.0 * made->cave_bound_.error;
+    }
+    return std::shared_ptr<const ProgramDensity>(std::move(made));
 }
 
 ProgramDensity::ProgramDensity(procgen::FieldProgram program, ProgramDensitySettings settings,
@@ -131,12 +152,23 @@ double ProgramDensity::max_extent() const {
     return 0.0;
 }
 
+double ProgramDensity::carve(double d, float cave) const {
+    if (cave_index_ < 0) {
+        return d;
+    }
+    // Inside the band [surface - depth, surface] (its distance min(-d, depth + d) positive), a tunnel (cave > 0)
+    // is air: d = max(d, min(cave, band)). Above the surface d stays; below the band the result stays solid.
+    const double band = std::min(-d, settings_.cave_depth_m + d);
+    return std::max(d, std::min(static_cast<double>(cave), band));
+}
+
 double ProgramDensity::distance(double x, double y, double z) const {
     const procgen::Lattice at{.spacing_m = 1.0, .origin_m = {x, y, z}};
     const procgen::LatticePoint origin{0, 0, 0};
     std::vector<float> values(program_.outputs.size());
     procgen::evaluate(program_, at, std::span(&origin, 1), values);
-    return shape_at(x, y, z) + settings_.density_scale * static_cast<double>(values[density_index_]);
+    const double d = shape_at(x, y, z) + settings_.density_scale * static_cast<double>(values[density_index_]);
+    return carve(d, cave_index_ >= 0 ? values[static_cast<std::size_t>(cave_index_)] : 0.0f);
 }
 
 void ProgramDensity::sample(const ChunkKey& key, std::uint8_t face_mask, ChunkSamples& out) const {
@@ -157,7 +189,10 @@ void ProgramDensity::sample(const ChunkKey& key, std::uint8_t face_mask, ChunkSa
         const double x = static_cast<double>(px) * lod0_cell_meters;
         const double y = static_cast<double>(py) * lod0_cell_meters;
         const double z = static_cast<double>(pz) * lod0_cell_meters;
-        const double d = shape_at(x, y, z) + scale * static_cast<double>(values[density_index_ * count + i]);
+        double d = shape_at(x, y, z) + scale * static_cast<double>(values[density_index_ * count + i]);
+        if (cave_index_ >= 0) {
+            d = carve(d, values[static_cast<std::size_t>(cave_index_) * count + i]);
+        }
         const std::uint8_t m = material_index_ >= 0
                                    ? material_of(values[static_cast<std::size_t>(material_index_) * count + i])
                                    : settings_.material;
@@ -254,11 +289,12 @@ BoxClass ProgramDensity::classify_to(const LatticeBox& box, int depth) const {
     const procgen::LatticePoint point{c[0], c[1], c[2]};
     std::vector<float> values(program_.outputs.size());
     procgen::evaluate(program_, fine_lattice, std::span(&point, 1), values);
-    return classify_fine(lo, hi, depth, center_distance(c, values[density_index_]));
+    return classify_fine(lo, hi, depth, center_distance(c, values[density_index_]),
+                         cave_index_ >= 0 ? values[static_cast<std::size_t>(cave_index_)] : 0.0f);
 }
 
 BoxClass ProgramDensity::classify_fine(const std::array<std::int64_t, 3>& lo, const std::array<std::int64_t, 3>& hi,
-                                       int depth, double center) const {
+                                       int depth, double center, float cave_center) const {
     constexpr double unit = lod0_cell_meters / static_cast<double>(fine);
     std::array<double, 3> mlo{}, mhi{};
     for (std::size_t a = 0; a < 3; ++a) {
@@ -283,6 +319,18 @@ BoxClass ProgramDensity::classify_fine(const std::array<std::int64_t, 3>& lo, co
                          std::fabs(s) * procgen::lattice_variation(program_, radius)[density_index_];
     dlo = std::max(dlo, center - reach - margin_);
     dhi = std::min(dhi, center + reach + margin_);
+    if (cave_index_ >= 0) {
+        // The carved range: the cave output's from its center and variation, then carve()'s max and mins applied
+        // to the ends (each is monotone in d and in the cave value).
+        const auto k = static_cast<std::size_t>(cave_index_);
+        const double cave_reach = procgen::lattice_variation(program_, radius)[k] + 2.0 * cave_bound_.error;
+        const double clo = std::max(cave_bound_.lo, static_cast<double>(cave_center) - cave_reach);
+        const double chi = std::min(cave_bound_.hi, static_cast<double>(cave_center) + cave_reach);
+        const double band_lo = std::min(-dhi, settings_.cave_depth_m + dlo);
+        const double band_hi = std::min(-dlo, settings_.cave_depth_m + dhi);
+        dlo = std::max(dlo, std::min(clo, band_lo));
+        dhi = std::max(dhi, std::min(chi, band_hi));
+    }
     if (dlo > 0.0) {
         return BoxClass::empty;
     }
@@ -310,7 +358,8 @@ BoxClass ProgramDensity::classify_fine(const std::array<std::int64_t, 3>& lo, co
     for (std::size_t i = 0; i < 8; ++i) {
         const double dc =
             center_distance({centers[i][0], centers[i][1], centers[i][2]}, values[density_index_ * 8 + i]);
-        const BoxClass cc = classify_fine(clo[i], chi[i], depth - 1, dc);
+        const float cave = cave_index_ >= 0 ? values[static_cast<std::size_t>(cave_index_) * 8 + i] : 0.0f;
+        const BoxClass cc = classify_fine(clo[i], chi[i], depth - 1, dc, cave);
         if (cc == BoxClass::surface) {
             return cc;
         }

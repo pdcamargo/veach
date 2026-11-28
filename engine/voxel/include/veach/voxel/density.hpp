@@ -11,6 +11,7 @@
 //
 //   d(p) = shape(p) + density_scale * program_output(p)        meters, negative solid
 //
+// optionally carved by a cave output within a band below that surface (ProgramDensitySettings::cave_output),
 // with shape a sphere (|p| - radius: a planet or an asteroid), a plane (p.y - height: a flat world) or nothing (the
 // program is the whole density). Its box bounds come from procgen::lattice_bounds: one evaluation at the box center
 // plus how far the field can move within the box (procgen::lattice_variation), split into eight up to
@@ -92,6 +93,12 @@ struct ProgramDensitySettings {
     /// An output rounded to the material id (clamped to 0..255); empty: every sample gets `material`.
     std::string material_output;
     std::uint8_t material = 0;
+    /// Caves (ADR 0053's cave band): an output in meters, positive inside a tunnel, that carves air only within
+    /// `cave_depth_m` below the generated surface: d = max(d, min(cave, min(-d, cave_depth_m + d))). Tunnels that
+    /// reach the surface open onto it; nothing deeper than the band is carved, so boxes below it still prove solid.
+    /// Empty: no caves.
+    std::string cave_output;
+    double cave_depth_m = 500.0;
     DistanceEncoding encoding = DistanceEncoding::companded;
     /// Times a box the one-shot bound can't decide is split in eight (SP-09: 6 leaves 13 % of jobs empty).
     int classify_depth = 6;
@@ -132,7 +139,9 @@ private:
     /// Class of a box given in 1/256 LOD0 units, split up to `depth` times.
     [[nodiscard]] BoxClass classify_to(const LatticeBox& box, int depth) const;
     [[nodiscard]] BoxClass classify_fine(const std::array<std::int64_t, 3>& lo, const std::array<std::int64_t, 3>& hi,
-                                         int depth, double center) const;
+                                         int depth, double center, float cave_center) const;
+    /// The cave band's carve of an uncarved distance (identity without a cave output).
+    [[nodiscard]] double carve(double d, float cave) const;
     /// d at a fine-lattice point from the program's value there.
     [[nodiscard]] double center_distance(const std::array<std::int64_t, 3>& c, float value) const;
 
@@ -140,7 +149,9 @@ private:
     ProgramDensitySettings settings_;
     std::size_t density_index_ = 0;
     std::ptrdiff_t material_index_ = -1;
+    std::ptrdiff_t cave_index_ = -1;
     procgen::FieldBound bound_;
+    procgen::FieldBound cave_bound_;
     double margin_ = 0.0;  ///< meters: float error plus a quantum
 };
 

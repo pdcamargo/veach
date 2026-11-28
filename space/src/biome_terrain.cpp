@@ -1282,19 +1282,40 @@ std::vector<float> PlanetTerrain::heights(std::span<const math::dvec3> positions
 }
 
 TerrainPoint PlanetTerrain::query(const math::dvec3& position) const {
+    return query(std::span(&position, 1)).front();
+}
+
+std::vector<TerrainPoint> PlanetTerrain::query(std::span<const math::dvec3> positions) const {
     const Impl& m = *impl_;
     const procgen::Lattice lattice{.spacing_m = 0.5, .origin_m = {0.0, 0.0, 0.0}};
-    const procgen::LatticePoint point{static_cast<std::int64_t>(std::floor(position.x / 0.5 + 0.5)),
-                                      static_cast<std::int64_t>(std::floor(position.y / 0.5 + 0.5)),
-                                      static_cast<std::int64_t>(std::floor(position.z / 0.5 + 0.5))};
-    std::map<std::string, double, std::less<>> v;
-    for (const Impl::Query& q : m.queries) {
-        std::vector<float> values(q.names.size());
-        procgen::evaluate(q.program, lattice, std::span(&point, 1), values);
-        for (std::size_t i = 0; i < q.names.size(); ++i) {
-            v[q.names[i]] = values[i];
-        }
+    std::vector<procgen::LatticePoint> points(positions.size());
+    for (std::size_t k = 0; k < positions.size(); ++k) {
+        const math::dvec3& position = positions[k];
+        points[k] = {static_cast<std::int64_t>(std::floor(position.x / 0.5 + 0.5)),
+                     static_cast<std::int64_t>(std::floor(position.y / 0.5 + 0.5)),
+                     static_cast<std::int64_t>(std::floor(position.z / 0.5 + 0.5))};
     }
+    // One batch per program (its outputs in blocks of positions.size()), then one point at a time.
+    std::vector<std::vector<float>> values(m.queries.size());
+    for (std::size_t q = 0; q < m.queries.size(); ++q) {
+        values[q].resize(m.queries[q].names.size() * points.size());
+        procgen::evaluate(m.queries[q].program, lattice, points, values[q]);
+    }
+    std::vector<TerrainPoint> outs;
+    outs.reserve(points.size());
+    for (std::size_t k = 0; k < points.size(); ++k) {
+        std::map<std::string, double, std::less<>> v;
+        for (std::size_t q = 0; q < m.queries.size(); ++q) {
+            for (std::size_t i = 0; i < m.queries[q].names.size(); ++i) {
+                v[m.queries[q].names[i]] = values[q][i * points.size() + k];
+            }
+        }
+        outs.push_back(point_of(m, v));
+    }
+    return outs;
+}
+
+TerrainPoint PlanetTerrain::point_of(const Impl& m, std::map<std::string, double, std::less<>>& v) {
     TerrainPoint out;
     out.base_height_m = v["base"];
     out.height_m = v["height"];

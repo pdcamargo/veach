@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <chrono>
 #include <cmath>
 #include <format>
 #include <string>
@@ -195,10 +196,15 @@ json place_json(const dvec3& position) {
 
 std::vector<CellClimate> terrain_climate(const PlanetTerrain& planet, const RealizedBody& body, JobSystem* jobs) {
     std::vector<CellClimate> out(sim_cell_count);
+    // Each chunk of cells is one batch through the terrain's programs (a point at a time costs a program setup each).
     auto run = [&](std::size_t begin, std::size_t end) {
+        std::vector<dvec3> positions;
         for (std::size_t c = begin; c < end; ++c) {
-            const dvec3 up = sim_cell_center(SimCell::of_index(static_cast<std::uint32_t>(c)));
-            const TerrainPoint p = planet.query(up * body.radius);
+            positions.push_back(sim_cell_center(SimCell::of_index(static_cast<std::uint32_t>(c))) * body.radius);
+        }
+        const std::vector<TerrainPoint> points = planet.query(positions);
+        for (std::size_t c = begin; c < end; ++c) {
+            const TerrainPoint& p = points[c - begin];
             double volcanic = 0.0;
             for (const TerrainPoint::Weight& w : p.biomes) {
                 if (w.biome.find("lava") != std::string::npos || w.biome.find("volcan") != std::string::npos) {
@@ -214,7 +220,7 @@ std::vector<CellClimate> terrain_climate(const PlanetTerrain& planet, const Real
         }
     };
     if (jobs != nullptr) {
-        jobs->parallel_for("weather climate", out.size(), 64, run);
+        jobs->parallel_for("weather climate", out.size(), 256, run);
     } else {
         run(0, out.size());
     }
@@ -230,9 +236,14 @@ std::shared_ptr<const WeatherModel> Weather::model(std::uint32_t body) {
     const void* system = &universe_->system();
     if (e.model == nullptr || e.system != system || e.terrain != planet.get()) {
         const RealizedBody& b = universe_->system().bodies[body];
+        const auto start = std::chrono::steady_clock::now();
         std::vector<CellClimate> climate =
             planet != nullptr ? terrain_climate(*planet, b, jobs_) : closed_form_climate(universe_->system(), b);
         e.model = WeatherModel::make(universe_->system_, body, std::move(climate));
+        log::info("space", "{}: weather {} ({} climate, {} cells per hemisphere) in {:.1f} ms", b.name,
+                  e.model->atmosphere() ? "ready" : "none: no air", planet != nullptr ? "the biomes'" : "a closed-form",
+                  e.model->body().cells_per_hemisphere,
+                  std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
         e.system = system;
         e.terrain = planet.get();
         e.last.reset();

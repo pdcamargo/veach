@@ -31,6 +31,7 @@ struct SurfaceInput {
     float3 object_dx;         ///< object_position's change to the next pixel in x and y; 0 = sample mip 0
     float3 object_dy;
     float3 material_origin;   ///< the draw's MeshDraw::material_origin
+    float3 material_wraps;    ///< whole periods material_origin was wrapped by (MeshDraw::material_wraps)
     float3x3 object_to_world; ///< the instance transform's linear part
 };
 

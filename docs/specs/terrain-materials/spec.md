@@ -102,7 +102,8 @@ gradients, material origin and transform; `IMaterial::evalSurface` for materials
 ## Out of scope
 
 - More than six layers on a body, or per-region layer sets (a per-chunk palette of slots): VCH-146.
-- Parallax or displacement from the height maps, cliff-specific projection, coarse borders from orbit: VCH-147.
+- Parallax or displacement from the height maps, cliff-specific projection: VCH-147. Coarse borders from orbit: far
+  terrain evaluates the rules per pixel ([terrain distance](../terrain-distance/spec.md), ADR 0104, VCH-162).
 - Vegetation, rocks and other scattered meshes on the layers (the renderer pass's vegetation items).
 - A real climate model (the toolbox's fields are a stand-in until the climate research's stage).
 - Water and wet shading.

@@ -1350,6 +1350,7 @@ Result<TerrainSurfaceDesc> PlanetTerrain::surface(const TerrainLayerLibrary& lib
     }
     desc.up = TerrainUp::radial;
     desc.datum_m = m.radius;
+    desc.field_map_height_m = m.relief;  // far terrain's field map (ADR 0104): its two shells a relief apart
     auto climate = m.climate;
     desc.fields = [climate](std::span<const math::dvec3> positions, std::span<std::array<float, 2>> out) {
         const procgen::Lattice lattice{.spacing_m = 0.5, .origin_m = {0.0, 0.0, 0.0}};

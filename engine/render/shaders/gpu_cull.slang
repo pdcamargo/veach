@@ -249,7 +249,12 @@ void test_meshlet(CullView v, uint phase, InstanceRecord inst, uint instance, ui
     const uint slot = nonuniform(inst.meshlets)[meshlet * 8 + 4];
     const Sphere s = world_sphere(inst, nonuniform(inst.meshlet_bounds)[meshlet * 3]);
     const MaterialRecord material = params.materials[inst.material_base + slot];
-    const bool masked = (material.flags & (material_alpha_mask | material_alpha_blend)) != 0;
+    // Dissolving instances (terrain LOD cross-fades) are dithered in the alpha-tested lists; a shadow view takes the
+    // appearing one from 0.5 on and the disappearing one before (MeshDraw::dissolve).
+    const bool masked = (material.flags & (material_alpha_mask | material_alpha_blend)) != 0 || inst.dissolve != 0.0;
+    if ((v.flags & cull_shadow_view) != 0 && !dissolve_casts(inst.dissolve)) {
+        return;
+    }
     if (!in_frustum(v, s) ||
         ((v.flags & cull_shadow_view) == 0 && (material.flags & material_double_sided) == 0 &&
          backfacing(inst, s, nonuniform(inst.meshlet_bounds)[meshlet * 3 + 1], v.camera.xyz))) {
@@ -388,7 +393,7 @@ void cull_recheck_meshlets(uint3 group: SV_GroupID, uint3 thread: SV_GroupThread
     const uint slot = nonuniform(inst.meshlets)[entry.y * 8 + 4];
     const MaterialRecord material = params.materials[inst.material_base + slot];
     draw_meshlet(v, 1, entry.x, entry.y, nonuniform(inst.meshlets)[entry.y * 8 + 3],
-                 (material.flags & (material_alpha_mask | material_alpha_blend)) != 0);
+                 (material.flags & (material_alpha_mask | material_alpha_blend)) != 0 || inst.dissolve != 0.0);
 }
 
 /// The indirect dispatches of the next culling passes, from the counts so far (one thread).

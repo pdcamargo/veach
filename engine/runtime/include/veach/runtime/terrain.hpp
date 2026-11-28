@@ -24,6 +24,8 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <span>
+#include <unordered_set>
 #include <vector>
 
 namespace veach {
@@ -42,6 +44,33 @@ struct TerrainLook {
     /// Terrain materials (terrain_surface.hpp): every vertex gets the surface's six slot weights (in its tangent and
     /// uv) on the chunk's job, and every triangle draws with materials[0].
     std::shared_ptr<const TerrainSurface> surface;
+    /// Seconds a change of LOD cross-fades over (ADR 0104): the new chunks dither in as the old ones dither out,
+    /// both complete and crack-free, so no pixel is left uncovered; temporal AA smooths the dither. 0: swap at once.
+    double lod_fade_s = 0.35;
+};
+
+/// What a body shows while its drawn set changes (ADR 0104): the chunks of the last adopted selection, and during a
+/// cross-fade the chunks of the next one that are new (appearing) and those of the last one it drops (disappearing).
+/// The renderer dithers them against each other (render::MeshDraw::dissolve), so every pixel shows exactly one of two
+/// complete, crack-free sets: never a hole.
+struct TerrainLodFade {
+    std::vector<voxel::ChunkRef> kept;         ///< in both selections: drawn whole
+    std::vector<voxel::ChunkRef> incoming;     ///< appearing
+    std::vector<voxel::ChunkRef> outgoing;     ///< disappearing
+    std::unordered_set<std::uint64_t> target;  ///< ChunkRecord::serial of the selection shown (kept and incoming)
+    double progress = 1.0;                     ///< 0 to 1; 1: no cross-fade
+    std::uint64_t followed = 0;                ///< a fold of the serials of the drawn set last followed
+
+    /// Follows a body's drawn set, once per frame. A chunk remeshed in place (an edit: the same slot, a new serial)
+    /// is swapped at once; any other change starts a cross-fade of `seconds`, during which later changes wait (it then
+    /// runs three times faster) and are adopted together when it ends. With no fade time, or nothing shown yet, the
+    /// set is adopted at once.
+    void follow(std::span<const voxel::ChunkRef> drawn, double seconds, double dt);
+    [[nodiscard]] bool active() const { return progress < 1.0; }
+    /// Whether the chunk is still drawn (its mesh must stay in the MeshStore).
+    [[nodiscard]] bool shows(std::uint64_t serial) const;
+    /// The appearing chunks' MeshDraw::dissolve (the disappearing ones take its negative).
+    [[nodiscard]] float dissolve() const;
 };
 
 /// The terrain bodies of a world, each in its reference frame. A service of TerrainModule.

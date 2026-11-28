@@ -25,6 +25,7 @@
 #include <veach/core/math.hpp>
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -40,6 +41,8 @@
 namespace veach {
 
 class JobSystem;
+class TaskGroup;
+struct MaterialAsset;
 namespace render {
 class MeshStore;
 }
@@ -195,7 +198,26 @@ struct TerrainSurfaceDesc {
     float fade_end = 0.03f;     ///< ... to fade_end, then the layer's mean stands in
     float ao_strength = 0.6f;
     float normal_scale = 1.0f;
+    /// Far terrain (ADR 0104): from a pixel footprint of far_from_m to far_to_m (meters per pixel), the slot weights
+    /// cross over from the vertices' to weights the material evaluates per pixel from the same rules (altitude,
+    /// slope, the fields; depth 0), so borders seen from afar follow the ground's contours, not coarse chunks'
+    /// triangles. Up to terrain_far_rules rules per slot count there (the first ones that can show at depth 0).
+    float far_from_m = 0.04f;
+    float far_to_m = 0.25f;
+    /// Per pixel, the fields come from a map over the sphere (radial bodies with `fields`): octahedral, this many
+    /// texels a side, baked once on jobs at the datum and field_map_height_m above it, linear in altitude between and
+    /// beyond. 0, or a flat body with fields: weights stay the vertices' at every distance.
+    std::uint32_t field_map_size = 1024;
+    double field_map_height_m = 1000.0;
 };
+
+/// The most rules per slot far terrain evaluates per pixel (TerrainSurfaceDesc::far_from_m).
+inline constexpr std::uint32_t terrain_far_rules = 4;
+
+/// A direction from the center of a radial body to its field map's texture coordinates (octahedral, +Y the inner
+/// diamond's center), and back. Exposed for tests.
+[[nodiscard]] math::vec2 terrain_octahedral_uv(math::dvec3 direction);
+[[nodiscard]] math::dvec3 terrain_octahedral_direction(math::vec2 uv);
 
 /// One terrain vertex as the rules see it.
 struct TerrainVertexInput {
@@ -224,19 +246,57 @@ public:
     /// The TerrainMaterial for this surface in `store` (its layer table and the library's arrays), made on first call.
     [[nodiscard]] Result<AssetId> material(render::MeshStore& store) const;
 
+    /// Whether far terrain needs a field map (radial, with fields, field_map_size > 0).
+    [[nodiscard]] bool needs_field_map() const;
+    /// The field map's raw texels for rows [first, first + count): per texel the two fields at the datum and at
+    /// field_map_height_m above it. `out` is the whole map (size x size, row-major). Thread-safe.
+    void bake_field_rows(std::uint32_t first, std::uint32_t count, std::span<std::array<float, 4>> out) const;
+    /// Packs a baked map (RGBA8, each field's range in the layer table) and points the material at it: far terrain
+    /// then evaluates its weights per pixel. material() must have been called with `store`.
+    [[nodiscard]] Result<> attach_field_map(render::MeshStore& store, std::span<const std::array<float, 4>> raw) const;
+
     [[nodiscard]] const TerrainSurfaceDesc& desc() const { return desc_; }
     [[nodiscard]] const TerrainLayerLibrary& library() const { return *library_; }
-    /// The layer table TerrainMaterial reads (rgba32f, 4 x 7): rows of slots, then the globals.
-    [[nodiscard]] TextureAsset table() const;
+    /// The layer table TerrainMaterial reads (rgba32f, 25 x 7): rows of slots (their look, then their far rules), then
+    /// the globals. `field_ranges`: each field's low end and range in the attached field map.
+    [[nodiscard]] TextureAsset table(const std::array<float, 4>* field_ranges = nullptr) const;
 
     TerrainSurface(std::shared_ptr<const TerrainLayerLibrary> library, TerrainSurfaceDesc desc);
 
 private:
+    [[nodiscard]] MaterialAsset material_asset(AssetId table, AssetId field_map) const;
+
     std::shared_ptr<const TerrainLayerLibrary> library_;
     TerrainSurfaceDesc desc_;
     mutable std::mutex mutex_;
     mutable render::MeshStore* store_ = nullptr;
     mutable AssetId material_{};
+    mutable AssetId table_{};
+    mutable std::array<AssetId, 2> arrays_{};
+};
+
+/// A surface's field map, baking in bands of rows on jobs (TerrainModule starts one per body that needs it and
+/// attaches the result once done(); the destructor waits).
+class TerrainFieldBake {
+public:
+    TerrainFieldBake(std::shared_ptr<const TerrainSurface> surface, JobSystem& jobs);
+    ~TerrainFieldBake();
+    TerrainFieldBake(const TerrainFieldBake&) = delete;
+    TerrainFieldBake& operator=(const TerrainFieldBake&) = delete;
+
+    [[nodiscard]] bool done() const { return left_.load(std::memory_order_acquire) == 0; }
+    /// Wall-clock seconds from the start to the last band (statistics only).
+    [[nodiscard]] double seconds() const { return seconds_.load(std::memory_order_acquire); }
+    /// The raw map once done (waits otherwise).
+    [[nodiscard]] std::vector<std::array<float, 4>> take();
+    bool attached = false;
+
+private:
+    std::shared_ptr<const TerrainSurface> surface_;
+    std::vector<std::array<float, 4>> raw_;
+    std::atomic<std::uint32_t> left_{0};
+    std::atomic<double> seconds_{0.0};
+    std::unique_ptr<TaskGroup> group_;
 };
 
 }  // namespace veach

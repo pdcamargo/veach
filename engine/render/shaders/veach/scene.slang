@@ -28,14 +28,37 @@ struct InstanceRecord {
     float4 sphere;  ///< object space: center, radius
     uint meshlet_count;
     uint id;  ///< 24 bits from the drawing entity, the same every frame: what temporal AA tells surfaces apart by
-    uint pad1;
-    uint pad2;
+    uint material_wraps_xy;  ///< MeshDraw::material_wraps: two signed 16-bit halves (x low), then z
+    uint material_wraps_z;
     // MeshDraw::material_origin (three floats, not a float3: Metal would align a float3 to 16 bytes).
     float material_origin_x;
     float material_origin_y;
     float material_origin_z;
-    uint pad3;
+    float dissolve;  ///< MeshDraw::dissolve: 0 whole, (0, 1] appearing, [-1, 0) disappearing
 };
+
+/// MeshDraw::material_wraps as floats (whole periods, small integers: exact).
+float3 material_wraps_of(InstanceRecord inst) {
+    return float3(float(int(inst.material_wraps_xy << 16) >> 16), float(int(inst.material_wraps_xy) >> 16),
+                  float(int(inst.material_wraps_z << 16) >> 16));
+}
+
+/// Whether a dissolving instance casts shadows this frame: the appearing one from 0.5 on, the disappearing one before.
+bool dissolve_casts(float dissolve) {
+    return dissolve == 0.0 || (dissolve > 0.0 ? dissolve >= 0.5 : -dissolve < 0.5);
+}
+
+/// Whether a dissolving instance covers `pixel` in frame `frame`: a noise per pixel (interleaved gradient noise,
+/// shifted every frame so temporal AA averages the two LODs), below `dissolve` for the appearing one and at or above
+/// its magnitude for the disappearing one, so the two cover each pixel exactly once.
+bool dissolve_covers(float dissolve, float2 pixel, uint frame) {
+    if (dissolve == 0.0) {
+        return true;
+    }
+    const float2 p = floor(pixel) + float(frame % 64u) * float2(5.588238, 5.588238);
+    const float noise = frac(52.9829189 * frac(dot(p, float2(0.06711056, 0.00583715))));
+    return dissolve > 0.0 ? noise < dissolve : noise >= -dissolve;
+}
 
 static const uint instance_has_alpha = 1;     ///< some slot is alpha-masked or blended
 static const uint instance_cone_culling = 2;  ///< uniform scale, not mirrored: normal cones hold in render space
@@ -197,6 +220,7 @@ TriangleHit surface_of(InstanceRecord inst, TriangleRef tri, float2 bary, float3
     hit.surface.object_dx = float3(0.0, 0.0, 0.0);
     hit.surface.object_dy = float3(0.0, 0.0, 0.0);
     hit.surface.material_origin = float3(inst.material_origin_x, inst.material_origin_y, inst.material_origin_z);
+    hit.surface.material_wraps = material_wraps_of(inst);
     hit.surface.object_to_world = float3x3(inst.object_to_world[0].xyz, inst.object_to_world[1].xyz,
                                            inst.object_to_world[2].xyz);
     hit.material = veach_scene.materials[inst.material_base + tri.slot];

@@ -114,3 +114,4 @@ An ADR records one decision: the context, what we chose, what it costs, and what
 | 0101 | [Large-scale sky occlusion from a height map of the scene drawn from above, traced per 8 x 8 pixel cell](0101-large-scale-sky-occlusion.md) | Accepted |
 | 0102 | [Light reflected by bodies as per-receiver sphere lights from data; a planet's suns lit per receiver](0102-reflected-light.md) | Accepted |
 | 0103 | [Biomes and terrain features are creator data lowered to one canonical field graph per body](0103-biomes-and-terrain-features.md) | Accepted |
+| 0104 | [Far terrain evaluates its layer rules per pixel from a baked field map; LOD changes cross-fade with a dither](0104-far-terrain-weights-and-lod-cross-fades.md) | Accepted |

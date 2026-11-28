@@ -3,6 +3,7 @@
 #include <veach/runtime/terrain.hpp>
 #include <veach/runtime/terrain_surface.hpp>
 
+#include <veach/core/env.hpp>
 #include <veach/core/hash.hpp>
 #include <veach/core/jobs.hpp>
 #include <veach/core/log.hpp>
@@ -18,6 +19,7 @@
 #include <algorithm>
 #include <cmath>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace veach {
 
@@ -28,6 +30,9 @@ struct TerrainBodies::Body {
     std::shared_ptr<vx::TerrainBody> body;
     TerrainLook look;
     std::unordered_map<std::uint64_t, AssetId> meshes;  ///< by ChunkRecord::serial
+    std::unordered_set<std::uint64_t> retired;          ///< evicted, removed from the store once no longer shown
+    TerrainLodFade fade;
+    std::unique_ptr<TerrainFieldBake> bake;  ///< the surface's field map, baking on jobs (terrain_surface.hpp)
     vx::StreamStats stats;
 };
 
@@ -140,6 +145,96 @@ std::uint64_t draw_id(std::uint64_t frame, const vx::ChunkKey& key) {
 
 }  // namespace
 
+void TerrainLodFade::follow(std::span<const vx::ChunkRef> drawn, double seconds, double dt) {
+    TerrainLodFade& f = *this;
+    // Most frames the drawn set is the one followed: a fold of its serials says so without building sets.
+    std::uint64_t fold = drawn.size();
+    for (const vx::ChunkRef& r : drawn) {
+        fold += mix64(r->serial);
+    }
+    if (fold == f.followed) {
+        if (f.active()) {
+            f.progress = std::min(1.0, f.progress + dt / seconds);
+            if (!f.active()) {
+                f.kept.insert(f.kept.end(), f.incoming.begin(), f.incoming.end());
+                f.incoming.clear();
+                f.outgoing.clear();
+            }
+        }
+        return;
+    }
+    std::unordered_map<vx::ChunkSlot, const vx::ChunkRef*, vx::ChunkSlotHash> by_slot;
+    for (const vx::ChunkRef& r : drawn) {
+        by_slot.emplace(r->slot, &r);
+    }
+    const auto remeshed = [&](vx::ChunkRef& r) {
+        const auto it = by_slot.find(r->slot);
+        if (it != by_slot.end() && (*it->second)->serial != r->serial) {
+            f.target.erase(r->serial);
+            r = *it->second;
+            f.target.insert(r->serial);
+        }
+    };
+    std::ranges::for_each(f.kept, remeshed);
+    std::ranges::for_each(f.incoming, remeshed);
+    const bool same = f.target.size() == drawn.size() &&
+                      std::ranges::all_of(drawn, [&](const vx::ChunkRef& r) { return f.target.contains(r->serial); });
+    if (same) {
+        f.followed = fold;
+    }
+    if (f.active()) {
+        f.progress = std::min(1.0, f.progress + (same ? 1.0 : 3.0) * dt / seconds);
+        if (!f.active()) {
+            f.kept.insert(f.kept.end(), f.incoming.begin(), f.incoming.end());
+            f.incoming.clear();
+            f.outgoing.clear();
+        }
+        return;
+    }
+    if (same) {
+        return;
+    }
+    std::vector<vx::ChunkRef> shown = std::move(f.kept);
+    f.kept.clear();
+    f.incoming.clear();
+    f.outgoing.clear();
+    std::unordered_set<std::uint64_t> next;
+    for (const vx::ChunkRef& r : drawn) {
+        next.insert(r->serial);
+    }
+    std::unordered_set<std::uint64_t> was;
+    for (const vx::ChunkRef& r : shown) {
+        was.insert(r->serial);
+        (next.contains(r->serial) ? f.kept : f.outgoing).push_back(r);
+    }
+    for (const vx::ChunkRef& r : drawn) {
+        if (!was.contains(r->serial)) {
+            f.incoming.push_back(r);
+        }
+    }
+    f.target = std::move(next);
+    f.followed = fold;
+    if (seconds <= 0.0 || shown.empty()) {
+        f.kept.assign(drawn.begin(), drawn.end());
+        f.incoming.clear();
+        f.outgoing.clear();
+        f.progress = 1.0;
+        return;
+    }
+    f.progress = 0.0;
+}
+
+bool TerrainLodFade::shows(std::uint64_t serial) const {
+    return target.contains(serial) ||
+           std::ranges::any_of(outgoing, [serial](const vx::ChunkRef& r) { return r->serial == serial; });
+}
+
+float TerrainLodFade::dissolve() const {
+    // A smoothstep of the progress; the appearing set never starts at 0 (that is "drawn whole").
+    const double t = progress * progress * (3.0 - 2.0 * progress);
+    return static_cast<float>(std::max(t, 1e-3));
+}
+
 vx::TerrainBody& TerrainBodies::add(Entity frame, std::shared_ptr<vx::TerrainBody> body, TerrainLook look) {
     const std::uint64_t id = frame.is_valid() ? frame.id() : 0;
     body->set_payload(render_payload(look.materials, look.surface, body.get()));
@@ -183,7 +278,11 @@ TerrainModule::TerrainModule(World& world) {
     auto viewers = world.query_builder<const FrameTransform>().with<TerrainViewer>().build();
 
     // After the last propagation of the frame: viewers in, meshes to the MeshStore.
-    world.system("TerrainStream").kind<phase::PreExtract>().run([bodies, viewers](Iter& it) {
+    // A/B switches for measurements (docs/research/spikes/terrain-distance/README.md): the swap of ADR 0086, and far
+    // terrain without its field map (the vertices' weights at every distance).
+    const bool no_fade = env_is_one("VEACH_TERRAIN_NO_FADE");
+    const bool no_far_weights = env_is_one("VEACH_TERRAIN_NO_FAR_WEIGHTS");
+    world.system("TerrainStream").kind<phase::PreExtract>().run([bodies, viewers, no_fade, no_far_weights](Iter& it) {
         VEACH_ZONE("terrain: stream");
         World w = it.world();
         Services& registry = services(w);
@@ -210,16 +309,42 @@ TerrainModule::TerrainModule(World& world) {
             if (store == nullptr) {
                 continue;  // no renderer (a server): nothing to upload
             }
+            if (b->look.surface && b->look.surface->needs_field_map() && !no_far_weights) {
+                // Far terrain's climate fields (ADR 0104): baked once on jobs, then attached to the material.
+                if (!b->bake) {
+                    b->bake = std::make_unique<TerrainFieldBake>(b->look.surface, jobs);
+                } else if (b->bake->done() && !b->bake->attached) {
+                    const double seconds = b->bake->seconds();
+                    if (Result<> r = b->look.surface->attach_field_map(*store, b->bake->take()); !r) {
+                        log::error("terrain", r.error());
+                    } else {
+                        log::info("terrain", "{}: far terrain's field map ({}x{}) baked in {:.2f} s",
+                                  b->look.surface->desc().name, b->look.surface->desc().field_map_size,
+                                  b->look.surface->desc().field_map_size, seconds);
+                    }
+                    b->bake->attached = true;
+                }
+            }
             for (const vx::ChunkRef& r : b->body->ready()) {
                 if (r->payload) {
                     b->meshes[r->serial] = store->add(std::static_pointer_cast<const render::RuntimeMesh>(r->payload));
                 }
             }
             for (const vx::ChunkRef& r : b->body->evicted()) {
-                if (const auto m = b->meshes.find(r->serial); m != b->meshes.end()) {
+                b->retired.insert(r->serial);
+            }
+            b->fade.follow(b->body->drawn(), no_fade ? 0.0 : b->look.lod_fade_s, it.delta_time());
+            // Evicted chunks leave the store once no cross-fade shows them.
+            for (auto r = b->retired.begin(); r != b->retired.end();) {
+                if (b->fade.shows(*r)) {
+                    ++r;
+                    continue;
+                }
+                if (const auto m = b->meshes.find(*r); m != b->meshes.end()) {
                     static_cast<void>(store->remove(m->second));
                     b->meshes.erase(m);
                 }
+                r = b->retired.erase(r);
             }
         }
     });
@@ -242,14 +367,16 @@ TerrainModule::TerrainModule(World& world) {
                     continue;  // the frame is gone
                 }
                 const math::mat3 axes(*rotation);
-                for (const vx::ChunkRef& r : b->body->drawn()) {
+                const TerrainLodFade& fade = b->fade;
+                const float dissolve = fade.dissolve();
+                const auto draw = [&](const vx::ChunkRef& r, float d) {
                     const auto id = b->meshes.find(r->serial);
                     if (id == b->meshes.end()) {
-                        continue;  // no triangles
+                        return;  // no triangles
                     }
                     const auto mesh = out.runtime_assets->meshes.find(id->second);
                     if (mesh == out.runtime_assets->meshes.end()) {
-                        continue;
+                        return;
                     }
                     // The chunk origin: lattice integers to the frame's meters in double, then render space.
                     const auto o = vx::chunk_origin(r->slot.key);
@@ -258,22 +385,32 @@ TerrainModule::TerrainModule(World& world) {
                                              static_cast<double>(o[2]) * vx::lod0_cell_meters);
                     const std::optional<math::vec3> at = space.point(frame_id, origin);
                     if (!at) {
-                        continue;
+                        return;
                     }
                     math::mat4 matrix(axes);
                     matrix[3] = math::vec4(*at, 1.0f);
                     // Where the chunk is in the body frame, wrapped: terrain materials' macro variation continues
                     // across chunks (origins are whole multiples of 16 m, so the wrap is exact).
-                    const auto wrap = [](double x) {
-                        return static_cast<float>(x - std::floor(x / terrain_material_period_m) *
-                                                          terrain_material_period_m);
-                    };
+                    const math::dvec3 wraps = math::floor(origin / terrain_material_period_m);
+                    const math::dvec3 wrapped = origin - wraps * terrain_material_period_m;
                     out.meshes.push_back(
                         {.mesh = id->second,
                          .materials = mesh->second->materials,
                          .world = matrix,
                          .entity = draw_id(frame_id, r->slot.key),
-                         .material_origin = math::vec3(wrap(origin.x), wrap(origin.y), wrap(origin.z))});
+                         .material_origin = math::vec3(wrapped),
+                         .material_wraps = {static_cast<std::int16_t>(wraps.x), static_cast<std::int16_t>(wraps.y),
+                                            static_cast<std::int16_t>(wraps.z)},
+                         .dissolve = d});
+                };
+                for (const vx::ChunkRef& r : fade.kept) {
+                    draw(r, 0.0f);
+                }
+                for (const vx::ChunkRef& r : fade.incoming) {
+                    draw(r, dissolve);
+                }
+                for (const vx::ChunkRef& r : fade.outgoing) {
+                    draw(r, -dissolve);
                 }
             }
         });

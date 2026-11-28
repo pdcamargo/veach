@@ -9,21 +9,35 @@
 // mean color and roughness stand in, so the planet from orbit shows the same colors as its ground. A low-frequency
 // noise in the body's frame (SurfaceInput::material_origin, wrapped at 65,536 m) varies brightness and roughness.
 //
+//
+// Far terrain (ADR 0104): the vertices' weights are only as fine as the chunk's triangles, which far away span
+// kilometers, so there the weights come from the slots' rules evaluated per pixel instead (altitude and slope from the
+// pixel, the climate fields from an octahedral map over the body), cross-fading by the pixel footprint. The same rules
+// as the vertices, on the same surface: borders follow the ground's contours at any distance.
+//
 // The record:
-//   array_texture0   albedo (sRGB rgb) and height (a), an array layer per library layer
-//   array_texture1   normal (rg: -dh/du and -dh/dv, 0.5 = flat), roughness (b), AO (a)
-//   normal_texture   Texture2D<float4>, rgba32f: the layer table, row k for slot k, row 6 the globals
-//   custom0          x layer count, y macro strength, z height-blend strength, w triplanar sharpness
+//   array_texture0      albedo (sRGB rgb) and height (a), an array layer per library layer
+//   array_texture1      normal (rg: -dh/du and -dh/dv, 0.5 = flat), roughness (b), AO (a)
+//   normal_texture      Texture2D<float4>, rgba32f: the layer table, row k for slot k, row 6 the globals
+//   base_color_texture  the field map (rgba8: field 0 and 1 at the datum, then at the map's height), once baked
+//   custom0             x layer count, y macro strength, z height-blend strength, w triplanar sharpness
 // Row 6: [0] x fade start, y fade end (footprint / tile), z AO strength, w normal scale
+//        [1] x datum (m), y the field map's upper shell (m above the datum), z far mode (0 off, 1 radial, 2 flat),
+//            w 1 if the fields come from the field map
+//        [2] x, y far weights from/to (pixel footprint, m), z field map size (texels)
+//        [3] x field 0's low end, y its range, z field 1's low end, w its range (the map's 8 bits span them)
 // Each slot's row: [0] near tile m, far tile m, array layer, mode (0 scanned color, 1 palette color)
 //           [1] mean color of the scan (linear rgb; a palette slot repaints it), mean luminance of the scan
 //           [2] palette color (linear rgb), palette detail contrast
 //           [3] mean roughness, roughness scale, mean height, normal strength
+//           [4] x far rules (up to 4), then each rule's five texels from [5]: windows over altitude, slope,
+//               field 0, field 1 (lo0, lo1, hi0, hi1), and x its strength (its depth window at 0 folded in)
 
 import veach.material;
 
 static const uint terrain_slots = 6;
 static const float terrain_period = 65536.0;  ///< material_origin's wrap: the macro noise's period
+static const uint terrain_far_rules = 4;      ///< far rules per slot (runtime::terrain_far_rules)
 
 struct TerrainLayerRow {
     float4 r0;
@@ -75,6 +89,118 @@ float terrain_value_noise(float3 p, float cell) {
     const float x0 = lerp(lerp(v[0], v[1], s.x), lerp(v[2], v[3], s.x), s.y);
     const float x1 = lerp(lerp(v[4], v[5], s.x), lerp(v[6], v[7], s.x), s.y);
     return lerp(x0, x1, s.z);
+}
+
+// ---- far terrain: the rules per pixel ---------------------------------------------------------------------------
+
+/// TerrainWindow::at's ramp: 0 at e0, 1 at e1, smooth between; a step where e1 <= e0.
+float terrain_ramp(float x, float e0, float e1) {
+    if (e1 <= e0) {
+        return x >= e1 ? 1.0 : 0.0;
+    }
+    return smoothstep(e0, e1, x);
+}
+
+/// A finite edge narrower than `spread` (the input's change across the pixel) is widened to it: a border is never
+/// thinner than a pixel.
+float2 terrain_widen(float2 edge, float spread) {
+    if (abs(edge.x) < 1e30 && abs(edge.y) < 1e30 && edge.y - edge.x < spread) {
+        const float mid = (edge.x + edge.y) * 0.5;
+        return float2(mid - spread * 0.5, mid + spread * 0.5);
+    }
+    return edge;
+}
+
+float terrain_window(float x, float4 w, float spread) {
+    const float2 lo = terrain_widen(w.xy, spread);
+    const float2 hi = terrain_widen(w.zw, spread);
+    return terrain_ramp(x, lo.x, lo.y) * (1.0 - terrain_ramp(x, hi.x, hi.y));
+}
+
+/// A direction to the field map's coordinates (octahedral, +Y the inner diamond's center; terrain_octahedral_uv).
+float2 terrain_octahedral_uv(float3 d) {
+    d /= abs(d.x) + abs(d.y) + abs(d.z);
+    float2 p = d.xz;
+    if (d.y < 0.0) {
+        const float2 s = float2(d.x < 0.0 ? -1.0 : 1.0, d.z < 0.0 ? -1.0 : 1.0);
+        p = (1.0 - abs(d.zx)) * s;
+    }
+    return p * 0.5 + 0.5;
+}
+
+/// The slot weights the rules give this pixel, normalized. False where the surface has no far weights (a flat body
+/// with fields, or the field map not baked yet) or no rule lets the pixel through.
+bool terrain_far_weights(MaterialContext c, uint count, out float far[terrain_slots]) {
+    for (uint k = 0; k < terrain_slots; ++k) {
+        far[k] = 0.0;
+    }
+    const Texture2D<float4> table = nonuniform(c.record.normal_texture);
+    const float4 shape = table.Load(int3(1, int(terrain_slots), 0));
+    const uint mode = uint(shape.z + 0.5);
+    const bool mapped = shape.w > 0.5;
+    if (mode == 0 || (mapped && (c.record.flags & material_has_base_color_texture) == 0)) {
+        return false;
+    }
+    const SurfaceInput s = c.surface;
+    // The body-frame position: whole periods, the wrapped origin, then the chunk (float: half a meter at 6,400 km,
+    // plenty for borders seen from afar).
+    const float3 p = s.material_wraps * terrain_period + s.material_origin + s.object_position;
+    float altitude = p.y - shape.x;
+    float3 up = float3(0.0, 1.0, 0.0);
+    if (mode == 1) {
+        const float r = length(p);
+        altitude = r - shape.x;
+        up = p / max(r, 1e-3);
+    }
+    const float slope = 1.0 - dot(normalize(s.object_normal), up);
+    const float altitude_spread = abs(dot(s.object_dx, up)) + abs(dot(s.object_dy, up));
+    float2 fields = float2(0.0, 0.0);
+    if (mapped) {
+        const float size = table.Load(int3(2, int(terrain_slots), 0)).z;
+        const float4 range = table.Load(int3(3, int(terrain_slots), 0));
+        // Clamped half a texel in: bilinear filtering never reaches across the octahedron's folds.
+        const float2 uv = clamp(terrain_octahedral_uv(up), 0.5 / size, 1.0 - 0.5 / size);
+        const Texture2D<float4> map = nonuniform(c.record.base_color_texture);
+        const float4 m = map.SampleLevel(nonuniform(c.record.sampler), uv, 0.0);
+        const float2 low = range.xz + m.xy * range.yw;
+        const float2 high = range.xz + m.zw * range.yw;
+        fields = lerp(low, high, altitude / max(shape.y, 1e-3));
+    }
+    // Loops over constants, unrolled: `far` stays in registers.
+    float total = 0.0;
+    [unroll]
+    for (uint k = 0; k < terrain_slots; ++k) {
+        if (k >= count) {
+            continue;
+        }
+        const uint rules = uint(table.Load(int3(4, int(k), 0)).x + 0.5);
+        float best = 0.0;
+        [unroll]
+        for (uint r = 0; r < terrain_far_rules; ++r) {
+            if (r >= rules) {
+                continue;
+            }
+            const int column = 5 + int(r) * 5;
+            const float strength = table.Load(int3(column + 4, int(k), 0)).x;
+            float w = strength * terrain_window(altitude, table.Load(int3(column, int(k), 0)), altitude_spread);
+            if (w > best) {  // the rest only lowers it
+                w *= terrain_window(slope, table.Load(int3(column + 1, int(k), 0)), 0.0) *
+                     terrain_window(fields.x, table.Load(int3(column + 2, int(k), 0)), 0.0) *
+                     terrain_window(fields.y, table.Load(int3(column + 3, int(k), 0)), 0.0);
+                best = max(best, w);
+            }
+        }
+        far[k] = best;
+        total += best;
+    }
+    if (total <= 0.0) {
+        return false;
+    }
+    [unroll]
+    for (uint k = 0; k < terrain_slots; ++k) {
+        far[k] /= total;
+    }
+    return true;
 }
 
 // ---- triplanar sampling ---------------------------------------------------------------------------------------
@@ -176,6 +302,17 @@ struct TerrainMaterial : IMaterial {
 
         float weights[terrain_slots] = { s.object_tangent.x, s.object_tangent.y, s.object_tangent.z,
                                          s.object_tangent.w, s.uv.x, s.uv.y };
+        // Far away, the rules per pixel take over from the vertices' weights (ADR 0104).
+        const float4 far_range = nonuniform(c.record.normal_texture).Load(int3(2, int(terrain_slots), 0));
+        const float far_share = filtered ? smoothstep(far_range.x, far_range.y, footprint) : 0.0;
+        if (far_share > 0.0) {
+            float far[terrain_slots];
+            if (terrain_far_weights(c, count, far)) {
+                for (uint k = 0; k < terrain_slots; ++k) {
+                    weights[k] = lerp(max(weights[k], 0.0), far[k], far_share);
+                }
+            }
+        }
 
         // Projection weights from the object normal: sharpened so most ground reads one or two projections.
         float3 projection = pow(abs(s.object_normal), float3(sharpness, sharpness, sharpness));

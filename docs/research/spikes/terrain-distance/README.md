@@ -1,7 +1,7 @@
-# Terrain from orbit to the ground (VCH-158): findings
+# Terrain from orbit to the ground (VCH-162): findings
 
 Far terrain's per-pixel layer weights and LOD cross-fades ([spec](../../../specs/terrain-distance/spec.md),
-[ADR 0103](../../../adr/0103-far-terrain-weights-and-lod-cross-fades.md)). Seed 42, system S:1000400100008000, M5 Max,
+[ADR 0104](../../../adr/0104-far-terrain-weights-and-lod-cross-fades.md)). Seed 42, system S:1000400100008000, M5 Max,
 release, the slice's autopilot (`VEACH_SLICE_AUTOPILOT=1`) with the Quixel layers from `local-assets/`. "Before" is
 `8fcb1c2` with the measurement switches added; "after" is this change.
 
@@ -94,7 +94,7 @@ median per pass.
 - **Rocky highlands stay soft from orbit**: their rule is altitude above 42 % of the relief, and the coarse chunks
   flatten peaks, so the per-pixel altitude is the coarse mesh's; the border is smooth but follows the coarse relief.
 - **Latency**: new detail lands up to 0.35 s later, or about 0.12 s more when a change waits for a fade. Not visible
-  in the descent; if a faster ship shows it, geomorph the finer level instead (VCH-158's follow-ups).
+  in the descent; if a faster ship shows it, geomorph the finer level instead (VCH-162's follow-ups).
 - **Haze untouched**: aerial perspective already follows the air (ADR 0092); thickening it to hide LOD was not needed.
 
 ## Reproducing

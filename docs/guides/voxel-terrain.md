@@ -159,7 +159,7 @@ camera.child_of(planet).add<veach::TerrainViewer>();
 - With `TerrainLook::surface` (a `TerrainSurface`), every chunk draws with its `TerrainMaterial` and each vertex carries
   the surface's six layer weights, computed on the chunk's job from slope, altitude, depth below the generated
   surface and the game's fields ([terrain materials](terrain-materials.md)).
-- **LOD changes cross-fade** ([ADR 0103](../adr/0103-far-terrain-weights-and-lod-cross-fades.md)). When a body's
+- **LOD changes cross-fade** ([ADR 0104](../adr/0104-far-terrain-weights-and-lod-cross-fades.md)). When a body's
   drawn set changes, the module keeps drawing the set it showed and dithers the new chunks in and the dropped ones out
   over `TerrainLook::lod_fade_s` (0.35 s; `render::MeshDraw::dissolve`), both sets complete, so no pixel is left
   uncovered; temporal AA blends the dither. Changes during a fade wait for it (it speeds up); an edit's remesh swaps at

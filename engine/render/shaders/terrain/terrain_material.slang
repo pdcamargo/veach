@@ -10,7 +10,7 @@
 // noise in the body's frame (SurfaceInput::material_origin, wrapped at 65,536 m) varies brightness and roughness.
 //
 //
-// Far terrain (ADR 0103): the vertices' weights are only as fine as the chunk's triangles, which far away span
+// Far terrain (ADR 0104): the vertices' weights are only as fine as the chunk's triangles, which far away span
 // kilometers, so there the weights come from the slots' rules evaluated per pixel instead (altitude and slope from the
 // pixel, the climate fields from an octahedral map over the body), cross-fading by the pixel footprint. The same rules
 // as the vertices, on the same surface: borders follow the ground's contours at any distance.
@@ -302,7 +302,7 @@ struct TerrainMaterial : IMaterial {
 
         float weights[terrain_slots] = { s.object_tangent.x, s.object_tangent.y, s.object_tangent.z,
                                          s.object_tangent.w, s.uv.x, s.uv.y };
-        // Far away, the rules per pixel take over from the vertices' weights (ADR 0103).
+        // Far away, the rules per pixel take over from the vertices' weights (ADR 0104).
         const float4 far_range = nonuniform(c.record.normal_texture).Load(int3(2, int(terrain_slots), 0));
         const float far_share = filtered ? smoothstep(far_range.x, far_range.y, footprint) : 0.0;
         if (far_share > 0.0) {

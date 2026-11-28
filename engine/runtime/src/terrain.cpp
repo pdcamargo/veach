@@ -310,7 +310,7 @@ TerrainModule::TerrainModule(World& world) {
                 continue;  // no renderer (a server): nothing to upload
             }
             if (b->look.surface && b->look.surface->needs_field_map() && !no_far_weights) {
-                // Far terrain's climate fields (ADR 0103): baked once on jobs, then attached to the material.
+                // Far terrain's climate fields (ADR 0104): baked once on jobs, then attached to the material.
                 if (!b->bake) {
                     b->bake = std::make_unique<TerrainFieldBake>(b->look.surface, jobs);
                 } else if (b->bake->done() && !b->bake->attached) {

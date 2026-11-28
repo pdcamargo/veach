@@ -44,12 +44,12 @@ struct TerrainLook {
     /// Terrain materials (terrain_surface.hpp): every vertex gets the surface's six slot weights (in its tangent and
     /// uv) on the chunk's job, and every triangle draws with materials[0].
     std::shared_ptr<const TerrainSurface> surface;
-    /// Seconds a change of LOD cross-fades over (ADR 0103): the new chunks dither in as the old ones dither out,
+    /// Seconds a change of LOD cross-fades over (ADR 0104): the new chunks dither in as the old ones dither out,
     /// both complete and crack-free, so no pixel is left uncovered; temporal AA smooths the dither. 0: swap at once.
     double lod_fade_s = 0.35;
 };
 
-/// What a body shows while its drawn set changes (ADR 0103): the chunks of the last adopted selection, and during a
+/// What a body shows while its drawn set changes (ADR 0104): the chunks of the last adopted selection, and during a
 /// cross-fade the chunks of the next one that are new (appearing) and those of the last one it drops (disappearing).
 /// The renderer dithers them against each other (render::MeshDraw::dissolve), so every pixel shows exactly one of two
 /// complete, crack-free sets: never a hole.

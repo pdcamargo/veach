@@ -198,7 +198,7 @@ struct TerrainSurfaceDesc {
     float fade_end = 0.03f;     ///< ... to fade_end, then the layer's mean stands in
     float ao_strength = 0.6f;
     float normal_scale = 1.0f;
-    /// Far terrain (ADR 0103): from a pixel footprint of far_from_m to far_to_m (meters per pixel), the slot weights
+    /// Far terrain (ADR 0104): from a pixel footprint of far_from_m to far_to_m (meters per pixel), the slot weights
     /// cross over from the vertices' to weights the material evaluates per pixel from the same rules (altitude,
     /// slope, the fields; depth 0), so borders seen from afar follow the ground's contours, not coarse chunks'
     /// triangles. Up to terrain_far_rules rules per slot count there (the first ones that can show at depth 0).

@@ -1,4 +1,4 @@
-# 0103: Far terrain evaluates its layer rules per pixel from a baked field map; LOD changes cross-fade with a dither
+# 0104: Far terrain evaluates its layer rules per pixel from a baked field map; LOD changes cross-fade with a dither
 
 Date: 2026-11-28
 
@@ -7,7 +7,7 @@ Date: 2026-11-28
 Accepted. Amends [0098](0098-terrain-materials.md) decision 1 (weights per vertex) for far terrain and
 [0086](0086-amendments-from-building-voxel.md) decision 2 (whole-selection swaps) for what is drawn, not for what is
 selected. Builds on [0097](0097-temporal-aa-as-built.md) (temporal AA) and [0093](0093-gpu-driven-core.md) (the
-alpha-tested draw lists). VCH-158, [spec](../specs/terrain-distance/spec.md),
+alpha-tested draw lists). VCH-162, [spec](../specs/terrain-distance/spec.md),
 [findings](../research/spikes/terrain-distance/README.md).
 
 ## Context

@@ -1,4 +1,4 @@
-// Terrain from orbit to the ground (docs/specs/terrain-distance/spec.md, ADR 0103): far terrain's per-pixel layer
+// Terrain from orbit to the ground (docs/specs/terrain-distance/spec.md, ADR 0104): far terrain's per-pixel layer
 // weights (the field map and the far rules in the layer table) and the LOD cross-fade that follows a body's drawn set.
 // What the GPU does with them is checked by eye and by the popping measurements in
 // docs/research/spikes/terrain-distance/README.md; the golden tests/golden/terrain_materials.png covers the shader.
@@ -183,7 +183,7 @@ TEST_CASE("[terrain_distance.AC2] a LOD change cross-fades between two complete 
     CHECK(serials(f.kept) == std::vector<std::uint64_t>{1, 6, 7, 8});
     CHECK_FALSE(f.shows(4));
 
-    // No fade time: every change at once (the behavior before ADR 0103).
+    // No fade time: every change at once (the behavior before ADR 0104).
     f.follow(first, 0.0, 1.0 / 60.0);
     CHECK_FALSE(f.active());
     CHECK(serials(f.kept) == std::vector<std::uint64_t>{1, 2, 3});

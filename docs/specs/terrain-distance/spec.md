@@ -15,7 +15,7 @@ colliders are untouched.
 
 ## Motivation
 
-The owner's request (VCH-158): seen from orbit the slice's planet had blocky biome borders, because the six layer
+The owner's request (VCH-162): seen from orbit the slice's planet had blocky biome borders, because the six layer
 weights live on chunk vertices ([ADR 0098](../../adr/0098-terrain-materials.md)) and the coarsest chunks' triangles
 span kilometers; and descending, terrain popped when the streamed selection swapped whole
 ([ADR 0086](../../adr/0086-amendments-from-building-voxel.md) rule 2): shape, normals and colors of a region changed
@@ -78,7 +78,7 @@ veach::render::MeshDraw draw{..., .material_wraps = {wx, wy, wz}, .dissolve = 0.
 ## Out of scope
 
 - Geomorphing vertices toward the coarser level (the dither cross-fade covers shape, normals and colors at once without
-  matching transition cells; VCH-158's follow-ups).
+  matching transition cells; VCH-162's follow-ups).
 - A per-subtree swap policy instead of whole selections (ADR 0086 rule 2 stands).
 - More than four far rules per slot, per-pixel depth (digs are near), and field maps for flat bodies.
 
@@ -88,7 +88,7 @@ None.
 
 ## Links
 
-- ADRs: [0103](../../adr/0103-far-terrain-weights-and-lod-cross-fades.md), [0098](../../adr/0098-terrain-materials.md),
+- ADRs: [0104](../../adr/0104-far-terrain-weights-and-lod-cross-fades.md), [0098](../../adr/0098-terrain-materials.md),
   [0086](../../adr/0086-amendments-from-building-voxel.md), [0097](../../adr/0097-temporal-aa-as-built.md)
-- Backlog: VCH-158
+- Backlog: VCH-162
 - Guides: [terrain materials](../../guides/terrain-materials.md), [voxel terrain](../../guides/voxel-terrain.md)

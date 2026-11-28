@@ -94,7 +94,7 @@ terrain.add(frame, body, {.materials = {*(*surface)->material(store)}, .surface 
 
 A vertex's weights are only as fine as its chunk's triangles, which far away span kilometers. So past a pixel
 footprint of `far_from_m` (0.04 m) and fully from `far_to_m` (0.25 m), about 60 to 400 m away at 1440p, the material
-evaluates the rules itself per pixel ([ADR 0103](../adr/0103-far-terrain-weights-and-lod-cross-fades.md)): altitude
+evaluates the rules itself per pixel ([ADR 0104](../adr/0104-far-terrain-weights-and-lod-cross-fades.md)): altitude
 and slope from the pixel, depth 0, and the fields from a **field map**. Borders then follow the ground's contours at
 any distance, and never get thinner than a pixel.
 

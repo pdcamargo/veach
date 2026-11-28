@@ -69,6 +69,7 @@ a changed hash is a version bump, never a test update (see [Changing output](#ch
 | `veach:strata@1` | `x` (a height) | `thickness` (x's units), `cliff` [0.35, 0.65], `bench` 0.2 | rock layers: added to a cut surface at height x, each layer's soft part rises at `bench` times the cut's slope and its hard part (a share in `cliff`, per layer from a hash) climbs the rest as a smoothstep cliff; in about [−T, T / 4] |
 | `veach:altitude@1` | `p` | `range` [−1e5, 1e5] | \|p\| − R in realized meters (R the body's radius), clamped |
 | `veach:fold@1` | `x` | `period` | the distance from x to the nearest multiple of `period`, in [0, period / 2] (levels, crests) |
+| `veach:cells@1` | `p` | `cell` (length) | F2 − F1 over one point per cell of a cubic lattice: 0 on the walls between Voronoi cells, below 1.9 (joints, blocks) |
 
 `veach:spots@1` places features (volcanoes, craters): every cell of a cubic lattice of `cell` size draws one candidate
 point from a hash of its integer coordinates, kept with probability `chance` and only if its projection onto the
@@ -128,6 +129,14 @@ center keeping every op's value, each noise becomes its value plus its variation
 the ranges through the rest (a window maps its range exactly, a product scales by the other factor's range, so a
 biome's mask near 0 silences its features), with a rounding bound carried the same way (a window off its ramps
 passes no error on). On the slice planet a 16 m box's local rounding bound is 0.04 m where the global one is 1,051 m.
+`pg::specialize(program, lattice, center, r)` (VCH-168, [ADR 0110](../adr/0110-canyon-systems-mountain-chains-and-chunk-programs.md))
+returns the program as the points within r of the center see it: an op whose evaluated value is provably one constant
+there (a window past its ramps, a clamp past a limit, a product with a zero, an op of constants) becomes that constant,
+an op that provably passes an input through (a sum with a zero, a product with a one, a blend by 0, a min or max of
+disjoint ranges) becomes that input, and what no output needs is dropped. Its outputs equal the program's at every
+such point; terrain samples each chunk with its own (`ProgramDensitySettings::specialize`), so a biome or a feature
+far from the chunk costs nothing.
+
 The bounds are conservative by design, so split boxes until they decide.
 
 ### The Luau builder

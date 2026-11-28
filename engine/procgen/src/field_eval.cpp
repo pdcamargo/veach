@@ -303,6 +303,84 @@ void spots_kernel(const Batch& b, float* __restrict out, std::size_t n, const st
     }
 }
 
+/// The nearest two of the points of the cells within `reach` cells of the sample's (squared distances).
+inline void cells_scan(double sx, double sy, double sz, std::uint64_t seed, int reach, double& d1, double& d2) {
+    const double bx = std::floor(sx);
+    const double by = std::floor(sy);
+    const double bz = std::floor(sz);
+    d1 = 1.0e30;
+    d2 = 1.0e30;
+    for (int dz = -reach; dz <= reach; ++dz) {
+        for (int dy = -reach; dy <= reach; ++dy) {
+            for (int dx = -reach; dx <= reach; ++dx) {
+                const double cx = bx + dx;
+                const double cy = by + dy;
+                const double cz = bz + dz;
+                const std::uint64_t h = veach::hash(seed, static_cast<std::uint64_t>(static_cast<std::int64_t>(cx)),
+                                                    static_cast<std::uint64_t>(static_cast<std::int64_t>(cy)),
+                                                    static_cast<std::uint64_t>(static_cast<std::int64_t>(cz)));
+                // The cell's point: anywhere in it, 16 bits of the hash per axis.
+                const double qx = cx + (static_cast<double>(h & 0xFFFFu) + 0.5) * (1.0 / 65536.0) - sx;
+                const double qy = cy + (static_cast<double>((h >> 16) & 0xFFFFu) + 0.5) * (1.0 / 65536.0) - sy;
+                const double qz = cz + (static_cast<double>((h >> 32) & 0xFFFFu) + 0.5) * (1.0 / 65536.0) - sz;
+                const double d = qx * qx + qy * qy + qz * qz;
+                if (d < d1) {
+                    d2 = d1;
+                    d1 = d;
+                } else if (d < d2) {
+                    d2 = d;
+                }
+            }
+        }
+    }
+}
+
+/// veach:cells@1 at s (in cells): F2 - F1, the second-nearest point's distance minus the nearest's, over one point per
+/// cell of the cubic lattice (anywhere in it, from hash(seed, cell)). 0 on the walls between Voronoi cells (joints),
+/// below 1.9. Exact: the 27 cells around s first; a point outside them is at least 1 + the distance from s to its
+/// cell's nearest face away, and where the second nearest found is farther than that, the 125 cells around s (the
+/// second nearest is within 1 + sqrt(3) / 2 < 2 of s, a point outside those at least 2). So F1 and F2 are the true
+/// distances: continuous and 1-Lipschitz. Double, + - * / sqrt floor and integer hashing (ADR 0043).
+inline double cells_value(double sx, double sy, double sz, std::uint64_t seed) {
+    double d1 = 0.0, d2 = 0.0;
+    cells_scan(sx, sy, sz, seed, 1, d1, d2);
+    const double fx = sx - std::floor(sx);
+    const double fy = sy - std::floor(sy);
+    const double fz = sz - std::floor(sz);
+    const double edge = std::min(std::min(std::min(fx, 1.0 - fx), std::min(fy, 1.0 - fy)), std::min(fz, 1.0 - fz));
+    const double out = 1.0 + edge;
+    if (d2 > out * out) {
+        cells_scan(sx, sy, sz, seed, 2, d1, d2);
+    }
+    return std::sqrt(d2) - std::sqrt(d1);
+}
+
+template <class Domain>
+void cells_kernel(const Batch& b, bool sphere, float* __restrict out, std::size_t n, const std::uint32_t* payload);
+
+template <>
+void cells_kernel<FaceDomain>(const Batch& b, bool /*sphere*/, float* __restrict out, std::size_t n,
+                              const std::uint32_t* payload) {
+    const double f = as_float(payload[0]);
+    const std::uint64_t seed = std::uint64_t{payload[1]} | (std::uint64_t{payload[2]} << 32);
+    for (std::size_t i = 0; i < n; ++i) {
+        out[i] = static_cast<float>(cells_value(b.x[i] * f, b.y[i] * f, b.z[i] * f, seed));
+    }
+}
+
+template <>
+void cells_kernel<LatticeDomain>(const Batch& b, bool sphere, float* __restrict out, std::size_t n,
+                                 const std::uint32_t* payload) {
+    const std::uint64_t seed = std::uint64_t{payload[1]} | (std::uint64_t{payload[2]} << 32);
+    const double f = as_double(payload + 3);
+    const double* px = sphere ? b.sx : b.px;
+    const double* py = sphere ? b.sy : b.py;
+    const double* pz = sphere ? b.sz : b.pz;
+    for (std::size_t i = 0; i < n; ++i) {
+        out[i] = static_cast<float>(cells_value(px[i] * f, py[i] * f, pz[i] * f, seed));
+    }
+}
+
 /// veach:strata@1 at one value x: rock layers of thickness T (layer k spans [kT, (k+1)T)), each with its own cliff
 /// share c (from hash(seed, k)) in [c_lo, c_hi]. With f the position in the layer, the soft part f < a = 1 - c
 /// rises at `bench` times the cut's slope, the hard part f >= a climbs the rest to the next layer's base along a
@@ -463,6 +541,14 @@ void run(const FieldProgram& program, Batch& b, std::size_t n, float* trace = nu
                 for (std::size_t i = 0; i < n; ++i) {
                     const float k = std::floor(ra[i] * inv + 0.5f);
                     d[i] = std::fabs(ra[i] - k * period);
+                }
+                break;
+            }
+            case Op::cells: cells_kernel<Domain>(b, w[pc + 2] == 1, d, n, payload); break;
+            case Op::constant: {
+                const float v = as_float(payload[0]);
+                for (std::size_t i = 0; i < n; ++i) {
+                    d[i] = v;
                 }
                 break;
             }

@@ -66,6 +66,10 @@ enum class Op : std::uint32_t {
                     ///<                   a into cliffs and benches (see field_eval.cpp), in [lo, hi] of T
     altitude = 16,  ///< veach:altitude@1  payload: R (double), lo, hi   clamp(|p| - R, lo, hi), realized meters
     fold = 17,      ///< veach:fold@1      payload: period, 1/period   |a - period * round(a / period)|
+    cells = 18,     ///< veach:cells@1     payload: face frequency, seed (2 words), lattice frequency (double)
+                    ///<                   F2 - F1 of a jittered cubic lattice's points: 0 on the Voronoi cell
+                    ///<                   walls (joints), in cells (see field_eval.cpp)
+    constant = 19,  ///< (no node type) payload: value   a constant: what specialize() folds an op into
 };
 
 inline constexpr std::uint32_t op_header_words = 6;
@@ -251,6 +255,16 @@ struct FieldRange {
 /// and integer hashing in double), so every machine proves the same boxes.
 [[nodiscard]] std::vector<FieldRange> lattice_range(const FieldProgram& program, const Lattice& lattice,
                                                     const LatticePoint& center, double radius_m);
+
+/// The program specialized to the lattice points within `radius_m` of `center` (VCH-168): an op whose evaluated value
+/// is provably the same everywhere there folds to that constant (a biome's mask exactly 0 past its window's ramps, a
+/// clamp past a limit, a product with a zero factor), one that provably passes an input through unchanged (a sum with
+/// a zero, a product with a one, a blend by 0, a min or max of disjoint ranges) becomes that input, and every op no
+/// output needs any more is dropped: a biome far away costs nothing. At each of those points every output equals the
+/// program's (as a float: a zero may lose its sign, which no comparison or quantization sees). Registers are allocated
+/// anew; if they would not fit, the program comes back unchanged. Canonical: every machine folds the same ops.
+[[nodiscard]] FieldProgram specialize(const FieldProgram& program, const Lattice& lattice, const LatticePoint& center,
+                                      double radius_m);
 
 /// Each op's result at one lattice point, in op order (lattice_range's first step; one float per op).
 void trace_point(const FieldProgram& program, const Lattice& lattice, const LatticePoint& point,

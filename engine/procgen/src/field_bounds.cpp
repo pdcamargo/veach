@@ -212,6 +212,19 @@ std::vector<Value> pass(const FieldProgram& program, double radius, std::vector<
                 out = {0.0, 0.5 * period, a.lipschitz, a.error + 8.0 * float_eps * (a.magnitude() + period)};
                 break;
             }
+            case Op::cells: {
+                // F2 - F1: each distance is 1-Lipschitz in cells (the true nearest two, field_eval.cpp), so the
+                // difference is 2-Lipschitz; below 1 + sqrt(3) / 2 < 1.9. Computed in double, rounded once.
+                const double slope =
+                    2.0 * as_double(payload + 3) * (w[pc + 2] == 1 ? sphere_stretch : 1.0) * (1.0 + 1.0e-9);
+                out = {0.0, 1.9, radius < 0.0 ? slope : slope * radius, 1.0e-6};
+                break;
+            }
+            case Op::constant: {
+                const double v = as_float(payload[0]);
+                out = {v, v, 0.0, 0.0};
+                break;
+            }
         }
         if (radius >= 0.0) {
             out.lipschitz = std::min(out.lipschitz, out.hi - out.lo);  // never more than the whole range
@@ -285,8 +298,12 @@ double strata_at(double x, double t, double c_lo, double c_hi, double bench, std
 
 }  // namespace
 
-std::vector<FieldRange> lattice_range(const FieldProgram& program, const Lattice& lattice, const LatticePoint& center,
-                                      double radius_m) {
+namespace {
+
+/// lattice_range's pass: every op's span (exact values within the radius, and the rounding bound of evaluated ones),
+/// in op order, and the registers at the end.
+std::vector<Span> range_ops(const FieldProgram& program, const Lattice& lattice, const LatticePoint& center,
+                            double radius_m, std::vector<Span>* per_op) {
     std::vector<Value> global, varied;
     static_cast<void>(pass(program, -1.0, &global));
     static_cast<void>(pass(program, std::max(radius_m, 0.0), &varied));
@@ -322,6 +339,7 @@ std::vector<FieldRange> lattice_range(const FieldProgram& program, const Lattice
             case Op::fbm:
             case Op::axis:
             case Op::spots:
+            case Op::cells:
             case Op::altitude: out = leaf; break;
             case Op::ridge: {
                 const double offset = as_float(payload[0]);
@@ -413,9 +431,18 @@ std::vector<FieldRange> lattice_range(const FieldProgram& program, const Lattice
                                                std::uint64_t{payload[5]} | (std::uint64_t{payload[6]} << 32));
                     out = {s - slope * 0.5 * (a.hi - a.lo), s + slope * 0.5 * (a.hi - a.lo)};
                 }
+                // x + strata(x) never falls (each layer's v(f) rises from 0 to 1), so over [lo, hi] the offset lies
+                // in [phi(lo) - hi, phi(hi) - lo]: tight where a box sits on a bench of a steep cliff's layer.
+                const std::uint64_t seed = std::uint64_t{payload[5]} | (std::uint64_t{payload[6]} << 32);
+                const auto phi = [&](double x) {
+                    return x + strata_at(x, t, c_lo, as_float(payload[3]), as_float(payload[4]), seed);
+                };
+                out.lo = std::max(out.lo, phi(a.lo) - a.hi);
+                out.hi = std::min(out.hi, phi(a.hi) - a.lo);
                 out.e = (slope + 1.0) * (a.e + 8.0 * float_eps * mag(a)) + 16.0 * float_eps * t;
                 break;
             }
+            case Op::constant: out = {g.lo, g.hi, 0.0}; break;
             case Op::fold: {
                 const double period = as_float(payload[0]);
                 if (a.hi - a.lo < period) {
@@ -430,7 +457,18 @@ std::vector<FieldRange> lattice_range(const FieldProgram& program, const Lattice
         out = meet(out, g);
         out.e = std::min(out.e + round_of(out), g.error);  // never worse than the global bound
         reg[w[pc + 1]] = out;
+        if (per_op != nullptr) {
+            per_op->push_back(out);
+        }
     }
+    return reg;
+}
+
+}  // namespace
+
+std::vector<FieldRange> lattice_range(const FieldProgram& program, const Lattice& lattice, const LatticePoint& center,
+                                      double radius_m) {
+    const std::vector<Span> reg = range_ops(program, lattice, center, radius_m, nullptr);
     std::vector<FieldRange> out;
     out.reserve(program.outputs.size());
     for (const FieldOutput& o : program.outputs) {
@@ -439,7 +477,297 @@ std::vector<FieldRange> lattice_range(const FieldProgram& program, const Lattice
     return out;
 }
 
-namespace {}  // namespace
+// ---- specialize: folding a program over a box (VCH-168) -------------------------------------------------------------
+
+namespace {
+
+/// Which of an op's three source words are registers (the rest: a position flag, or unused).
+std::array<bool, 3> register_inputs(Op op) {
+    switch (op) {
+        case Op::fbm:
+        case Op::axis:
+        case Op::spots:
+        case Op::altitude:
+        case Op::cells:
+        case Op::constant: return {false, false, false};
+        case Op::ridge:
+        case Op::remap:
+        case Op::clamp:
+        case Op::window:
+        case Op::terrace:
+        case Op::abs:
+        case Op::strata:
+        case Op::fold: return {true, false, false};
+        case Op::add:
+        case Op::mul:
+        case Op::min:
+        case Op::max: return {true, true, false};
+        case Op::blend: return {true, true, true};
+    }
+    return {false, false, false};
+}
+
+/// What an op became: itself, a constant, or the value of another op (an index into the op list).
+struct Folded {
+    enum Kind : std::uint8_t { live, constant, alias } kind = live;
+    float value = 0.0f;
+    std::size_t of = 0;
+};
+
+/// The evaluator's window at one value, in float (field_eval.cpp).
+float window_at(float x, const std::uint32_t* payload) {
+    const auto ramp_f = [](float v, float e0, float inv) {
+        const float t = std::min(std::max((v - e0) * inv, 0.0f), 1.0f);
+        return t * t * (3.0f - 2.0f * t);
+    };
+    const float up = payload[4] != 0 ? ramp_f(x, as_float(payload[0]), as_float(payload[1])) : 1.0f;
+    const float down = payload[5] != 0 ? 1.0f - ramp_f(x, as_float(payload[2]), as_float(payload[3])) : 1.0f;
+    return up * down;
+}
+
+}  // namespace
+
+FieldProgram specialize(const FieldProgram& program, const Lattice& lattice, const LatticePoint& center,
+                        double radius_m) {
+    std::vector<Span> span;
+    static_cast<void>(range_ops(program, lattice, center, radius_m, &span));
+    const std::uint32_t* w = program.words.data();
+    const std::size_t end = program.words.size();
+    std::vector<std::size_t> start;  // each op's first word
+    for (std::size_t pc = 0; pc < end; pc += op_header_words + w[pc + 5]) {
+        start.push_back(pc);
+    }
+    const std::size_t n = start.size();
+
+    // Fold, in op order. writer[r]: the op whose value register r holds there.
+    std::vector<Folded> fold(n);
+    std::vector<std::array<std::size_t, 3>> src(n);
+    std::array<std::size_t, max_registers> writer{};
+    const auto root = [&](std::size_t i) {
+        while (fold[i].kind == Folded::alias) {
+            i = fold[i].of;
+        }
+        return i;
+    };
+    bool changed = false;
+    for (std::size_t i = 0; i < n; ++i) {
+        const std::size_t pc = start[i];
+        const auto op = static_cast<Op>(w[pc]);
+        const std::uint32_t* payload = w + pc + op_header_words;
+        const std::array<bool, 3> regs = register_inputs(op);
+        for (std::size_t k = 0; k < 3; ++k) {
+            src[i][k] = regs[k] ? root(writer[w[pc + 2 + k]]) : 0;
+        }
+        const auto is_const = [&](std::size_t k) {
+            return regs[k] && fold[src[i][k]].kind == Folded::constant;
+        };
+        const auto value = [&](std::size_t k) {
+            return fold[src[i][k]].value;
+        };
+        // The evaluated input k lies in [lo, hi].
+        const auto lo_of = [&](std::size_t k) {
+            return span[src[i][k]].lo - span[src[i][k]].e;
+        };
+        const auto hi_of = [&](std::size_t k) {
+            return span[src[i][k]].hi + span[src[i][k]].e;
+        };
+        Folded f;
+        const auto make_const = [&](float v) {
+            f = {Folded::constant, v, 0};
+        };
+        const auto make_alias = [&](std::size_t k) {
+            f = {Folded::alias, 0.0f, src[i][k]};
+        };
+        switch (op) {
+            case Op::remap:
+                if (is_const(0)) {
+                    make_const(value(0) * as_float(payload[0]) + as_float(payload[1]));
+                }
+                break;
+            case Op::clamp: {
+                const float lo = as_float(payload[0]), hi = as_float(payload[1]);
+                if (is_const(0)) {
+                    make_const(std::min(std::max(value(0), lo), hi));
+                } else if (hi_of(0) <= static_cast<double>(lo)) {
+                    make_const(std::min(lo, hi));
+                } else if (lo_of(0) >= static_cast<double>(hi)) {
+                    make_const(hi);
+                }
+                break;
+            }
+            case Op::window: {
+                if (is_const(0)) {
+                    make_const(window_at(value(0), payload));
+                    break;
+                }
+                const bool has_lo = payload[4] != 0, has_hi = payload[5] != 0;
+                const double lo0 = as_float(payload[0]), hi0 = as_float(payload[2]);
+                // Past a ramp's far end by a margin for the float ramp's rounding.
+                const double lo1 = has_lo ? lo0 + (1.0 / as_float(payload[1])) * (1.0 + 1.0e-5) + 1.0e-30 : 0.0;
+                const double hi1 = has_hi ? hi0 + (1.0 / as_float(payload[3])) * (1.0 + 1.0e-5) + 1.0e-30 : 0.0;
+                if ((has_lo && hi_of(0) <= lo0) || (has_hi && lo_of(0) >= std::fabs(hi1) * 1.0e-6 + hi1)) {
+                    make_const(0.0f);
+                } else if ((!has_lo || lo_of(0) >= std::fabs(lo1) * 1.0e-6 + lo1) && (!has_hi || hi_of(0) <= hi0)) {
+                    make_const(1.0f);
+                }
+                break;
+            }
+            case Op::abs:
+                if (is_const(0)) {
+                    make_const(std::fabs(value(0)));
+                }
+                break;
+            case Op::add:
+                if (is_const(0) && is_const(1)) {
+                    make_const(value(0) + value(1));
+                } else if (is_const(0) && value(0) == 0.0f) {
+                    make_alias(1);
+                } else if (is_const(1) && value(1) == 0.0f) {
+                    make_alias(0);
+                }
+                break;
+            case Op::mul:
+                if ((is_const(0) && value(0) == 0.0f) || (is_const(1) && value(1) == 0.0f)) {
+                    make_const(0.0f);
+                } else if (is_const(0) && is_const(1)) {
+                    make_const(value(0) * value(1));
+                } else if (is_const(0) && value(0) == 1.0f) {
+                    make_alias(1);
+                } else if (is_const(1) && value(1) == 1.0f) {
+                    make_alias(0);
+                }
+                break;
+            case Op::blend:
+                if (is_const(0) && is_const(1) && is_const(2)) {
+                    make_const(value(0) + value(2) * (value(1) - value(0)));
+                } else if (is_const(2) && value(2) == 0.0f) {
+                    make_alias(0);
+                }
+                break;
+            case Op::min:
+            case Op::max: {
+                const bool a_below = hi_of(0) < lo_of(1);
+                const bool b_below = hi_of(1) < lo_of(0);
+                if (a_below || b_below) {
+                    make_alias((op == Op::min) == a_below ? 0 : 1);
+                }
+                break;
+            }
+            default: break;
+        }
+        if (f.kind == Folded::live && (regs[0] || regs[1] || regs[2]) && (!regs[0] || is_const(0)) &&
+            (!regs[1] || is_const(1)) && (!regs[2] || is_const(2))) {
+            // Every input a constant: the op's value is one too, computed by the interpreter itself.
+            FieldProgram one;
+            for (std::uint32_t k = 0; k < 3; ++k) {
+                if (regs[k]) {
+                    one.words.insert(one.words.end(), {static_cast<std::uint32_t>(Op::constant), k, 0u, 0u, 0u, 1u,
+                                                       std::bit_cast<std::uint32_t>(value(k))});
+                }
+            }
+            one.words.insert(one.words.end(), {w[pc], 3u, 0u, 1u, 2u, w[pc + 5]});
+            one.words.insert(one.words.end(), payload, payload + w[pc + 5]);
+            one.outputs.push_back({"v", 3u});
+            float v = 0.0f;
+            evaluate(one, lattice, std::span(&center, 1), std::span(&v, 1));
+            make_const(v);
+        }
+        changed = changed || f.kind != Folded::live;
+        fold[i] = f;
+        writer[w[pc + 1]] = i;
+    }
+    if (!changed) {
+        return program;
+    }
+
+    // What the outputs need, back to front.
+    std::vector<std::size_t> out_op;
+    std::vector<bool> needed(n, false);
+    for (const FieldOutput& o : program.outputs) {
+        out_op.push_back(root(writer[o.reg]));
+        needed[out_op.back()] = true;
+    }
+    for (std::size_t i = n; i-- > 0;) {
+        if (!needed[i] || fold[i].kind != Folded::live) {
+            continue;
+        }
+        const std::array<bool, 3> regs = register_inputs(static_cast<Op>(w[start[i]]));
+        for (std::size_t k = 0; k < 3; ++k) {
+            if (regs[k]) {
+                needed[src[i][k]] = true;
+            }
+        }
+    }
+
+    // Each needed op's last use; then registers anew, in op order (a result never shares a register with a source).
+    std::vector<std::size_t> last(n, 0);
+    for (std::size_t i = 0; i < n; ++i) {
+        if (!needed[i] || fold[i].kind != Folded::live) {
+            continue;
+        }
+        const std::array<bool, 3> regs = register_inputs(static_cast<Op>(w[start[i]]));
+        for (std::size_t k = 0; k < 3; ++k) {
+            if (regs[k]) {
+                last[src[i][k]] = std::max(last[src[i][k]], i);
+            }
+        }
+    }
+    std::vector<bool> pinned(n, false);
+    for (const std::size_t o : out_op) {
+        pinned[o] = true;
+    }
+    FieldProgram out;
+    out.sphere_radius_m = program.sphere_radius_m;
+    out.graph_hash = program.graph_hash;
+    std::vector<std::uint32_t> reg_of(n, 0);
+    std::vector<std::uint32_t> free_regs;
+    for (std::uint32_t r = max_registers; r-- > 0;) {
+        free_regs.push_back(r);
+    }
+    for (std::size_t i = 0; i < n; ++i) {
+        if (!needed[i]) {
+            continue;
+        }
+        if (free_regs.empty()) {
+            return program;
+        }
+        const std::uint32_t dst = free_regs.back();
+        free_regs.pop_back();
+        out.registers = std::max(out.registers, max_registers - static_cast<std::uint32_t>(free_regs.size()));
+        reg_of[i] = dst;
+        const std::size_t pc = start[i];
+        if (fold[i].kind == Folded::constant) {
+            out.words.insert(out.words.end(), {static_cast<std::uint32_t>(Op::constant), dst, 0u, 0u, 0u, 1u,
+                                               std::bit_cast<std::uint32_t>(fold[i].value)});
+        } else {
+            const auto op = static_cast<Op>(w[pc]);
+            const std::array<bool, 3> regs = register_inputs(op);
+            std::array<std::uint32_t, 3> s3{w[pc + 2], w[pc + 3], w[pc + 4]};
+            for (std::size_t k = 0; k < 3; ++k) {
+                if (regs[k]) {
+                    s3[k] = reg_of[src[i][k]];
+                }
+            }
+            out.words.insert(out.words.end(), {w[pc], dst, s3[0], s3[1], s3[2], w[pc + 5]});
+            out.words.insert(out.words.end(), w + pc + op_header_words, w + pc + op_header_words + w[pc + 5]);
+            if (op == Op::fbm) {
+                out.noise_octaves += w[pc + op_header_words];
+            }
+            // Free sources whose last use this is.
+            for (std::size_t k = 0; k < 3; ++k) {
+                const std::size_t j = src[i][k];
+                if (regs[k] && last[j] == i && !pinned[j]) {
+                    last[j] = n;  // freed once
+                    free_regs.push_back(reg_of[j]);
+                }
+            }
+        }
+    }
+    for (std::size_t o = 0; o < program.outputs.size(); ++o) {
+        out.outputs.push_back({program.outputs[o].name, reg_of[out_op[o]]});
+    }
+    return out;
+}
 
 std::vector<FieldBound> lattice_bounds(const FieldProgram& program) {
     std::vector<FieldBound> bounds;

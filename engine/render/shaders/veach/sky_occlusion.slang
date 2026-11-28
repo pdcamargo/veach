@@ -119,6 +119,9 @@ struct SkyArc {
     float hi;
     float2 lit_occluder;  ///< per light slot: whether what hides the sky there is sunlit (0 or 1)
     float2 lit_ground;    ///< per light slot: the sunlit share of the ground there
+    /// The share of the hidden arc that is the underside of a slab (a ceiling, a roof seen from below): it faces down,
+    /// so no sun above the horizontal lights it, whatever lights the air in front of it.
+    float underside;
 };
 
 /// What the ambient table's evaluation needs from the occlusion, for one surface (sky_ambient_occluded).
@@ -138,6 +141,7 @@ struct SkyOcclusionTerms {
     float3 axis_y;
     float2 lit_blocked;      ///< per light slot: the sunlit share of what hides the sky
     float2 lit_below;        ///< per light slot: the sunlit share of the ground
+    float underside;         ///< the share of what hides the sky that is a slab's underside (SkyArc::underside)
     float specular_blocked;  ///< the share of the specular lobe the scene hides above the horizontal
     float specular_below;    ///< the share of the specular lobe below the horizontal
     float4 lights[2];        ///< SkyOcclusionFrame::lights
@@ -194,6 +198,7 @@ SkyOcclusionTerms sky_occlusion_terms(SkyOcclusionFrame f, SkyArc arcs[8], float
     float below = 0.0;
     float2 lit_blocked = float2(0.0, 0.0);
     float2 lit_below = float2(0.0, 0.0);
+    float underside = 0.0;
     for (uint k = 0; k < sky_azimuths; ++k) {
         const SkyArc arc = arcs[k];
         // The normal's hemisphere in this azimuth's vertical half-plane: elevations within 90 degrees of delta.
@@ -224,6 +229,7 @@ SkyOcclusionTerms sky_occlusion_terms(SkyOcclusionFrame f, SkyArc arcs[8], float
         below += g;
         lit_blocked += m * arc.lit_occluder;
         lit_below += g * arc.lit_ground;
+        underside += m * arc.underside;
         if (k == r0) {
             spec_lo += (1.0 - r_share) * arc.lo;
             spec_hi += (1.0 - r_share) * arc.hi;
@@ -237,6 +243,7 @@ SkyOcclusionTerms sky_occlusion_terms(SkyOcclusionFrame f, SkyArc arcs[8], float
     t.below = below / sky_pi;
     t.lit_blocked = blocked > 1e-6 ? lit_blocked / blocked : float2(1.0, 1.0);
     t.lit_below = below > 1e-6 ? lit_below / below : float2(1.0, 1.0);
+    t.underside = blocked > 1e-6 ? underside / blocked : 0.0;
     // The specular lobe as an arc of elevations around the reflection, as wide as two GGX alphas each way.
     const float elevation = asin(clamp(dot(dominant, t.up), -1.0, 1.0));
     const float width = clamp(2.0 * alpha, 0.05, sky_half_pi);

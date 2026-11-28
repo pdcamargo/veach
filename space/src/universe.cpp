@@ -9,6 +9,7 @@
 #include <veach/space/biome_module.hpp>
 #include <veach/space/clock.hpp>
 #include <veach/space/gen/address.hpp>
+#include <veach/space/ocean.hpp>
 #include <veach/space/orrery.hpp>
 #include <veach/space/sun.hpp>
 #include <veach/space/surface.hpp>
@@ -35,9 +36,9 @@ math::dquat quat_of(const Orientation& o) {
 }
 
 std::string key_of(const Universe& u) {
-    return std::format("{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}", u.seed, u.system, u.scale, u.orbit_scale,
+    return std::format("{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}", u.seed, u.system, u.scale, u.orbit_scale,
                        u.atmosphere_exponent, u.relief_exponent, u.gravity, u.day, u.habitability_bias, u.home,
-                       u.start_tick, u.surface_colors, u.terrain, u.planet_type);
+                       u.start_tick, u.surface_colors, u.terrain, u.planet_type, u.tide);
 }
 
 Result<UniverseConfig> config_of(const Universe& u) {
@@ -152,6 +153,68 @@ Result<> make_terrain(World& world, UniverseWorld& u, const RealizedBody& b, con
     }
     u.densities_[b.index] = density;
     u.planets_[b.index] = planet;
+    // The body's sea, when its planet type has a sea level (ocean.hpp): the mask from this terrain.
+    u.oceans_.erase(b.index);
+    if (planet != nullptr && planet->type().sea_level) {
+        const auto wind = u.winds_.find(b.index);
+        auto ocean = body_ocean(u.system_, b, *planet, wind != u.winds_.end() ? wind->second : nullptr,
+                                {.tide_multiplier = u.tide_multiplier_}, services(world).find<JobSystem>());
+        if (ocean != nullptr) {
+            const water::OceanMask& mask = *ocean->desc().mask;
+            std::vector<float> ground = mask.ground_m;
+            std::ranges::sort(ground);
+            const auto percentile = [&](double p) {
+                return ground.empty()
+                           ? 0.0
+                           : static_cast<double>(
+                                 ground[static_cast<std::size_t>(p * static_cast<double>(ground.size() - 1))]);
+            };
+            log::info("space",
+                      "{}: sea level {:.1f} m above the radius, ocean {:.1f} % of the surface ({} cells), {} basin "
+                      "cells stay dry; the ground's 10th, 50th and 90th percentiles {:.0f}, {:.0f}, {:.0f} m above sea "
+                      "level; mask {:016x}",
+                      b.name, ocean->desc().radius_m - b.radius,
+                      100.0 * mask.ocean_cells / static_cast<double>(mask.kind.size()), mask.ocean_cells,
+                      mask.basin_cells, percentile(0.1), percentile(0.5), percentile(0.9), mask.hash());
+            // A few coasts (an ocean cell beside land) for the planet lab's camera, at debug level.
+            int coasts = 0;
+            for (std::size_t c = 0; c < mask.kind.size() && coasts < 4; c += 997) {
+                for (std::size_t k = c; k < std::min(c + 997, mask.kind.size()); ++k) {
+                    const std::size_t cells = mask.cells;
+                    const std::size_t i = k % cells;
+                    if (mask.kind[k] != water::OceanMask::ocean || i + 1 >= cells ||
+                        mask.kind[k + 1] != water::OceanMask::land) {
+                        continue;
+                    }
+                    const math::dvec3 d = mask.cell_direction(static_cast<std::uint32_t>(k / (cells * cells)),
+                                                              static_cast<std::uint32_t>(i),
+                                                              static_cast<std::uint32_t>((k / cells) % cells));
+                    log::debug("space", "{}: a coast near latitude {:.3f}, longitude {:.3f}", b.name,
+                               std::asin(d.y) * 180.0 / pi, std::atan2(-d.z, d.x) * 180.0 / pi);
+                    ++coasts;
+                    break;
+                }
+            }
+            // And open sea on a cube-face edge (the waves' chart blends faces there, ADR 0110).
+            for (std::size_t k = 0; k < mask.kind.size(); k += 7) {
+                const std::size_t cells = mask.cells;
+                const std::size_t i = k % cells;
+                const std::size_t j = (k / cells) % cells;
+                if (i + 1 != cells || j < cells / 4 || j > 3 * cells / 4 || mask.kind[k] != water::OceanMask::ocean ||
+                    mask.kind[k - 3] != water::OceanMask::ocean) {
+                    continue;
+                }
+                const math::dvec3 d = mask.cell_direction(static_cast<std::uint32_t>(k / (cells * cells)),
+                                                          static_cast<std::uint32_t>(i), static_cast<std::uint32_t>(j));
+                log::debug("space", "{}: open sea on a face edge near latitude {:.3f}, longitude {:.3f}", b.name,
+                           std::asin(d.y) * 180.0 / pi, std::atan2(-d.z, d.x) * 180.0 / pi);
+                break;
+            }
+            if (mask.ocean_cells > 0) {
+                u.oceans_[b.index] = std::move(ocean);  // a sea level under all the ground is no sea
+            }
+        }
+    }
     u.options_[b.index] = options;
     voxel::TerrainSettings ts;
     ts.octree = voxel::OctreeBounds::around_origin(density->max_extent() + 16.0);
@@ -202,6 +265,12 @@ void build(World& world, Entity e, UniverseWorld& u, const Universe& settings) {
         return;
     }
     u.system_ = system;
+    u.tide_multiplier_ = settings.tide;
+    if (const WindStub* stub = e.try_get<WindStub>()) {
+        u.winds_[home->index] = std::make_shared<water::SteadyWind>(stub->speed, stub->heading * pi / 180.0);
+    } else {
+        u.winds_[home->index] = std::make_shared<water::SteadyWind>(WindStub{}.speed, WindStub{}.heading * pi / 180.0);
+    }
     u.backdrop_ = system_backdrop(system->config);
     u.home_ = home->index;
     u.key_ = key;
@@ -344,6 +413,36 @@ void extract_reflectors(const UniverseWorld& u, const PositionOf& position_of, c
 }
 
 /// The sky: the body with an atmosphere nearest the camera (relative to its radius), the sun from the orbit tree.
+/// The sea of the body whose fixed frame the camera is in (ADR 0110): the OceanFrame of its canonical waves, and the
+/// camera's medium from its surface.
+void extract_ocean(const World& world, const UniverseWorld& u, OceanFrames& frames, render::RenderWorld& out) {
+    if (!u.ready() || out.views.empty()) {
+        return;
+    }
+    render::RenderView& view = out.views.front();
+    for (const auto& [index, ocean] : u.oceans_) {
+        const Entity fixed(world, u.frames_.at(index).fixed);
+        const Entity render_frame = out.space.frame != 0 ? Entity(world, out.space.frame) : Entity{};
+        const auto pose = frame_pose(world, fixed, render_frame);
+        if (!pose) {
+            continue;
+        }
+        // The camera in the body-fixed frame, in double: the render frame's camera, moved by the inverse pose.
+        const math::dvec3 camera = out.space.origin + math::dvec3(view.position);
+        const math::dvec3 body_fixed = math::transpose(pose->rotation) * (camera - pose->position);
+        if (math::length(body_fixed) > 4.0 * ocean->desc().radius_m || !water_in_reach(*ocean, body_fixed)) {
+            continue;  // far away, or no water the rings could reach
+        }
+        apply_camera_medium(*ocean, body_fixed, u.tick(), fixed.id(), view.medium);
+        out.emplace<render::OceanFrame>(frames.build(*ocean, {.camera_body_fixed = body_fixed,
+                                                              .render_from_body = pose->rotation,
+                                                              .camera_render = view.position,
+                                                              .tick = u.tick(),
+                                                              .surface = fixed.id()}));
+        return;
+    }
+}
+
 void extract_sky(const World& world, const UniverseWorld& u, render::RenderWorld& out) {
     if (!u.ready() || out.views.empty()) {
         return;
@@ -514,6 +613,18 @@ std::shared_ptr<const voxel::ProgramDensity> UniverseWorld::density(std::uint32_
     return it == densities_.end() ? nullptr : it->second;
 }
 
+std::shared_ptr<const water::Ocean> UniverseWorld::ocean(std::uint32_t body) const {
+    const auto it = oceans_.find(body);
+    return it != oceans_.end() ? it->second : nullptr;
+}
+
+void UniverseWorld::set_wind(std::uint32_t body, std::shared_ptr<const water::WindField> wind) {
+    winds_[body] = wind;
+    if (const auto it = oceans_.find(body); it != oceans_.end()) {
+        it->second = with_wind(*it->second, std::move(wind));
+    }
+}
+
 std::shared_ptr<const PlanetTerrain> UniverseWorld::planet(std::uint32_t body) const {
     const auto it = planets_.find(body);
     return it == planets_.end() ? nullptr : it->second;
@@ -588,6 +699,11 @@ UniverseModule::UniverseModule(World& world) {
         .member(&Universe::start_tick, "start_tick")
         .member(&Universe::terrain, "terrain")
         .member(&Universe::planet_type, "planet_type")
+        .member(&Universe::tide, "tide")
+        .add<Scriptable>();
+    world.component<WindStub>()
+        .member(&WindStub::speed, "speed")
+        .member(&WindStub::heading, "heading")
         .add<Scriptable>();
     world.component<CelestialFrame>()
         .member(&CelestialFrame::body, "body")
@@ -621,9 +737,23 @@ UniverseModule::UniverseModule(World& world) {
             write_poses(w, *state, clock.tick);
         });
 
+    // The stub wind over home's sea (VCH-154 replaces it): a changed WindStub turns the waves to it.
+    world.observer<const WindStub>("WindStubSet").event(OnSet).each([state](Entity, const WindStub& stub) {
+        if (state->ready()) {
+            state->set_wind(state->home().index,
+                            std::make_shared<water::SteadyWind>(stub.speed, stub.heading * pi / 180.0));
+        }
+    });
+
     if (auto* renderer = services(world).find<render::Renderer>()) {
         renderer->add_extractor("universe_sky",
                                 [state](const World& w, render::RenderWorld& out) { extract_sky(w, *state, out); });
+        // The sea under the camera (ADR 0110): its canonical waves for the OceanSurface feature, and the medium.
+        auto frames = std::make_shared<OceanFrames>();
+        renderer->add_extractor("universe_ocean", [state, frames](const World& w, render::RenderWorld& out) {
+            extract_ocean(w, *state, *frames, out);
+        });
+        renderer->add_feature(std::make_unique<render::OceanSurface>());
     }
 }
 

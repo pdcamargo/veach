@@ -47,7 +47,8 @@ add_executable(veach-tests
     voxel_tests.cpp
     terrain_material_tests.cpp
     terrain_distance_tests.cpp  # far terrain and LOD cross-fades (ADR 0104)
-    voxel_terrain_tests.cpp)
+    voxel_terrain_tests.cpp
+    water_tests.cpp)  # VCH-155: canonical water
 if(WIN32)
     target_sources(veach-tests PRIVATE dx12_tests.cpp)  # DX12 on WARP in hosted CI (ADR 0033)
 endif()

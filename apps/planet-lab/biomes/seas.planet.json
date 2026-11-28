@@ -1,0 +1,12 @@
+{
+  "$schema": "../../../schemas/planet.schema.json",
+  "veach_planet": 1,
+  "id": "lab:seas",
+  "extends": "space:temperate",
+  "version": 1,
+  "name": "Temperate with seas",
+  "description": "The water spike's planet (VCH-155): the temperate type with its sea level raised to 0.28 of the relief, so about a third of the ground is ocean. Never claims a body by itself; the planet lab forces it (PlanetLab.planet_type).",
+  "priority": -100,
+  "when": [{ "temperature_k": [0, 1] }],
+  "sea_level": 0.28
+}

@@ -172,7 +172,10 @@ void sky_ambient_occluded(SkyFrame s, float3 position, float3 camera, float3 dom
         const AmbientSun sun = ambient_sun(s, position, camera, i);
         const float3 r = ambient_sun_eval(sun, dominant, lobe);
         const uint slot = sky_light_slot(o, s.sun_directions[i].xyz);
-        const float lit_blocked = slot < 2 ? o.lit_blocked[slot] : o.sun_visible[min(i, 3u)];
+        // A sun no shadow map follows: whether the point sees it stands for what it sees, but for the undersides of
+        // slabs, which face away from a sun above the horizontal.
+        const float faces_sun = dot(s.sun_directions[i].xyz, sun.up) > 0.0 ? 1.0 - o.underside : 1.0;
+        const float lit_blocked = slot < 2 ? o.lit_blocked[slot] : o.sun_visible[min(i, 3u)] * faces_sun;
         const float lit_below = slot < 2 ? o.lit_below[slot] : o.sun_visible[min(i, 3u)];
         const float3 ground = ambient_sun_eval(sun, -sun.up, ambient_cosine_lobe);
         // What the surroundings in shade reflect: the sky's light on them (half of an upward face's, they are walls

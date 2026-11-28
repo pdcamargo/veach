@@ -223,6 +223,9 @@ export type RigidBody = {
 export type SceneInstance = {
 	path: string,
 }
+export type SealedInterior = {
+	sealed: boolean,
+}
 export type SkyMode = "physical" | "constant" | "none"
 export type Sky = {
 	mode: SkyMode,
@@ -337,10 +340,15 @@ export type Universe = {
 	start_tick: number,
 	terrain: string,
 	planet_type: string,
+	tide: number,
 }
 export type UniverseClock = {
 	tick: number,
 	rate: number,
+}
+export type WindStub = {
+	speed: number,
+	heading: number,
 }
 export type WindowMode = "windowed" | "fullscreen"
 export type Window = {
@@ -400,6 +408,7 @@ export type Veach = {
 		read RelativeMouse: Component<RelativeMouse>,
 		read RigidBody: Component<RigidBody>,
 		read SceneInstance: Component<SceneInstance>,
+		read SealedInterior: Component<SealedInterior>,
 		read Sky: Component<Sky>,
 		read SkyVisibility: Component<SkyVisibility>,
 		read Slice: Component<Slice>,
@@ -411,6 +420,7 @@ export type Veach = {
 		read Transform: Component<Transform>,
 		read Universe: Component<Universe>,
 		read UniverseClock: Component<UniverseClock>,
+		read WindStub: Component<WindStub>,
 		read Window: Component<Window>,
 	},
 }

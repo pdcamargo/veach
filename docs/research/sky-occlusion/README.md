@@ -93,3 +93,68 @@ VEACH_SP14=exposure VEACH_SP14_FROM=650 VEACH_SP14_HOLD=1 build/release/apps/lab
 zsh docs/research/sky-occlusion/scripts/sweep.sh                      # edit its paths to your tree
 build/debug/tests/veach-tests -tc="*skyocc*"
 ```
+
+## VCH-166: SP-14's cave
+
+[ADR 0109](../../adr/0109-sky-occlusion-amendments-from-vch-166.md). Apple M5 Max, Metal, release builds, 2026-11-28,
+dark adaptation and bloom on (ADR 0107). "Before" is main at `bd95ed4`, "after" this change; both with the sky
+occlusion on. Screenshots in [vch-166/](vch-166/).
+
+With the occlusion on, SP-14's cave, 20 m in, metered EV100 10.2 and looked sky-lit: an even blue-grey with bright
+stripes. Four defects, all in the trace: its steps could land on both sides of a wall half a meter thick, a texel, and
+the sky behind it showed through (the stripes); a wall in the point's own texel was never read; a lit test outside
+every cascade (behind the camera) read as sunlit, so walls behind the camera bounced sunlit ground into a cave whose
+roof alone was in the sun; the point in front of an arc of wall and ceiling could sit over the roof, in the sun.
+
+**The cave is that bright.** On the same cave with the noon sun on its roof and its mouth in the shade (`skyocc.AC7`,
+boxes of albedo 0.6), the path tracer puts the back wall and the floor 20 m in at mid-grey at EV100 10. Main was more
+than a stop brighter; after, the real-time image is within a stop (a third of a stop bright on the back wall, half a
+stop on the floor). A mouth 12 x 10 m lets in about 5 % of the open sky's light at the back wall, and the walls
+interreflect it. SP-14's EV 3.1 came from its `SkyVisibility` stand-in (0.0003 inside), which the occlusion replaces
+within its reach (ADR 0101 decision 4). A dark cave needs a narrower or deeper one, or a bend.
+
+A model that shaded shut-in surroundings (a chamber's walls and floor under a slab) with the sky the point itself sees
+was tried and dropped: it left the cave black where the path tracer shows mid-grey.
+
+| | before | after |
+|---|---|---|
+| SP-14's cave, 20 m in (EV100 10.2 before, 9.6 after) | ![](vch-166/cave_before.png) | ![](vch-166/cave_after.png) |
+| SP-14's cave, turned to the mouth | ![](vch-166/mouth_before.png) | ![](vch-166/mouth_after.png) |
+| Bistro at sunset (the golden's view) | ![](vch-166/bistro_sunset_before.png) | ![](vch-166/bistro_sunset_after.png) |
+| Bistro at noon | ![](vch-166/bistro_noon_before.png) | ![](vch-166/bistro_noon_after.png) |
+| The slice at s = 1, from the bottom of the dug hole | ![](vch-166/hole_before.png) | ![](vch-166/hole_after.png) |
+
+| | path tracer | real time, after |
+|---|---|---|
+| `skyocc.AC7`'s cave at EV100 10 | ![](vch-166/ac7_cave_photo.png) | ![](vch-166/ac7_cave_after.png) |
+| Bistro at sunset | ![](vch-166/bistro_sunset_photo.png) | ![](vch-166/bistro_sunset_after.png) |
+| Bistro at noon | ![](vch-166/bistro_noon_photo.png) | ![](vch-166/bistro_noon_after.png) |
+
+- **The cave.** No stripes; the walls, floor and back wall even. Its light is the sky's blue-grey where the path
+  tracer's is neutral (half of what comes in through the mouth is sunlit ground); the side walls read a stop bright
+  against it (the 8 azimuths' 45-degree sectors see the mouth wider than it is). Left as is.
+- **The mouth.** Before, the side walls and the floor saw the sky through the walls (stripes, bright walls); after,
+  they are lit by the mouth only.
+- **Bistro.** Mean FLIP against photo mode (512 samples, `PhotoMode { samples_per_frame = 32, max_bounces = 6 }` on
+  the golden scripts' camera, 16 frames): sunset 0.163 before, 0.156 after; noon 0.455 before, 0.410 after. The
+  sunset facade still reads as shadowed; at noon the smudges near the top of the facade (walls behind the camera
+  read as sunlit) are gone. Goldens regenerated, mean FLIP against the old: Bistro at noon 0.112, at sunset 0.041,
+  terrain materials 0.018. No other golden moved.
+- **The dug hole.** Unchanged to the eye; the lower walls a little brighter.
+
+Cost, GPU ms, Bistro at 2560 x 1440, two rounds (`scripts/time.py`):
+
+| | trace + blur, before | after |
+|---|---|---|
+| noon | 0.314 / 0.301 | 0.431 / 0.428 |
+| sunset | 0.302 / 0.291 | 0.430 / 0.426 |
+
+The steps are most of it: the same trace with 12 steps costs 0.33 ms at noon; the height-map walks for lit tests
+outside the cascades 0.03 ms. Under the spec's 0.5 ms. In the slice at 1280 x 720, at the dug hole: 0.18 ms before,
+0.18 after (a walk stops once a wall hides everything).
+
+```sh
+VEACH_EXPOSURE_REPORT=1 VEACH_SP14=exposure VEACH_SP14_FROM=650 VEACH_SP14_HOLD=1 VEACH_SP14_SIZE=1280x720 \
+    build/release/apps/lab/veach-lab --rhi metal --headless --frames 120 --screenshot cave.png  # apps/lab; 950: mouth
+build/debug/tests/veach-tests -tc="*skyocc.AC7*" -s      # the cave against the path tracer
+```

@@ -226,6 +226,9 @@ export type RuntimeMeshDemo = {
 export type SceneInstance = {
 	path: string,
 }
+export type SealedInterior = {
+	sealed: boolean,
+}
 export type SkyMode = "physical" | "constant" | "none"
 export type Sky = {
 	mode: SkyMode,
@@ -388,6 +391,7 @@ export type Veach = {
 		read RigidBody: Component<RigidBody>,
 		read RuntimeMeshDemo: Component<RuntimeMeshDemo>,
 		read SceneInstance: Component<SceneInstance>,
+		read SealedInterior: Component<SealedInterior>,
 		read Sky: Component<Sky>,
 		read SkyVisibility: Component<SkyVisibility>,
 		read SpaceBackdrop: Component<SpaceBackdrop>,

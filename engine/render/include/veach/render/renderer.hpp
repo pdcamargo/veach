@@ -36,6 +36,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <typeindex>
@@ -141,6 +142,14 @@ struct RenderView {
     /// own projection by `jitter` (jittered_view_projection) and publishes motion without it.
     bool temporal_aa = false;
     math::vec2 jitter{0.0f};  ///< pixels (+x right, +y down), within half a pixel of the center; 0 without TAA
+    /// What the camera is in (ADR 0060's camera_medium, docs/specs/water/spec.md). Extraction gives `interior` to a
+    /// camera with a SealedInterior and `air` to the others; a module's extractor that knows the media refines it (the
+    /// toolbox's ocean: `water` below its canonical surface). Underwater rendering (VCH-155) will read it.
+    struct CameraMedium {
+        Medium kind = Medium::air;
+        std::uint64_t body = 0;  ///< the frame entity of the body whose air or water it is; 0: none
+        float depth_m = 0.0f;    ///< water: how far below the surface over the camera (negative above it)
+    } medium;
 };
 
 /// The sub-pixel offset of frame `frame` (ADR 0061): the Halton (2, 3) sequence of length 8, points 1 to 8, minus half
@@ -273,6 +282,45 @@ private:
     std::map<std::string, GraphResource, std::less<>> entries_;
 };
 
+class RenderFeature;
+
+/// visibility.x of a pixel a forward surface drew in the transparent stage: this bit, and its surface id in the low 24
+/// bits (temporal AA tells surfaces apart by it; an instance index never reaches this bit).
+inline constexpr std::uint32_t forward_surface_bit = 0x80000000u;
+/// A forward surface's 24-bit id from a stable key (an entity, a hash): the same every frame.
+[[nodiscard]] std::uint32_t forward_surface_id(std::uint64_t key);
+
+/// ADR 0060's transparent stage, as built (ADR 0110): the frame's targets after opaque shading and before temporal AA,
+/// handed to every feature's record_transparent. What a feature draws here writes depth, motion and a surface id like
+/// opaque geometry, so temporal AA treats it as a surface (water, glass, particles). Draw with `view_projection`
+/// (jittered), test and write `depth` (reverse-Z, greater_equal), write pre-exposed radiance (alpha 1) into color
+/// target 0, motion (previous minus current UV, without the jitter: realtime_visibility.slang's motion_of) into 1 and
+/// {forward_surface_bit | id, 0} into 2.
+struct TransparentStage {
+    const RenderView* view = nullptr;
+    math::mat4 view_projection{1.0f};           ///< jittered: what this frame's pixels see
+    math::mat4 previous_view_projection{1.0f};  ///< last frame's without jitter, in this frame's render space
+    math::vec2 jitter_uv{0.0f};                 ///< this frame's jitter in UV: subtract it from the current position
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    GraphResource radiance;    ///< rgba16_float, pre-exposed radiance: color target 0
+    GraphResource motion;      ///< rg16_float: color target 1
+    GraphResource visibility;  ///< rg32_uint: color target 2
+    GraphResource depth;       ///< depth32_float, reverse-Z
+    /// The opaque image (rgba16_float) and its depth (r32_float) before the stage, sampled, for refraction and depth
+    /// fades: present when any feature's reads_opaque_copy() is true.
+    std::optional<GraphResource> opaque_radiance;
+    std::optional<GraphResource> opaque_depth;
+    /// The lighting the shade pass uses: the SkyFrame (ADR 0038), the lights (LightRecord), the sun shadow maps
+    /// (ShadowFrame), and with auto-exposure its state (the pre-exposure is element 0's y).
+    rhi::BufferHandle sky;
+    rhi::BufferHandle lights;
+    std::uint32_t light_count = 0;
+    rhi::BufferHandle shadows;
+    std::optional<GraphResource> exposure_state;
+    std::function<void(PassBuilder&)> read_lighting;  ///< declares every read the lighting above needs
+};
+
 /// What a feature gets each frame.
 struct FrameContext {
     rhi::Device& device;
@@ -288,6 +336,8 @@ struct FrameContext {
     UploadRing* uploads = nullptr;
     /// This frame's shared resources (FrameBlackboard); never null in a frame.
     FrameBlackboard* blackboard = nullptr;
+    /// The prepared features in registration order: the real-time renderer calls their stage hooks.
+    std::span<RenderFeature* const> features;
 };
 
 /// The frame's target size: the primary window's, or 1280x720 when nothing says otherwise.
@@ -302,6 +352,13 @@ public:
     /// Called once before the first frame. A failure disables the feature (and is logged).
     [[nodiscard]] virtual Result<> prepare(rhi::Device& device) = 0;
     virtual void record(RenderGraph& graph, const FrameContext& frame) = 0;
+    /// The transparent stage (TransparentStage): called by the real-time renderer inside its own record, after opaque
+    /// shading, for every prepared feature in registration order (so possibly before this feature's record() of the
+    /// same frame). Photo mode has no stage.
+    virtual void record_transparent(RenderGraph& /*graph*/, const FrameContext& /*frame*/,
+                                    const TransparentStage& /*stage*/) {}
+    /// True to get TransparentStage::opaque_radiance and opaque_depth (a copy each frame).
+    [[nodiscard]] virtual bool reads_opaque_copy() const { return false; }
 };
 
 inline constexpr rhi::Format scene_color_format = rhi::Format::rgba8_unorm;

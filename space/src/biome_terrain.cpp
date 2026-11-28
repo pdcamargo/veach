@@ -7,6 +7,7 @@
 #include "surface_internal.hpp"
 
 #include <veach/core/hash.hpp>
+#include <veach/core/jobs.hpp>
 #include <veach/core/suggest.hpp>
 #include <veach/procgen/sandbox.hpp>
 #include <veach/space/realization.hpp>
@@ -421,7 +422,7 @@ double zero_slope(double octaves) {
     return 0.96 + 0.26 * (octaves - 1.0);
 }
 
-/// space:canyons@3 (docs/guides/biomes.md, ADR 0110). A potential e in [0, 1] (0 the plateau, 1 the river) from a
+/// space:canyons@3 (docs/guides/biomes.md, ADR 0111). A potential e in [0, 1] (0 the plateau, 1 the river) from a
 /// drainage network: the main canyon (1 - x^2 from the river to its rim), side canyons that join it (their floors
 /// rise from the main floor to the plateau by `reach` half widths out, so they eat back into the plateau and end in
 /// amphitheaters), their forks (the same again off the side canyons, a third the size) and chutes on every wall.
@@ -652,7 +653,7 @@ Result<Lowered> lower_ranges(Builder& g, const Ctx& ctx, const json& params, con
     return Lowered{g.add(s + "sum", base, delta), delta, {}};
 }
 
-/// space:ranges@2 (ADR 0110): a chain along a belt (a low noise's zero line): the belt lifts the ground as a bell (the
+/// space:ranges@2 (ADR 0111): a chain along a belt (a low noise's zero line): the belt lifts the ground as a bell (the
 /// main divide down its middle, foothills to its edges), massifs and passes along it, and a ridged multifractal from
 /// `wavelength` down `octaves` octaves carves it: each octave a noise's zero lines turned into sharp crests (warped by
 /// another noise, so they wander like real divides), weighted by the octave above it, so spurs branch off the ridges
@@ -1506,6 +1507,46 @@ Result<std::shared_ptr<const PlanetTerrain>> planet_terrain(const StarSystem& sy
     }
     out->impl_ = std::move(impl);
     return std::shared_ptr<const PlanetTerrain>(std::move(out));
+}
+
+std::vector<float> PlanetTerrain::heights(std::span<const math::dvec3> positions, JobSystem* jobs) const {
+    const Impl& m = *impl_;
+    std::vector<float> out(positions.size(), 0.0f);
+    const procgen::Lattice lattice{.spacing_m = 0.5, .origin_m = {0.0, 0.0, 0.0}};
+    for (const Impl::Query& q : m.queries) {
+        const auto at = std::find(q.names.begin(), q.names.end(), "height");
+        if (at == q.names.end()) {
+            continue;
+        }
+        const auto column = static_cast<std::size_t>(at - q.names.begin());
+        const std::size_t outputs = q.names.size();
+        const auto run = [&](std::size_t begin, std::size_t end) {
+            std::vector<procgen::LatticePoint> points;
+            points.reserve(end - begin);
+            for (std::size_t i = begin; i < end; ++i) {
+                const math::dvec3& p = positions[i];
+                points.push_back({static_cast<std::int64_t>(std::floor(p.x / 0.5 + 0.5)),
+                                  static_cast<std::int64_t>(std::floor(p.y / 0.5 + 0.5)),
+                                  static_cast<std::int64_t>(std::floor(p.z / 0.5 + 0.5))});
+            }
+            std::vector<float> values(points.size() * outputs);
+            procgen::evaluate(q.program, lattice, points, values);
+            for (std::size_t i = 0; i < points.size(); ++i) {
+                out[begin + i] = values[column * points.size() + i];  // planar
+            }
+        };
+        constexpr std::size_t grain = 512;
+        if (jobs != nullptr) {
+            jobs->parallel_for("planet heights", positions.size(), grain,
+                               [&](std::size_t begin, std::size_t end) { run(begin, end); });
+        } else {
+            for (std::size_t b = 0; b < positions.size(); b += grain) {
+                run(b, std::min(b + grain, positions.size()));
+            }
+        }
+        break;
+    }
+    return out;
 }
 
 TerrainPoint PlanetTerrain::query(const math::dvec3& position) const {

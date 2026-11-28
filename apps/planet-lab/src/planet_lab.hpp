@@ -29,11 +29,12 @@ struct PlanetLab {
     double hour = 10.0;             ///< hold the sun at this local solar time where the camera is; < 0: let it run
 };
 
-/// Where the camera is, over the home planet's body-fixed frame. Scriptable.
+/// Where the camera is, over the home planet's body-fixed frame (above the ground or the sea, whichever is higher).
+/// Scriptable.
 struct PlanetCamera {
     double latitude = 20.0;    ///< degrees
     double longitude = 0.0;    ///< degrees, east
-    double altitude = 2000.0;  ///< m above the generated ground below the camera
+    double altitude = 2000.0;  ///< m above the generated ground below the camera, or the sea over it
     double heading = 0.0;      ///< degrees from north, clockwise
     double pitch = -15.0;      ///< degrees above the horizon (-90 straight down)
 };
@@ -45,6 +46,8 @@ struct PlanetLabReadout {
     std::string feature;  ///< the feature that changes the ground most under the camera
     double feature_m = 0.0;
     double ground_m = 0.0;  ///< the ground's height above the radius under the camera
+    /// The canonical sea's surface above the radius under the camera (waves and tide), 0 without a sea there.
+    double sea_m = 0.0;
     double temperature_c = 0.0;
     double moisture = 0.0;
     std::string terrain_hash;     ///< hex

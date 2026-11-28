@@ -121,7 +121,7 @@ sphere it is a heightfield ([ADR 0108](../adr/0108-landforms-on-the-sphere-and-l
 
 ### Canyons that look like canyons
 
-`space:canyons@3` ([ADR 0110](../adr/0110-canyon-systems-mountain-chains-and-chunk-programs.md)) cuts an erosion e
+`space:canyons@3` ([ADR 0111](../adr/0111-canyon-systems-mountain-chains-and-chunk-programs.md)) cuts an erosion e
 (0 on the plateau, 1 at the river) from a drainage network: the main canyon (`width` rim to rim, breathing by
 `widening`, meandering at `wavelength`), side canyons a third as wide whose floors rise from the main floor to the
 plateau `reach` half widths out (`tributaries`: how deep they join), their forks a third as wide again (`forks`),
@@ -161,7 +161,9 @@ The highest-priority type whose `when` holds claims a body (`atmosphere` kinds, 
 `temperature_k` [lo, hi)); a type without `when` claims whatever is left. The climate: temperature is the body's mean
 (plus `greenhouse_k`, clamped to `mean_c`) + `equator_c` − `pole_drop_c` sin² latitude − `lapse_c` × altitude ±
 `wobble_c`; moisture is a continental noise, a little drier up high, times `moisture_scale` plus `moisture_bias`.
-`sea_level` is recorded for water (VCH-155); nothing floods yet.
+`sea_level` (a fraction of the relief above the radius) sets the body's sea: the ocean is the ground below it that
+reaches the open sea, a cut-off hollow below it stays dry (nothing floods, ADR 0106). The built-in temperate type's
+ground is almost all above its 0.02: see the [water guide](water.md) for a planet type with seas.
 
 ## Override, extend, add
 

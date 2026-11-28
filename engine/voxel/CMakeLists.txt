@@ -14,3 +14,9 @@ veach_add_engine_library(voxel
         src/surface_nets.cpp
         src/terrain.cpp
     PUBLIC_DEPS veach::core veach::procgen)
+# Terrain sampling evaluates dozens of noise octaves per sample: unoptimized, a debug planet takes minutes to stream
+# and its tests time out. Debug builds optimize this area as they do Jolt (VeachDependencies.cmake); results are
+# unchanged, since the strict floating-point flags still apply (ADR 0043). Clang only: MSVC's /O2 conflicts with /RTC1.
+if(NOT MSVC)
+    target_compile_options(veach_voxel PRIVATE $<$<CONFIG:Debug>:-O2>)
+endif()

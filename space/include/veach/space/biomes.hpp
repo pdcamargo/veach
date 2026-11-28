@@ -1,6 +1,6 @@
 #pragma once
 
-// Biomes and terrain features (docs/specs/biomes/spec.md, ADR 0102; guide: docs/guides/biomes.md).
+// Biomes and terrain features (docs/specs/biomes/spec.md, ADR 0103; guide: docs/guides/biomes.md).
 //
 // A planet's ground is creator data: a *planet type* (`<name>.planet.json`) and the *biomes* it lists
 // (`<name>.biome.json`), with optional Luau hooks (`<name>.biome.luau`). The toolbox ships built-in ones
@@ -67,7 +67,7 @@ struct SlotSpec {
 };
 
 /// What a scatter set places: a handmade model (an asset path or id) or a procedural generator (an id and its
-/// parameters; VCH-152), placed by the same rules. Declared now, consumed by the scatter engine (VCH-155).
+/// parameters; VCH-152), placed by the same rules. Declared now, consumed by the scatter engine (VCH-159).
 struct ScatterItem {
     std::string model;      ///< asset path or id; empty for a generator
     std::string generator;  ///< "space:plant@1"; empty for a model
@@ -142,7 +142,7 @@ struct PlanetTypeSpec {
     std::vector<std::string> biomes;
     std::string colors = "palette";   ///< what "automatic" surface colors are on it: "scanned" or "palette"
     double cave_depth_m = 500.0;      ///< the cave band below the generated surface (ADR 0053)
-    std::optional<double> sea_level;  ///< fraction of the relief; a seam until oceans exist (VCH-156)
+    std::optional<double> sea_level;  ///< fraction of the relief; a seam until water exists (VCH-155)
     std::string source;
     std::uint64_t content_hash = 0;
 };

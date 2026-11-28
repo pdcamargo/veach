@@ -5,9 +5,9 @@
 # (ADR 0043).
 add_library(veach_space STATIC
     src/atmosphere.cpp  # spike SP-10 (VCH-086)
-    src/biome_terrain.cpp # VCH-154: biomes and features lowered to field graphs, the point query
-    src/biomes.cpp        # VCH-154: the biome catalog (built-in and project files)
-    src/biome_module.cpp  # VCH-154: biome files as assets, hot reload, the planet MCP tools
+    src/biome_terrain.cpp # VCH-158: biomes and features lowered to field graphs, the point query
+    src/biomes.cpp        # VCH-158: the biome catalog (built-in and project files)
+    src/biome_module.cpp  # VCH-158: biome files as assets, hot reload, the planet MCP tools
     "${CMAKE_CURRENT_BINARY_DIR}/builtin_biomes.cpp"
     src/backdrop.cpp      # VCH-133: the system's space backdrop
     src/clock.cpp

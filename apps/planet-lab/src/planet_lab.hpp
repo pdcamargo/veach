@@ -1,6 +1,6 @@
 #pragma once
 
-// The planet lab (docs/specs/biomes/spec.md, VCH-154): one generated planet, its biomes and terrain features, a camera
+// The planet lab (docs/specs/biomes/spec.md, VCH-158): one generated planet, its biomes and terrain features, a camera
 // to look at it from orbit down to the ground, switches for every biome and feature, and the biome files edited
 // live. Humans and agents drive it the same way: the PlanetLab and PlanetCamera components (keys in a window,
 // set_component or Luau over MCP) and the planet_* MCP tools (veach/space/biome_module.hpp).

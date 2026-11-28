@@ -441,7 +441,7 @@ TEST_CASE("[procgen.AC12] lattice bounds and variations hold every evaluated val
 
 namespace {
 
-/// The terrain-feature nodes on one graph (VCH-154): spots in planet meters, a
+/// The terrain-feature nodes on one graph (VCH-158): spots in planet meters, a
 /// latitude window, terraces and the min and max of two of them. Earth-sized:
 /// 6,000 km in planet meters at s = 0.01 (planet_m_per_m 100).
 constexpr std::string_view features_json = R"({

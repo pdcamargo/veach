@@ -1,4 +1,4 @@
-# The planet lab (docs/specs/biomes/spec.md, VCH-154): a generated planet with its biomes and terrain features, edited
+# The planet lab (docs/specs/biomes/spec.md, VCH-158): a generated planet with its biomes and terrain features, edited
 # live. The module is a library so the tests can drive it.
 add_library(veach-planet-lab-lib STATIC src/planet_lab.cpp)
 target_link_libraries(veach-planet-lab-lib PUBLIC veach::veach veach::space)

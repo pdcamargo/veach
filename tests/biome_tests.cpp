@@ -1,4 +1,4 @@
-// Biomes and terrain features (docs/specs/biomes/spec.md, VCH-154): the catalog, the lowering to field graphs, the
+// Biomes and terrain features (docs/specs/biomes/spec.md, VCH-158): the catalog, the lowering to field graphs, the
 // canonical shape, the query, overrides, errors and hot reload. The hashes were committed from macOS arm64; Windows
 // x64 CI checks them (canonical code, ADR 0043): a changed hash is a version bump, never a test update.
 

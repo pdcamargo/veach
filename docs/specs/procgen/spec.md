@@ -155,7 +155,7 @@ auto built = sandbox.build_graph(graph_source, "terrain.graph.luau");      // th
   a cube face, and are a function of the direction alone; their bounds and variations hold on 4,000 point pairs
   around a body's surface; their errors name the fix (a radius over half a cell, a cell unit that does not match its
   position, no body radius, an unknown axis, a window that does not rise).
-- **procgen.AC14** — The landform nodes and sphere positions (VCH-160, [ADR 0105](../../adr/0105-landforms-on-the-sphere-and-local-box-ranges.md)):
+- **procgen.AC14** — The landform nodes and sphere positions (VCH-160, [ADR 0108](../../adr/0108-landforms-on-the-sphere-and-local-box-ranges.md)):
   `veach:strata@1`, `veach:fold@1`, `veach:altitude@1`, `veach:abs@1` and a noise on a `sphere_planet` input give the
   same bits in boxes, point lists and batches of 1 and 256 (a committed hash); a sphere input is the same at two
   radii along a direction and p is not; strata are continuous across layer boundaries, bounded, with cliffs steeper

@@ -47,7 +47,7 @@ auto density = vx::ProgramDensity::make(std::move(*program), {
 - **One chunk per call.** `sample(key, faces, out)` evaluates the grid and the full-resolution faces with procgen's
   interpreter on the calling thread (one chunk per job, [ADR 0084](../adr/0084-amendments-from-building-procgen.md)).
 - **Bounds.** `classify(box)` proves a box all air or all rock from `procgen::lattice_range` (the program's
-  values at the box's center carried through the op list as intervals, with local rounding bounds; ADR 0105),
+  values at the box's center carried through the op list as intervals, with local rounding bounds; ADR 0108),
   splitting it up to `classify_depth` (6) times. Streaming never samples those chunks. The
   bounds are proven, so they are loose: keep the graph's octaves honest (an amplitude of 30 m that only ever reaches
   10 m costs sampled chunks with nothing in them).

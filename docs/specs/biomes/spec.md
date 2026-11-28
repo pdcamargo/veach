@@ -114,7 +114,7 @@ Components (planet lab): `PlanetLab {planet_type, disabled_biomes, disabled_feat
 ## Out of scope
 
 Water bodies and coastline shaping (VCH-155), the scatter engine (VCH-159), the remaining features and the lab on moons
-(VCH-160), a heightfield planetary band (VCH-163), more surface layers or fields per body (VCH-146), a visual node editor
+(VCH-160), a heightfield planetary band (VCH-167), more surface layers or fields per body (VCH-146), a visual node editor
 (VCH-151), vendoring biome files into saves (with persistence, ADR 0055).
 
 ## Links

@@ -106,7 +106,7 @@ Horizontal lengths are `{"planet_m": x}` (scale with the planet: the same landfo
 projected onto the body's sphere), `height`, and in a biome `temperature`, `moisture` and `altitude`; `output` names
 the node that is the new height. Read `ps`/`qs` for anything finer than the height it adds: a noise at `p` changes
 with the altitude it is sampled at, so a kilometer-high feature a few kilometers across folds over itself; on the
-sphere it is a heightfield ([ADR 0105](../adr/0105-landforms-on-the-sphere-and-local-box-ranges.md)).
+sphere it is a heightfield ([ADR 0108](../adr/0108-landforms-on-the-sphere-and-local-box-ranges.md)).
 `veach:strata@1` turns a height into rock layers (cliffs over benches), `veach:fold@1` folds a value onto levels
 ([procgen guide](procgen.md)).
 

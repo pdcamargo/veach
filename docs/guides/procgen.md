@@ -45,7 +45,7 @@ a changed hash is a version bump, never a test update (see [Changing output](#ch
   every scale) or `p_local` (realized meters, so a rock is the same size at every scale); `sphere_planet` and
   `sphere_local` are the same projected onto the body's sphere (its direction times the radius): a node reading one
   is a heightfield, the same at every altitude, which a feature finer than the height it raises needs
-  ([ADR 0105](../adr/0105-landforms-on-the-sphere-and-local-box-ranges.md))
+  ([ADR 0108](../adr/0108-landforms-on-the-sphere-and-local-box-ranges.md))
   ([research 05 §5](../research/05-procgen-graph.md#5-scale-how-features-say-what-they-scale-with)).
 - **Outputs** map names to nodes. A graph may have several; a program writes them in name order.
 

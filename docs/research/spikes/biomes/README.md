@@ -68,7 +68,7 @@ s = 0.1), release build, Metal, headless, 300 frames per view with the sun held 
 
 ## Phase 2: landforms
 
-VCH-160 and VCH-161, [ADR 0105](../../../adr/0105-landforms-on-the-sphere-and-local-box-ranges.md). Same lab and
+VCH-160 and VCH-161, [ADR 0108](../../../adr/0108-landforms-on-the-sphere-and-local-box-ranges.md). Same lab and
 driver as above; the sun held at 12:00 to 16:00 for low light on relief; s = 0.1 unless the name says s1. The
 owner's references are in [references/canyons](../../references/canyons/).
 
@@ -136,7 +136,7 @@ demand), then chunks/s of the sampling and meshing jobs over the 100 m selection
 | 1 | features, caves off | 66, 1,784 | 8,252 (271, 962) | 1,585 | 649 | 25.7 |
 | 1 | features and caves | 78, 2,140 | 8,792 (288, 979) | 1,663 | 409 | 40.3 |
 
-All rows use the local box ranges (ADR 0105). Every feature on and caves on, the descent asks for 1 to 7 % more chunk
+All rows use the local box ranges (ADR 0108). Every feature on and caves on, the descent asks for 1 to 7 % more chunk
 jobs than the legacy terrain; each job samples four to six times longer. Against the mean demand (about 280 jobs per
 second) the M5 Max keeps up with 390 to 450 chunks/s; the one-second peaks of the descent's last kilometer (660 to
 980 per second) are a few seconds' backlog, as SP-09 measured for the legacy terrain on an M1-class budget.
@@ -145,16 +145,16 @@ What it showed:
 
 - **The bounds were the first problem.** With the global variation and the global rounding bound, the features made
   the slice planet's density rounding bound 1,051 m (the noise's 1e-5 multiplied through zero lines scaled by 37,
-  terraces and cliffs), and nothing near the surface proved solid. `lattice_range` (ADR 0105) carries ranges and
+  terraces and cliffs), and nothing near the surface proved solid. `lattice_range` (ADR 0108) carries ranges and
   rounding bounds from the box's center: the same box's local bound is 0.04 m. It also halved the legacy terrain's
   descent jobs (17,018 to 8,336 at s = 0.01).
 - **Caves no longer cost the band.** Away from a system the cave output is −60 m and proves closed: caves on adds 1 to 7 % chunk jobs. Their cost is the 12 more noise octaves per sample, everywhere (35 to 40 % fewer chunks/s).
 - **The cost is per sample, not per chunk.** The feature-rich program has 66 noise octaves and 1,784 words per
   sample against the legacy 19 and 157, so chunks/s drops about four times at about the same demand. Pruning a
   chunk's program to the features its box can see (a biome's mask provably 0 silences its whole subtree) is the next
-  lever (VCH-164).
+  lever (VCH-168).
 - **Features folded over themselves** until they moved onto the sphere: a kilometer-high range a few kilometers
   across, sampled in 3D, came out as floating slabs in the lab. `sphere_planet` inputs make them heightfields. The
-  legacy planetary band stays 3D and at s = 0.01 can leave pockets of air deep under high ground (VCH-163).
+  legacy planetary band stays 3D and at s = 0.01 can leave pockets of air deep under high ground (VCH-167).
 - **A bright horizontal line** crosses many near-ground shots at the horizon's height: a renderer artifact, not the
   terrain (noted for the render work).

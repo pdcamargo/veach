@@ -1,4 +1,4 @@
-# 0105: Landforms are heightfields on the body's sphere; boxes are proven from local ranges; caves come in systems
+# 0108: Landforms are heightfields on the body's sphere; boxes are proven from local ranges; caves come in systems
 
 Date: 2026-11-28
 
@@ -72,7 +72,7 @@ Three engineering problems showed up while building them:
 - Classification runs the program at each box's center one point at a time and two bound passes per box: more work
   per box than the old single variation pass, fewer boxes sampled.
 - The planetary band is still 3D: at s = 0.01 its finest octaves change with the radius by more than the relief
-  in places, so a column can hold a pocket of air deep down (pre-existing; VCH-163).
+  in places, so a column can hold a pocket of air deep down (pre-existing; VCH-167).
 - Layer colors follow strata only as cliff-versus-bench (slope rules) and absolute altitude bands; a field per layer
   index needs more surface fields (VCH-146).
 

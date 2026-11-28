@@ -29,7 +29,8 @@ vanished next to a sunlit planet under auto-exposure, and the slice showed a bla
 - The backdrop MUST cost at most 0.32 ms of GPU time per frame at 2560 x 1440 on the M5 Max (0.304 ms with the lit-sky rule).
 - The backdrop MUST be exposed on its own (`SpaceBackdrop.exposure_compensation`, `exposure_follow`), MUST NOT move
   auto-exposure, and MUST fade back to physical where the sky itself is bright (no stars in a day sky), by the
-  rule below.
+  rule below. Under a camera's limited `DarkAdaptation` the boost and its fade follow the exposure full adaptation
+  would pick, and the backdrop dims with the rest of the image ([ADR 0107](../../adr/0107-limited-dark-adaptation-and-tight-glare.md)).
 - `space/` MUST derive a system's backdrop canonically (veach::hash, dmath) from the universe seed and the system
   address, independent of the scale, and UniverseModule MUST give it to the renderer turned into render space.
 

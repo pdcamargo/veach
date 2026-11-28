@@ -35,8 +35,11 @@ void backdrop_composite(uint3 id: SV_DispatchThreadID) {
         return;  // geometry, or no backdrop behind the sky
     }
     const SkyFrame sky = composite.sky[0];
-    const float exposure =
-        (composite.flags & composite_auto_exposure) != 0 ? composite.exposure_state[0].y : composite.exposure;
+    const bool auto_exposed = (composite.flags & composite_auto_exposure) != 0;
+    const float exposure = auto_exposed ? composite.exposure_state[0].y : composite.exposure;
+    // Limited dark adaptation (DarkAdaptation, ADR 0107) darkens the image beyond the meter: the boost follows the
+    // exposure without it, as ADR 0091 tuned it, and the backdrop then dims with everything else.
+    const float dark = auto_exposed ? exp2(composite.exposure_state[4].x) : 1.0;
     // The pixel's ray, as the shade pass's camera_ray.
     const float2 pixel = float2(id.xy) + 0.5;
     const float2 ndc = float2(pixel.x / float(composite.size.x) * 2.0 - 1.0, 1.0 - pixel.y / float(composite.size.y) * 2.0);
@@ -50,7 +53,7 @@ void backdrop_composite(uint3 id: SV_DispatchThreadID) {
     const float3 to_space = sky_to_space(sky, direction);
     if (any(to_space > 0.0)) {
         beyond = backdrop_radiance(sky, direction) * to_space *
-                 (backdrop_gain(sky, exposure, sky_luminance) * exposure * coverage);
+                 (backdrop_gain(sky, exposure * dark, sky_luminance * dark) * exposure * coverage);
     }
     const float total = sky_luminance + dot(beyond, luma);
     composite.radiance[id.xy] =

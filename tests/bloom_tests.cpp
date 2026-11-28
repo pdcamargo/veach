@@ -181,9 +181,10 @@ TEST_CASE("[bloom.AC2] bloom spreads a bright cube's light around it and leaves 
     const render::Image off = f.capture(640, 360);
     f.camera.set(Bloom{.intensity = 0.04f, .radius = 0.05f});
     const render::Image on = f.capture(640, 360);
-    // The cube covers about 0.08 of the height around the center. Beside it, the sky glows.
-    const float near_off = Scene::at(off, 0.5f + 0.07f * 360.0f / 640.0f, 0.5f);
-    const float near_on = Scene::at(on, 0.5f + 0.07f * 360.0f / 640.0f, 0.5f);
+    // The cube covers about 0.08 of the height around the center. Beside it, the sky glows (most of the glare is
+    // within a few pixels of 1080: Bloom::falloff, ADR 0107).
+    const float near_off = Scene::at(off, 0.5f + 0.05f * 360.0f / 640.0f, 0.5f);
+    const float near_on = Scene::at(on, 0.5f + 0.05f * 360.0f / 640.0f, 0.5f);
     CHECK(near_on > near_off + 8.0f);
     // Far from it (0.4 of the height away, eight times the radius), the uniform sky is unchanged.
     for (const auto& [u, v] : {std::pair{0.06f, 0.1f}, std::pair{0.94f, 0.9f}, std::pair{0.06f, 0.9f}}) {
@@ -201,7 +202,7 @@ TEST_CASE("[bloom.AC3] the glow is the same at two resolutions, at the same dist
     const render::Image small = f.capture(640, 360);
     const render::Image large = f.capture(960, 540);
     float glow = 0.0f;
-    for (const float d : {0.07f, 0.1f, 0.15f, 0.25f}) {  // fractions of the height from the cube's center
+    for (const float d : {0.05f, 0.06f, 0.07f, 0.1f, 0.15f}) {  // fractions of the height from the cube's center
         const float u = 0.5f + d * 9.0f / 16.0f;
         CHECK(std::abs(Scene::at(small, u, 0.5f) - Scene::at(large, u, 0.5f)) <= 2.0f);
         glow = std::max(glow, Scene::at(small, u, 0.5f));

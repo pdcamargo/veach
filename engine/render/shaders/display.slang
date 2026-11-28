@@ -21,6 +21,9 @@ struct Params {
     DescriptorHandle<SamplerState> linear_clamp;
     float2 bloom_texel;
     float bloom_intensity;
+    /// With tonemap bit 1 (DarkAdaptation::mesopic, docs/specs/dark-adaptation/spec.md): how far a dim pixel takes
+    /// what rods see. 0: none.
+    float mesopic;
 };
 [[vk::push_constant]] ConstantBuffer<Params> params;
 
@@ -36,6 +39,30 @@ float3 bloom_at(float2 uv) {
 float3 bloom_tent(float2 uv) {
     const float2 t = 0.5 * params.bloom_texel;
     return 0.25 * (bloom_at(uv - t) + bloom_at(uv + t) + bloom_at(uv + float2(-t.x, t.y)) + bloom_at(uv + float2(t.x, -t.y)));
+}
+
+// Mesopic vision (docs/specs/dark-adaptation/spec.md): below about 5 nits rods take over from cones, fully under
+// 0.005 nits (CIE 191's mesopic range); the rod share is log-linear in between, from the pixel's own luminance.
+// What rods see is the scotopic luminance (Krawczyk, Myszkowski and Seidel 2005: V = Y (1.33 (1 + (Y + Z) / X) - 1.68)
+// from CIE XYZ), scaled so a white keeps its luminance, shown in their blue tint: reds go dark, blues pale (Purkinje),
+// colors grey. Only the metered share of a pixel (its alpha) takes it: the space backdrop keeps its own look (ADR 0091).
+static const float3x3 rec709_to_xyz = float3x3(
+    0.4124, 0.3576, 0.1805,
+    0.2126, 0.7152, 0.0722,
+    0.0193, 0.1192, 0.9505);
+static const float scotopic_white = 2.5734;  ///< V of linear Rec.709 white (D65)
+static const float3 rod_tint = float3(1.05, 0.97, 1.27) / 1.00857;  ///< Krawczyk's blue shift, luminance 1
+
+float3 mesopic(float3 c, float metered, float pre_exposure) {
+    const float3 xyz = mul(rec709_to_xyz, c);
+    const float nits = xyz.y / pre_exposure;
+    // log10(5 / nits) / log10(5 / 0.005): 0 at 5 nits and above, 1 at 0.005 and below.
+    const float rods = params.mesopic * saturate(metered) * saturate(log2(5.0 / max(nits, 1e-12)) / 9.965784);
+    if (rods <= 0.0) {
+        return c;
+    }
+    const float v = xyz.y * max(1.33 * (1.0 + (xyz.y + xyz.z) / max(xyz.x, 1e-12)) - 1.68, 0.0) / scotopic_white;
+    return lerp(c, v * rod_tint, rods);
 }
 
 // AgX, after Troy Sobotka's reference and Benjamin Wrensch's fit (as in Blender 4 and Godot): linear Rec.709 in,
@@ -81,7 +108,8 @@ void display(uint3 id : SV_DispatchThreadID) {
         return;
     }
     const uint2 source = min(id.xy * params.input_size / params.size, params.input_size - 1);
-    float3 radiance = params.radiance.Load(int3(source, 0)).rgb;
+    const float4 pixel = params.radiance.Load(int3(source, 0));
+    float3 radiance = pixel.rgb;
     if ((params.tonemap & tonemap_bloom) != 0) {
         radiance = lerp(radiance, bloom_tent((float2(id.xy) + 0.5) / float2(params.size)), params.bloom_intensity);
     }
@@ -89,6 +117,9 @@ void display(uint3 id : SV_DispatchThreadID) {
     if ((params.tonemap & 2u) != 0) {
         const float4 state = params.exposure_state[0];
         exposure = state.y / state.z;
+        if (params.mesopic > 0.0) {
+            radiance = mesopic(radiance, pixel.a, state.z);
+        }
     }
     float3 c = radiance * exposure;
     if ((params.tonemap & 1u) != 0) {

@@ -140,11 +140,44 @@ struct AmbientOcclusion {
 /// On a camera entity: the real-time renderer's bloom (docs/specs/bloom/spec.md), the glare of a lens or an eye: a
 /// share of every pixel's light spread around it, wider the brighter, so a cave's opening, the sun's disk, glints and a
 /// lit limb read as light instead of flat white. Threshold-free and energy-conserving: what the glow spreads it takes
-/// from the pixel. `radius` is a fraction of the image height, so it looks the same at every resolution. On by default:
-/// a camera without it uses these values; photo mode never blooms. Visual only. Scriptable.
+/// from the pixel. `radius` is a fraction of the image height, so it looks the same at every resolution. Most of the
+/// glow stays close (`falloff`, the eye's glare core), and a source far brighter than white glows as one
+/// `source_max_stops` over it, so the sun and a moon wear a tight glow, not a ring a third of the frame wide. On by
+/// default: a camera without it uses these values; photo mode never blooms. Visual only. Scriptable.
 struct Bloom {
     float intensity = 0.04f;  ///< 0..1: the share of each pixel's light the glow spreads; 0 turns it off
     float radius = 0.12f;     ///< the widest blur, as a fraction of the image height
+    /// Each octave of distance carries 2^-falloff of the glow of the octave inside it: 1 is a 1/r^3 glare (the eye's
+    /// core within a few degrees), 0 equal energy per octave (1/r^2, ADR 0099's wide glow).
+    float falloff = 1.0f;
+    /// A pixel more than this many stops over white glows as one this bright; 0: no limit.
+    float source_max_stops = 8.0f;
+};
+
+/// How far auto-exposure adapts to darkness (docs/specs/dark-adaptation/spec.md).
+enum class DarkAdaptationMode : std::uint8_t {
+    limited,  ///< as an eye: dark scenes stay darker than mid grey, and dim light loses its color to a blue grey
+    full,     ///< as a long exposure: every scene is brought to mid grey (the behavior before this setting)
+};
+
+/// On a camera entity: how dark a dark scene looks under auto-exposure (docs/specs/dark-adaptation/spec.md, ADR 0107).
+/// An eye does not bring a moonlit night up to daylight: below `knee_ev100` the adapted exposure follows only part of
+/// each stop the scene loses (`strength`), so a night, a cave or a dim interior shows darker than mid grey (at most
+/// `max_stops` darker); a small bright area it looks at (a crescent beside a planet-lit moon) sets its exposure more
+/// than a light meter lets it; and below about 5 nits each pixel shifts toward what rods see (`mesopic`): reds go
+/// dark, blues pale, colors grey. `full` adapts like a camera on a long exposure, as before this setting. Without it a
+/// camera has these defaults; a fixed exposure (no auto-exposure) and photo mode ignore it. Visual only. Scriptable.
+struct DarkAdaptation {
+    DarkAdaptationMode mode = DarkAdaptationMode::limited;
+    float knee_ev100 = 8.0f;  ///< adapted EV100 below which adaptation falls short (8: a dim room, about 30 nits)
+    float strength = 0.4f;    ///< 0..1: the share of each stop below the knee the image keeps darker
+    float max_stops = 4.5f;   ///< the most it keeps the image darker than full adaptation (stops)
+    float mesopic = 1.0f;     ///< 0..1: how much of the rods' look (desaturated, blue-shifted) dim pixels take
+    /// An eye adapts to a bright area it looks at (a crescent, an opening) where a light meter averages it away: the
+    /// brightest (1 - highlight_percent) of the metered pixels are kept unclipped, darkening the exposure by at most
+    /// highlight_max_pull stops (ADR 0082's highlight term over a smaller area, with a longer reach).
+    float highlight_percent = 0.9995f;
+    float highlight_max_pull = 2.0f;
 };
 
 /// On a camera entity: the sun shadows of the real-time renderer (docs/specs/sun-shadows/spec.md, ADR 0095). The

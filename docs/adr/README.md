@@ -115,4 +115,7 @@ An ADR records one decision: the context, what we chose, what it costs, and what
 | 0102 | [Light reflected by bodies as per-receiver sphere lights from data; a planet's suns lit per receiver](0102-reflected-light.md) | Accepted |
 | 0103 | [Biomes and terrain features are creator data lowered to one canonical field graph per body](0103-biomes-and-terrain-features.md) | Accepted |
 | 0104 | [Far terrain evaluates its layer rules per pixel from a baked field map; LOD changes cross-fade with a dither](0104-far-terrain-weights-and-lod-cross-fades.md) | Accepted |
+| 0105 | [The design target is the owner's M5 Max, 90-120 fps](0105-design-target-m5-max-120-fps.md) | Accepted |
+| 0106 | [Water and weather: tides in meters, no flooding yet, weather is data](0106-water-and-weather-owner-decisions.md) | Accepted |
+| 0107 | [Auto-exposure adapts to darkness as an eye does, by default; bloom's glare stays close to its source](0107-limited-dark-adaptation-and-tight-glare.md) | Accepted |
 | 0108 | [Landforms are heightfields on the body's sphere; boxes are proven from local ranges; caves come in systems](0108-landforms-on-the-sphere-and-local-box-ranges.md) | Accepted |

@@ -29,6 +29,6 @@ struct BloomChain {
 
 /// The chain for a width x height image and a radius (a fraction of the image height). Levels stop at the first that
 /// weighs nothing past the radius, or before one smaller than 2 texels on a side.
-[[nodiscard]] BloomChain bloom_chain(std::uint32_t width, std::uint32_t height, float radius);
+[[nodiscard]] BloomChain bloom_chain(std::uint32_t width, std::uint32_t height, float radius, float falloff = 1.0f);
 
 }  // namespace veach::render

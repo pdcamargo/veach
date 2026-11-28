@@ -355,6 +355,9 @@ Renderer::Renderer(rhi::Device& device) : device_(device), pool_(device), readba
             if (const Bloom* bloom = world.entity(id).try_get<Bloom>()) {
                 view.bloom = *bloom;
             }
+            if (const DarkAdaptation* dark = world.entity(id).try_get<DarkAdaptation>()) {
+                view.dark_adaptation = *dark;
+            }
             if (no_bloom || view.photo_mode) {
                 view.bloom.intensity = 0.0f;
             }
@@ -801,7 +804,22 @@ RenderModule::RenderModule(World& world) {
         .member(&AmbientOcclusion::intensity, "intensity")
         .member(&AmbientOcclusion::sky_distance, "sky_distance")
         .add<Scriptable>();
-    world.component<Bloom>().member(&Bloom::intensity, "intensity").member(&Bloom::radius, "radius").add<Scriptable>();
+    world.component<Bloom>()
+        .member(&Bloom::intensity, "intensity")
+        .member(&Bloom::radius, "radius")
+        .member(&Bloom::falloff, "falloff")
+        .member(&Bloom::source_max_stops, "source_max_stops")
+        .add<Scriptable>();
+    world.component<DarkAdaptationMode>();
+    world.component<DarkAdaptation>()
+        .member(&DarkAdaptation::mode, "mode")
+        .member(&DarkAdaptation::knee_ev100, "knee_ev100")
+        .member(&DarkAdaptation::strength, "strength")
+        .member(&DarkAdaptation::max_stops, "max_stops")
+        .member(&DarkAdaptation::mesopic, "mesopic")
+        .member(&DarkAdaptation::highlight_percent, "highlight_percent")
+        .member(&DarkAdaptation::highlight_max_pull, "highlight_max_pull")
+        .add<Scriptable>();
     world.component<SunShadows>()
         .member(&SunShadows::suns, "suns")
         .member(&SunShadows::distance, "distance")

@@ -2,6 +2,7 @@
 // catalog, measured and previewed on the CPU. Run by hand on the release preset:
 //
 //   build/release/tests/veach-bench-planet stream  [--scale S] [--terrain legacy|biomes] [--caves 0] [--find F]
+//                                                  [--specialize 0] [--descent 0]
 //   build/release/tests/veach-bench-planet preview [--scale S] (--find FEATURE | --lat D --lon D) [--size-km K]
 //                                                  [--res N] [--out PATH] [--heading D]
 //
@@ -13,7 +14,8 @@
 // stream: VCH-161's numbers. For each altitude of a governed descent (ADR 0059: |v| = max(100 m/s, h / 5 s)) onto a
 // place, the selection around a viewer there (chunks, chunks without triangles, boxes classified) and the chunk jobs
 // per second the descent asks for, then chunks/s of the streaming jobs (sample and mesh) on all threads over the
-// 100 m selection, as veach-bench-terrain does for SP-09's field.
+// 100 m selection, as veach-bench-terrain does for SP-09's field. Each chunk samples the program specialized to its box
+// (VCH-168) unless --specialize 0; with it on, the 100 m chunks are also sampled without and compared, bit for bit.
 //
 // mouths: where cave passages open at the ground and where chambers are, near a place (for screenshots).
 //
@@ -85,6 +87,8 @@ struct Args {
     double heading = 0.0;
     std::string out = "planet_preview.png";
     int index = 0;
+    int specialize = 1;  ///< 0: every chunk samples the whole program (VCH-168's before)
+    int descent = 1;     ///< 0: only the 100 m selection's chunks/s
 };
 
 std::set<std::string, std::less<>> split(const std::string& text) {
@@ -168,6 +172,17 @@ Planet make_planet(const Args& a) {
     p.terrain = *t;
     p.density = (*t)->density();
     return p;
+}
+
+/// The same density with ProgramDensitySettings::specialize set.
+std::shared_ptr<const voxel::ProgramDensity> with_specialize(const voxel::ProgramDensity& d, bool on) {
+    voxel::ProgramDensitySettings settings = d.settings();
+    settings.specialize = on;
+    auto made = voxel::ProgramDensity::make(d.program(), std::move(settings));
+    if (!made) {
+        fail(made.error().message);
+    }
+    return *made;
 }
 
 /// Where a feature changes the ground most (planet_find's grid), or the given place.
@@ -363,7 +378,10 @@ void preview(const Args& a) {
 }
 
 void stream(const Args& a) {
-    const Planet p = make_planet(a);
+    Planet p = make_planet(a);
+    if (a.specialize == 0) {
+        p.density = with_specialize(*p.density, false);
+    }
     const auto [lat, lon] = place_of(p, a);
     const dvec3 up = direction(lat, lon);
     double lo = p.home->radius - 2.0 * p.home->relief - 1000.0, hi = p.home->radius + 2.0 * p.home->relief + 1000.0;
@@ -405,7 +423,7 @@ void stream(const Args& a) {
     const double dt = 1.0 / 60.0;
     double skim = 0.0;
     std::vector<double> per_second;
-    while (skim < 10.0) {
+    while (a.descent != 0 && skim < 10.0) {
         const dvec3 dir = math::normalize(up * p.home->radius + east * along);
         const dvec3 viewer = dir * (ground + h);
         const std::array<double, 3> v{viewer.x, viewer.y, viewer.z};
@@ -460,16 +478,19 @@ void stream(const Args& a) {
     for (std::uint32_t i = 0; i < jobs.thread_count(); ++i) {
         meshers.push_back(voxel::make_transvoxel_mesher({.encoding = p.density->encoding()}));
     }
-    double best = 1e30, best_sample = 0.0;
-    std::vector<double> sms(drawn.size());
-    for (int rep = 0; rep < 3; ++rep) {
+    // Sample (each chunk's own program, or the whole program for every chunk) and mesh every chunk on all threads;
+    // the two interleaved, best of three each, so a busy machine slows both alike.
+    const auto whole = with_specialize(*p.density, false);
+    const auto run = [&](const voxel::ProgramDensity& d, double& sample_total) {
+        std::vector<double> sms(drawn.size());
         const double t0 = now_ms();
         jobs.parallel_for("bench: chunks", drawn.size(), 1, [&](std::size_t begin, std::size_t end) {
             voxel::IsoMesher& mesher = *meshers[jobs.thread_index()];
             for (std::size_t i = begin; i < end; ++i) {
                 const voxel::ChunkNeighbors nb{.finer = drawn[i]->slot.finer};
                 const double s0 = now_ms();
-                const voxel::ChunkSamples s = still.samples(drawn[i]->slot.key, mesher.face_samples_needed(nb));
+                voxel::ChunkSamples s;
+                d.sample(drawn[i]->slot.key, mesher.face_samples_needed(nb), s);
                 sms[i] = now_ms() - s0;
                 voxel::ChunkMesh m;
                 if (s.has_surface) {
@@ -477,18 +498,83 @@ void stream(const Args& a) {
                 }
             }
         });
-        const double ms = now_ms() - t0;
-        if (ms < best) {
-            best = ms;
-            best_sample = 0.0;
-            for (const double s : sms) {
-                best_sample += s;
+        sample_total = 0.0;
+        for (const double x : sms) {
+            sample_total += x;
+        }
+        return now_ms() - t0;
+    };
+    const bool both = a.specialize != 0;
+    double best = 1e30, best_sample = 0.0, best_whole = 1e30, best_whole_sample = 0.0;
+    for (int rep = 0; rep < 3; ++rep) {
+        double st = 0.0;
+        if (both) {
+            const double ms = run(*p.density, st);
+            if (ms < best) {
+                best = ms;
+                best_sample = st;
             }
+        }
+        const double ms = run(*whole, st);
+        if (ms < best_whole) {
+            best_whole = ms;
+            best_whole_sample = st;
         }
     }
     const auto n = static_cast<double>(drawn.size());
-    std::printf("100 m: %zu chunks (%u boxes classified), %.0f chunks/s on %u threads, %.2f ms sampling per chunk\n",
-                drawn.size(), first.classified, n / (best / 1000.0), jobs.thread_count(), best_sample / n);
+    std::printf("100 m: %zu chunks (%u boxes classified) on %u threads\n", drawn.size(), first.classified,
+                jobs.thread_count());
+    std::printf("  whole program: %.0f chunks/s, %.2f ms sampling per chunk\n", n / (best_whole / 1000.0),
+                best_whole_sample / n);
+    if (both) {
+        std::printf("  specialized (VCH-168): %.0f chunks/s, %.2f ms sampling per chunk\n", n / (best / 1000.0),
+                    best_sample / n);
+        // The specialized samples against the whole program's, every chunk of the selection, all faces.
+        std::vector<std::uint8_t> differs(drawn.size(), 0);
+        jobs.parallel_for("bench: compare", drawn.size(), 1, [&](std::size_t begin, std::size_t end) {
+            for (std::size_t c = begin; c < end; ++c) {
+                voxel::ChunkSamples x, y;
+                p.density->sample(drawn[c]->slot.key, 0x3F, x);
+                whole->sample(drawn[c]->slot.key, 0x3F, y);
+                bool same = x.grid.size() == y.grid.size() && x.has_surface == y.has_surface;
+                for (std::size_t i = 0; same && i < x.grid.size(); ++i) {
+                    same = x.grid[i].distance == y.grid[i].distance && x.grid[i].material == y.grid[i].material;
+                }
+                for (std::size_t f = 0; same && f < 6; ++f) {
+                    same = x.faces[f].size() == y.faces[f].size();
+                    for (std::size_t i = 0; same && i < x.faces[f].size(); ++i) {
+                        same = x.faces[f][i].distance == y.faces[f][i].distance &&
+                               x.faces[f][i].material == y.faces[f][i].material;
+                    }
+                }
+                differs[c] = same ? 0 : 1;
+            }
+        });
+        std::size_t differ = 0;
+        for (const std::uint8_t d : differs) {
+            differ += d;
+        }
+        std::printf("specialized samples: %zu of %zu chunks differ from the whole program's\n", differ, drawn.size());
+        // What the chunks' specialized programs evaluate, and what specializing costs.
+        double octaves = 0.0, words = 0.0, spec_ms = 0.0;
+        const procgen::Lattice lod0{.spacing_m = voxel::lod0_cell_meters, .origin_m = {0.0, 0.0, 0.0}};
+        for (const voxel::ChunkRef& c : drawn) {
+            const auto o = voxel::chunk_origin(c->slot.key);
+            const std::int64_t s = voxel::cell_units(c->slot.key.level);
+            const std::int64_t half = voxel::chunk_cells / 2;
+            const double t0 = now_ms();
+            const procgen::FieldProgram local =
+                procgen::specialize(p.density->program(), lod0, {o[0] + half * s, o[1] + half * s, o[2] + half * s},
+                                    std::sqrt(3.0) * static_cast<double>((half + 2) * s) * voxel::lod0_cell_meters);
+            spec_ms += now_ms() - t0;
+            octaves += local.noise_octaves;
+            words += static_cast<double>(local.words.size());
+        }
+        std::printf(
+            "specialized programs: %.1f noise octaves and %.0f words per sample on average (whole: %u, %zu), "
+            "%.3f ms to specialize a chunk\n",
+            octaves / n, words / n, p.density->program().noise_octaves, p.density->program().words.size(), spec_ms / n);
+    }
 }
 
 /// Cave mouths and chambers near a place: on a grid of columns, where the ground opens into a passage within a few
@@ -567,6 +653,10 @@ int main(int argc, char** argv) {
             a.find = v;
         } else if (k == "--index") {
             a.index = static_cast<int>(std::strtol(v, nullptr, 10));
+        } else if (k == "--descent") {
+            a.descent = static_cast<int>(std::strtol(v, nullptr, 10));
+        } else if (k == "--specialize") {
+            a.specialize = static_cast<int>(std::strtol(v, nullptr, 10));
         } else if (k == "--caves") {
             a.caves = static_cast<int>(std::strtol(v, nullptr, 10));
         } else if (k == "--lat") {

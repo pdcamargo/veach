@@ -102,6 +102,10 @@ struct ProgramDensitySettings {
     DistanceEncoding encoding = DistanceEncoding::companded;
     /// Times a box the one-shot bound can't decide is split in eight (SP-09: 6 leaves 13 % of jobs empty).
     int classify_depth = 6;
+    /// Sample each chunk with the program specialized to its box (procgen::specialize, VCH-168): what the box
+    /// provably cannot see (a biome whose mask is 0 there, a feature's ramp it is past) is not evaluated. The same
+    /// samples either way; false is for measuring.
+    bool specialize = true;
 };
 
 class ProgramDensity final : public DensitySource {

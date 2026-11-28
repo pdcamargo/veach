@@ -16,7 +16,7 @@
 //   custom0          x layer count, y macro strength, z height-blend strength, w triplanar sharpness
 // Row 6: [0] x fade start, y fade end (footprint / tile), z AO strength, w normal scale
 // Each slot's row: [0] near tile m, far tile m, array layer, mode (0 scanned color, 1 palette color)
-//           [1] mean color (linear rgb, of what the mode paints), mean luminance of the scan
+//           [1] mean color of the scan (linear rgb; a palette slot repaints it), mean luminance of the scan
 //           [2] palette color (linear rgb), palette detail contrast
 //           [3] mean roughness, roughness scale, mean height, normal strength
 

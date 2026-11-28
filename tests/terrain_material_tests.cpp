@@ -24,6 +24,7 @@
 #include <limits>
 #include <ostream>  // doctest prints string_view and string operands (MSVC needs it declared)
 #include <string>
+#include <vector>
 
 using namespace veach;
 
@@ -267,6 +268,92 @@ TEST_CASE(
     auto bad = vs::parse_surface_colors("alien");
     REQUIRE_FALSE(bad);
     CHECK(bad.error().code == ErrorCode::universe_settings_invalid);
+}
+
+TEST_CASE("[terrain_materials.AC4] each body gets its own surface, and an airless one is dull grey-to-brown regolith") {
+    JobSystem jobs(2);
+    auto library = load_terrain_library(vs::surface_layers(), {}, jobs);
+    REQUIRE(library);
+    auto system =
+        vs::realize({.seed = 42, .system = sg::parse_system_address("S:1000400100008000")->value, .scale = 1.0});
+    REQUIRE(system);
+    const vs::RealizedBody& home = *system->home();
+    const auto luminance = [](math::vec3 c) {
+        return 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z;
+    };
+
+    // Every airless body, in palette colors: space-weathered dust and rock, never the planet's rock picks (iron
+    // red, serpentine green, pale tan): albedo near the Moon's 0.12, grey to brown (red >= green >= blue, barely
+    // saturated).
+    int airless = 0;
+    for (const vs::RealizedBody& b : system->bodies) {
+        if (!b.solid || vs::biome_of(*system, b) != vs::Biome::airless) {
+            continue;
+        }
+        ++airless;
+        auto desc = vs::surface_desc(*system, b, **library, vs::SurfaceColors::automatic);
+        REQUIRE(desc);
+        float mean = 0.0f;
+        for (const TerrainSlot& slot : desc->slots) {
+            const math::vec3 c = slot.palette;
+            INFO(b.name << " slot " << slot.layer << ": " << c.x << " " << c.y << " " << c.z);
+            CHECK(slot.use_palette);
+            CHECK(luminance(c) >= 0.07f);
+            CHECK(luminance(c) <= 0.18f);
+            CHECK(c.x >= c.y);
+            CHECK(c.y >= c.z);
+            CHECK(c.x - c.z <= 0.35f * c.x);
+            mean += luminance(c) / static_cast<float>(desc->slots.size());
+        }
+        CHECK(mean >= 0.09f);
+        CHECK(mean <= 0.15f);
+    }
+    CHECK(airless > 0);
+
+    // Home and its moon in one store: two materials, each with its own layer table (its slots, layers and colors).
+    render::MeshStore store;
+    const vs::RealizedBody* moon = nullptr;
+    for (const vs::RealizedBody& b : system->bodies) {
+        if (b.parent == home.index && b.solid) {
+            moon = &b;
+        }
+    }
+    REQUIRE(moon != nullptr);
+    auto home_surface =
+        TerrainSurface::make(*library, *vs::surface_desc(*system, home, **library, vs::SurfaceColors::automatic));
+    auto moon_surface =
+        TerrainSurface::make(*library, *vs::surface_desc(*system, *moon, **library, vs::SurfaceColors::automatic));
+    REQUIRE(home_surface);
+    REQUIRE(moon_surface);
+    auto home_material = (*home_surface)->material(store);
+    auto moon_material = (*moon_surface)->material(store);
+    REQUIRE(home_material);
+    REQUIRE(moon_material);
+    CHECK(*home_material != *moon_material);
+    const auto assets = store.snapshot();
+    const MaterialAsset& home_record = *assets->materials.at(*home_material);
+    const MaterialAsset& moon_record = *assets->materials.at(*moon_material);
+    CHECK(home_record.normal_texture != moon_record.normal_texture);
+    CHECK(home_record.custom.x == 6.0f);  // temperate: six slots
+    CHECK(moon_record.custom.x == 4.0f);  // airless: four
+    const TextureAsset& home_table = *assets->textures.at(*home_record.normal_texture);
+    const TextureAsset& moon_table = *assets->textures.at(*moon_record.normal_texture);
+    CHECK(home_table.mips != moon_table.mips);
+
+    // A palette slot's table row keeps its scan's mean color and luminance: the shader repaints what the scales give
+    // by its luminance over the scan's, so far away (the means alone) it shows exactly the palette color.
+    std::vector<math::vec4> texels(moon_table.mips[0].size() / sizeof(math::vec4));
+    std::memcpy(texels.data(), moon_table.mips[0].data(), texels.size() * sizeof(math::vec4));
+    for (std::uint32_t s = 0; s < (*moon_surface)->desc().slots.size(); ++s) {
+        const TerrainSlot& slot = (*moon_surface)->desc().slots[s];
+        const TerrainLayerInfo& info = (*library)->layers()[slot.layer];
+        const math::vec4 mean = texels[std::size_t{s} * 4 + 1];
+        const math::vec4 palette = texels[std::size_t{s} * 4 + 2];
+        CHECK(texels[std::size_t{s} * 4].w == 1.0f);  // palette mode
+        CHECK(math::vec3(mean) == info.mean_color);
+        CHECK(mean.w == info.mean_luminance);
+        CHECK(math::vec3(palette) == slot.palette);
+    }
 }
 
 TEST_CASE("[terrain_materials.AC3] a chunk's vertices: lattice positions, and depth only where an edit touches") {

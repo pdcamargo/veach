@@ -111,9 +111,10 @@ TextureAsset TerrainSurface::table() const {
         const TerrainLayerInfo& info = library_->layers()[slot.layer];
         const float near_tile = info.tile_m;
         const float far_tile = terrain_tile(info.tile_m * 2.7f);  // rarely a whole multiple of the near tile
-        const math::vec3 mean = slot.use_palette ? slot.palette : info.mean_color;
+        // The scan's mean in both modes: a palette slot repaints whatever the scales give (its mean far away) by its
+        // luminance over the scan's, so from orbit it shows exactly its palette color.
         at(s, 0) = math::vec4(near_tile, far_tile, static_cast<float>(slot.layer), slot.use_palette ? 1.0f : 0.0f);
-        at(s, 1) = math::vec4(mean, info.mean_luminance);
+        at(s, 1) = math::vec4(info.mean_color, info.mean_luminance);
         at(s, 2) = math::vec4(slot.palette, slot.palette_contrast);
         at(s, 3) = math::vec4(info.mean_roughness * slot.roughness_scale, slot.roughness_scale, info.mean_height,
                               slot.normal_strength);

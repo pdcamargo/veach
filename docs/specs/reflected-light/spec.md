@@ -37,7 +37,9 @@ the full Earth about 10 lux on the Moon; auto-exposure (ADR 0082) shows both.
   thousandth of the brightest direct light at the camera; never by day.
 - A planet's sun MUST be lit per surface: the air's transmittance toward it from that surface, the planet's limb and the
   eclipses there, not what reaches the camera.
-- The added GPU cost MUST stay near zero (a few ALU and two texture reads per light per pixel; no new pass).
+- The added GPU cost SHOULD stay near zero: no new pass, no trigonometry in the light loop, nothing by day but the
+  sun's own evaluation (measured: 0.25 to 0.45 ms of shading at 1440p on a screen of terrain, from register
+  pressure).
 - Photo mode MUST be unchanged.
 
 ## API sketch

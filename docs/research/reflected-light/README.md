@@ -71,7 +71,25 @@ A cascade would need its caster range to end at the reflecting body's surface; r
 
 ## GPU cost
 
-GPU_TIMINGS_PLACEHOLDER
+No new pass. The shade pass carries the work: per lit point and per tagged light, one transmittance read, one disk
+test against the planet and, for a sun, one per occluder, all without trigonometry. Release, `VEACH_GPU_TIMINGS`
+medians over 120 frames after 400, 2560 x 1440, the GPU shared with other work, so each figure is a range over
+runs:
+
+| View | Shade before (ms) | Shade after (ms) | Note |
+|---|---|---|---|
+| Night side under the full moon (view 10) | 0.70 to 0.90 | 0.91 to 1.0 | moonlight, the moon in the sky's tables |
+| Day, 200 m over the ground (view 2) | 1.24 to 1.89 | 1.76 to 2.29 | the sun per receiver; no reflected light by day |
+| Planetshine from orbit (view 11) | 0.35 to 0.42 | 0.49 to 0.63 | a small moon on screen |
+| The moon's night ground (view 12) | 1.12 to 1.48 | 1.87 to 2.67 | a full screen of lit ground (black before) |
+
+The sky view and aerial perspective did not move (0.05 to 0.19 ms either way). By day the shade pass costs 0.25 to
+0.45 ms more on a screen of terrain, and it is not the work: compiling the per-receiver code out brings it back to the
+build before, while leaving it in but never running it (a condition false at run time) costs the same as running it.
+The light loop is where the shading kernel's register pressure peaks, so the extra temporaries lower its occupancy.
+A first version with the sky's exact disk-overlap test (asin, acos, sin) and dynamic indices into the sky's arrays
+cost 0.5 to 0.8 ms; the shipped one uses linear disk fractions, a polynomial acos and constant indices. At night the
+sun's shadow maps are not drawn (it is below the horizon at the camera), which saves more than this costs.
 
 ## Decisions to confirm
 

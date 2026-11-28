@@ -13,7 +13,11 @@
 // table (veach/ambient.slang) holds the planet's light. Through the air and past the limb as a sun.
 //
 // The shading asks for the direction first (sky_light_direction), tests the surface's facing, and only then evaluates
-// what reaches it (sky_light_irradiance): the night side of a body skips the transmittance and the disk tests.
+// what reaches it (sky_light_irradiance). Both kinds share one evaluation with no trigonometry beyond square roots:
+// this code sits in the shading's light loop, where every register it holds lowers the whole kernel's occupancy
+// (measured: a first version with the sky's exact disk-overlap test cost 0.5 ms at 1440p even when it never ran). The
+// sun's values come from its light record, and the SkyFrame's arrays are read by constant indices only: a dynamic
+// index into a struct held by value is copied to the stack.
 
 import veach.atmosphere;
 import veach.scene;
@@ -22,98 +26,126 @@ static const float sky_lights_pi = 3.14159265358979;
 
 /// Through the planet's air from `p` (km from the planet's center) toward `l`: the transmittance table from `p`, or
 /// from where the ray enters the air when `p` is above it (1 when it never does). Whether the ground is in the way is
-/// sky_planet_visible's.
+/// sky_disk_past's.
 float3 sky_air_toward(SkyFrame s, float3 p, float3 l) {
     const float bottom = s.atmosphere.planet.x;
     const float top = s.atmosphere.planet.y;
     const float r = length(p);
-    if (r <= top) {
-        return sample_transmittance(s, max(r, bottom), dot(p / max(r, 1e-6), l));
+    const float b = dot(p, l);
+    float mu = b / max(r, 1e-6);
+    if (r > top) {
+        // Where the ray meets the top, if it does: |p + t l| = top, the near root.
+        const float disc = b * b - (r * r - top * top);
+        if (b >= 0.0 || disc <= 0.0) {
+            return float3(1.0, 1.0, 1.0);
+        }
+        mu = -sqrt(disc) / top;  // dot(p + t l, l) / top = (b + t) / top, t = -b - sqrt(disc)
     }
-    const float entry = ray_sphere(p, l, top);
-    if (entry < 0.0) {
-        return float3(1.0, 1.0, 1.0);
-    }
-    const float3 q = p + l * entry;
-    return sample_transmittance(s, top, dot(q / top, l));
+    return sample_transmittance(s, clamp(r, bottom, top), mu);
 }
 
-/// The visible fraction of a light's disk (angular radius `radius`, toward `l`) from `p`, past the planet's sphere:
-/// the sun sets behind the horizon by its disk. A point below the sphere's radius (a valley) sees past a sphere just
-/// under itself, so its horizon is its own.
-float sky_planet_visible(SkyFrame s, float3 p, float3 l, float radius) {
-    const float bottom = min(s.atmosphere.planet.x, length(p) * 0.999999);
-    return disk_visible(p, l, max(radius, 1e-4), float4(0.0, 0.0, 0.0, bottom));
+/// The visible fraction of a disk of angular radius `b` toward `l` (unit) from `p`, past a sphere (xyz its center, w
+/// its radius, in p's coordinates): linear in how far the disk's center is outside the sphere's edge, within a few
+/// percent of the exact overlap (veach/atmosphere.slang's disk_visible) and with no trigonometry.
+float sky_disk_past(float3 p, float3 l, float b, float4 sphere) {
+    const float3 d = sphere.xyz - p;
+    const float along = dot(d, l);
+    if (along <= 0.0) {
+        return 1.0;  // the sphere's center is behind: its edge is below the disk's horizon
+    }
+    const float dist2 = dot(d, d);
+    const float sin_a2 = sphere.w * sphere.w / dist2;  // the sphere's angular radius a
+    if (sin_a2 >= 1.0) {
+        return 0.0;
+    }
+    const float inv_dist = rsqrt(dist2);
+    const float sin_a = sqrt(sin_a2);
+    // The separation c of the disk's center from the sphere's, less a: by the chord for a small sphere (a moon), by
+    // the cosines for a large one (the planet's limb from near it).
+    const float c_minus_a =
+        sin_a2 < 0.25 ? length(d * inv_dist - l) - sin_a : (sqrt(1.0 - sin_a2) - along * inv_dist) / sin_a;
+    return saturate(0.5 + c_minus_a / (2.0 * max(b, 1e-4)));
+}
+
+/// acos to about 1e-4 (Abramowitz and Stegun 4.4.45).
+float sky_acos(float x) {
+    const float a = abs(x);
+    const float r = sqrt(1.0 - a) * (1.5707288 + a * (-0.2121144 + a * (0.0742610 - 0.0187293 * a)));
+    return x >= 0.0 ? r : sky_lights_pi - r;
 }
 
 /// The Lambert phase law: a Lambertian sphere's brightness at phase angle acos(cos_phase), relative to full
 /// (render::lambert_phase).
 float lambert_phase_of(float cos_phase) {
     const float c = clamp(cos_phase, -1.0, 1.0);
-    const float alpha = acos(c);
-    return max((sin(alpha) + (sky_lights_pi - alpha) * c) / sky_lights_pi, 0.0);
+    return max((sqrt(1.0 - c * c) + (sky_lights_pi - sky_acos(c)) * c) / sky_lights_pi, 0.0);
 }
 
-/// How much of reflected body `k`'s light reaches distance `d` (km) from its center (render::reflected_fade).
-float reflected_fade(SkyFrame s, uint k, float d) {
-    const float top = s.reflector_light[k].w;
+/// How much of a reflected body's light (its radius and, for the sky's planet, its air's top, km) reaches distance `d`
+/// (km) from its center (render::reflected_fade).
+float reflected_fade(float radius, float top, float d) {
     if (top > 0.0) {
         return saturate((d - top) / top);
     }
-    return saturate((d / max(s.reflector_center[k].w, 1e-6) - 1.0) / 0.05);
+    return saturate((d / max(radius, 1e-6) - 1.0) / 0.05);
 }
 
-/// Reflected body `k`'s illuminance at `position` (render space, m) on a surface facing it, `l` toward its center
-/// (render::reflected_light, then the planet's air and limb).
-float3 reflected_at(SkyFrame s, uint k, float3 position, float3 camera, float3 l) {
-    const float3 q = (position - camera) * 0.001;  // km from the camera
-    const float d = max(length(s.reflector_center[k].xyz - q), 1e-6);
-    const float fade = reflected_fade(s, k, d);
-    if (fade <= 0.0) {
-        return float3(0.0, 0.0, 0.0);  // on the body, or inside the sky planet's air
-    }
-    const float sin_radius = min(s.reflector_center[k].w / d, 1.0);
-    float3 e = s.reflector_light[k].xyz * (sin_radius * sin_radius * fade) *
-               lambert_phase_of(dot(s.reflector_sun[k].xyz, -l));
-    if (s.planet != 0 && s.reflector_light[k].w <= 0.0 && any(e > 0.0)) {
-        // Another body (a moon) seen from the planet's air: through it and above the horizon.
-        const float3 p = s.origin.xyz + q;
-        e *= sky_air_toward(s, p, l) * sky_planet_visible(s, p, l, asin(sin_radius));
-    }
-    return e;
-}
-
-/// For a planet's sun or reflected light (the light record's tag in direction.w: k + 1 for sun k of the sky,
+/// For a planet's sun or reflected light (the light record's tag in direction.w: k + 1 for a sun of the sky,
 /// -(k + 1) for reflected body k), the direction toward it from `position` (render space, m; the camera at `camera`)
 /// in `l`, and true; false for every other light, `l` untouched.
 bool sky_light_direction(SkyFrame s, LightRecord light, float3 position, float3 camera, inout float3 l) {
     const float tag = light.direction.w;
     if (tag > 0.5 && s.planet != 0) {
-        l = s.sun_directions[min(uint(tag - 0.5), planet_max_suns - 1)].xyz;
+        l = -light.direction.xyz;  // a sun is as far from every receiver
         return true;
     }
     if (tag < -0.5) {
-        const uint k = min(uint(-tag - 0.5), 1u);
-        l = normalize(s.reflector_center[k].xyz - (position - camera) * 0.001);
+        const float3 center = (tag > -1.5 ? s.reflector_center[0] : s.reflector_center[1]).xyz;
+        l = normalize(center - (position - camera) * 0.001);
         return true;
     }
     return false;
 }
 
 /// What a planet's sun or reflected light (sky_light_direction true, its direction `l`) delivers at `position` on a
-/// surface facing it, lux: the sun at the top of the air through the air toward it, past the planet's limb and the
-/// occluders here; the reflected light by its phase and distance seen from here (reflected_at).
+/// surface facing it, lux: the sun at the top of the air, or the reflected light by its phase and distance seen from
+/// here; through the planet's air toward it and past the planet's limb (but the sky's own planet's light), and a sun
+/// past the occluders.
 float3 sky_light_irradiance(SkyFrame s, LightRecord light, float3 position, float3 camera, float3 l) {
     const float tag = light.direction.w;
-    if (tag > 0.5) {
-        const uint k = min(uint(tag - 0.5), planet_max_suns - 1);
-        const float3 p = s.origin.xyz + (position - camera) * 0.001;
-        const float limb = sky_planet_visible(s, p, l, s.sun_directions[k].w);
-        if (limb <= 0.0) {
-            return float3(0.0, 0.0, 0.0);
-        }
-        return s.sun_colors[k].xyz * s.sun.w * sky_air_toward(s, p, l) * limb * planet_sun_visible(s, p, k);
+    const float3 q = (position - camera) * 0.001;  // km from the camera
+    const float3 p = s.origin.xyz + q;             // km from the planet's center
+    const bool sun = tag > 0.5;
+    float3 e;
+    float radius;  // the light's angular radius
+    bool through_air = s.planet != 0;
+    if (sun) {
+        e = light.position.xyz;  // the sun's illuminance at the top of the air (scene_renderer.cpp, for sky suns)
+        radius = light.size;
+    } else {
+        const bool first = tag > -1.5;
+        const float4 center = first ? s.reflector_center[0] : s.reflector_center[1];
+        const float4 body = first ? s.reflector_light[0] : s.reflector_light[1];
+        const float3 to_sun = (first ? s.reflector_sun[0] : s.reflector_sun[1]).xyz;
+        const float d = max(length(center.xyz - q), 1e-6);
+        const float sin_radius = min(center.w / d, 1.0);
+        e = body.xyz *
+            (sin_radius * sin_radius * reflected_fade(center.w, body.w, d) * lambert_phase_of(dot(to_sun, -l)));
+        radius = sin_radius;
+        through_air = through_air && body.w <= 0.0;  // the sky's own planet lights only what is above its air
     }
-    const uint k = uint(-tag - 0.5);
-    return k < s.reflector_count ? reflected_at(s, k, position, camera, l) : float3(0.0, 0.0, 0.0);
+    if (through_air && any(e > 0.0)) {
+        // A point under the sphere's radius (a valley) sees past a sphere just under itself: its horizon is its own.
+        const float bottom = min(s.atmosphere.planet.x, length(p) * 0.999999);
+        e *= sky_air_toward(s, p, l) * sky_disk_past(p, l, radius, float4(0.0, 0.0, 0.0, bottom));
+    }
+    if (sun && any(e > 0.0)) {
+        [unroll]
+        for (uint k = 0; k < planet_max_occluders; ++k) {
+            if (k < s.occluder_count) {
+                e *= sky_disk_past(p, l, radius, s.occluders[k]);
+            }
+        }
+    }
+    return e;
 }

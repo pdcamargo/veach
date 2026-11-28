@@ -66,9 +66,13 @@ back. The engine must stay generic (0042): the toolbox knows the bodies, the eng
   ground; the planet seen from the moon is lit by phase. A craft far above the planet no longer gets a hemisphere of
   lit ground.
 - Sunset light on far ground comes from that ground's own path through the air, not the camera's.
-- GPU: no new pass; the shade pass evaluates two more lights per pixel (no shadow lookups) and, at night, one more sun
-  in the sky's tables and the ambient table. [Measured](../research/reflected-light/README.md) within run-to-run
-  noise on the M5 Max.
+- GPU: no new pass. The shade pass costs 0.25 to 0.45 ms more at 1440p on a screen of terrain by day on the M5 Max,
+  from the light loop's register pressure (the code compiled out costs nothing; compiled in but never run costs the
+  same), and about as much at night, where the sun's shadow maps are no longer drawn
+  ([measurements](../research/reflected-light/README.md)). The evaluation uses no trigonometry: a disk's visible
+  fraction past a sphere is linear in how far its center is outside the sphere's edge (within a few percent of the
+  exact overlap the sky uses), acos is a polynomial, and the sky's arrays are read by constant indices; the exact
+  version cost 0.5 to 0.8 ms. A sky sun's light record carries its illuminance at the top of the air in `position`.
 - A moonlit night adapts to look like dusk: physically right for a long exposure, darker to the eye. A
   low-light exposure bias is a look decision for the owner (the findings show both).
 - The moon's light uses B1's Bond albedo (0.27 for the slice's moon) while its terrain renders its regolith near 0.12:
@@ -89,3 +93,5 @@ back. The engine must stay generic (0042): the toolbox knows the bodies, the eng
 - **Keeping the sun's camera-side scaling and adding a per-body visibility:** the per-receiver evaluation is one
   transmittance read and one disk test per light, and it also fixes far ground at sunset.
 - **Every body as a light:** cost grows with bodies; the third brightest at any receiver is negligible next to the two.
+- **The sky's exact disk-overlap test (`disk_visible`) per light:** right to the last percent, but its trigonometry in
+  the light loop cost the shade pass 0.2 to 0.3 ms more than the linear fraction, executed or not.

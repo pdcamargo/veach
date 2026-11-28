@@ -1,0 +1,166 @@
+# Biomes and terrain features: shaping a planet from data
+
+A planet's ground is two kinds of JSON file and, optionally, a little Luau ([spec](../specs/biomes/spec.md),
+[ADR 0103](../adr/0103-biomes-and-terrain-features.md), [design](../research/13-biomes.md)). The toolbox's built-ins
+are in [space/biomes/](../../space/biomes/); a project's own go in its `biomes/` folder. Humans and agents edit the
+same files and see the result in the planet lab.
+
+## The planet lab
+
+```sh
+build/debug/apps/planet-lab/veach-planet-lab --window                       # the slice planet at s = 0.1
+build/debug/apps/planet-lab/veach-planet-lab --mcp --headless --rhi metal   # the same, for an agent
+```
+
+Keys: W/S/A/D move over the ground (speed follows the altitude), Q/E turn, R/F up and down, the arrows pitch, O jumps
+to orbit, 1-9 switch the planet type's biomes (in blend order), F1-F9 its features. Edit a file in `biomes/` and the
+planet rebuilds within a second (the window rescans the folder; `live = false` on `PlanetLab` stops that).
+
+The same over MCP (the components are the lab's whole state):
+
+```json
+{"tool": "planet_find",   "arguments": {"feature": "space:temperate/volcanoes"}}
+{"tool": "set_component", "arguments": {"entity": "camera", "component": "PlanetCamera",
+                                        "value": {"latitude": -48.0, "longitude": 165.2, "altitude": 1500, "pitch": -10}}}
+{"tool": "step_frames",   "arguments": {"count": 300}}
+{"tool": "screenshot",    "arguments": {"path": "volcano.png"}}
+{"tool": "set_component", "arguments": {"entity": "lab", "component": "PlanetLab",
+                                        "value": {"disabled_features": "space:temperate/volcanoes", "hour": 10}}}
+{"tool": "planet_point",  "arguments": {"latitude": -47.7, "longitude": 165.2}}
+{"tool": "reload",        "arguments": {}}
+{"tool": "planet_biomes", "arguments": {}}
+```
+
+`planet_biomes` lists the catalog, the feature kinds with their parameters and the last load error, and rescans
+`biomes/` (headless runs find new files only then). `planet_point` gives the ground at a place: height, the height
+the climate saw, temperature, moisture, each biome's mask and weight, what each feature adds in meters, the cave
+field. `PlanetLab.hour` holds the sun at that local time over the camera (−1 lets the clock run);
+`PlanetLab.planet_type` forces a type on the home planet.
+
+## A biome
+
+```json
+{
+  "$schema": "../../schemas/biome.schema.json",
+  "veach_biome": 1,
+  "id": "mygame:redwoods",
+  "version": 1,
+  "envelope": { "priority": 15, "temperature": { "above": [6, 10], "below": [22, 26] }, "moisture": { "above": [0.6, 0.7] } },
+  "features": [
+    { "id": "ravines", "kind": "space:canyons@1",
+      "params": { "profile": "valley", "wavelength": { "planet_m": 250000 }, "width": 0.04, "depth": { "m": 60 } } }
+  ],
+  "surface": [
+    { "role": "soil", "palette": "soil", "rules": [{ "slope": { "below": [0.15, 0.3] }, "depth": "surface" }] }
+  ],
+  "scatter": [
+    { "id": "trees", "density": 0.01, "rules": [{ "slope": { "below": [0.1, 0.2] }, "depth": "surface" }],
+      "items": [{ "generator": "space:tree@1", "params": { "branching": 4, "leaf": "needle" }, "size_m": [30, 80], "collides": true },
+                { "model": "models/stump.glb", "weight": 0.1 }] }
+  ]
+}
+```
+
+- **Windows** are `{"above": [from, to]}` (rises from 0 to 1), `{"below": [from, to]}` (falls to 0), or both.
+- **The envelope** says where the biome is: temperature (C), moisture (0 to 1), altitude (a fraction of the body's
+  relief, from the planet features' height), and optionally `"patch": {"wavelength": {"planet_m": 500000},
+  "above": [0.1, 0.3]}` for scattered regions. Biomes blend in priority order: each adds its features' change of the
+  ground times its mask, so a higher priority wins where it is full. A biome with no envelope is everywhere (the
+  base).
+- **Surface slots** are terrain layers by role (`grass`, `cliff`, `soil`, `beach_sand`, `rocky_ground`, `snow`,
+  `red_sand`, `cracked`, `basalt`, `lava`, `salt`, `sandstone`, `ice`, `gravel`, `sand`) with ADR 0098 rules over
+  altitude (fraction of the relief), slope, depth (`"surface"` is untouched ground), temperature and moisture, and a
+  palette color (vegetation, rock, sand, soil, snow, ice, salt, lava, regolith) for palette planets. A role used by
+  several biomes is one slot; a planet type's biomes may use at most six roles (VCH-146).
+- **Scatter sets** are declared now and placed by the scatter engine later (VCH-159): handmade models or procedural
+  generators with parameters (VCH-152), cached on disk per galaxy (VCH-153).
+
+## Features
+
+| Kind | What | Parameters (defaults in the kind) |
+|---|---|---|
+| `space:continents@1` | continents and ridged ranges (planet types only) | `continent_wavelength`, `mountain_wavelength`, `amplitude` |
+| `space:basins@1` | rolling basins, a moon's planetary band (planet types only) | `wavelength`, `octaves`, `amplitude` |
+| `space:detail@1` | the meter band: rocks and hummocks (planet types only, usually in `finish`) | `wavelength`, `octaves`, `amplitude` |
+| `space:volcanoes@1` | cones with a caldera, scattered | `cell`, `chance`, `radius`, `height`, `caldera`, `caldera_depth`, `variation` |
+| `space:craters@1` | bowls with a raised rim, scattered | `cell`, `chance`, `radius`, `depth`, `rim` |
+| `space:canyons@1` | meandering channels: `"canyon"` (terraced walls) or `"valley"` (smooth) | `profile`, `wavelength`, `octaves`, `width`, `depth`, `steps`, `sharpness` |
+| `space:mesas@1` | stepped table-tops where a noise is high | `wavelength`, `octaves`, `threshold`, `height`, `steps`, `sharpness` |
+| `space:dunes@1` | ridged waves | `wavelength`, `octaves`, `height` |
+| `space:flats@1` | ground pulled toward a level: beaches, salt pans, swamps | `level`, `strength`, `reach` |
+| `space:caves@1` | tunnels in the cave band, opening where they reach the surface | `wavelength`, `octaves`, `width`, `size` |
+| `space:graph@1` | your own field-graph nodes ([procgen guide](procgen.md)) | `nodes`, `output` |
+
+Horizontal lengths are `{"planet_m": x}` (scale with the planet: the same landforms at every scale) or `{"m": x}`
+(never scale). Heights are `{"relief": f}` (of the body's relief), `{"planet_m": x}` (scales like relief) or
+`{"m": x}`. A feature's `"enabled": false` keeps it in the file but out of the terrain.
+
+**From scratch** with `space:graph@1`: your nodes read `p` (planet meters), `q` (meters), `height`, and in a biome
+`temperature`, `moisture` and `altitude`; `output` names the node that is the new height.
+
+```json
+{ "id": "terraces", "kind": "space:graph@1", "params": { "output": "out", "nodes": [
+    { "id": "n", "type": "veach:fbm@1", "inputs": { "p": "p" }, "params": { "wavelength": { "planet_m": 90000 }, "octaves": 2 } },
+    { "id": "t", "type": "veach:terrace@1", "inputs": { "x": "n" }, "params": { "steps": 6, "sharpness": 8 } },
+    { "id": "lift", "type": "veach:remap@1", "inputs": { "x": "t" }, "params": { "from": [-1, 1], "to": [0, 120] } },
+    { "id": "out", "type": "veach:add@1", "inputs": { "a": "height", "b": "lift" } } ] } }
+```
+
+## A planet type
+
+```json
+{
+  "veach_planet": 1, "id": "space:temperate", "version": 1, "priority": 30,
+  "when": [{ "habitable": true }, { "atmosphere": ["space:atmosphere.temperate"] }],
+  "climate": { "greenhouse_k": 33, "mean_c": [14, 24] },
+  "colors": "scanned", "cave_depth_m": 500, "sea_level": 0.02,
+  "features": [{ "id": "continents", "kind": "space:continents@1" }, { "id": "volcanoes", "kind": "space:volcanoes@1" }],
+  "finish": [{ "id": "detail", "kind": "space:detail@1" }],
+  "biomes": ["space:grassland", "space:desert", "space:coast", "space:highlands", "space:snowfields"]
+}
+```
+
+The highest-priority type whose `when` holds claims a body (`atmosphere` kinds, `habitable`, `moon`,
+`temperature_k` [lo, hi)); a type without `when` claims whatever is left. The climate: temperature is the body's mean
+(plus `greenhouse_k`, clamped to `mean_c`) + `equator_c` − `pole_drop_c` sin² latitude − `lapse_c` × altitude ±
+`wobble_c`; moisture is a continental noise, a little drier up high, times `moisture_scale` plus `moisture_bias`.
+`sea_level` is recorded for water (VCH-155); nothing floods yet.
+
+## Override, extend, add
+
+- **Replace** a built-in: a file in `biomes/` with its id.
+- **Patch** a built-in: `"extends": "space:desert"` in a file with the same id. Objects merge, arrays replace (RFC
+  7386): to change one feature, give the whole `features` list.
+- **Derive** a new one: `"id": "mygame:red_desert", "extends": "space:desert"`.
+- **Add a biome to a planet**: patch the planet type's `biomes` list (`"extends": "space:temperate"`).
+
+Bump `version` when you change what a biome produces: a saved universe pins its bodies' terrain (ADR 0055).
+
+## Hooks
+
+A biome may name a hook (`"hook": "lava.biome.luau"`, next to the file) and the numbers it writes, with defaults
+(`"hook_outputs": {"volcano_chance": 0.4}`). Feature parameters read them: `{"hook": "volcano_chance"}`. The hook runs
+once per body in the generator sandbox ([ADR 0070](../adr/0070-generator-sandbox-rules.md): strict Luau, no `^`,
+canonical `math`, `ctx.random`), with the body's physical record as `ctx.params` (`radius_m`, `gravity`,
+`temperature_k`, `relief_m`, `habitable`, `moon`, `atmosphere`, and the defaults):
+
+```lua
+--!strict
+return function(ctx, _inputs, outputs)
+	local heat = math.clamp((ctx.params.temperature_k - 200) / 300, 0, 1)
+	buffer.writef64(outputs.volcano_chance, 0, 0.2 + 0.35 * heat + 0.05 * ctx.random(1))
+end
+```
+
+## In C++
+
+```cpp
+#include <veach/space/biomes.hpp>
+auto catalog = veach::space::build_biome_catalog(project_files, hook_reader);
+auto terrain = veach::space::planet_terrain(system, body, *catalog, {.disabled_biomes = {"space:desert"}});
+veach::space::TerrainPoint p = (*terrain)->query(position);   // what planet_point returns
+```
+
+`UniverseModule` builds home and its moons this way from the world's `Biomes` service (`veach/space/biome_module.hpp`);
+`Universe.terrain = "legacy"` keeps the first slice's fixed graphs. Screenshots and measurements:
+[spikes/biomes](../research/spikes/biomes/README.md).

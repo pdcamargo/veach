@@ -10,6 +10,11 @@ place a scale factor enters), `universe.hpp` (`UniverseModule`: frames on rails,
 (governor, handoff bands, assisted flight and cruise) and the stage `space:body.atmosphere` in `gen/`. `apps/slice`
 is the game built on it.
 
+**Biomes are data** (VCH-158, [spec](../docs/specs/biomes/spec.md), [guide](../docs/guides/biomes.md)): `biomes/`
+holds the built-in planet types, biomes and hooks (compiled in by `biomes/embed.cmake`); `biomes.hpp` lowers them to a
+body's terrain, `biome_module.hpp` loads a project's own and serves the planet MCP tools. `apps/planet-lab` edits them
+live.
+
 **The rest is spike code** ([docs/research/spikes/](../docs/research/spikes/)), throwaway prototypes that
 validated the architecture ([docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md#toolbox-architecture-decided-in-the-research-phase),
 [docs/research/00-synthesis.md](../docs/research/00-synthesis.md), ADRs 0043-0069): the universe clock and bodies on

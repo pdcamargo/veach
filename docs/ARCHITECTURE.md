@@ -251,6 +251,8 @@ GPU error callbacks arrive on Metal's thread, which is why the log and the engin
 | `space/` | The space toolbox: a layer above the engine. Generation stages (`gen/`), the realization layer and `UniverseModule` (a seed and scale settings to a star system in frames, with atmospheres, terrain and gravity), orbits and the clock, flight policy ([spec](specs/first-slice/spec.md), [ADR 0088](adr/0088-the-realization-layer-and-the-first-slice.md)) |
 | `apps/lab/` | The prototype app (`veach.project.json`, `scripts/`, sample assets, its own shaders and materials) |
 | `apps/slice/` | `veach-slice`, the first slice: from orbit of a generated planet to a dug hole at any scale ([guide](guides/space-realization.md)) |
+| `apps/planet-lab/` | `veach-planet-lab`: one planet's biomes and terrain features, switched and edited live, queried over MCP ([guide](guides/biomes.md)) |
+| `space/biomes/` | The toolbox's built-in planet types, biomes and hooks (JSON and Luau, compiled in; a project's `biomes/` overrides them, [ADR 0103](adr/0103-biomes-and-terrain-features.md)) |
 | `tools/veach-cli/` | `veach types`, `veach schemas`, `veach imgdiff` |
 | `tools/scripts/`, `tools/push.sh` | Repo hygiene check, the pre-push gate, format hook, leak check |
 | `tools/metal-repros/` | Standalone repros of Metal compiler crashes we work around |

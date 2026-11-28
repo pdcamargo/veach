@@ -109,6 +109,12 @@ stars come out first ([rule](../specs/space-backdrop/spec.md#the-sky-in-front-hi
 
 ## The ground
 
+Home and its moons are shaped by their planet type and biomes ([biomes guide](biomes.md),
+[ADR 0103](../adr/0103-biomes-and-terrain-features.md)): JSON files built into the toolbox and overridable from the
+project's `biomes/` folder, lowered to one canonical field graph per body (`space::planet_terrain`), whose hash is the
+body's terrain hash. `Universe.terrain = "legacy"` keeps the first slice's fixed graphs; `Universe.planet_type` forces
+a type on home. The realized universe never changes its terrain afterwards; the planet lab rebuilds it live.
+
 Home and its moons draw with terrain materials ([guide](terrain-materials.md), `veach/space/surface.hpp`): each body
 gets a biome set from its composition and climate (temperate on potentially habitable planets; arid, cold or airless
 otherwise), its layers placed by slope, height, depth below the generated surface, temperature (the body's mean,

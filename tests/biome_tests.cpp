@@ -1,6 +1,6 @@
 // Biomes and terrain features (docs/specs/biomes/spec.md, VCH-158): the catalog, the lowering to field graphs, the
-// canonical shape, the query, overrides, errors and hot reload. The hashes were committed from macOS arm64; Windows
-// x64 CI checks them (canonical code, ADR 0043): a changed hash is a version bump, never a test update.
+// canonical shape, the query, overrides, errors and hot reload. The hashes were committed from macOS arm64; Windows x64
+// CI checks them (canonical code, ADR 0043): a changed hash is a version bump, never a test update.
 
 #include "support/test_support.hpp"
 
@@ -105,8 +105,8 @@ TEST_CASE("[biomes.AC1] the built-in catalog claims every body of the slice syst
     }
     CHECK(moons > 0);
 
-    // Each body is judged by its own records (StarSystem::physics and atmospheres start at body 1): the airless
-    // type exactly where the realized body has no atmosphere, and the legacy biome sets agree.
+    // Each body is judged by its own records (StarSystem::physics and atmospheres start at body 1): the airless type
+    // exactly where the realized body has no atmosphere, and the legacy biome sets agree.
     for (const vs::StarSystem& sys : {realized(0.01), realized(1.0)}) {
         for (const vs::RealizedBody& b : sys.bodies) {
             if (!b.solid) {
@@ -232,8 +232,7 @@ TEST_CASE("[biomes.AC5] loading errors name the file, the field and the fix") {
         {{"biomes/p.planet.json", R"({"veach_planet": 1, "id": "game:p", "biomes": ["space:grasland"]})"}});
     CHECK(e.code == ErrorCode::biome_unknown);
     CHECK(e.message.find("space:grassland") != std::string::npos);
-    // extends of nothing; a scatter item that is neither a model nor a generator;
-    // a hook without outputs.
+    // extends of nothing; a scatter item that is neither a model nor a generator; a hook without outputs.
     e = catalog_error({{"biomes/a.biome.json", R"({"veach_biome": 1, "id": "game:a", "extends": "game:nothing"})"}});
     CHECK(e.code == ErrorCode::biome_unknown);
     e = catalog_error({{"biomes/a.biome.json", R"({"veach_biome": 1, "id": "game:a",
@@ -245,8 +244,7 @@ TEST_CASE("[biomes.AC5] loading errors name the file, the field and the fix") {
     e = catalog_error({{"biomes/a.biome.json", "{ nope"}});
     CHECK(e.code == ErrorCode::data_parse_failed);
 
-    // More than six surface layers on one planet type is refused when its surface
-    // is made, with the follow-up.
+    // More than six surface layers on one planet type is refused when its surface is made, with the follow-up.
     const vs::StarSystem s = realized(0.01);
     auto c = build_catalog({{"biomes/t.biome.json", R"({"veach_biome": 1, "id": "game:extra",
         "envelope": {"priority": 50, "moisture": {"above": [0.9, 0.95]}},
@@ -265,16 +263,13 @@ TEST_CASE("[biomes.AC5] loading errors name the file, the field and the fix") {
     CHECK(desc.error().hint.find("VCH-146") != std::string::npos);
 }
 
-TEST_CASE(
-    "[biomes.AC6] a project overrides, extends and adds biomes; the "
-    "shape follows") {
+TEST_CASE("[biomes.AC6] a project overrides, extends and adds biomes, and the shape follows") {
     const vs::StarSystem s = realized(0.1);
     const vs::RealizedBody& home = *s.home();
     const vs::BiomeCatalog base = builtin();
     const auto before = terrain_of(s, home, base);
 
-    // Extending its own id patches the built-in: deeper canyons, the rest of the
-    // desert unchanged.
+    // Extending its own id patches the built-in: deeper canyons, the rest of the desert unchanged.
     auto patched = build_catalog({{"biomes/desert.biome.json", R"({"veach_biome": 1, "id": "space:desert",
         "extends": "space:desert", "version": 2, "features": [{"id": "canyons", "kind": "space:canyons@1",
         "params": {"depth": {"relief": 0.4}}}]})"}});
@@ -288,8 +283,7 @@ TEST_CASE(
     const auto after = terrain_of(s, home, *patched);
     CHECK(after->terrain_hash() != before->terrain_hash());
 
-    // A new biome added to the temperate planet type: a volcanic patch, built
-    // from scratch with a raw graph feature.
+    // A new biome added to the temperate planet type: a volcanic patch, built from scratch with a raw graph feature.
     auto added = build_catalog({{"biomes/ash.biome.json", R"({"veach_biome": 1, "id": "game:ash",
         "envelope": {"priority": 25, "patch": {"wavelength": {"planet_m": 900000}, "above": [0.2, 0.35]}},
         "features": [{"id": "bumps", "kind": "space:graph@1", "params": {"output": "up", "nodes": [
@@ -314,8 +308,7 @@ TEST_CASE(
     }
     CHECK(found);
 
-    // Switches: a disabled biome or feature leaves the terrain, and the same
-    // switches give the same terrain again.
+    // Switches: a disabled biome or feature leaves the terrain, and the same switches give the same terrain again.
     vs::TerrainOptions off{.disabled_biomes = {"space:desert"}};
     const auto no_desert = terrain_of(s, home, base, off);
     CHECK(no_desert->biomes().size() == 4);
@@ -328,9 +321,7 @@ TEST_CASE(
     CHECK(unknown.error().message.find("space:arid") != std::string::npos);
 }
 
-TEST_CASE(
-    "[biomes.AC7] hooks run in the generator sandbox, once per body, "
-    "canonically") {
+TEST_CASE("[biomes.AC7] hooks run in the generator sandbox, once per body, canonically") {
     const vs::StarSystem s = realized(0.1);
     const vs::RealizedBody& home = *s.home();
     const vs::BiomeCatalog c = builtin();
@@ -353,9 +344,7 @@ TEST_CASE(
     CHECK(failed.error().message.find("lava.biome.luau") != std::string::npos);
 }
 
-TEST_CASE(
-    "[biomes.AC8] caves carve tunnels in the cave band, never deeper, "
-    "and deep boxes still prove solid") {
+TEST_CASE("[biomes.AC8] caves carve tunnels in the cave band, never deeper, and deep boxes still prove solid") {
     const vs::StarSystem s = realized(0.01);
     const vs::RealizedBody& home = *s.home();
     auto c = build_catalog({{"biomes/grassland.biome.json",
@@ -384,8 +373,8 @@ TEST_CASE(
     }
     INFO("tunnel samples " << tunnels);
     CHECK(tunnels > 50);
-    // Deep boxes still prove solid, with or without caves. With caves a box must lie below the band by the
-    // terrain's whole (conservative) range, so a few kilometers down: the cost is noted in the spec.
+    // Deep boxes still prove solid, with or without caves. With caves a box must lie below the band by the terrain's
+    // whole (conservative) range, so a few kilometers down: the cost is noted in the spec.
     const auto box_at = [&](double down) {
         const auto x = static_cast<std::int64_t>((home.radius - down) / 0.5);
         return voxel::LatticeBox{.lo = {x - 2048, -1024, -1024}, .hi = {x, 1024, 1024}};
@@ -394,9 +383,7 @@ TEST_CASE(
     CHECK(d.classify(box_at(8000.0)) == voxel::BoxClass::solid);
 }
 
-TEST_CASE(
-    "[biomes.AC9] the project's biome files load as assets and hot "
-    "reload into the catalog") {
+TEST_CASE("[biomes.AC9] the project's biome files load as assets and hot reload into the catalog") {
     const test::TempProject project("biomes");
     std::filesystem::create_directories(project.path() / "biomes");
     const auto write = [&](const std::string& name, const std::string& text) {

@@ -62,7 +62,7 @@ samples, meshes, the canonical vertex weights and the colliders stay as they are
   (99.9th-percentile FLIP, net of the jitter) drops 2 to 8 times (s = 1, 1 km: 0.099 to 0.027; s = 0.01, 10 km: 0.063 to
   0.008). New detail shows up to 0.35 s later (0.12 s more for a change waiting on a fade).
 - Cost: the far rules take about 1.1 ms of shading on a screen of far terrain at 1440p on the M5 Max (up to 24 rules x
-  5 table loads per pixel, only past the cross-over); the field map is 4 MB per body and bakes in 0.04 s on the jobs;
+  5 table loads per pixel, only past the cross-over); the field map is 4 MB per body and bakes in 0.04 to 0.23 s on the jobs;
   fading chunks draw twice through the alpha-tested pipeline for 21 frames, with no measurable cost.
 - The vertices' weights and the per-pixel ones are the same rules on the same surface, but the map holds the fields at
   10 to 20 km a texel at s = 1: a field-driven border can sit a little differently beyond the cross-over than in the

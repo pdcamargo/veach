@@ -69,6 +69,25 @@ the detail appears from one frame to the next (third crop); after, over the fade
 | Before (frames 144, 146, 147, 149, 151) | ![](pop_s1_1km_before.png) |
 | After (frames 150, 155, 158, 160, 165) | ![](pop_s1_1km_after.png) |
 
+## On the biome terrain (after merging VCH-158)
+
+Main moved to biome-driven planets (ADR 0103) while this was measured. Rechecked there with the A/B switches
+(`VEACH_TERRAIN_NO_FAR_WEIGHTS=1`, `VEACH_TERRAIN_NO_FADE=1`) instead of the old commit:
+
+| s = 1, half a radius up | Far weights off | On |
+|---|---|---|
+| crop | ![](biomes_s1_high_crop_far_off.png) | ![](biomes_s1_high_crop_far_on.png) |
+
+| Hold | Per-frame jump, fade off | on |
+|---|---|---|
+| s = 1, 1 km | 0.104 | 0.041 |
+| s = 1, 100 m | 0.160 | 0.057 |
+| s = 0.01, 10 km | 0.034 | 0.009 |
+
+The field maps bake in 0.13 to 0.23 s per body there (the biome climate program is larger). The built-in biomes give
+a slot at most two rules that show on untouched ground, within the four far terrain evaluates; a surface with more
+logs a warning.
+
 ## Cost (M5 Max, 2560x1440, release)
 
 The machine was shared with other runs, so absolute times are high; A/B pairs were interleaved, 240 frames each, the

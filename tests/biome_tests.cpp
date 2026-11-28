@@ -128,8 +128,9 @@ TEST_CASE("[biomes.AC2] with its features off, the temperate planet is the legac
     const vs::StarSystem s = realized(0.01);
     const vs::RealizedBody& home = *s.home();
     vs::TerrainOptions off;
-    off.disabled_features = {"space:temperate/volcanoes", "space:grassland/rivers", "space:desert/canyons",
-                             "space:desert/mesas", "space:coast/beaches"};
+    off.disabled_features = {"space:temperate/volcanoes", "space:temperate/ranges", "space:temperate/rifts",
+                             "space:grassland/rivers",    "space:grassland/caves",  "space:desert/canyons",
+                             "space:desert/mesas",        "space:desert/caves",     "space:coast/beaches"};
     const auto t = terrain_of(s, home, c, off);
     auto legacy = vs::terrain_density(s, home);
     REQUIRE(legacy);
@@ -143,8 +144,8 @@ TEST_CASE("[biomes.AC3] terrain with features is canonical: committed shape hash
         std::uint64_t terrain, density;
     };
     // Regenerate only on purpose (a feature kind, a built-in biome or a node changed: a version bump).
-    constexpr Expected expected[] = {{0.01, 0x909de09c04f9401aULL, 0x1ad2caabba8b03deULL},
-                                     {1.0, 0xea61c65caed6dd9cULL, 0x26e261b2a7601c12ULL}};
+    constexpr Expected expected[] = {{0.01, 0x8f8b802106f54161ULL, 0x717b9653fc467612ULL},
+                                     {1.0, 0x885e98366ceab82cULL, 0x0e019def52ca0324ULL}};
     for (const Expected& e : expected) {
         const vs::StarSystem s = realized(e.scale);
         const vs::RealizedBody& home = *s.home();
@@ -186,7 +187,10 @@ TEST_CASE("[biomes.AC4] the query finds each feature where it shapes the ground"
         MESSAGE(name << ": weight up to " << w);
     }
     CHECK(strongest["space:temperate/volcanoes"] > 0.3 * home.relief);
-    CHECK(strongest["space:desert/canyons"] > 0.1 * home.relief);
+    CHECK(strongest["space:temperate/ranges"] > 0.4 * home.relief);
+    CHECK(strongest["space:temperate/rifts"] > 0.15 * home.relief);
+    CHECK(strongest["space:desert/canyons"] > 0.25 * home.relief);
+    CHECK(strongest["space:desert/mesas"] > 0.08 * home.relief);
     CHECK(strongest["space:grassland/rivers"] > 0.03 * home.relief);
     CHECK(weights["space:desert"] > 0.9);
     CHECK(weights["space:snowfields"] > 0.9);
@@ -356,7 +360,11 @@ TEST_CASE("[biomes.AC8] caves carve tunnels in the cave band, never deeper, and 
     const voxel::ProgramDensity& d = *t->density();
     CHECK(d.settings().cave_output == "cave");
     CHECK(d.settings().cave_depth_m == 500.0);
-    // Along columns: air above the ground everywhere, rock below the band everywhere, tunnels in between.
+    // Along columns: air above the ground, tunnels in the band, and nothing carved below it (rock wherever the
+    // terrain without caves is more than the band's depth inside).
+    vs::TerrainOptions no_caves;
+    no_caves.disabled_features = {"space:grassland/caves", "space:desert/caves"};
+    const auto uncarved = terrain_of(s, home, *c, no_caves);
     int tunnels = 0;
     for (int i = 0; i < 400; ++i) {
         const math::dvec3 n = direction(-50.0 + 0.25 * i, 10.0 + 0.1 * i);
@@ -365,7 +373,12 @@ TEST_CASE("[biomes.AC8] caves carve tunnels in the cave band, never deeper, and 
             ground = home.radius + t->query(n * ground).height_m;  // the planetary band is 3D: refine the radius
         }
         CHECK(d.distance(n.x * (ground + 80.0), n.y * (ground + 80.0), n.z * (ground + 80.0)) > 0.0);
-        CHECK(d.distance(n.x * (ground - 700.0), n.y * (ground - 700.0), n.z * (ground - 700.0)) < 0.0);
+        for (double depth = 520.0; depth < 1000.0; depth += 40.0) {
+            const math::dvec3 deep = n * (ground - depth);
+            if (uncarved->density()->distance(deep.x, deep.y, deep.z) < -500.0) {
+                CHECK(d.distance(deep.x, deep.y, deep.z) < 0.0);
+            }
+        }
         for (double depth = 5.0; depth < 480.0; depth += 7.0) {
             const math::dvec3 q = n * (ground - depth);
             tunnels += d.distance(q.x, q.y, q.z) > 0.0 ? 1 : 0;
@@ -373,13 +386,14 @@ TEST_CASE("[biomes.AC8] caves carve tunnels in the cave band, never deeper, and 
     }
     INFO("tunnel samples " << tunnels);
     CHECK(tunnels > 50);
-    // Deep boxes still prove solid, with or without caves. With caves a box must lie below the band by the terrain's
-    // whole (conservative) range, so a few kilometers down: the cost is noted in the spec.
+    // Deep boxes still prove solid, with or without caves. With phase 1's caves a box must lie below the band by the
+    // terrain's whole (conservative) range, so a few kilometers down (VCH-161).
     const auto box_at = [&](double down) {
         const auto x = static_cast<std::int64_t>((home.radius - down) / 0.5);
         return voxel::LatticeBox{.lo = {x - 2048, -1024, -1024}, .hi = {x, 1024, 1024}};
     };
-    CHECK(terrain_of(s, home, builtin())->density()->classify(box_at(2000.0)) == voxel::BoxClass::solid);
+    CHECK(uncarved->density()->classify(box_at(3000.0)) == voxel::BoxClass::solid);
+    CHECK(terrain_of(s, home, builtin())->density()->classify(box_at(3000.0)) == voxel::BoxClass::solid);
     CHECK(d.classify(box_at(8000.0)) == voxel::BoxClass::solid);
 }
 
@@ -427,4 +441,162 @@ TEST_CASE("[biomes.AC9] the project's biome files load as assets and hot reload 
     CHECK(biomes.catalog()->biome("game:dry") != nullptr);
     CHECK_FALSE(biomes.error().has_value());
     CHECK(logs.contains("prority"));
+}
+
+namespace {
+
+/// The ground's height above the radius along a direction (the planetary band is 3D: refine the radius).
+double ground_at(const vs::PlanetTerrain& t, const math::dvec3& n, double radius) {
+    double ground = radius;
+    for (int k = 0; k < 4; ++k) {
+        ground = radius + t.query(n * ground).height_m;
+    }
+    return ground;
+}
+
+/// The place where a feature changes the ground most on a latitude-longitude grid (planet_find's).
+math::dvec3 strongest(const vs::PlanetTerrain& t, double radius, std::string_view feature) {
+    double best = -1.0;
+    math::dvec3 at{0.0, 1.0, 0.0};
+    for (int i = 0; i < 60; ++i) {
+        const double lat = -80.0 + 160.0 * i / 59.0;
+        for (int j = 0; j < 120; ++j) {
+            const math::dvec3 n = direction(lat, -180.0 + 3.0 * j);
+            for (const auto& f : t.query(n * radius).features) {
+                if (f.feature == feature && std::fabs(f.meters) > best) {
+                    best = std::fabs(f.meters);
+                    at = n;
+                }
+            }
+        }
+    }
+    return at;
+}
+
+}  // namespace
+
+TEST_CASE(
+    "[biomes.AC11] cave systems: passages and chambers on rock-bed levels, open to the surface, the rest of "
+    "the band provably solid") {
+    const vs::StarSystem s = realized(0.01);
+    const vs::RealizedBody& home = *s.home();
+    const auto t = terrain_of(s, home, builtin());
+    const voxel::ProgramDensity& d = *t->density();
+    REQUIRE(d.settings().cave_output == "cave");
+    // Columns over a patch of grassland: air above the ground, rock below the band, passages on some columns only
+    // (the systems are scattered), and mouths where a passage meets the ground.
+    int with_tunnels = 0, columns = 0, mouths = 0, open_samples = 0;
+    math::dvec3 closed_dir{0.0};
+    bool found_closed = false;
+    for (int i = 0; i < 40; ++i) {
+        for (int j = 0; j < 40; ++j) {
+            const math::dvec3 n = direction(13.2 + 0.025 * i, -170.4 + 0.035 * j);
+            const vs::TerrainPoint p = t->query(n * home.radius);
+            if (p.biome != "space:grassland") {
+                continue;
+            }
+            ++columns;
+            const double ground = ground_at(*t, n, home.radius);
+            CHECK(d.distance(n.x * (ground + 60.0), n.y * (ground + 60.0), n.z * (ground + 60.0)) > 0.0);
+            CHECK(d.distance(n.x * (ground - 600.0), n.y * (ground - 600.0), n.z * (ground - 600.0)) < 0.0);
+            int open = 0;
+            for (double depth = 1.0; depth < 300.0; depth += 1.5) {
+                const math::dvec3 q = n * (ground - depth);
+                const bool air = d.distance(q.x, q.y, q.z) > 0.0;
+                open += air ? 1 : 0;
+                mouths += air && depth < 6.0 ? 1 : 0;
+            }
+            open_samples += open;
+            with_tunnels += open > 0 ? 1 : 0;
+            if (!found_closed && p.cave_m <= -50.0) {
+                closed_dir = n;
+                found_closed = true;
+            }
+        }
+    }
+    INFO("columns " << columns << ", with passages " << with_tunnels << ", mouths " << mouths << ", open samples "
+                    << open_samples);
+    REQUIRE(columns > 200);
+    CHECK(with_tunnels > columns / 50);
+    CHECK(with_tunnels < columns / 2);
+    CHECK(mouths > 0);
+    // A chunk-sized box in the band away from every system proves solid; the phase-1 caves (everywhere in the band)
+    // cannot prove it.
+    REQUIRE(found_closed);
+    const double ground = ground_at(*t, closed_dir, home.radius);
+    const math::dvec3 c = closed_dir * (ground - 250.0);
+    const auto box_around = [](const math::dvec3& m) {
+        const auto lo = [](double v) {
+            return static_cast<std::int64_t>(std::floor(v / 0.5)) - 16;
+        };
+        return voxel::LatticeBox{.lo = {lo(m.x), lo(m.y), lo(m.z)}, .hi = {lo(m.x) + 32, lo(m.y) + 32, lo(m.z) + 32}};
+    };
+    // The box's local rounding bound (procgen::lattice_range) is a sliver of the global one: the canyon's layers
+    // and the rifts' steps far away pass none of their error here.
+    {
+        const procgen::Lattice fine{.spacing_m = 0.5 / 256.0, .origin_m = {0.0, 0.0, 0.0}};
+        const auto b = box_around(c);
+        const procgen::LatticePoint mid{(b.lo[0] + b.hi[0]) * 128, (b.lo[1] + b.hi[1]) * 128,
+                                        (b.lo[2] + b.hi[2]) * 128};
+        const auto local = procgen::lattice_range(d.program(), fine, mid, 14.0);
+        const auto global = procgen::lattice_bounds(d.program());
+        for (std::size_t o = 0; o < local.size(); ++o) {
+            MESSAGE(d.program().outputs[o].name << ": " << local[o].lo << " to " << local[o].hi << ", error "
+                                                << local[o].error << " (global " << global[o].error << ")");
+            CHECK(local[o].error <= global[o].error);
+        }
+    }
+    CHECK(d.classify(box_around(c)) == voxel::BoxClass::solid);
+    auto phase1 = build_catalog({{"biomes/grassland.biome.json",
+                                  R"({"veach_biome": 1, "id": "space:grassland", "extends": "space:grassland",
+        "features": [{"id": "caves", "kind": "space:caves@1"}]})"}});
+    REQUIRE(phase1);
+    const auto t1 = terrain_of(s, home, *phase1);
+    CHECK(t1->density()->classify(box_around(c)) == voxel::BoxClass::surface);
+}
+
+TEST_CASE("[biomes.AC12] a canyon is a deep gorge with layered walls: cliffs over benches, and side canyons") {
+    const vs::StarSystem s = realized(0.1);
+    const vs::RealizedBody& home = *s.home();
+    const auto t = terrain_of(s, home, builtin());
+    const math::dvec3 at = strongest(*t, home.radius, "space:desert/canyons");
+    // A transect 8 km across the canyon, 10 m apart, both ways (east-west and north-south).
+    const math::dvec3 east = math::normalize(math::cross(math::dvec3(0.0, 1.0, 0.0), at));
+    const math::dvec3 north = math::cross(at, east);
+    int cliffs = 0, benches = 0;
+    double deepest = 0.0;
+    for (const math::dvec3& axis : {east, north}) {
+        std::vector<double> h;
+        for (int i = -400; i <= 400; ++i) {
+            const math::dvec3 n = math::normalize(at * home.radius + axis * (10.0 * i));
+            h.push_back(t->query(n * home.radius).height_m);
+        }
+        const double rim = std::max(h.front(), h.back());
+        deepest = std::max(deepest, rim - *std::min_element(h.begin(), h.end()));
+        for (std::size_t i = 1; i < h.size(); ++i) {
+            const double slope = std::fabs(h[i] - h[i - 1]) / 10.0;
+            const bool inside = std::min(h[i], h[i - 1]) < rim - 50.0;
+            cliffs += inside && slope > 1.2 ? 1 : 0;    // steeper than 50 degrees
+            benches += inside && slope < 0.15 ? 1 : 0;  // flatter than 9 degrees
+        }
+    }
+    INFO("deepest " << deepest << " m (relief " << home.relief << "), cliff steps " << cliffs << ", bench steps "
+                    << benches);
+    CHECK(deepest > 0.25 * home.relief);
+    CHECK(cliffs >= 6);
+    CHECK(benches >= 20);
+    // Side canyons: the canyon's carve reaches well beyond its rim somewhere near it.
+    double side = 0.0;
+    for (int i = -20; i <= 20; ++i) {
+        for (int j = -20; j <= 20; ++j) {
+            const math::dvec3 n = math::normalize(at * home.radius + east * (500.0 * i) + north * (500.0 * j));
+            for (const auto& f : t->query(n * home.radius).features) {
+                if (f.feature == "space:desert/canyons" && (std::abs(i) > 8 || std::abs(j) > 8)) {
+                    side = std::max(side, -f.meters);
+                }
+            }
+        }
+    }
+    INFO("deepest cut beyond 4 km of the strongest place: " << side << " m");
+    CHECK(side > 0.1 * home.relief);
 }

@@ -2,15 +2,15 @@
   "$schema": "../../schemas/biome.schema.json",
   "veach_biome": 1,
   "id": "space:badlands",
-  "version": 1,
+  "version": 2,
   "name": "Badlands",
-  "description": "The arid base: basalt cliffs and sandstone, cut by deep terraced canyons.",
+  "description": "The arid base: basalt cliffs and sandstone, cut by deep canyons with layered walls.",
   "envelope": { "priority": 0 },
   "features": [
     {
       "id": "canyons",
-      "kind": "space:canyons@1",
-      "params": { "profile": "canyon", "wavelength": { "planet_m": 500000 }, "width": 0.07, "depth": { "relief": 0.22 }, "steps": 5 }
+      "kind": "space:canyons@2",
+      "params": { "wavelength": { "planet_m": 900000 }, "width": { "planet_m": 44000 }, "depth": { "relief": 0.32 }, "layers": 7 }
     }
   ],
   "surface": [

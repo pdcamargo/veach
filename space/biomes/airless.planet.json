@@ -2,9 +2,9 @@
   "$schema": "../../schemas/planet.schema.json",
   "veach_planet": 1,
   "id": "space:airless",
-  "version": 1,
+  "version": 2,
   "name": "Airless",
-  "description": "Bodies without air: rolling basins pocked by craters, dark dust in the lowlands (maria), brighter dust on the heights, rock on slopes.",
+  "description": "Bodies without air: rolling basins pocked by craters and cut by rilles (sunken troughs), dark dust in the lowlands (maria), brighter dust on the heights, rock on slopes.",
   "priority": 40,
   "when": [{ "atmosphere": ["space:atmosphere.none"] }],
   "colors": "palette",
@@ -15,6 +15,11 @@
       "id": "craters",
       "kind": "space:craters@1",
       "params": { "cell": { "planet_m": 120000 }, "chance": 0.5, "radius": [0.08, 0.4], "depth": { "relief": 0.25 }, "rim": 0.4 }
+    },
+    {
+      "id": "rilles",
+      "kind": "space:rifts@1",
+      "params": { "wavelength": { "planet_m": 1200000 }, "width": { "planet_m": 25000 }, "depth": { "relief": 0.15 }, "shoulder": { "relief": 0.02 }, "segments": 0.3 }
     }
   ],
   "finish": [{ "id": "detail", "kind": "space:detail@1", "params": { "wavelength": { "m": 200 }, "octaves": 6, "amplitude": { "m": 12 } } }],

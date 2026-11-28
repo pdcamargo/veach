@@ -313,7 +313,7 @@ Result<BiomeSpec> biome_of(const Where& at, const json& doc) {
                                   "a role names a terrain layer: grass, cliff, snow... (veach::space::surface_layers)");
             }
             if (auto ok = only_keys(at, s, "a surface slot",
-                                    {"role", "rules", "palette", "palette_scale", "roughness_scale"});
+                                    {"role", "rules", "palette", "palette_scale", "roughness_scale", "tint"});
                 !ok) {
                 return std::unexpected(ok.error());
             }
@@ -335,6 +335,16 @@ Result<BiomeSpec> biome_of(const Where& at, const json& doc) {
             }
             slot.palette_scale = s.value("palette_scale", 1.0f);
             slot.roughness_scale = s.value("roughness_scale", 1.0f);
+            if (s.contains("tint")) {
+                const json& t = s["tint"];
+                if (!t.is_array() || t.size() != 3 || !t[0].is_number() || !t[1].is_number() || !t[2].is_number() ||
+                    t[0].get<double>() < 0.0 || t[1].get<double>() < 0.0 || t[2].get<double>() < 0.0) {
+                    return at.invalid(std::format("slot '{}': 'tint' must be [r, g, b], linear, 0 or more", slot.role),
+                                      "an albedo like [0.42, 0.16, 0.07] (red sandstone); the scan's light and shade "
+                                      "are kept");
+                }
+                slot.tint = math::vec3(t[0].get<float>(), t[1].get<float>(), t[2].get<float>());
+            }
             b.slots.push_back(std::move(slot));
         }
     }

@@ -1,0 +1,598 @@
+// veach-bench-planet (VCH-160, VCH-161; docs/specs/biomes/spec.md): the slice planet's terrain, built from the biome
+// catalog, measured and previewed on the CPU. Run by hand on the release preset:
+//
+//   build/release/tests/veach-bench-planet stream  [--scale S] [--terrain legacy|biomes] [--caves 0] [--find F]
+//   build/release/tests/veach-bench-planet preview [--scale S] (--find FEATURE | --lat D --lon D) [--size-km K]
+//                                                  [--res N] [--out PATH] [--heading D]
+//
+//   build/release/tests/veach-bench-planet mouths  [--scale S] (--find F | --lat D --lon D) [--size-km K] [--res N]
+//
+// All take [--type PLANET_TYPE] [--disable owner/feature,...] [--biomes DIR] (a folder of biome files layered over the
+// built-ins, as a project's biomes/ folder is).
+//
+// stream: VCH-161's numbers. For each altitude of a governed descent (ADR 0059: |v| = max(100 m/s, h / 5 s)) onto a
+// place, the selection around a viewer there (chunks, chunks without triangles, boxes classified) and the chunk jobs
+// per second the descent asks for, then chunks/s of the streaming jobs (sample and mesh) on all threads over the
+// 100 m selection, as veach-bench-terrain does for SP-09's field.
+//
+// mouths: where cave passages open at the ground and where chambers are, near a place (for screenshots).
+//
+// preview: a shaded relief of a square of ground (the canonical heights, sun from the north-west, tinted by height)
+// and its profile along the view's east-west line at true scale (no vertical exaggeration), as two PNGs: what a
+// feature's shape is, without the renderer.
+
+#include <veach/core/dmath.hpp>
+#include <veach/core/jobs.hpp>
+#include <veach/procgen/field_graph.hpp>
+#include <veach/render/png.hpp>
+#include <veach/runtime/terrain_surface.hpp>
+#include <veach/space/biomes.hpp>
+#include <veach/space/gen/address.hpp>
+#include <veach/space/realization.hpp>
+#include <veach/space/surface.hpp>
+#include <veach/voxel/terrain.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <memory>
+#include <sstream>
+#include <string>
+#include <vector>
+
+namespace {
+
+using namespace veach;
+namespace vs = veach::space;
+using math::dvec3;
+
+constexpr double pi = 3.141592653589793238462643383279502884;
+constexpr double deg = pi / 180.0;
+
+/// Row-major index of (i, j) in rows of `w`.
+std::size_t ix(int i, int j, int w) {
+    return static_cast<std::size_t>(j) * static_cast<std::size_t>(w) + static_cast<std::size_t>(i);
+}
+
+double now_ms() {
+    using namespace std::chrono;
+    return duration<double, std::milli>(steady_clock::now().time_since_epoch()).count();
+}
+
+dvec3 direction(double lat_deg, double lon_deg) {
+    const double lat = lat_deg * deg, lon = lon_deg * deg;
+    return {dmath::cos(lat) * dmath::cos(lon), dmath::sin(lat), -dmath::cos(lat) * dmath::sin(lon)};
+}
+
+struct Args {
+    std::string mode = "stream";
+    double scale = 0.1;
+    std::string terrain = "biomes";
+    std::string type;
+    std::string disable;
+    std::string biomes;
+    std::string find;
+    int caves = -1;  ///< 0: every cave feature off; otherwise as the data says
+    double lat = 1000.0, lon = 0.0;
+    double size_km = 40.0;
+    int res = 768;
+    double heading = 0.0;
+    std::string out = "planet_preview.png";
+    int index = 0;
+};
+
+std::set<std::string, std::less<>> split(const std::string& text) {
+    std::set<std::string, std::less<>> out;
+    std::stringstream in(text);
+    std::string word;
+    while (std::getline(in, word, ',')) {
+        if (!word.empty()) {
+            out.insert(word);
+        }
+    }
+    return out;
+}
+
+[[noreturn]] void fail(const std::string& message) {
+    std::fprintf(stderr, "veach-bench-planet: %s\n", message.c_str());
+    std::exit(1);
+}
+
+std::vector<vs::BiomeFile> project_files(const std::string& dir) {
+    std::vector<vs::BiomeFile> files;
+    if (dir.empty()) {
+        return files;
+    }
+    for (const auto& entry : std::filesystem::directory_iterator(dir)) {
+        const std::string name = entry.path().filename().string();
+        if (name.ends_with(".biome.json") || name.ends_with(".planet.json")) {
+            std::ifstream in(entry.path(), std::ios::binary);
+            std::stringstream text;
+            text << in.rdbuf();
+            files.push_back({"biomes/" + name, text.str()});
+        }
+    }
+    std::sort(files.begin(), files.end(), [](const auto& a, const auto& b) { return a.path < b.path; });
+    return files;
+}
+
+struct Planet {
+    vs::StarSystem system;
+    const vs::RealizedBody* home = nullptr;
+    std::shared_ptr<const vs::PlanetTerrain> terrain;  ///< null for the legacy terrain
+    std::shared_ptr<const voxel::ProgramDensity> density;
+};
+
+Planet make_planet(const Args& a) {
+    const std::uint64_t address = ::space::gen::parse_system_address("S:1000400100008000")->value;
+    auto system = vs::realize({.seed = 42, .system = address, .scale = a.scale});
+    if (!system) {
+        fail(system.error().message);
+    }
+    Planet p{.system = std::move(*system)};
+    p.home = p.system.home();
+    if (a.terrain == "legacy") {
+        auto d = vs::terrain_density(p.system, *p.home);
+        if (!d) {
+            fail(d.error().message);
+        }
+        p.density = *d;
+        return p;
+    }
+    std::vector<vs::BiomeFile> files = project_files(a.biomes);
+    auto catalog = vs::build_biome_catalog(files);
+    if (!catalog) {
+        fail(catalog.error().message + " / " + catalog.error().hint);
+    }
+    vs::TerrainOptions options{.disabled_features = split(a.disable), .planet_type = a.type};
+    if (a.caves == 0) {
+        // Every cave feature of the planet's biomes off.
+        for (const auto& [id, biome] : catalog->biomes()) {
+            for (const vs::FeatureSpec& f : biome.features) {
+                if (f.kind.starts_with("space:caves")) {
+                    options.disabled_features.insert(id + "/" + f.id);
+                }
+            }
+        }
+    }
+    auto t = vs::planet_terrain(p.system, *p.home, *catalog, options);
+    if (!t) {
+        fail(t.error().message + " / " + t.error().hint);
+    }
+    p.terrain = *t;
+    p.density = (*t)->density();
+    return p;
+}
+
+/// Where a feature changes the ground most (planet_find's grid), or the given place.
+std::pair<double, double> place_of(const Planet& p, const Args& a) {
+    if (a.find.empty()) {
+        return {a.lat == 1000.0 ? 20.0 : a.lat, a.lon};
+    }
+    if (!p.terrain) {
+        fail("--find needs the biome terrain");
+    }
+    struct Hit {
+        double score, lat, lon;
+    };
+    std::vector<Hit> hits;
+    for (int i = 0; i < 100; ++i) {
+        const double lat = -89.1 + 178.2 * i / 99.0;
+        const int columns = std::max(8, static_cast<int>(200.0 * std::cos(lat * deg)));
+        for (int j = 0; j < columns; ++j) {
+            const double lon = -180.0 + 360.0 * (j + 0.5) / columns;
+            const vs::TerrainPoint t = p.terrain->query(direction(lat, lon) * p.home->radius);
+            double score = 0.0;
+            for (const auto& f : t.features) {
+                if (f.feature == a.find) {
+                    score = std::fabs(f.meters);
+                }
+            }
+            for (const auto& w : t.biomes) {
+                if (w.biome == a.find) {
+                    score = w.weight;
+                }
+            }
+            hits.push_back({score, lat, lon});
+        }
+    }
+    std::sort(hits.begin(), hits.end(), [](const Hit& x, const Hit& y) { return x.score > y.score; });
+    // Distinct places: skip hits within 3 degrees of a better one.
+    std::vector<Hit> places;
+    for (const Hit& h : hits) {
+        bool near = false;
+        for (const Hit& q : places) {
+            near = near || (std::fabs(h.lat - q.lat) < 3.0 && std::fabs(h.lon - q.lon) < 3.0);
+        }
+        if (!near) {
+            places.push_back(h);
+        }
+        if (static_cast<int>(places.size()) > a.index) {
+            break;
+        }
+    }
+    if (places.empty() || places.back().score <= 0.0) {
+        fail("no place where " + a.find + " shapes the ground");
+    }
+    std::printf("%s strongest at %.3f, %.3f (%.0f)\n", a.find.c_str(), places.back().lat, places.back().lon,
+                places.back().score);
+    return {places.back().lat, places.back().lon};
+}
+
+/// The generated heights at the directions (m above the radius, without caves): the density program's own output
+/// on the sphere of the body's radius.
+std::vector<float> heights(const Planet& p, const std::vector<dvec3>& dirs) {
+    const procgen::FieldProgram& program = p.density->program();
+    std::size_t index = 0;
+    for (std::size_t o = 0; o < program.outputs.size(); ++o) {
+        if (program.outputs[o].name == p.density->settings().density_output) {
+            index = o;
+        }
+    }
+    const procgen::Lattice lattice{.spacing_m = 0.5, .origin_m = {0.0, 0.0, 0.0}};
+    std::vector<procgen::LatticePoint> points(dirs.size());
+    for (std::size_t i = 0; i < dirs.size(); ++i) {
+        const dvec3 q = dirs[i] * p.home->radius;
+        points[i] = {static_cast<std::int64_t>(std::floor(q.x / 0.5 + 0.5)),
+                     static_cast<std::int64_t>(std::floor(q.y / 0.5 + 0.5)),
+                     static_cast<std::int64_t>(std::floor(q.z / 0.5 + 0.5))};
+    }
+    std::vector<float> values(points.size() * program.outputs.size());
+    JobSystem jobs(0);
+    const std::size_t n = points.size();
+    jobs.parallel_for("preview", n, 4096, [&](std::size_t begin, std::size_t end) {
+        std::vector<float> part((end - begin) * program.outputs.size());
+        procgen::evaluate(program, lattice, std::span(points).subspan(begin, end - begin), part);
+        for (std::size_t o = 0; o < program.outputs.size(); ++o) {
+            std::copy_n(part.begin() + static_cast<std::ptrdiff_t>(o * (end - begin)), end - begin,
+                        values.begin() + static_cast<std::ptrdiff_t>(o * n + begin));
+        }
+    });
+    std::vector<float> h(n);
+    const double s = p.density->settings().density_scale;
+    for (std::size_t i = 0; i < n; ++i) {
+        h[i] = static_cast<float>(-s * values[index * n + i]);
+    }
+    return h;
+}
+
+void preview(const Args& a) {
+    const Planet p = make_planet(a);
+    const auto [lat, lon] = place_of(p, a);
+    const dvec3 up = direction(lat, lon);
+    const dvec3 north0{-dmath::sin(lat * deg) * dmath::cos(lon * deg), dmath::cos(lat * deg),
+                       dmath::sin(lat * deg) * dmath::sin(lon * deg)};
+    const dvec3 east0 = math::cross(north0, up);
+    const double hd = a.heading * deg;
+    const dvec3 north = north0 * std::cos(hd) + east0 * std::sin(hd);
+    const dvec3 east = math::cross(north, up);
+    const int n = a.res;
+    const double size = a.size_km * 1000.0;
+    const double cell = size / n;
+    const double radius = p.home->radius;
+    std::vector<dvec3> dirs(ix(0, n, n));
+    for (int j = 0; j < n; ++j) {
+        for (int i = 0; i < n; ++i) {
+            const double x = (i + 0.5 - 0.5 * n) * cell;
+            const double y = (0.5 * n - j - 0.5) * cell;
+            dirs[ix(i, j, n)] = math::normalize(up * radius + east * x + north * y);
+        }
+    }
+    const std::vector<float> h = heights(p, dirs);
+    if (p.terrain) {
+        // What the surface puts on the middle of the view, flat and on a vertical wall.
+        JobSystem lib_jobs(1);
+        auto library = load_terrain_library(vs::surface_layers(), {}, lib_jobs);
+        auto desc = library ? p.terrain->surface(**library, false)
+                            : Result<TerrainSurfaceDesc>(std::unexpected(library.error()));
+        if (desc) {
+            auto surface = std::make_shared<TerrainSurface>(*library, *desc);
+            const dvec3 at = up * (radius + static_cast<double>(h[ix(n / 2, n / 2, n)]));
+            const std::array<TerrainVertexInput, 2> v{
+                {{.position = at, .normal = math::vec3(up)}, {.position = at, .normal = math::vec3(east)}}};
+            std::array<std::array<float, 6>, 2> w{};
+            surface->weights(v, w);
+            for (int k = 0; k < 2; ++k) {
+                std::printf("%s:", k == 0 ? "flat" : "wall");
+                for (std::size_t sl = 0; sl < desc->slots.size(); ++sl) {
+                    std::printf(" L%u %.2f", desc->slots[sl].layer, w[static_cast<std::size_t>(k)][sl]);
+                }
+                std::printf("\n");
+            }
+        }
+    }
+    const auto [lo_it, hi_it] = std::minmax_element(h.begin(), h.end());
+    const double lo = *lo_it, hi = *hi_it;
+    std::printf("place %.4f, %.4f: %.1f km square, heights %.0f to %.0f m (relief %.0f m)\n", lat, lon, a.size_km, lo,
+                hi, p.home->relief);
+    std::vector<std::uint8_t> rgba(ix(0, n, n) * 4);
+    const dvec3 sun = math::normalize(dvec3(-1.0, 1.0, 1.1));  // x east, y north, z up
+    const auto at = [&](int i, int j) {
+        return static_cast<double>(h[ix(std::clamp(i, 0, n - 1), std::clamp(j, 0, n - 1), n)]);
+    };
+    for (int j = 0; j < n; ++j) {
+        for (int i = 0; i < n; ++i) {
+            const double dx = (at(i + 1, j) - at(i - 1, j)) / (2.0 * cell);
+            const double dy = (at(i, j - 1) - at(i, j + 1)) / (2.0 * cell);
+            const dvec3 normal = math::normalize(dvec3(-dx, -dy, 1.0));
+            const double shade = std::clamp(0.25 + 0.75 * math::dot(normal, sun), 0.0, 1.0);
+            const double t = hi > lo ? (at(i, j) - lo) / (hi - lo) : 0.5;
+            // Low green-brown to high tan-white.
+            const double r = 0.35 + 0.55 * t, g = 0.38 + 0.45 * t, b = 0.28 + 0.5 * t;
+            std::uint8_t* px = &rgba[ix(i, j, n) * 4];
+            px[0] = static_cast<std::uint8_t>(std::clamp(255.0 * r * shade, 0.0, 255.0));
+            px[1] = static_cast<std::uint8_t>(std::clamp(255.0 * g * shade, 0.0, 255.0));
+            px[2] = static_cast<std::uint8_t>(std::clamp(255.0 * b * shade, 0.0, 255.0));
+            px[3] = 255;
+            if (j == n / 2 && (i / 4) % 2 == 0) {
+                px[0] = 255, px[1] = 40, px[2] = 40;  // the profile's line
+            }
+        }
+    }
+    if (auto ok = render::write_png(a.out, static_cast<std::uint32_t>(n), static_cast<std::uint32_t>(n), rgba); !ok) {
+        fail(ok.error().message);
+    }
+    // The profile along the middle row, at true scale: a strip as wide as the square, as tall as its relief needs.
+    const int pw = n;
+    const double row_lo = *std::min_element(h.begin() + static_cast<std::ptrdiff_t>(n / 2) * n,
+                                            h.begin() + static_cast<std::ptrdiff_t>(n / 2 + 1) * n);
+    const double row_hi = *std::max_element(h.begin() + static_cast<std::ptrdiff_t>(n / 2) * n,
+                                            h.begin() + static_cast<std::ptrdiff_t>(n / 2 + 1) * n);
+    const int ph = std::clamp(static_cast<int>((row_hi - row_lo) / cell) + 40, 60, 4 * n);
+    std::vector<std::uint8_t> prof(ix(0, ph, pw) * 4, 255);
+    for (int i = 0; i < pw; ++i) {
+        const int top = ph - 20 - static_cast<int>((at(i, n / 2) - row_lo) / cell);
+        for (int j = std::max(top, 0); j < ph; ++j) {
+            std::uint8_t* px = &prof[ix(i, j, pw) * 4];
+            px[0] = 150, px[1] = 110, px[2] = 80;
+        }
+    }
+    std::string out = a.out;
+    out.insert(out.size() - 4, "_profile");
+    if (auto ok = render::write_png(out, static_cast<std::uint32_t>(pw), static_cast<std::uint32_t>(ph), prof); !ok) {
+        fail(ok.error().message);
+    }
+    std::printf("wrote %s and %s (profile %.0f to %.0f m, %.1f m per pixel)\n", a.out.c_str(), out.c_str(), row_lo,
+                row_hi, cell);
+}
+
+void stream(const Args& a) {
+    const Planet p = make_planet(a);
+    const auto [lat, lon] = place_of(p, a);
+    const dvec3 up = direction(lat, lon);
+    double lo = p.home->radius - 2.0 * p.home->relief - 1000.0, hi = p.home->radius + 2.0 * p.home->relief + 1000.0;
+    for (int i = 0; i < 80; ++i) {
+        const double mid = 0.5 * (lo + hi);
+        (p.density->distance(up.x * mid, up.y * mid, up.z * mid) < 0.0 ? lo : hi) = mid;
+    }
+    const double ground = lo;
+    const auto bound = procgen::lattice_bounds(p.density->program());
+    std::printf(
+        "terrain %s at s = %g, %.3f, %.3f: ground %.0f m above the radius, %u noise octaves per sample, "
+        "%zu program words, caves %s\n",
+        a.terrain.c_str(), a.scale, lat, lon, ground - p.home->radius, p.density->program().noise_octaves,
+        p.density->program().words.size(), p.density->settings().cave_output.empty() ? "off" : "on");
+    for (std::size_t o = 0; o < bound.size(); ++o) {
+        std::printf("  output %s: [%.0f, %.0f] m, error %.3g m, lipschitz %.3g\n",
+                    p.density->program().outputs[o].name.c_str(), bound[o].lo, bound[o].hi, bound[o].error,
+                    bound[o].lipschitz);
+    }
+
+    voxel::TerrainSettings settings;
+    settings.octree = voxel::OctreeBounds::around_origin(p.density->max_extent() + 16.0);
+    settings.lambda = 4.0;
+    settings.budget.jobs_per_frame = 1'000'000;
+    settings.asynchronous = false;
+    JobSystem jobs(0);
+
+    // The governed descent: 60 Hz steps from 10 km to 10 m, then a 10 s skim at 100 m/s; the chunk jobs launched
+    // per simulated second (all of them, budget unlimited: the demand).
+    std::printf(
+        "\n| Altitude | Chunks | Empty | Classified | Select ms | Jobs launched | Sample ms (CPU) |\n"
+        "|---|---|---|---|---|---|---|\n");
+    voxel::TerrainBody body(p.density, settings);
+    const dvec3 east = math::normalize(math::cross(dvec3(0.0, 1.0, 0.0), up));
+    double h = 10'000.0, along = 0.0, t = 0.0, second_jobs = 0.0, peak = 0.0, total_jobs = 0.0;
+    double next_report = 10'000.0;
+    double sample_ms = 0.0, launched_report = 0.0;
+    int frames = 0;
+    const double dt = 1.0 / 60.0;
+    double skim = 0.0;
+    std::vector<double> per_second;
+    while (skim < 10.0) {
+        const dvec3 dir = math::normalize(up * p.home->radius + east * along);
+        const dvec3 viewer = dir * (ground + h);
+        const std::array<double, 3> v{viewer.x, viewer.y, viewer.z};
+        body.set_viewers(std::span(&v, 1));
+        const voxel::StreamStats st = body.update(jobs);
+        second_jobs += st.launched;
+        total_jobs += st.launched;
+        launched_report += st.launched;
+        sample_ms += st.sample_ms;
+        ++frames;
+        if (h <= next_report * 1.0001) {
+            std::uint32_t empty = 0;
+            for (const voxel::ChunkRef& c : body.drawn()) {
+                empty += c->mesh.indices.empty() ? 1 : 0;
+            }
+            std::printf("| %.0f m | %u | %u | %u | %.1f | %.0f | %.0f |\n", h, st.drawn, empty, st.classified,
+                        st.select_ms, launched_report, sample_ms);
+            launched_report = 0.0;
+            sample_ms = 0.0;
+            next_report /= 10.0;
+        }
+        t += dt;
+        if (t >= 1.0) {
+            per_second.push_back(second_jobs);
+            peak = std::max(peak, second_jobs);
+            second_jobs = 0.0;
+            t -= 1.0;
+        }
+        if (h > 10.0) {
+            h = std::max(10.0, h - std::max(100.0, h / 5.0) * dt);
+        } else {
+            along += 100.0 * dt;
+            skim += dt;
+        }
+    }
+    double mean = 0.0;
+    for (const double s : per_second) {
+        mean += s;
+    }
+    mean /= static_cast<double>(std::max<std::size_t>(per_second.size(), 1));
+    std::printf("\ndescent 10 km to 10 m and a 10 s skim: %.0f s, %.0f chunk jobs, %.0f per s mean, %.0f per s peak\n",
+                static_cast<double>(frames) * dt, total_jobs, mean, peak);
+
+    // Chunks/s of the streaming jobs over the selection 100 m above the ground.
+    voxel::TerrainBody still(p.density, settings);
+    const dvec3 viewer = up * (ground + 100.0);
+    const std::array<double, 3> v{viewer.x, viewer.y, viewer.z};
+    still.set_viewers(std::span(&v, 1));
+    const voxel::StreamStats first = still.update(jobs);
+    const std::vector<voxel::ChunkRef> drawn(still.drawn().begin(), still.drawn().end());
+    std::vector<std::unique_ptr<voxel::IsoMesher>> meshers;
+    for (std::uint32_t i = 0; i < jobs.thread_count(); ++i) {
+        meshers.push_back(voxel::make_transvoxel_mesher({.encoding = p.density->encoding()}));
+    }
+    double best = 1e30, best_sample = 0.0;
+    std::vector<double> sms(drawn.size());
+    for (int rep = 0; rep < 3; ++rep) {
+        const double t0 = now_ms();
+        jobs.parallel_for("bench: chunks", drawn.size(), 1, [&](std::size_t begin, std::size_t end) {
+            voxel::IsoMesher& mesher = *meshers[jobs.thread_index()];
+            for (std::size_t i = begin; i < end; ++i) {
+                const voxel::ChunkNeighbors nb{.finer = drawn[i]->slot.finer};
+                const double s0 = now_ms();
+                const voxel::ChunkSamples s = still.samples(drawn[i]->slot.key, mesher.face_samples_needed(nb));
+                sms[i] = now_ms() - s0;
+                voxel::ChunkMesh m;
+                if (s.has_surface) {
+                    mesher.mesh(s, nb, m);
+                }
+            }
+        });
+        const double ms = now_ms() - t0;
+        if (ms < best) {
+            best = ms;
+            best_sample = 0.0;
+            for (const double s : sms) {
+                best_sample += s;
+            }
+        }
+    }
+    const auto n = static_cast<double>(drawn.size());
+    std::printf("100 m: %zu chunks (%u boxes classified), %.0f chunks/s on %u threads, %.2f ms sampling per chunk\n",
+                drawn.size(), first.classified, n / (best / 1000.0), jobs.thread_count(), best_sample / n);
+}
+
+/// Cave mouths and chambers near a place: on a grid of columns, where the ground opens into a passage within a few
+/// meters of the surface (a mouth), and where a column crosses a room taller than 10 m underground (a chamber).
+void mouths(const Args& a) {
+    const Planet p = make_planet(a);
+    if (!p.terrain) {
+        fail("mouths needs the biome terrain");
+    }
+    const auto [lat, lon] = place_of(p, a);
+    const dvec3 up = direction(lat, lon);
+    const dvec3 east = math::normalize(math::cross(dvec3(0.0, 1.0, 0.0), up));
+    const dvec3 north = math::cross(up, east);
+    const double radius = p.home->radius;
+    const int n = std::max(a.res / 4, 8);
+    const double cell = a.size_km * 1000.0 / n;
+    const voxel::ProgramDensity& d = *p.density;
+    int found_mouths = 0, found_rooms = 0;
+    for (int j = 0; j < n && (found_mouths < 8 || found_rooms < 8); ++j) {
+        for (int i = 0; i < n; ++i) {
+            const dvec3 dir = math::normalize(up * radius + east * ((i + 0.5 - 0.5 * n) * cell) +
+                                              north * ((0.5 * n - j - 0.5) * cell));
+            double ground = radius;
+            for (int k = 0; k < 4; ++k) {
+                ground = radius + p.terrain->query(dir * ground).height_m;
+            }
+            const auto air = [&](double depth) {
+                const dvec3 q = dir * (ground - depth);
+                return d.distance(q.x, q.y, q.z) > 0.0;
+            };
+            const double la = std::asin(dir.y) / deg, lo = std::atan2(-dir.z, dir.x) / deg;
+            if (found_mouths < 8 && air(1.5) && air(3.0)) {
+                std::printf("mouth   %.5f, %.5f  ground %.0f m\n", la, lo, ground - radius);
+                ++found_mouths;
+            }
+            if (found_rooms < 8) {
+                int run = 0;
+                for (double depth = 15.0; depth < 200.0; depth += 1.0) {
+                    run = air(depth) ? run + 1 : 0;
+                    if (run >= 11) {
+                        std::printf("chamber %.5f, %.5f  ground %.0f m, ceiling %.0f m down\n", la, lo, ground - radius,
+                                    depth - 11.0);
+                        ++found_rooms;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    std::printf("%d mouths, %d chambers in %d columns\n", found_mouths, found_rooms, n * n);
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    Args a;
+    int i = 1;
+    if (argc > 1 && argv[1][0] != '-') {
+        a.mode = argv[1];
+        i = 2;
+    }
+    for (; i + 1 < argc; i += 2) {
+        const std::string k = argv[i];
+        const char* v = argv[i + 1];
+        if (k == "--scale") {
+            a.scale = std::strtod(v, nullptr);
+        } else if (k == "--terrain") {
+            a.terrain = v;
+        } else if (k == "--type") {
+            a.type = v;
+        } else if (k == "--disable") {
+            a.disable = v;
+        } else if (k == "--biomes") {
+            a.biomes = v;
+        } else if (k == "--find") {
+            a.find = v;
+        } else if (k == "--index") {
+            a.index = static_cast<int>(std::strtol(v, nullptr, 10));
+        } else if (k == "--caves") {
+            a.caves = static_cast<int>(std::strtol(v, nullptr, 10));
+        } else if (k == "--lat") {
+            a.lat = std::strtod(v, nullptr);
+        } else if (k == "--lon") {
+            a.lon = std::strtod(v, nullptr);
+        } else if (k == "--size-km") {
+            a.size_km = std::strtod(v, nullptr);
+        } else if (k == "--res") {
+            a.res = static_cast<int>(std::strtol(v, nullptr, 10));
+        } else if (k == "--heading") {
+            a.heading = std::strtod(v, nullptr);
+        } else if (k == "--out") {
+            a.out = v;
+        } else {
+            fail("unknown option " + k);
+        }
+    }
+    if (a.mode == "preview") {
+        preview(a);
+    } else if (a.mode == "mouths") {
+        mouths(a);
+    } else if (a.mode == "stream") {
+        stream(a);
+    } else {
+        fail("the mode is stream, preview or mouths");
+    }
+    return 0;
+}

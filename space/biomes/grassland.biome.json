@@ -2,9 +2,9 @@
   "$schema": "../../schemas/biome.schema.json",
   "veach_biome": 1,
   "id": "space:grassland",
-  "version": 1,
+  "version": 2,
   "name": "Grassland",
-  "description": "The temperate base: grass on gentle ground, rock on cliffs and deep in digs, soil under the grass; river valleys wind through it.",
+  "description": "The temperate base: grass on gentle ground, rock on cliffs and deep in digs, soil under the grass; river valleys wind through it; cave systems open in its slopes and valleys.",
   "envelope": { "priority": 0 },
   "features": [
     {
@@ -12,7 +12,7 @@
       "kind": "space:canyons@1",
       "params": { "profile": "valley", "wavelength": { "planet_m": 700000 }, "width": 0.05, "depth": { "relief": 0.06 } }
     },
-    { "id": "caves", "kind": "space:caves@1", "enabled": false }
+    { "id": "caves", "kind": "space:caves@2" }
   ],
   "surface": [
     {

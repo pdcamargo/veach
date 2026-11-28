@@ -591,3 +591,9 @@ target_link_libraries(veach-bench-terrain PRIVATE veach::voxel)
 target_include_directories(veach-bench-terrain PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 set_target_properties(veach-bench-terrain PROPERTIES FOLDER "tests")
 veach_apply_warnings(veach-bench-terrain)
+# space (VCH-160, VCH-161): the slice planet's biome terrain, its streaming cost in a governed descent and a CPU preview
+# of a place's relief and profile.
+add_executable(veach-bench-planet bench/planet_bench.cpp)
+target_link_libraries(veach-bench-planet PRIVATE veach::space veach_space_gen)
+set_target_properties(veach-bench-planet PROPERTIES FOLDER "tests")
+veach_apply_warnings(veach-bench-planet)

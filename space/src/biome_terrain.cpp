@@ -40,8 +40,19 @@ constexpr std::array<std::string_view, 3> dune_params{"wavelength", "octaves", "
 constexpr std::array<std::string_view, 3> flat_params{"level", "strength", "reach"};
 constexpr std::array<std::string_view, 4> cave_params{"wavelength", "octaves", "width", "size"};
 constexpr std::array<std::string_view, 2> graph_params{"nodes", "output"};
+constexpr std::array<std::string_view, 15> canyon2_params{"profile",     "wavelength", "octaves",     "width", "depth",
+                                                          "widening",    "gorge",      "gorge_width", "rim",   "buttes",
+                                                          "tributaries", "reach",      "layers",      "cliff", "bench"};
+constexpr std::array<std::string_view, 8> range_params{"belt_wavelength", "belt_width", "wavelength", "height",
+                                                       "octaves",         "warp",       "peaks",      "foothills"};
+constexpr std::array<std::string_view, 7> rift_params{"wavelength", "width",    "depth",   "floor",
+                                                      "steps",      "shoulder", "segments"};
+constexpr std::array<std::string_view, 7> escarpment_params{"wavelength", "octaves", "threshold", "height",
+                                                            "edge",       "layers",  "cliff"};
+constexpr std::array<std::string_view, 10> cave2_params{
+    "cell", "chance", "radius", "spacing", "height", "width", "wavelength", "undulation", "chambers", "chamber_height"};
 
-constexpr std::array<FeatureKindInfo, 11> kinds{{
+constexpr std::array<FeatureKindInfo, 16> kinds{{
     {"space:continents@1", "continents and ridged ranges in planet meters (the planetary band; fixed node ids)",
      continents_params, true},
     {"space:basins@1", "rolling basins in planet meters (a moon's planetary band; fixed node ids)", basins_params,
@@ -49,12 +60,33 @@ constexpr std::array<FeatureKindInfo, 11> kinds{{
     {"space:detail@1", "the meter band: rocks and hummocks that never scale (fixed node id)", detail_params, true},
     {"space:volcanoes@1", "scattered cones with a caldera (veach:spots@1)", volcano_params, false},
     {"space:craters@1", "scattered bowls with a raised rim (veach:spots@1)", crater_params, false},
-    {"space:canyons@1", "meandering channels carved down, terraced canyons or smooth river valleys", canyon_params,
-     false},
+    {"space:canyons@1", "meandering channels carved down, terraced canyons or smooth river valleys (superseded by @2)",
+     canyon_params, false},
+    {"space:canyons@2",
+     "a deep meandering gorge cut into the plateau: walls of rock layers (cliffs over benches), a river-cut inner "
+     "gorge, side canyons and amphitheaters eaten back into the rim, buttes left standing; or a smooth river valley",
+     canyon2_params, false},
+    {"space:ranges@1",
+     "mountain ranges: chains of parallel ridges along long belts, peaks and saddles along each crest, ridged "
+     "spurs and gullies on the flanks",
+     range_params, false},
+    {"space:rifts@1",
+     "rifts and trenches: long straight-sided valleys sunk between stepped fault walls, raised "
+     "shoulders, flat floors",
+     rift_params, false},
+    {"space:escarpments@1",
+     "cliff lines: plateaus raised over a steep layered face where a noise is high; a high threshold leaves mesas and "
+     "buttes",
+     escarpment_params, false},
     {"space:mesas@1", "stepped table-top plateaus where a noise is high", mesa_params, false},
     {"space:dunes@1", "ridged waves of sand", dune_params, false},
     {"space:flats@1", "the ground pulled toward a level: beaches, salt pans, swamps", flat_params, false},
-    {"space:caves@1", "tunnels in the cave band below the surface, opening where they reach it", cave_params, false},
+    {"space:caves@1", "tunnels in the cave band below the surface, opening where they reach it (superseded by @2)",
+     cave_params, false},
+    {"space:caves@2",
+     "cave systems: passages along rock-bed levels that open where a slope or cliff cuts them, chambers on the "
+     "levels, in scattered systems (the rest of the band provably solid)",
+     cave2_params, false},
     {"space:graph@1",
      "your own field-graph nodes: inputs p, q, height (and temperature, moisture, altitude in a "
      "biome); output: the new height",
@@ -98,6 +130,17 @@ struct Builder {
             params["amplitude"] = amplitude;
         }
         return node(id, "veach:fbm@1", {{"p", p}}, std::move(params));
+    }
+    std::string abs(const std::string& id, const std::string& x) { return node(id, "veach:abs@1", {{"x", x}}); }
+    std::string min(const std::string& id, const std::string& a, const std::string& b) {
+        return node(id, "veach:min@1", {{"a", a}, {"b", b}});
+    }
+    std::string max(const std::string& id, const std::string& a, const std::string& b) {
+        return node(id, "veach:max@1", {{"a", a}, {"b", b}});
+    }
+    /// clamp(remap(x, [f0, f1] -> [t0, t1])) to the target range.
+    std::string ramp(const std::string& id, const std::string& x, double f0, double f1, double t0, double t1) {
+        return clamp(id, remap(id + "_raw", x, f0, f1, t0, t1), std::min(t0, t1), std::max(t0, t1));
     }
     std::string window(const std::string& id, const std::string& x, const TerrainWindow& w) {
         json params = json::object();
@@ -187,12 +230,6 @@ Result<std::array<double, 2>> range(const Ctx& ctx, const json& params, std::str
     return std::array<double, 2>{v[0].get<double>(), v[1].get<double>()};
 }
 
-#define VEACH_TRY(var, expr)                 \
-    auto var = (expr);                       \
-    if (!var) {                              \
-        return std::unexpected(var.error()); \
-    }
-
 /// What a lowered feature gives: a new height, or (caves) a cave field.
 struct Lowered {
     std::string height;     ///< the new height node (empty for caves)
@@ -205,6 +242,338 @@ struct Lowered {
 struct FragmentInputs {
     std::string height, temperature, moisture, altitude;
 };
+
+/// A length object (from horizontal()) times k, in the same unit.
+json times(const json& length, double k) {
+    json out = length;
+    for (auto& [unit, value] : out.items()) {
+        value = value.get<double>() * k;
+    }
+    return out;
+}
+
+double magnitude(const json& length) {
+    return length.begin().value().get<double>();
+}
+
+/// The two lengths share a unit (one position input), or an error naming both.
+Result<> same_unit(const Ctx& ctx, const std::pair<json, std::string>& a, std::string_view a_name,
+                   const std::pair<json, std::string>& b, std::string_view b_name) {
+    if (a.second != b.second) {
+        return invalid(ctx, std::format("'{}' and '{}' must both be planet_m or both be m", a_name, b_name),
+                       "they are lengths of one shape, sampled at one position");
+    }
+    return {};
+}
+
+/// Distance to a noise's zero line in units of a half width: veach:fbm@1's slope where it crosses zero has a median
+/// of about 1.2 per wavelength (1 octave 0.96, 2 octaves 1.21, 3 octaves 1.48), so |n| L / (1.2 (W / 2)) is about 1
+/// at W / 2 from the line. The slope varies along the line (10th to 90th percentile 0.45 to 2.2), and so does the
+/// width: wider where the noise is flat.
+double zero_line_scale(double wavelength, double half_width) {
+    return wavelength / (1.2 * half_width);
+}
+
+#define VEACH_TRY(var, expr)                 \
+    auto var = (expr);                       \
+    if (!var) {                              \
+        return std::unexpected(var.error()); \
+    }
+
+/// space:canyons@2 (docs/guides/biomes.md). The erosion e in [0, 1] (0 the plateau, 1 the floor) falls from the
+/// river to the rim; side canyons cut into it near the main one, a noise makes the rims irregular and another
+/// lowers it where buttes stand. The cut surface h - depth e is then layered: veach:strata@1 over its absolute height
+/// turns it into cliffs over benches, the same beds on every wall and butte (horizontal strata), and an inner gorge
+/// is cut below the floor. A "valley" is the same plan, smooth and without layers.
+Result<Lowered> lower_canyon(Builder& g, const Ctx& ctx, const json& params, const std::string& s,
+                             const std::string& base) {
+    const std::string profile = params.value("profile", "canyon");
+    if (profile != "canyon" && profile != "valley") {
+        return invalid(ctx, std::format("'profile' is '{}'", profile),
+                       "\"canyon\" (layered walls, buttes, an inner gorge) or \"valley\" (a smooth river valley)");
+    }
+    const bool canyon = profile == "canyon";
+    VEACH_TRY(w, horizontal(ctx, params, "wavelength", {{"planet_m", 800000}}));
+    VEACH_TRY(octaves, number(ctx, params, "octaves", 2, 1, 6));
+    VEACH_TRY(width, horizontal(ctx, params, "width", {{"planet_m", 36000}}));
+    VEACH_TRY(depth, height(ctx, params, "depth", {{"relief", 0.3}}));
+    VEACH_TRY(widening, number(ctx, params, "widening", 0.4, 0.0, 0.9));
+    VEACH_TRY(gorge, number(ctx, params, "gorge", canyon ? 0.2 : 0.0, 0.0, 1.0));
+    VEACH_TRY(gorge_width, number(ctx, params, "gorge_width", 0.12, 0.02, 0.5));
+    VEACH_TRY(rim, number(ctx, params, "rim", 0.3, 0.0, 1.0));
+    VEACH_TRY(buttes, number(ctx, params, "buttes", canyon ? 0.9 : 0.0, 0.0, 2.0));
+    VEACH_TRY(tributaries, number(ctx, params, "tributaries", 0.85, 0.0, 1.0));
+    VEACH_TRY(reach, number(ctx, params, "reach", 3.0, 1.2, 8.0));
+    VEACH_TRY(layers, number(ctx, params, "layers", 6, 1, 40));
+    VEACH_TRY(cliff, range(ctx, params, "cliff", {0.35, 0.7}));
+    VEACH_TRY(bench, number(ctx, params, "bench", 0.5, 0.0, 0.9));
+    if (auto ok = same_unit(ctx, *w, "wavelength", *width, "width"); !ok) {
+        return std::unexpected(ok.error());
+    }
+    if (!(magnitude(width->first) < 0.5 * magnitude(w->first))) {
+        return invalid(ctx, "'width' must be under half the 'wavelength'",
+                       "the wavelength is the course's meander scale; the width the canyon's, rim to rim");
+    }
+    // On the sphere: a heightfield, the same at every altitude (VCH-160).
+    const std::string at = w->second + "s";
+    const double L = magnitude(w->first);
+    const double W = magnitude(width->first);
+    const double k = zero_line_scale(L, 0.5 * W);
+
+    // x: 0 on the river, 1 at the rim (the width breathing along the course by `widening`).
+    g.fbm(s + "course", at, w->first, *octaves);
+    g.abs(s + "dist", s + "course");
+    g.fbm(s + "wide_n", at, times(w->first, 0.3), 1);
+    g.ramp(s + "wide", s + "wide_n", -0.8, 0.8, k * (1.0 + 0.7 * *widening), k * (1.0 - 0.7 * *widening));
+    g.mul(s + "x", s + "dist", s + "wide");
+    // The erosion: 1 - x'^2 (x' from 0 at 12 % of the half width to 1 at the rim): steep upper walls over a broad
+    // floor, the profile of a canyon widened by its walls' retreat.
+    g.ramp(s + "xr", s + "x", 0.12, 1.0, 0.0, 1.0);
+    g.remap(s + "main", g.mul(s + "xr2", s + "xr", s + "xr"), 0.0, 1.0, 1.0, 0.0);
+    g.ramp(s + "near", s + "x", 1.0, *reach, 1.0, 0.0);
+    std::string carve = s + "main";
+    if (*tributaries > 0.0) {
+        // Side canyons: a second noise's zero lines, 0.45 of the width across and spaced about one width apart,
+        // cut as deep as `tributaries` where they meet the canyon and rising to the plateau by `reach` half widths
+        // from the river. Then gullies at a third of that scale, only where the ground is already cut: walls broken
+        // into spurs, buttresses and amphitheaters.
+        const double side = 0.45 * W;
+        g.fbm(s + "side_n", at, times(width->first, 1.4), 2);
+        g.abs(s + "side_d", s + "side_n");
+        g.ramp(s + "side_line", s + "side_d", 0.0, 1.0 / zero_line_scale(1.4 * W, 0.5 * side), 1.0, 0.0);
+        g.mul(s + "side_near", s + "side_line", s + "near");
+        g.scale(s + "side", s + "side_near", *tributaries);
+        carve = g.max(s + "carve", s + "main", s + "side");
+        g.fbm(s + "gully_n", at, times(width->first, 0.45), 2);
+        g.abs(s + "gully_d", s + "gully_n");
+        g.ramp(s + "gully_line", s + "gully_d", 0.0, 1.0 / zero_line_scale(0.45 * W, 0.07 * W), 0.7, 0.0);
+        g.ramp(s + "cut_by", carve, 0.02, 0.35, 0.0, 1.0);
+        g.mul(s + "gully", s + "gully_line", s + "cut_by");
+        carve = g.max(s + "gullied", carve, g.add(s + "gully_lift", carve, s + "gully"));
+    }
+    if (*rim > 0.0) {
+        // Irregular rims and walls, near the canyon only (never pits out on the plateau).
+        g.fbm(s + "rim_n", at, times(width->first, 0.5), 3);
+        g.mul(s + "rim_near", s + "rim_n", s + "near");
+        g.scale(s + "rim_amp", s + "rim_near", *rim);
+        carve = g.add(s + "ragged", carve, s + "rim_amp");
+    }
+    if (*buttes > 0.0) {
+        // Where a noise is high the erosion stops short: buttes and temples standing in the canyon, never in the
+        // gorge. Subtracting can only raise the ground back toward the plateau.
+        g.fbm(s + "butte_n", at, times(width->first, 0.6), 2);
+        g.ramp(s + "butte_raw", s + "butte_n", 0.0, 0.4, 0.0, 1.0);
+        g.ramp(s + "butte_zone", s + "x", *gorge_width, 2.5 * *gorge_width, 0.0, 1.0);
+        g.mul(s + "butte_in", s + "butte_raw", s + "butte_zone");
+        g.scale(s + "butte", s + "butte_in", -*buttes);
+        carve = g.add(s + "stands", carve, s + "butte");
+    }
+    g.clamp(s + "e", carve, 0.0, 1.0);
+    if (!canyon) {
+        // A smooth valley: a smoothstep of the erosion (U-shaped), no layers.
+        g.window(s + "u", s + "e", TerrainWindow{0.0f, 1.0f, big, big});
+        const std::string delta = g.scale(s + "cut", s + "u", -*depth);
+        return Lowered{g.add(s + "sum", base, delta), delta, {}};
+    }
+    // The cut surface, then the layers over its absolute height (so beds line up across walls and buttes), faded in
+    // over the first 6 % of the cut so the plateau stays as it was.
+    const std::string cut = g.scale(s + "cut", s + "e", -*depth);
+    g.add(s + "z0", base, cut);
+    g.node(s + "strata", "veach:strata@1", {{"x", s + "z0"}},
+           {{"thickness", *depth / *layers}, {"cliff", {(*cliff)[0], (*cliff)[1]}}, {"bench", *bench}});
+    // Thin beds inside each layer: ledges a fifth as tall, at half strength.
+    g.node(s + "fine", "veach:strata@1", {{"x", s + "z0"}},
+           {{"thickness", 0.2 * *depth / *layers}, {"cliff", {0.4, 0.7}}, {"bench", 0.4}});
+    g.add(s + "layered", s + "strata", g.scale(s + "fine_half", s + "fine", 0.5));
+    g.window(s + "wall", s + "e", TerrainWindow{0.0f, 0.06f, big, big});
+    g.mul(s + "beds", s + "layered", s + "wall");
+    std::string delta = g.add(s + "walls", cut, s + "beds");
+    if (*gorge > 0.0) {
+        // The inner gorge: a steep V cut below the floor by the river, flat at its bottom.
+        g.ramp(s + "gorge", s + "x", 0.2 * *gorge_width, *gorge_width, 1.0, 0.0);
+        delta = g.add(s + "gorged", delta, g.scale(s + "gorge_cut", s + "gorge", -*gorge * *depth));
+    }
+    return Lowered{g.add(s + "sum", base, delta), delta, {}};
+}
+
+/// space:ranges@1: belts along a low noise's zero lines; inside a belt, ridges along the belt (the levels of the same
+/// noise, folded, so crests run parallel to it), warped, with peaks and saddles along each crest and a ridged
+/// multifractal (each octave weighted by the one before) for spurs and gullies on the flanks.
+Result<Lowered> lower_ranges(Builder& g, const Ctx& ctx, const json& params, const std::string& s,
+                             const std::string& base) {
+    VEACH_TRY(bw, horizontal(ctx, params, "belt_wavelength", {{"planet_m", 2500000}}));
+    VEACH_TRY(bwidth, horizontal(ctx, params, "belt_width", {{"planet_m", 420000}}));
+    VEACH_TRY(lw, horizontal(ctx, params, "wavelength", {{"planet_m", 30000}}));
+    VEACH_TRY(top, height(ctx, params, "height", {{"relief", 0.75}}));
+    VEACH_TRY(octaves, number(ctx, params, "octaves", 5, 1, 8));
+    VEACH_TRY(warp, number(ctx, params, "warp", 0.8, 0.0, 1.5));
+    VEACH_TRY(peaks, number(ctx, params, "peaks", 0.6, 0.0, 1.0));
+    VEACH_TRY(foothills, number(ctx, params, "foothills", 0.3, 0.0, 0.95));
+    if (auto ok = same_unit(ctx, *bw, "belt_wavelength", *bwidth, "belt_width"); !ok) {
+        return std::unexpected(ok.error());
+    }
+    if (auto ok = same_unit(ctx, *bw, "belt_wavelength", *lw, "wavelength"); !ok) {
+        return std::unexpected(ok.error());
+    }
+    const std::string at = bw->second + "s";  // a heightfield
+    const double Lb = magnitude(bw->first);
+    const double kb = zero_line_scale(Lb, 0.5 * magnitude(bwidth->first));
+    // Belt noise units per ridge spacing: its levels 1 / kr apart are about one wavelength apart on the ground.
+    const double kr = Lb / (1.2 * magnitude(lw->first));
+    g.fbm(s + "belt", at, bw->first, 2);
+    g.abs(s + "belt_d", s + "belt");
+    g.scale(s + "belt_x", s + "belt_d", kb);
+    // The belt's height envelope: full on the line, foothills toward its edge.
+    g.window(s + "core", s + "belt_x", TerrainWindow{-big, -big, static_cast<float>(*foothills), 1.0f});
+    // Crests along the belt: its noise warped and folded onto one ridge spacing.
+    g.fbm(s + "warp_n", at, times(lw->first, 2.5), 2);
+    g.add(s + "belt_w", s + "belt", g.scale(s + "warp", s + "warp_n", *warp / kr));
+    g.scale(s + "levels", s + "belt_w", kr);
+    g.node(s + "fold", "veach:fold@1", {{"x", s + "levels"}}, {{"period", 1.0}});
+    g.remap(s + "crest", s + "fold", 0.0, 0.5, 1.0, 0.0);
+    g.mul(s + "crest2", s + "crest", s + "crest");  // concave flanks, sharp crests
+    // Peaks and saddles along each crest.
+    g.fbm(s + "peak_n", at, times(lw->first, 1.8), 2);
+    g.ramp(s + "peak", s + "peak_n", -0.5, 0.5, 1.0 - *peaks, 1.0);
+    g.mul(s + "chain", s + "crest2", s + "peak");
+    // Peaks, spurs and gullies: a ridged multifractal from 1.5 ridge spacings down, each octave weighted by the one
+    // before (sharp crests stay sharp, valleys smooth out).
+    std::string ridged, weight;
+    double amplitude = 1.0, total = 0.0;
+    for (int o = 0; o < static_cast<int>(*octaves); ++o) {
+        const std::string os = std::format("{}r{}", s, o);
+        g.fbm(os + "_n", at, times(lw->first, 1.5 / std::pow(2.0, o)), 1);
+        g.node(os + "_ridge", "veach:ridge@1", {{"x", os + "_n"}}, {{"offset", 1.0}});
+        std::string term = os + "_ridge";
+        if (!weight.empty()) {
+            term = g.mul(os + "_weighted", term, weight);
+        }
+        if (o + 1 < static_cast<int>(*octaves)) {
+            weight = g.clamp(os + "_w", g.scale(os + "_w_raw", term, 2.0), 0.0, 1.0);
+        }
+        const std::string scaled = g.scale(os + "_a", term, amplitude);
+        ridged = ridged.empty() ? scaled : g.add(os + "_sum", ridged, scaled);
+        total += amplitude;
+        amplitude *= 0.5;
+    }
+    g.scale(s + "spurs", ridged, 1.0 / total);
+    g.add(s + "shape", g.scale(s + "chain_w", s + "chain", 0.3), g.scale(s + "spurs_w", s + "spurs", 0.85));
+    g.mul(s + "ranged", s + "shape", s + "core");
+    const std::string delta = g.scale(s + "lift", s + "ranged", *top);
+    return Lowered{g.add(s + "sum", base, delta), delta, {}};
+}
+
+/// space:rifts@1: a long, gently wavering zero line of a one-octave noise; the ground sinks between walls stepped in
+/// fault blocks (a terrace of the sink), the flanks rise as shoulders, and a second noise breaks the line into
+/// segments.
+Result<Lowered> lower_rifts(Builder& g, const Ctx& ctx, const json& params, const std::string& s,
+                            const std::string& base) {
+    VEACH_TRY(w, horizontal(ctx, params, "wavelength", {{"planet_m", 1800000}}));
+    VEACH_TRY(width, horizontal(ctx, params, "width", {{"planet_m", 50000}}));
+    VEACH_TRY(depth, height(ctx, params, "depth", {{"relief", 0.4}}));
+    VEACH_TRY(floor, number(ctx, params, "floor", 0.35, 0.0, 0.9));
+    VEACH_TRY(steps, number(ctx, params, "steps", 3, 1, 12));
+    VEACH_TRY(shoulder, height(ctx, params, "shoulder", {{"relief", 0.06}}));
+    VEACH_TRY(segments, number(ctx, params, "segments", 0.6, 0.05, 1.0));
+    if (auto ok = same_unit(ctx, *w, "wavelength", *width, "width"); !ok) {
+        return std::unexpected(ok.error());
+    }
+    const std::string at = w->second + "s";  // a heightfield
+    const double k = zero_line_scale(magnitude(w->first), 0.5 * magnitude(width->first));
+    g.fbm(s + "line_n", at, w->first, 1);
+    g.fbm(s + "waver", at, times(w->first, 0.15), 2, 0.5, 0.04);
+    g.add(s + "line", s + "line_n", s + "waver");
+    g.abs(s + "dist", s + "line");
+    g.scale(s + "x", s + "dist", k);
+    g.window(s + "sink", s + "x", TerrainWindow{-big, -big, static_cast<float>(*floor), 1.0f});
+    g.node(s + "blocks", "veach:terrace@1", {{"x", s + "sink"}}, {{"steps", *steps}, {"sharpness", 7.0}});
+    g.window(s + "flank", s + "x", TerrainWindow{0.9f, 1.15f, 1.4f, 2.6f});
+    g.add(s + "shape", g.scale(s + "down", s + "blocks", -*depth), g.scale(s + "up", s + "flank", *shoulder));
+    // Segments: where a noise along the line is above a level set by `segments` (1: the whole line).
+    g.fbm(s + "seg_n", at, times(w->first, 0.4), 2);
+    const double level = 0.6 - 1.2 * *segments;
+    g.window(s + "seg", s + "seg_n",
+             TerrainWindow{static_cast<float>(level), static_cast<float>(level + 0.25), big, big});
+    const std::string delta = g.mul(s + "rift", s + "shape", s + "seg");
+    return Lowered{g.add(s + "sum", base, delta), delta, {}};
+}
+
+/// space:escarpments@1: where a noise rises through `threshold` the ground steps up by `height` over a narrow
+/// `edge`; the face is layered (veach:strata@1 over its absolute height): cliff lines and, with a high threshold,
+/// mesas and buttes.
+Result<Lowered> lower_escarpments(Builder& g, const Ctx& ctx, const json& params, const std::string& s,
+                                  const std::string& base) {
+    VEACH_TRY(w, horizontal(ctx, params, "wavelength", {{"planet_m", 250000}}));
+    VEACH_TRY(octaves, number(ctx, params, "octaves", 4, 1, 8));
+    VEACH_TRY(threshold, number(ctx, params, "threshold", 0.2, -1.0, 1.0));
+    VEACH_TRY(top, height(ctx, params, "height", {{"relief", 0.1}}));
+    VEACH_TRY(edge, number(ctx, params, "edge", 0.05, 0.005, 0.5));
+    VEACH_TRY(layers, number(ctx, params, "layers", 4, 1, 20));
+    VEACH_TRY(cliff, range(ctx, params, "cliff", {0.45, 0.8}));
+    g.fbm(s + "noise", w->second + "s", w->first, *octaves);  // a heightfield
+    g.ramp(s + "step", s + "noise", *threshold, *threshold + *edge, 0.0, 1.0);
+    const std::string lift = g.scale(s + "lift", s + "step", *top);
+    g.add(s + "z0", base, lift);
+    g.node(s + "strata", "veach:strata@1", {{"x", s + "z0"}},
+           {{"thickness", std::fabs(*top) / *layers}, {"cliff", {(*cliff)[0], (*cliff)[1]}}, {"bench", 0.15}});
+    g.window(s + "face", s + "step", TerrainWindow{0.0f, 0.04f, 0.96f, 1.0f});
+    g.mul(s + "beds", s + "strata", s + "face");
+    const std::string delta = g.add(s + "scarp", lift, s + "beds");
+    return Lowered{g.add(s + "sum", base, delta), delta, {}};
+}
+
+/// space:caves@2: cave systems scattered on the body (veach:spots@1 in meters); inside one, passages run along
+/// rock-bed levels `spacing` apart in absolute altitude (veach:altitude@1 folded, undulating), so they come out
+/// wherever a valley, a slope or a canyon wall cuts a level; chambers swell on the levels. The output is meters,
+/// positive inside, clamped to +-8 m, and -60 m outside a system: a box away from every system proves solid in the
+/// cave band (ADR 0053), so only systems near a viewer cost sampling.
+Result<Lowered> lower_caves(Builder& g, const Ctx& ctx, const json& params, const std::string& s) {
+    VEACH_TRY(cell, horizontal(ctx, params, "cell", {{"m", 2400}}));
+    VEACH_TRY(chance, number(ctx, params, "chance", 0.5, 0.0, 1.0));
+    VEACH_TRY(radius, range(ctx, params, "radius", {0.25, 0.45}));
+    VEACH_TRY(spacing, height(ctx, params, "spacing", {{"m", 45}}));
+    VEACH_TRY(tall, height(ctx, params, "height", {{"m", 6}}));
+    VEACH_TRY(wide, height(ctx, params, "width", {{"m", 6}}));
+    VEACH_TRY(w, horizontal(ctx, params, "wavelength", {{"m", 160}}));
+    VEACH_TRY(undulation, height(ctx, params, "undulation", {{"m", 12}}));
+    VEACH_TRY(chambers, number(ctx, params, "chambers", 0.3, 0.0, 1.0));
+    VEACH_TRY(chamber_tall, height(ctx, params, "chamber_height", {{"m", 18}}));
+    if (!((*radius)[0] > 0.0 && (*radius)[0] <= (*radius)[1] && (*radius)[1] <= 0.5)) {
+        return invalid(ctx, "'radius' must be [lo, hi] with 0 < lo <= hi <= 0.5 (fractions of the cell)");
+    }
+    if (!(*spacing > *chamber_tall && *spacing > *tall)) {
+        return invalid(ctx, "'spacing' must be more than 'height' and 'chamber_height'",
+                       "levels are that far apart in altitude; a passage or chamber fits between two");
+    }
+    const std::string& at = w->second;
+    const double L = magnitude(w->first);
+    // Systems: 1 - d / r inside, 0 outside; the gate is -60 m outside and opens from 0.3 in.
+    g.node(s + "systems", "veach:spots@1", {{"p", cell->second}},
+           {{"cell", cell->first}, {"chance", *chance}, {"radius", {(*radius)[0], (*radius)[1]}}});
+    g.remap(s + "gate", s + "systems", 0.3, 1.3, 0.0, 200.0);
+    // The levels: the distance to the nearest bed, its altitude undulating by `undulation`.
+    g.node(s + "alt", "veach:altitude@1", {{"p", at}}, {{"range", {-30000.0, 30000.0}}});
+    g.fbm(s + "undulate", at, times(w->first, 2.5), 2, 0.5, *undulation / 1.5);
+    g.add(s + "alt_w", s + "alt", s + "undulate");
+    g.node(s + "level", "veach:fold@1", {{"x", s + "alt_w"}}, {{"period", *spacing}});
+    // Passages: the bed's slab, cut by a band along a noise's zero lines (meters from the line, about).
+    g.remap(s + "slab", s + "level", 0.0, 1.0, 0.5 * *tall, 0.5 * *tall - 1.0);
+    g.fbm(s + "course", at, w->first, 2);
+    g.abs(s + "course_d", s + "course");
+    g.remap(s + "band", s + "course_d", 0.0, 1.0, 0.5 * *wide, 0.5 * *wide - L / 1.2);
+    std::string open = g.min(s + "passage", s + "slab", s + "band");
+    if (*chambers > 0.0) {
+        // Chambers: taller slabs where a noise is high, `chambers` of the level's area or so.
+        const double c0 = 0.6 - 0.9 * *chambers;
+        g.fbm(s + "room_n", at, times(w->first, 0.5), 2);
+        g.remap(s + "room", s + "room_n", c0, c0 + 1.0, 0.0, 0.5 * L / 1.2);
+        g.remap(s + "room_slab", s + "level", 0.0, 1.0, 0.5 * *chamber_tall, 0.5 * *chamber_tall - 1.0);
+        g.min(s + "chamber", s + "room", s + "room_slab");
+        open = g.max(s + "open", open, s + "chamber");
+    }
+    g.clamp(s + "tight", open, -8.0, 8.0);
+    return Lowered{{}, {}, g.min(s + "cave", s + "tight", s + "gate"), -60.0};
+}
 
 Result<Lowered> lower_feature(Builder& g, const Ctx& ctx, const FeatureSpec& f, const std::string& s,
                               const std::string& h, const FragmentInputs& climate) {
@@ -309,6 +678,21 @@ Result<Lowered> lower_feature(Builder& g, const Ctx& ctx, const FeatureSpec& f, 
         const std::string delta = g.scale(s + "cut", cut, -*depth);
         return Lowered{g.add(s + "sum", base, delta), delta, {}};
     }
+    if (f.kind == "space:canyons@2") {
+        return lower_canyon(g, ctx, params, s, base);
+    }
+    if (f.kind == "space:ranges@1") {
+        return lower_ranges(g, ctx, params, s, base);
+    }
+    if (f.kind == "space:rifts@1") {
+        return lower_rifts(g, ctx, params, s, base);
+    }
+    if (f.kind == "space:escarpments@1") {
+        return lower_escarpments(g, ctx, params, s, base);
+    }
+    if (f.kind == "space:caves@2") {
+        return lower_caves(g, ctx, params, s);
+    }
     if (f.kind == "space:mesas@1") {
         VEACH_TRY(w, horizontal(ctx, params, "wavelength", {{"planet_m", 150000}}));
         VEACH_TRY(octaves, number(ctx, params, "octaves", 3, 1, 8));
@@ -363,9 +747,10 @@ Result<Lowered> lower_feature(Builder& g, const Ctx& ctx, const FeatureSpec& f, 
     if (f.kind == "space:graph@1") {
         if (!params.contains("nodes") || !params["nodes"].is_array() || !params.contains("output") ||
             !params["output"].is_string()) {
-            return invalid(ctx, "a graph feature needs \"nodes\" (field-graph nodes) and \"output\" (a node id)",
-                           "inputs it may read: p (planet meters), q (meters), height; in a biome also temperature, "
-                           "moisture and altitude");
+            return invalid(
+                ctx, "a graph feature needs \"nodes\" (field-graph nodes) and \"output\" (a node id)",
+                "inputs it may read: p (planet meters), q (meters), ps and qs (the same on the body's sphere: a "
+                "heightfield), height; in a biome also temperature, moisture and altitude");
         }
         std::set<std::string, std::less<>> local;
         for (const json& n : params["nodes"]) {
@@ -378,7 +763,7 @@ Result<Lowered> lower_feature(Builder& g, const Ctx& ctx, const FeatureSpec& f, 
             if (local.contains(ref)) {
                 return s + ref;
             }
-            if (ref == "p" || ref == "q") {
+            if (ref == "p" || ref == "q" || ref == "ps" || ref == "qs") {
                 return ref;
             }
             const std::string* from = ref == "height"        ? &base
@@ -387,8 +772,9 @@ Result<Lowered> lower_feature(Builder& g, const Ctx& ctx, const FeatureSpec& f, 
                                       : ref == "altitude"    ? &climate.altitude
                                                              : nullptr;
             if (from == nullptr || from->empty()) {
-                return invalid(ctx, std::format("a node reads '{}', which is not one of its nodes or inputs", ref),
-                               "inputs: p, q, height; temperature, moisture and altitude only in a biome's features");
+                return invalid(
+                    ctx, std::format("a node reads '{}', which is not one of its nodes or inputs", ref),
+                    "inputs: p, q, ps, qs, height; temperature, moisture and altitude only in a biome's features");
             }
             return *from;
         };
@@ -755,7 +1141,7 @@ Result<std::shared_ptr<const PlanetTerrain>> planet_terrain(const StarSystem& sy
     const auto graph_json = [&](std::string_view id, const json& outputs) {
         return json{{"veach_graph", 1},
                     {"id", id},
-                    {"inputs", {{"p", "p_planet"}, {"q", "p_local"}}},
+                    {"inputs", {{"p", "p_planet"}, {"q", "p_local"}, {"ps", "sphere_planet"}, {"qs", "sphere_local"}}},
                     {"nodes", g.nodes},
                     {"outputs", outputs}};
     };
@@ -954,12 +1340,13 @@ Result<TerrainSurfaceDesc> PlanetTerrain::surface(const TerrainLayerLibrary& lib
                               "give it a fallback layer.");
         }
         const auto color = m.palette.find(s.spec.palette);
-        desc.slots.push_back(
-            {.layer = *layer,
-             .rules = s.rules,
-             .use_palette = palette,
-             .palette = (color != m.palette.end() ? color->second : math::vec3(0.5f)) * s.spec.palette_scale,
-             .roughness_scale = s.spec.roughness_scale});
+        desc.slots.push_back({.layer = *layer,
+                              .rules = s.rules,
+                              .use_palette = palette || s.spec.tint.has_value(),
+                              .palette = s.spec.tint ? *s.spec.tint
+                                                     : (color != m.palette.end() ? color->second : math::vec3(0.5f)) *
+                                                           s.spec.palette_scale,
+                              .roughness_scale = s.spec.roughness_scale});
     }
     desc.up = TerrainUp::radial;
     desc.datum_m = m.radius;

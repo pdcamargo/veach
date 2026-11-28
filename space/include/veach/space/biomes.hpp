@@ -64,6 +64,9 @@ struct SlotSpec {
     std::string palette = "rock";  ///< vegetation, rock, sand, soil, snow, ice, salt, lava, regolith
     float palette_scale = 1.0f;
     float roughness_scale = 1.0f;
+    /// Linear RGB this slot is painted on every body, scanned or palette (the scan's light and shade in this color):
+    /// red canyon walls on a scanned planet. Unset: the body's colors.
+    std::optional<math::vec3> tint;
 };
 
 /// What a scatter set places: a handmade model (an asset path or id) or a procedural generator (an id and its

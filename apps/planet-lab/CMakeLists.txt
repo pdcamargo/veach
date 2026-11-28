@@ -1,6 +1,6 @@
 # The planet lab (docs/specs/biomes/spec.md, VCH-158): a generated planet with its biomes and terrain features, edited
 # live. The module is a library so the tests can drive it.
-add_library(veach-planet-lab-lib STATIC src/planet_lab.cpp)
+add_library(veach-planet-lab-lib STATIC src/planet_lab.cpp src/weather_overlay.cpp)
 target_link_libraries(veach-planet-lab-lib PUBLIC veach::veach veach::space)
 target_include_directories(veach-planet-lab-lib PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 set_target_properties(veach-planet-lab-lib PROPERTIES FOLDER "apps")

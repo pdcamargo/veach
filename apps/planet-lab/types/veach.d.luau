@@ -201,6 +201,8 @@ export type PlanetLab = {
 	disabled_features: string,
 	live: boolean,
 	hour: number,
+	weather: string,
+	weather_hours: number,
 }
 export type PlanetLabReadout = {
 	planet_type: string,
@@ -211,6 +213,10 @@ export type PlanetLabReadout = {
 	sea_m: number,
 	temperature_c: number,
 	moisture: number,
+	weather: string,
+	wind: number,
+	precipitation: number,
+	weather_tick: string,
 	terrain_hash: string,
 	generation: number,
 	error: string,
@@ -380,6 +386,10 @@ export type Veach = {
 	read input: InputApi,
 	read log: LogApi,
 	read time: TimeApi,
+	--- Calls a function a module registered (veach/script/script_functions.hpp): read-only queries such as the
+	--- space toolbox's weather_at and forecast, with the same arguments and results as the MCP tool of that name.
+	--- Arguments cross as a table (strings for 64-bit values such as ticks), the result comes back as one.
+	read call: (name: string, arguments: { [string]: any }?) -> any,
 	read components: {
 		read AmbientOcclusion: Component<AmbientOcclusion>,
 		read AntiAliasing: Component<AntiAliasing>,

@@ -26,6 +26,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -165,6 +166,7 @@ public:
         up_alpha_ = vs::filter_alpha(dt, up_tau);
         autopilot_ = options.autopilot || veach::env_is_one("VEACH_SLICE_AUTOPILOT");
         shots_ = veach::env("VEACH_SLICE_SHOTS").value_or("");
+        read_measurement_options(world);
 
         choose_site();
         // The surface scene: in the body-fixed frame, on the LOD0 lattice point at the site (ADR 0077 decision 6).
@@ -297,6 +299,7 @@ public:
                 shot(world, Autopilot::name(last_phase_));
             }
             altitude_shots(world, r);
+            measurement_shots(world, r);
             if (pilot_.phase() == Autopilot::Phase::done && ++done_frames_ == 90) {
                 veach::log::info("slice", "done: dig hash {:016x}, landing hash {:016x}", h, landing_hash_);
                 if (shots_.empty()) {
@@ -676,7 +679,22 @@ private:
                 look = subject.r + (h.forward * dmath::cos(pitch) - up * dmath::sin(pitch)) * 100.0;
             }
             up_hint = up;
-            if (craft_frame_ == vs::FlightFrame::inertial && !on_foot_) {
+            if (holding_) {
+                // A popping hold (VEACH_SLICE_HOLD): the camera stays where the hold began, in the body-fixed frame;
+                // terrain streams around where the chase camera would be, so its LOD keeps changing in view.
+                if (!held_) {
+                    held_eye_ = eye;
+                    held_look_ = look;
+                    held_up_ = up_hint;
+                    held_ = true;
+                    camera_.remove<veach::TerrainViewer>();
+                    lod_viewer_ = world.entity("lod_viewer").child_of(fixed_).add<veach::TerrainViewer>();
+                }
+                lod_viewer_.set(veach::Transform{.translation = eye});
+                eye = held_eye_;
+                look = held_look_;
+                up_hint = held_up_;
+            } else if (craft_frame_ == vs::FlightFrame::inertial && !on_foot_) {
                 camera_frame = inertial_;
                 eye = o.to_system(eye);
                 look = o.to_system(look);
@@ -1006,6 +1024,60 @@ private:
             }
         }
     }
+
+    // ---- Popping measurements (docs/research/spikes/terrain-lod/README.md) ---------------------------------------
+    //   VEACH_SLICE_STRIP=n     a screenshot every n steps of the descent
+    //   VEACH_SLICE_HOLD=m      once the craft is m meters above the ground, the camera stops there (the craft
+    //                           hidden) while terrain streams around it: a screenshot every step for
+    //                           VEACH_SLICE_HOLD_FRAMES (300) steps, then the app quits
+    //   VEACH_SLICE_SIZE=WxH    the window's size (smaller screenshots)
+
+    void read_measurement_options(veach::World world) {
+        const auto number = [](const char* name) {
+            const std::string text = veach::env(name).value_or("");
+            return text.empty() ? 0.0 : std::strtod(text.c_str(), nullptr);
+        };
+        strip_every_ = static_cast<std::int64_t>(number("VEACH_SLICE_STRIP"));
+        hold_altitude_ = number("VEACH_SLICE_HOLD");
+        const double frames = number("VEACH_SLICE_HOLD_FRAMES");
+        hold_left_ = frames > 0.0 ? static_cast<std::int64_t>(frames) : 300;
+        const std::string size = veach::env("VEACH_SLICE_SIZE").value_or("");
+        if (const std::size_t x = size.find('x'); x != std::string::npos) {
+            const auto w = static_cast<std::uint32_t>(std::strtod(size.substr(0, x).c_str(), nullptr));
+            const auto h = static_cast<std::uint32_t>(std::strtod(size.substr(x + 1).c_str(), nullptr));
+            world.each([&](veach::Entity e, veach::Window& window) {
+                if (e.has<veach::PrimaryWindow>() && w > 0 && h > 0) {
+                    window.width = w;
+                    window.height = h;
+                    e.modified<veach::Window>();
+                }
+            });
+        }
+    }
+
+    void measurement_shots(veach::World world, const SliceReadout& r) {
+        const bool descending = pilot_.phase() == Autopilot::Phase::descend;
+        if (strip_every_ > 0 && descending && steps_ % strip_every_ == 0) {
+            shot(world, std::format("strip_{:.0f}m", r.height));
+        }
+        if (hold_altitude_ > 0.0 && !holding_ && descending && r.height < hold_altitude_ && r.step > 200) {
+            holding_ = true;
+            craft_entity_.remove<veach::RuntimeMeshInstance>();
+            veach::log::info("slice", "hold at {:.0f} m above the ground for {} steps", r.height, hold_left_);
+        }
+        if (holding_) {
+            shot(world, "hold");
+            if (--hold_left_ <= 0) {
+                world.quit();
+            }
+        }
+    }
+
+    std::int64_t strip_every_ = 0, hold_left_ = 0;
+    double hold_altitude_ = 0.0;
+    bool holding_ = false, held_ = false;
+    dvec3 held_eye_{0.0}, held_look_{0.0}, held_up_{0.0};
+    veach::Entity lod_viewer_;
 
     bool started_ = false;
     vs::UniverseWorld* universe_ = nullptr;

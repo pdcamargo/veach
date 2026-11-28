@@ -1,4 +1,4 @@
-# 0105: The design target is the owner's M5 Max at 120 fps
+# 0105: The design target is the owner's M5 Max, 90-120 fps
 
 Date: 2026-11-28
 
@@ -15,7 +15,8 @@ a good FPS on my macOS (which in theory reaches 120 fps) I am good with that for
 
 ## Decision
 
-1. **The target is the M5 Max at 120 fps: 8.3 ms per frame**, GPU and CPU, at the display's resolution with the
+1. **The target is the M5 Max at 90 to 120 fps: 8.3 to 11.1 ms per frame**, GPU and CPU. 120 fps is the aim; with
+   clouds, water, oceans and dense foliage on screen, 90 to 100 fps is acceptable (the owner, 2026-11-28), at the display's resolution with the
    renderer's defaults, in the slice and the labs, from orbit to the ground. Measurements on this machine are the
    numbers that count; estimates for other hardware stop.
 2. **CPU hitches count as failures,** not averages: a frame over budget while terrain colliders build, an edit

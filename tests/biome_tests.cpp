@@ -1,0 +1,443 @@
+// Biomes and terrain features (docs/specs/biomes/spec.md, VCH-154): the catalog, the lowering to field graphs, the
+// canonical shape, the query, overrides, errors and hot reload. The hashes were committed from macOS arm64; Windows
+// x64 CI checks them (canonical code, ADR 0043): a changed hash is a version bump, never a test update.
+
+#include "support/test_support.hpp"
+
+#include <veach/core/dmath.hpp>
+#include <veach/core/hash.hpp>
+#include <veach/runtime/mcp_tools.hpp>
+#include <veach/space/biome_module.hpp>
+#include <veach/space/gen/address.hpp>
+#include <veach/space/realization.hpp>
+#include <veach/space/surface.hpp>
+#include <veach/space/universe.hpp>
+
+#include <doctest/doctest.h>
+
+#include <bit>
+#include <cmath>
+#include <format>
+#include <fstream>
+#include <ostream>  // doctest prints string_view and string operands (MSVC needs it declared)
+#include <string>
+#include <vector>
+
+using namespace veach;
+namespace vs = veach::space;
+namespace sg = ::space::gen;
+
+namespace {
+
+const std::uint64_t slice_system = sg::parse_system_address("S:1000400100008000")->value;
+
+vs::StarSystem realized(double scale) {
+    auto s = vs::realize({.seed = 42, .system = slice_system, .scale = scale});
+    REQUIRE_MESSAGE(s.has_value(), (s ? std::string() : s.error().message));
+    return std::move(*s);
+}
+
+vs::BiomeCatalog builtin() {
+    auto c = vs::build_biome_catalog({});
+    REQUIRE_MESSAGE(c.has_value(), (c ? std::string() : c.error().message));
+    return std::move(*c);
+}
+
+std::shared_ptr<const vs::PlanetTerrain> terrain_of(const vs::StarSystem& s, const vs::RealizedBody& b,
+                                                    const vs::BiomeCatalog& c, const vs::TerrainOptions& o = {}) {
+    auto t = vs::planet_terrain(s, b, c, o);
+    REQUIRE_MESSAGE(t.has_value(), (t ? std::string() : t.error().message + " / " + t.error().hint));
+    return *t;
+}
+
+Result<vs::BiomeCatalog> build_catalog(const std::vector<vs::BiomeFile>& files, const vs::HookReader& hooks = {}) {
+    return vs::build_biome_catalog(files, hooks);
+}
+
+std::string hex(std::uint64_t v) {
+    return std::format("0x{:016x}", v);
+}
+
+math::dvec3 direction(double lat_deg, double lon_deg) {
+    const double lat = lat_deg * 3.141592653589793 / 180.0;
+    const double lon = lon_deg * 3.141592653589793 / 180.0;
+    return {dmath::cos(lat) * dmath::cos(lon), dmath::sin(lat), -dmath::cos(lat) * dmath::sin(lon)};
+}
+
+/// The density at 2,000 points on and around the surface, hashed by the bits of each value.
+std::uint64_t density_hash(const voxel::ProgramDensity& d, double radius, double relief) {
+    std::uint64_t h = 0;
+    for (int i = 0; i < 2000; ++i) {
+        const double lat = -85.0 + 170.0 * static_cast<double>((i * 37) % 2000) / 2000.0;
+        const double lon = -180.0 + 360.0 * static_cast<double>(i) / 2000.0;
+        const double r = radius + relief * (static_cast<double>(i % 9) / 4.0 - 1.0);
+        const math::dvec3 p = direction(lat, lon) * r;
+        h = mix64(h ^ std::bit_cast<std::uint64_t>(d.distance(p.x, p.y, p.z)));
+    }
+    return h;
+}
+
+}  // namespace
+
+TEST_CASE("[biomes.AC1] the built-in catalog claims every body of the slice system") {
+    const vs::BiomeCatalog c = builtin();
+    CHECK(c.planet_types().size() == 4);
+    CHECK(c.biomes().size() >= 14);
+    const vs::StarSystem s = realized(0.01);
+    const vs::RealizedBody& home = *s.home();
+    CHECK((*c.select(s, home))->id == "space:temperate");
+    int moons = 0;
+    for (const vs::RealizedBody& b : s.bodies) {
+        if (b.parent == home.index && b.solid) {
+            CHECK((*c.select(s, b))->id == "space:airless");
+            ++moons;
+        }
+        if (b.solid) {
+            // Every solid body lowers to a terrain whose surface fits in six layers.
+            const auto t = terrain_of(s, b, c);
+            JobSystem jobs(1);
+            auto library = load_terrain_library(vs::surface_layers(), {}, jobs);
+            REQUIRE(library);
+            auto desc = t->surface(**library, true);
+            REQUIRE_MESSAGE(desc.has_value(), (desc ? std::string() : desc.error().message));
+            CHECK(desc->slots.size() <= 6);
+        }
+    }
+    CHECK(moons > 0);
+
+    // Each body is judged by its own records (StarSystem::physics and atmospheres start at body 1): the airless
+    // type exactly where the realized body has no atmosphere, and the legacy biome sets agree.
+    for (const vs::StarSystem& sys : {realized(0.01), realized(1.0)}) {
+        for (const vs::RealizedBody& b : sys.bodies) {
+            if (!b.solid) {
+                continue;
+            }
+            INFO(b.name);
+            CHECK(((*c.select(sys, b))->id == "space:airless") == !b.atmosphere.has_value());
+            CHECK((vs::biome_of(sys, b) == vs::Biome::airless) == !b.atmosphere.has_value());
+            if (b.index == sys.home()->index) {
+                CHECK(sys.physics.at(b.index - 1).potentially_habitable);
+                CHECK((*c.select(sys, b))->id == "space:temperate");
+            }
+        }
+    }
+}
+
+TEST_CASE("[biomes.AC2] with its features off, the temperate planet is the legacy terrain bit for bit") {
+    const vs::BiomeCatalog c = builtin();
+    const vs::StarSystem s = realized(0.01);
+    const vs::RealizedBody& home = *s.home();
+    vs::TerrainOptions off;
+    off.disabled_features = {"space:temperate/volcanoes", "space:grassland/rivers", "space:desert/canyons",
+                             "space:desert/mesas", "space:coast/beaches"};
+    const auto t = terrain_of(s, home, c, off);
+    auto legacy = vs::terrain_density(s, home);
+    REQUIRE(legacy);
+    CHECK(density_hash(*t->density(), home.radius, home.relief) == density_hash(**legacy, home.radius, home.relief));
+}
+
+TEST_CASE("[biomes.AC3] terrain with features is canonical: committed shape hashes at s = 0.01 and s = 1") {
+    const vs::BiomeCatalog c = builtin();
+    struct Expected {
+        double scale;
+        std::uint64_t terrain, density;
+    };
+    // Regenerate only on purpose (a feature kind, a built-in biome or a node changed: a version bump).
+    constexpr Expected expected[] = {{0.01, 0x909de09c04f9401aULL, 0x1ad2caabba8b03deULL},
+                                     {1.0, 0xea61c65caed6dd9cULL, 0x26e261b2a7601c12ULL}};
+    for (const Expected& e : expected) {
+        const vs::StarSystem s = realized(e.scale);
+        const vs::RealizedBody& home = *s.home();
+        const auto t = terrain_of(s, home, c);
+        const std::uint64_t d = density_hash(*t->density(), home.radius, home.relief);
+        INFO("s = " << e.scale << ": terrain " << hex(t->terrain_hash()) << ", density " << hex(d));
+        CHECK(t->terrain_hash() == e.terrain);
+        CHECK(d == e.density);
+        // The same terrain from a second lowering.
+        CHECK(terrain_of(s, home, c)->terrain_hash() == t->terrain_hash());
+    }
+}
+
+TEST_CASE("[biomes.AC4] the query finds each feature where it shapes the ground") {
+    const vs::BiomeCatalog c = builtin();
+    const vs::StarSystem s = realized(0.1);
+    const vs::RealizedBody& home = *s.home();
+    const auto t = terrain_of(s, home, c);
+    std::map<std::string, double> strongest;
+    std::map<std::string, double> weights;
+    for (int i = 0; i < 90; ++i) {
+        for (int j = 0; j < 180; ++j) {
+            const vs::TerrainPoint p = t->query(direction(-89.0 + 178.0 * i / 89.0, -180.0 + 2.0 * j) * home.radius);
+            double total = 0.0;
+            for (const auto& w : p.biomes) {
+                total += w.weight;
+                weights[w.biome] = std::max(weights[w.biome], w.weight);
+            }
+            CHECK(total == doctest::Approx(1.0));
+            for (const auto& f : p.features) {
+                strongest[f.feature] = std::max(strongest[f.feature], std::fabs(f.meters));
+            }
+        }
+    }
+    for (const auto& [name, meters] : strongest) {
+        MESSAGE(name << ": up to " << meters << " m");
+    }
+    for (const auto& [name, w] : weights) {
+        MESSAGE(name << ": weight up to " << w);
+    }
+    CHECK(strongest["space:temperate/volcanoes"] > 0.3 * home.relief);
+    CHECK(strongest["space:desert/canyons"] > 0.1 * home.relief);
+    CHECK(strongest["space:grassland/rivers"] > 0.03 * home.relief);
+    CHECK(weights["space:desert"] > 0.9);
+    CHECK(weights["space:snowfields"] > 0.9);
+}
+
+namespace {
+
+Error catalog_error(std::vector<vs::BiomeFile> files) {
+    auto c = vs::build_biome_catalog(files);
+    REQUIRE_FALSE(c.has_value());
+    return c.error();
+}
+
+}  // namespace
+
+TEST_CASE("[biomes.AC5] loading errors name the file, the field and the fix") {
+    // An unknown field, with a did-you-mean.
+    Error e =
+        catalog_error({{"biomes/a.biome.json", R"({"veach_biome": 1, "id": "game:a", "envelope": {"prority": 3}})"}});
+    CHECK(e.code == ErrorCode::biome_invalid);
+    CHECK(e.message.find("biomes/a.biome.json") != std::string::npos);
+    CHECK(e.message.find("priority") != std::string::npos);
+    // A window that does not rise.
+    e = catalog_error({{"biomes/a.biome.json",
+                        R"({"veach_biome": 1, "id": "game:a", "envelope": {"moisture": {"above": [0.5, 0.2]}}})"}});
+    CHECK(e.message.find("rise") != std::string::npos);
+    // An unknown feature kind, with the closest one.
+    e = catalog_error({{"biomes/a.biome.json", R"({"veach_biome": 1, "id": "game:a",
+        "features": [{"id": "v", "kind": "space:volcanos@1"}]})"}});
+    CHECK(e.code == ErrorCode::biome_unknown);
+    CHECK(e.message.find("space:volcanoes@1") != std::string::npos);
+    // A parameter the kind does not have.
+    e = catalog_error({{"biomes/a.biome.json", R"({"veach_biome": 1, "id": "game:a",
+        "features": [{"id": "c", "kind": "space:canyons@1", "params": {"widht": 0.1}}]})"}});
+    CHECK(e.message.find("width") != std::string::npos);
+    CHECK(e.hint.find("profile") != std::string::npos);
+    // A planet-wide kind in a biome.
+    e = catalog_error({{"biomes/a.biome.json", R"({"veach_biome": 1, "id": "game:a",
+        "features": [{"id": "c", "kind": "space:continents@1"}]})"}});
+    CHECK(e.hint.find("planet type") != std::string::npos);
+    // A planet type that lists a missing biome.
+    e = catalog_error(
+        {{"biomes/p.planet.json", R"({"veach_planet": 1, "id": "game:p", "biomes": ["space:grasland"]})"}});
+    CHECK(e.code == ErrorCode::biome_unknown);
+    CHECK(e.message.find("space:grassland") != std::string::npos);
+    // extends of nothing; a scatter item that is neither a model nor a generator;
+    // a hook without outputs.
+    e = catalog_error({{"biomes/a.biome.json", R"({"veach_biome": 1, "id": "game:a", "extends": "game:nothing"})"}});
+    CHECK(e.code == ErrorCode::biome_unknown);
+    e = catalog_error({{"biomes/a.biome.json", R"({"veach_biome": 1, "id": "game:a",
+        "scatter": [{"id": "s", "items": [{"weight": 1}]}]})"}});
+    CHECK(e.hint.find("generator") != std::string::npos);
+    e = catalog_error({{"biomes/a.biome.json", R"({"veach_biome": 1, "id": "game:a", "hook": "a.biome.luau"})"}});
+    CHECK(e.hint.find("hook_outputs") != std::string::npos);
+    // Not JSON at all.
+    e = catalog_error({{"biomes/a.biome.json", "{ nope"}});
+    CHECK(e.code == ErrorCode::data_parse_failed);
+
+    // More than six surface layers on one planet type is refused when its surface
+    // is made, with the follow-up.
+    const vs::StarSystem s = realized(0.01);
+    auto c = build_catalog({{"biomes/t.biome.json", R"({"veach_biome": 1, "id": "game:extra",
+        "envelope": {"priority": 50, "moisture": {"above": [0.9, 0.95]}},
+        "surface": [{"role": "lava", "rules": [{"depth": "surface"}]}]})"},
+                            {"biomes/p.planet.json", R"({"veach_planet": 1, "id": "space:temperate",
+        "extends": "space:temperate", "biomes": ["space:grassland", "space:desert", "space:coast", "space:highlands",
+        "space:snowfields", "game:extra"]})"}});
+    REQUIRE(c);
+    const auto t = terrain_of(s, *s.home(), *c);
+    JobSystem jobs(1);
+    auto library = load_terrain_library(vs::surface_layers(), {}, jobs);
+    REQUIRE(library);
+    auto desc = t->surface(**library, false);
+    REQUIRE_FALSE(desc);
+    CHECK(desc.error().code == ErrorCode::biome_invalid);
+    CHECK(desc.error().hint.find("VCH-146") != std::string::npos);
+}
+
+TEST_CASE(
+    "[biomes.AC6] a project overrides, extends and adds biomes; the "
+    "shape follows") {
+    const vs::StarSystem s = realized(0.1);
+    const vs::RealizedBody& home = *s.home();
+    const vs::BiomeCatalog base = builtin();
+    const auto before = terrain_of(s, home, base);
+
+    // Extending its own id patches the built-in: deeper canyons, the rest of the
+    // desert unchanged.
+    auto patched = build_catalog({{"biomes/desert.biome.json", R"({"veach_biome": 1, "id": "space:desert",
+        "extends": "space:desert", "version": 2, "features": [{"id": "canyons", "kind": "space:canyons@1",
+        "params": {"depth": {"relief": 0.4}}}]})"}});
+    REQUIRE_MESSAGE(patched, (patched ? std::string() : patched.error().message));
+    const vs::BiomeSpec* desert = patched->biome("space:desert");
+    REQUIRE(desert != nullptr);
+    CHECK(desert->version == 2);
+    CHECK(desert->features.size() == 1);  // arrays replace (RFC 7386)
+    CHECK(desert->slots.size() == base.biome("space:desert")->slots.size());
+    CHECK(desert->source == "biomes/desert.biome.json");
+    const auto after = terrain_of(s, home, *patched);
+    CHECK(after->terrain_hash() != before->terrain_hash());
+
+    // A new biome added to the temperate planet type: a volcanic patch, built
+    // from scratch with a raw graph feature.
+    auto added = build_catalog({{"biomes/ash.biome.json", R"({"veach_biome": 1, "id": "game:ash",
+        "envelope": {"priority": 25, "patch": {"wavelength": {"planet_m": 900000}, "above": [0.2, 0.35]}},
+        "features": [{"id": "bumps", "kind": "space:graph@1", "params": {"output": "up", "nodes": [
+            {"id": "n", "type": "veach:fbm@1", "inputs": {"p": "q"}, "params": {"wavelength": {"m": 400}, "octaves": 2}},
+            {"id": "lift", "type": "veach:remap@1", "inputs": {"x": "n"}, "params": {"from": [-1, 1], "to": [0, 60]}},
+            {"id": "up", "type": "veach:add@1", "inputs": {"a": "height", "b": "lift"}}]}}],
+        "surface": [{"role": "rocky_ground", "rules": [{"depth": "surface"}]}]})"},
+                                {"biomes/temperate.planet.json", R"({"veach_planet": 1,
+        "id": "space:temperate", "extends": "space:temperate", "biomes": ["space:grassland", "space:desert",
+        "space:coast", "space:highlands", "space:snowfields", "game:ash"]})"}});
+    REQUIRE_MESSAGE(added, (added ? std::string() : added.error().message));
+    const auto with_ash = terrain_of(s, home, *added);
+    CHECK(with_ash->biomes().size() == 6);
+    bool found = false;
+    for (int i = 0; i < 60 && !found; ++i) {
+        for (int j = 0; j < 120 && !found; ++j) {
+            const vs::TerrainPoint p = with_ash->query(direction(-60.0 + 2.0 * i, -180.0 + 3.0 * j) * home.radius);
+            for (const auto& f : p.features) {
+                found = found || (f.feature == "game:ash/bumps" && f.meters > 10.0 && p.biome == "game:ash");
+            }
+        }
+    }
+    CHECK(found);
+
+    // Switches: a disabled biome or feature leaves the terrain, and the same
+    // switches give the same terrain again.
+    vs::TerrainOptions off{.disabled_biomes = {"space:desert"}};
+    const auto no_desert = terrain_of(s, home, base, off);
+    CHECK(no_desert->biomes().size() == 4);
+    CHECK(no_desert->terrain_hash() != before->terrain_hash());
+    CHECK(terrain_of(s, home, base, off)->terrain_hash() == no_desert->terrain_hash());
+    const auto arid = terrain_of(s, home, base, {.planet_type = "space:arid"});
+    CHECK(arid->type().id == "space:arid");
+    auto unknown = vs::planet_terrain(s, home, base, {.planet_type = "space:ard"});
+    REQUIRE_FALSE(unknown);
+    CHECK(unknown.error().message.find("space:arid") != std::string::npos);
+}
+
+TEST_CASE(
+    "[biomes.AC7] hooks run in the generator sandbox, once per body, "
+    "canonically") {
+    const vs::StarSystem s = realized(0.1);
+    const vs::RealizedBody& home = *s.home();
+    const vs::BiomeCatalog c = builtin();
+    REQUIRE(c.hook_source(*c.biome("space:lava_fields")) != nullptr);
+    const auto a = terrain_of(s, home, c, {.planet_type = "space:arid"});
+    const auto b = terrain_of(s, home, c, {.planet_type = "space:arid"});
+    CHECK(a->terrain_hash() == b->terrain_hash());
+    // The hook's chance reached the graph: not the declared default.
+    CHECK(a->graph_json().find("\"chance\": 0.4") == std::string::npos);
+    // A hook that breaks a sandbox rule fails the lowering with its file named.
+    auto broken = build_catalog({{"biomes/lava.biome.json",
+                                  R"({"veach_biome": 1, "id": "space:lava_fields", "extends": "space:lava_fields",
+            "hook": "lava.biome.luau"})"}},
+                                [](const std::string&, const std::string&) -> Result<std::string> {
+                                    return std::string("return function(ctx, inputs, outputs) local x = 2 ^ 3 end");
+                                });
+    REQUIRE(broken);
+    auto failed = vs::planet_terrain(s, home, *broken, {.planet_type = "space:arid"});
+    REQUIRE_FALSE(failed);
+    CHECK(failed.error().message.find("lava.biome.luau") != std::string::npos);
+}
+
+TEST_CASE(
+    "[biomes.AC8] caves carve tunnels in the cave band, never deeper, "
+    "and deep boxes still prove solid") {
+    const vs::StarSystem s = realized(0.01);
+    const vs::RealizedBody& home = *s.home();
+    auto c = build_catalog({{"biomes/grassland.biome.json",
+                             R"({"veach_biome": 1, "id": "space:grassland",
+        "extends": "space:grassland", "features": [{"id": "caves", "kind": "space:caves@1",
+        "params": {"wavelength": {"m": 60}, "width": 0.15, "size": {"m": 6}}}]})"}});
+    REQUIRE_MESSAGE(c, (c ? std::string() : c.error().message));
+    const auto t = terrain_of(s, home, *c);
+    const voxel::ProgramDensity& d = *t->density();
+    CHECK(d.settings().cave_output == "cave");
+    CHECK(d.settings().cave_depth_m == 500.0);
+    // Along columns: air above the ground everywhere, rock below the band everywhere, tunnels in between.
+    int tunnels = 0;
+    for (int i = 0; i < 400; ++i) {
+        const math::dvec3 n = direction(-50.0 + 0.25 * i, 10.0 + 0.1 * i);
+        double ground = home.radius;
+        for (int k = 0; k < 4; ++k) {
+            ground = home.radius + t->query(n * ground).height_m;  // the planetary band is 3D: refine the radius
+        }
+        CHECK(d.distance(n.x * (ground + 80.0), n.y * (ground + 80.0), n.z * (ground + 80.0)) > 0.0);
+        CHECK(d.distance(n.x * (ground - 700.0), n.y * (ground - 700.0), n.z * (ground - 700.0)) < 0.0);
+        for (double depth = 5.0; depth < 480.0; depth += 7.0) {
+            const math::dvec3 q = n * (ground - depth);
+            tunnels += d.distance(q.x, q.y, q.z) > 0.0 ? 1 : 0;
+        }
+    }
+    INFO("tunnel samples " << tunnels);
+    CHECK(tunnels > 50);
+    // Deep boxes still prove solid, with or without caves. With caves a box must lie below the band by the
+    // terrain's whole (conservative) range, so a few kilometers down: the cost is noted in the spec.
+    const auto box_at = [&](double down) {
+        const auto x = static_cast<std::int64_t>((home.radius - down) / 0.5);
+        return voxel::LatticeBox{.lo = {x - 2048, -1024, -1024}, .hi = {x, 1024, 1024}};
+    };
+    CHECK(terrain_of(s, home, builtin())->density()->classify(box_at(2000.0)) == voxel::BoxClass::solid);
+    CHECK(d.classify(box_at(8000.0)) == voxel::BoxClass::solid);
+}
+
+TEST_CASE(
+    "[biomes.AC9] the project's biome files load as assets and hot "
+    "reload into the catalog") {
+    const test::TempProject project("biomes");
+    std::filesystem::create_directories(project.path() / "biomes");
+    const auto write = [&](const std::string& name, const std::string& text) {
+        std::ofstream(project.path() / "biomes" / name, std::ios::binary) << text;
+    };
+    write("wet.biome.json", R"({"veach_biome": 1, "id": "game:wet", "envelope": {"priority": 5}})");
+    test::LogCapture logs;
+    World world;
+    Services services;
+    attach_services(world, &services);
+    world.import<AssetModule>();  // AssetMeta reflection: .meta sidecars
+    AssetServer assets(world, project.path());
+    services.provide<AssetServer>(assets);
+    world.import<vs::BiomeModule>();
+    auto& biomes = services.get<vs::Biomes>();
+    REQUIRE(biomes.catalog() != nullptr);
+    CHECK(biomes.catalog()->biome("game:wet") != nullptr);
+    const std::uint64_t first = biomes.generation();
+
+    // An edit reloads behind the same asset and moves the catalog's generation.
+    write("wet.biome.json", R"({"veach_biome": 1, "id": "game:wet", "version": 2, "envelope": {"priority": 6}})");
+    auto reloaded = assets.reload("biomes/wet.biome.json");
+    CHECK_MESSAGE(reloaded.reloaded, (reloaded.error ? reloaded.error->message + " / " + reloaded.error->hint : ""));
+    CHECK_FALSE(reloaded.error.has_value());
+    CHECK(biomes.catalog()->biome("game:wet")->version == 2);
+    CHECK(biomes.generation() == first + 1);
+
+    // A broken edit is reported by the reload and keeps the previous catalog.
+    write("wet.biome.json", R"({"veach_biome": 1, "id": "game:wet", "envelope": {"prority": 7}})");
+    reloaded = assets.reload("biomes/wet.biome.json");
+    REQUIRE(reloaded.error.has_value());
+    CHECK(reloaded.error->code == ErrorCode::biome_invalid);
+    CHECK(biomes.catalog()->biome("game:wet")->version == 2);
+    CHECK(biomes.error().has_value());
+    CHECK(biomes.generation() == first + 1);
+    // New files are found by the next rescan.
+    write("dry.biome.json", R"({"veach_biome": 1, "id": "game:dry"})");
+    write("wet.biome.json", R"({"veach_biome": 1, "id": "game:wet", "version": 3})");
+    REQUIRE(assets.reload("biomes/wet.biome.json").reloaded);
+    REQUIRE(biomes.rebuild(assets));
+    CHECK(biomes.catalog()->biome("game:dry") != nullptr);
+    CHECK_FALSE(biomes.error().has_value());
+    CHECK(logs.contains("prority"));
+}

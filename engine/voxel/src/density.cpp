@@ -111,6 +111,7 @@ ProgramDensity::ProgramDensity(procgen::FieldProgram program, ProgramDensitySett
     // A quantum (a code is negative only below -1/2048 m), the interpreter's error twice (center and point), and the
     // shape's double rounding.
     margin_ = distance_quantum + 2.0 * scale * bound_.error + 1.0e-12 * extent;
+    local_margin_ = distance_quantum + 1.0e-12 * extent;
 }
 
 double ProgramDensity::shape_at(double x, double y, double z) const {
@@ -264,13 +265,6 @@ std::array<std::int64_t, 3> center_of(const std::array<std::int64_t, 3>& lo, con
 
 }  // namespace
 
-double ProgramDensity::center_distance(const std::array<std::int64_t, 3>& c, float value) const {
-    constexpr double unit = lod0_cell_meters / static_cast<double>(fine);
-    return shape_at(static_cast<double>(c[0]) * unit, static_cast<double>(c[1]) * unit,
-                    static_cast<double>(c[2]) * unit) +
-           settings_.density_scale * static_cast<double>(value);
-}
-
 BoxClass ProgramDensity::classify(const LatticeBox& box) const {
     return classify_to(box, settings_.classify_depth);
 }
@@ -285,47 +279,42 @@ BoxClass ProgramDensity::classify_to(const LatticeBox& box, int depth) const {
         lo[a] = box.lo[a] * fine;
         hi[a] = box.hi[a] * fine;
     }
-    const std::array<std::int64_t, 3> c = center_of(lo, hi);
-    const procgen::LatticePoint point{c[0], c[1], c[2]};
-    std::vector<float> values(program_.outputs.size());
-    procgen::evaluate(program_, fine_lattice, std::span(&point, 1), values);
-    return classify_fine(lo, hi, depth, center_distance(c, values[density_index_]),
-                         cave_index_ >= 0 ? values[static_cast<std::size_t>(cave_index_)] : 0.0f);
+    return classify_fine(lo, hi, depth);
 }
 
 BoxClass ProgramDensity::classify_fine(const std::array<std::int64_t, 3>& lo, const std::array<std::int64_t, 3>& hi,
-                                       int depth, double center, float cave_center) const {
+                                       int depth) const {
     constexpr double unit = lod0_cell_meters / static_cast<double>(fine);
     std::array<double, 3> mlo{}, mhi{};
     for (std::size_t a = 0; a < 3; ++a) {
         mlo[a] = static_cast<double>(lo[a]) * unit;
         mhi[a] = static_cast<double>(hi[a]) * unit;
     }
-    // The global range: the shape over the box plus the output's whole range.
-    const Range shape = shape_range(mlo, mhi);
-    const double s = settings_.density_scale;
-    double dlo = shape.lo + std::min(s * bound_.lo, s * bound_.hi) - margin_;
-    double dhi = shape.hi + std::max(s * bound_.lo, s * bound_.hi) + margin_;
-    // The center's value plus how far d can move within the half diagonal: the shape is 1-Lipschitz, the program
-    // moves by at most its variation (procgen::lattice_variation: fine octaves count by their range, not slope).
+    // The program's exact range within the half diagonal of the box's center (procgen::lattice_range: its values
+    // there carried through the op list as intervals, VCH-161), plus the shape's range over the box.
     const std::array<std::int64_t, 3> c = center_of(lo, hi);
     double r2 = 0.0;
     for (std::size_t a = 0; a < 3; ++a) {
         const double r = static_cast<double>(std::max(c[a] - lo[a], hi[a] - c[a])) * unit;
         r2 += r * r;
     }
-    const double radius = std::sqrt(r2);
-    const double reach = (settings_.shape == BaseShape::none ? 0.0 : radius) +
-                         std::fabs(s) * procgen::lattice_variation(program_, radius)[density_index_];
-    dlo = std::max(dlo, center - reach - margin_);
-    dhi = std::min(dhi, center + reach + margin_);
+    const std::vector<procgen::FieldRange> ranges =
+        procgen::lattice_range(program_, fine_lattice, {c[0], c[1], c[2]}, std::sqrt(r2));
+    const procgen::FieldRange& v = ranges[density_index_];
+    const Range shape = shape_range(mlo, mhi);
+    const double s = settings_.density_scale;
+    // The margin from the local rounding bounds: a quantum, twice each output's error, the shape's double rounding.
+    double margin = local_margin_ + 2.0 * std::fabs(s) * v.error;
     if (cave_index_ >= 0) {
-        // The carved range: the cave output's from its center and variation, then carve()'s max and mins applied
-        // to the ends (each is monotone in d and in the cave value).
-        const auto k = static_cast<std::size_t>(cave_index_);
-        const double cave_reach = procgen::lattice_variation(program_, radius)[k] + 2.0 * cave_bound_.error;
-        const double clo = std::max(cave_bound_.lo, static_cast<double>(cave_center) - cave_reach);
-        const double chi = std::min(cave_bound_.hi, static_cast<double>(cave_center) + cave_reach);
+        margin += 2.0 * ranges[static_cast<std::size_t>(cave_index_)].error;
+    }
+    double dlo = shape.lo + std::min(s * v.lo, s * v.hi) - margin;
+    double dhi = shape.hi + std::max(s * v.lo, s * v.hi) + margin;
+    if (cave_index_ >= 0) {
+        // The carved range: carve()'s max and mins applied to the ends (each is monotone in d and in the cave value).
+        const procgen::FieldRange& k = ranges[static_cast<std::size_t>(cave_index_)];
+        const double clo = k.lo - 2.0 * k.error;
+        const double chi = k.hi + 2.0 * k.error;
         const double band_lo = std::min(-dhi, settings_.cave_depth_m + dlo);
         const double band_hi = std::min(-dlo, settings_.cave_depth_m + dhi);
         dlo = std::max(dlo, std::min(clo, band_lo));
@@ -340,26 +329,16 @@ BoxClass ProgramDensity::classify_fine(const std::array<std::int64_t, 3>& lo, co
     if (depth == 0) {
         return BoxClass::surface;
     }
-    // Split in eight; the children's centers in one evaluation.
-    std::array<std::array<std::int64_t, 3>, 8> clo{}, chi{};
-    std::array<procgen::LatticePoint, 8> centers{};
-    for (std::size_t i = 0; i < 8; ++i) {
-        for (std::size_t a = 0; a < 3; ++a) {
-            const bool upper = ((i >> a) & 1) != 0;
-            clo[i][a] = upper ? c[a] : lo[a];
-            chi[i][a] = upper ? hi[a] : c[a];
-        }
-        const auto cc = center_of(clo[i], chi[i]);
-        centers[i] = {cc[0], cc[1], cc[2]};
-    }
-    std::vector<float> values(program_.outputs.size() * 8);
-    procgen::evaluate(program_, fine_lattice, centers, values);
+    // Split in eight.
     bool empty = false, solid = false;
     for (std::size_t i = 0; i < 8; ++i) {
-        const double dc =
-            center_distance({centers[i][0], centers[i][1], centers[i][2]}, values[density_index_ * 8 + i]);
-        const float cave = cave_index_ >= 0 ? values[static_cast<std::size_t>(cave_index_) * 8 + i] : 0.0f;
-        const BoxClass cc = classify_fine(clo[i], chi[i], depth - 1, dc, cave);
+        std::array<std::int64_t, 3> clo{}, chi{};
+        for (std::size_t a = 0; a < 3; ++a) {
+            const bool upper = ((i >> a) & 1) != 0;
+            clo[a] = upper ? c[a] : lo[a];
+            chi[a] = upper ? hi[a] : c[a];
+        }
+        const BoxClass cc = classify_fine(clo, chi, depth - 1);
         if (cc == BoxClass::surface) {
             return cc;
         }

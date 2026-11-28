@@ -13,9 +13,9 @@
 //
 // optionally carved by a cave output within a band below that surface (ProgramDensitySettings::cave_output),
 // with shape a sphere (|p| - radius: a planet or an asteroid), a plane (p.y - height: a flat world) or nothing (the
-// program is the whole density). Its box bounds come from procgen::lattice_bounds: one evaluation at the box center
-// plus how far the field can move within the box (procgen::lattice_variation), split into eight up to
-// `classify_depth` times.
+// program is the whole density). Its box bounds come from procgen::lattice_range: the program run at the box's center
+// and its every value carried through the op list as intervals over the box (VCH-161), within procgen::lattice_bounds,
+// split into eight up to `classify_depth` times.
 //
 // Canonical (docs/adr/0043-determinism-tiers-and-strict-floating-point.md): the same samples and the same box classes
 // on every platform.
@@ -139,11 +139,9 @@ private:
     /// Class of a box given in 1/256 LOD0 units, split up to `depth` times.
     [[nodiscard]] BoxClass classify_to(const LatticeBox& box, int depth) const;
     [[nodiscard]] BoxClass classify_fine(const std::array<std::int64_t, 3>& lo, const std::array<std::int64_t, 3>& hi,
-                                         int depth, double center, float cave_center) const;
+                                         int depth) const;
     /// The cave band's carve of an uncarved distance (identity without a cave output).
     [[nodiscard]] double carve(double d, float cave) const;
-    /// d at a fine-lattice point from the program's value there.
-    [[nodiscard]] double center_distance(const std::array<std::int64_t, 3>& c, float value) const;
 
     procgen::FieldProgram program_;
     ProgramDensitySettings settings_;
@@ -152,7 +150,8 @@ private:
     std::ptrdiff_t cave_index_ = -1;
     procgen::FieldBound bound_;
     procgen::FieldBound cave_bound_;
-    double margin_ = 0.0;  ///< meters: float error plus a quantum
+    double margin_ = 0.0;        ///< meters: float error plus a quantum
+    double local_margin_ = 0.0;  ///< the quantum and the shape's rounding; boxes add their outputs' local errors
 };
 
 }  // namespace veach::voxel

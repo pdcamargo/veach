@@ -27,14 +27,21 @@ struct BloomParams {
     uint2 extent;         ///< the target's size
     float blend;          ///< up: this level's share of it and everything coarser
     uint flags;
+    float source_max;     ///< down from the image: a tap's luminance is limited to this (0: no limit)
 };
 [[vk::push_constant]] ConstantBuffer<BloomParams> bloom;
 
 static const float3 luma = float3(0.2126, 0.7152, 0.0722);
 
 float3 fetch(float2 uv) {
-    const float3 c = bloom.source.SampleLevel(bloom.linear_clamp, uv, 0.0).rgb;
-    return all(isfinite(c)) ? c : float3(0.0, 0.0, 0.0);
+    float3 c = bloom.source.SampleLevel(bloom.linear_clamp, uv, 0.0).rgb;
+    if (!all(isfinite(c))) {
+        return float3(0.0, 0.0, 0.0);
+    }
+    if (bloom.source_max > 0.0) {
+        c *= min(1.0, bloom.source_max / max(dot(c, luma), 1e-20));
+    }
+    return c;
 }
 
 float karis(float3 c) {

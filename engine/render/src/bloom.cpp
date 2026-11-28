@@ -26,13 +26,14 @@ struct alignas(16) BloomParams {
     std::array<std::uint32_t, 2> extent{};
     float blend = 1.0f;
     std::uint32_t flags = 0;
+    float source_max = 0.0f;
 };
 static_assert(rhi::parameters_match<BloomParams>(
     veach_render_shaders::layout::bloom,
     {VEACH_PARAM(BloomParams, source), VEACH_PARAM(BloomParams, coarse), VEACH_PARAM(BloomParams, target),
      VEACH_PARAM(BloomParams, linear_clamp), VEACH_PARAM(BloomParams, source_texel),
      VEACH_PARAM(BloomParams, coarse_texel), VEACH_PARAM(BloomParams, extent), VEACH_PARAM(BloomParams, blend),
-     VEACH_PARAM(BloomParams, flags)}));
+     VEACH_PARAM(BloomParams, flags), VEACH_PARAM(BloomParams, source_max)}));
 
 constexpr std::uint32_t bloom_karis = 1u;
 
@@ -44,15 +45,16 @@ constexpr float finest_scale = 2.0f / 1080.0f;
 
 namespace {
 
-/// A level's weight from its texel's size on the screen (a fraction of the image height).
-float level_weight(float scale, float radius) {
+/// A level's weight from its texel's size on the screen (a fraction of the image height): 1 from the finest full
+/// scale to the radius, fading over an octave either side, times 2^-falloff per octave above the finest.
+float level_weight(float scale, float radius, float falloff) {
     const float above = std::clamp(1.0f - std::log2(scale / radius), 0.0f, 1.0f);
     const float below = std::clamp(1.0f + std::log2(scale / finest_scale), 0.0f, 1.0f);
-    return above * below;
+    return above * below * std::pow(finest_scale / std::max(scale, finest_scale), falloff);
 }
 
 /// The weight a chain with a level at every octave would have in all: the integral of level_weight over log2(scale).
-float full_weight(float radius) {
+float full_weight(float radius, float falloff) {
     constexpr int steps = 512;
     const float from = std::log2(finest_scale) - 1.0f;
     const float to = std::log2(radius) + 1.0f;
@@ -62,15 +64,16 @@ float full_weight(float radius) {
     const float step = (to - from) / static_cast<float>(steps);
     float sum = 0.0f;
     for (int i = 0; i < steps; ++i) {
-        sum += level_weight(std::exp2(from + (static_cast<float>(i) + 0.5f) * step), radius);
+        sum += level_weight(std::exp2(from + (static_cast<float>(i) + 0.5f) * step), radius, falloff);
     }
     return sum * step;
 }
 
 }  // namespace
 
-BloomChain bloom_chain(std::uint32_t width, std::uint32_t height, float radius) {
+BloomChain bloom_chain(std::uint32_t width, std::uint32_t height, float radius, float falloff) {
     BloomChain chain;
+    falloff = std::max(falloff, 0.0f);
     if (width < 4 || height < 4 || !(radius > 0.0f)) {
         return chain;
     }
@@ -86,7 +89,7 @@ BloomChain bloom_chain(std::uint32_t width, std::uint32_t height, float radius) 
         if (scale >= 2.0f * radius) {
             break;  // weighs nothing, and neither does any coarser level
         }
-        w.at(k) = level_weight(scale, radius);
+        w.at(k) = level_weight(scale, radius, falloff);
         chain.scale.at(k) = scale;
         total += w.at(k);
         chain.levels = k + 1;
@@ -101,7 +104,7 @@ BloomChain bloom_chain(std::uint32_t width, std::uint32_t height, float radius) 
         chain.blend.at(k) = coarser > 0.0f ? w.at(k) / coarser : 1.0f;
     }
     chain.blend.at(chain.levels - 1) = 1.0f;
-    chain.coverage = std::min(1.0f, total / full_weight(radius));
+    chain.coverage = std::min(1.0f, total / full_weight(radius, falloff));
     return chain;
 }
 
@@ -165,11 +168,15 @@ std::optional<BloomResult> BloomRenderer::record(RenderGraph& graph, GraphResour
     if (!(view.bloom.intensity > 0.0f)) {
         return std::nullopt;
     }
-    const BloomChain chain = bloom_chain(width, height, view.bloom.radius);
+    const BloomChain chain = bloom_chain(width, height, view.bloom.radius, view.bloom.falloff);
     if (chain.levels == 0) {
         return std::nullopt;
     }
     const Impl& s = *impl_;
+    // A source brighter than source_max_stops above AgX's white (16.29 exposed; the image is pre-exposed with about
+    // this frame's exposure) glows as one that bright.
+    const float source_max =
+        view.bloom.source_max_stops > 0.0f ? 16.29f * std::exp2(std::min(view.bloom.source_max_stops, 30.0f)) : 0.0f;
     const std::uint32_t half_width = (width + 1) / 2;
     const std::uint32_t half_height = (height + 1) / 2;
     const auto size = [&](std::uint32_t level) {
@@ -215,7 +222,7 @@ std::optional<BloomResult> BloomRenderer::record(RenderGraph& graph, GraphResour
         const std::array<std::uint32_t, 2> from =
             level == 0 ? std::array<std::uint32_t, 2>{width, height} : size(level - 1);
         pass(std::format("bloom: down {}", level), s.downsample, level, source, std::nullopt, graph.mips(down, level),
-             {.source_texel = texel(from), .flags = level == 0 ? bloom_karis : 0u});
+             {.source_texel = texel(from), .flags = level == 0 ? bloom_karis : 0u, .source_max = source_max});
     }
     if (chain.levels == 1) {
         return BloomResult{graph.mips(down, 0), chain.coverage};

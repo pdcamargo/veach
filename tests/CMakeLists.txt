@@ -12,6 +12,7 @@ add_executable(veach-tests
     sky_occlusion_tests.cpp  # VCH-141: large-scale sky occlusion
     bloom_tests.cpp  # VCH-148: bloom
     reflected_light_tests.cpp  # VCH-157: moonlight and planetshine
+    dark_adaptation_tests.cpp  # VCH-165: limited dark adaptation and a tight glare
     gpu_texture_tests.cpp
     lifecycle_tests.cpp
     physics_tests.cpp

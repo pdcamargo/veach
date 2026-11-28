@@ -31,11 +31,16 @@ black space. Item 9 of the renderer pass. Backlog VCH-148.
   over its five 2x2 groups so a single bright pixel cannot flicker the glow; upsampling MUST use a 3x3 tent.
 - Its size MUST be screen-relative: the levels are weighted by their texel size as a fraction of the image height, so
   the same scene at 1080p and 1440p shows the same glow.
+- Most of the glow MUST stay near its source (ADR 0107): each octave of distance carries 2^-`falloff` of the glow of
+  the octave inside it (default 1, a 1/r^3 glare like the eye's within a few degrees; 0 is the equal energy per octave
+  of ADR 0099), and a pixel more than `source_max_stops` (default 8) over AgX's white MUST glow as one that bright, so
+  the sun and a moon wear a small glow, not a ring a third of the frame wide.
 - Auto-exposure MUST meter the image before bloom (bloom moves no exposure). With bloom the highlight term darkens
-  the metered exposure by at most 2 stops (ADR 0099 amends ADR 0082's 4).
+  the metered exposure by at most 2 stops (ADR 0099 amends ADR 0082's 4); a camera's limited `DarkAdaptation` sets
+  its own (2 stops for the brightest 0.05 %, ADR 0107).
 - Values MUST stay within the fp16 maximum (ADR 0082) and finite.
-- A camera MAY set `Bloom { intensity, radius }` (Scriptable; no component: the defaults); `intensity = 0` turns it
-  off; `VEACH_DISABLE_BLOOM=1` turns it off everywhere (A/B comparisons).
+- A camera MAY set `Bloom { intensity, radius, falloff, source_max_stops }` (Scriptable; no component: the
+  defaults); `intensity = 0` turns it off; `VEACH_DISABLE_BLOOM=1` turns it off everywhere (A/B comparisons).
 - Golden tests MUST stay deterministic; bloom is on in them (it has no history).
 - It SHOULD cost at most 0.3 ms at 1440p on the M5 Max.
 
@@ -73,6 +78,10 @@ VEACH_DISABLE_BLOOM=1 veach-lab ...   # every camera without bloom
   disk at sunset and the lit limb from orbit glow, deep space's stars are not washed out, judged by eye in the
   [findings](../../research/bloom/README.md); the cost is measured there at 1080p and 1440p (0.15 and 0.21 to 0.23 ms
   on the M5 Max).
+- **bloom.AC6** — With the default falloff the chain's weights halve per octave (equal with falloff 0), more than
+  70 % of the glow lies within 4 pixels of 1080, and the chain stays screen-relative
+  (`tests/dark_adaptation_tests.cpp`); the sun from orbit, the moon at night and the cave mouth are compared by eye in
+  the [dark-adaptation findings](../../research/dark-adaptation/README.md).
 
 ## Out of scope
 
@@ -86,8 +95,8 @@ None.
 
 ## Links
 
-- ADRs: [0099](../../adr/0099-bloom.md), [0082](../../adr/0082-amendments-from-sp-14.md), [0097](../../adr/0097-temporal-aa-as-built.md),
+- ADRs: [0099](../../adr/0099-bloom.md), [0107](../../adr/0107-limited-dark-adaptation-and-tight-glare.md), [0082](../../adr/0082-amendments-from-sp-14.md), [0097](../../adr/0097-temporal-aa-as-built.md),
   [0091](../../adr/0091-space-backdrop.md), [0037](../../adr/0037-exposure-and-agx.md)
-- Backlog: VCH-148
+- Backlog: VCH-148, VCH-165
 - Guides: [rendering](../../guides/rendering.md)
 - Research: [findings](../../research/bloom/README.md), [SP-14](../../research/spikes/sp-14-exposure-depth.md)

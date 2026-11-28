@@ -125,6 +125,11 @@ struct alignas(16) ExposureParams {
     float highlight_white = 0.0f;
     std::uint32_t reset = 0;
     float highlight_max_pull = 0.0f;
+    float dark_knee_ev100 = 0.0f;
+    float dark_strength = 0.0f;
+    float dark_max_stops = 0.0f;
+    float meter_highlight_percent = 0.0f;
+    float meter_highlight_max_pull = 0.0f;
 };
 static_assert(rhi::parameters_match<ExposureParams>(veach_render_shaders::layout::exposure,
                                                     {VEACH_PARAM(ExposureParams, radiance),
@@ -146,7 +151,12 @@ static_assert(rhi::parameters_match<ExposureParams>(veach_render_shaders::layout
                                                      VEACH_PARAM(ExposureParams, highlight_percent),
                                                      VEACH_PARAM(ExposureParams, highlight_white),
                                                      VEACH_PARAM(ExposureParams, reset),
-                                                     VEACH_PARAM(ExposureParams, highlight_max_pull)}));
+                                                     VEACH_PARAM(ExposureParams, highlight_max_pull),
+                                                     VEACH_PARAM(ExposureParams, dark_knee_ev100),
+                                                     VEACH_PARAM(ExposureParams, dark_strength),
+                                                     VEACH_PARAM(ExposureParams, dark_max_stops),
+                                                     VEACH_PARAM(ExposureParams, meter_highlight_percent),
+                                                     VEACH_PARAM(ExposureParams, meter_highlight_max_pull)}));
 /// Mirrors CompositeParams in shaders/backdrop_composite.slang (the space backdrop, ADR 0091).
 struct alignas(16) BackdropCompositeParams {
     math::mat4 inverse_view_projection{1.0f};
@@ -221,7 +231,7 @@ constexpr float taa_clip_gamma = 1.0f;
 constexpr float taa_sharpness = 1.0f;
 
 constexpr std::uint32_t exposure_histogram_size = 132;  ///< 128 bins and the counters (exposure.slang)
-constexpr std::uint32_t exposure_state_size = 4;        ///< float4s
+constexpr std::uint32_t exposure_state_size = 5;        ///< float4s
 
 constexpr std::uint32_t no_geometry = 0xFFFFFFFFu;  ///< the visibility buffer's clear value
 
@@ -1276,6 +1286,8 @@ void RealtimeRenderer::record(RenderGraph& graph, const FrameContext& frame, con
     // ---- spike SP-14 (VCH-090): meter the pre-exposed radiance, adapt, and keep the result on the GPU.
     if (exposure_state) {
         const AutoExposureSettings& a = *auto_exposure;
+        const DarkAdaptation& dark = view.dark_adaptation;
+        const bool limited = dark.mode == DarkAdaptationMode::limited;
         ExposureParams exposure{.size = {width, height},
                                 .histogram_min_ev = a.histogram_min_ev,
                                 .histogram_max_ev = a.histogram_max_ev,
@@ -1289,10 +1301,15 @@ void RealtimeRenderer::record(RenderGraph& graph, const FrameContext& frame, con
                                 .max_rate_to_dark = a.max_rate_to_dark,
                                 .compensation = a.compensation,
                                 .delta_time = a.delta_time,
-                                .highlight_percent = a.highlight_percent,
+                                .highlight_percent = limited ? dark.highlight_percent : a.highlight_percent,
                                 .highlight_white = a.highlight_white,
                                 .reset = a.reset ? 1u : 0u,
-                                .highlight_max_pull = a.highlight_max_pull};
+                                .highlight_max_pull = limited ? dark.highlight_max_pull : a.highlight_max_pull,
+                                .dark_knee_ev100 = dark.knee_ev100,
+                                .dark_strength = limited ? std::clamp(dark.strength, 0.0f, 1.0f) : 0.0f,
+                                .dark_max_stops = std::max(dark.max_stops, 0.0f),
+                                .meter_highlight_percent = a.highlight_percent,
+                                .meter_highlight_max_pull = a.highlight_max_pull};
         const GraphResource state = *exposure_state;
         const GraphResource histogram_bins = *exposure_histogram;
         graph.add_compute_pass(
@@ -1331,6 +1348,9 @@ void RealtimeRenderer::record(RenderGraph& graph, const FrameContext& frame, con
     display.input_size = {width, height};
     display.exposure = 1.0f;
     display.tonemap = (exposure_state ? 3u : 1u) | (bloom ? display_bloom : 0u);
+    if (exposure_state && view.dark_adaptation.mode == DarkAdaptationMode::limited) {
+        display.mesopic = std::clamp(view.dark_adaptation.mesopic, 0.0f, 1.0f);
+    }
     if (bloom) {
         display.bloom_texel = {1.0f / static_cast<float>((width + 1) / 2), 1.0f / static_cast<float>((height + 1) / 2)};
         display.bloom_intensity = std::min(view.bloom.intensity, 1.0f) * bloom->coverage;
@@ -1420,7 +1440,7 @@ void RealtimeRenderer::record(RenderGraph& graph, const FrameContext& frame, con
             });
         slot.frame = frame.world.frame;
         slot.pending = true;
-        slot.report = auto_exposure->report;
+        slot.report = auto_exposure->report || env_is_one("VEACH_EXPOSURE_REPORT");
     }
 }
 

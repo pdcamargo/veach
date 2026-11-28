@@ -116,6 +116,8 @@ struct alignas(16) DisplayParams {
     rhi::DescriptorHandle linear_clamp;
     std::array<float, 2> bloom_texel{};  ///< 1 / its size
     float bloom_intensity = 0.0f;
+    /// With tonemap bit 1: how far dim pixels take the rods' look (DarkAdaptation::mesopic); 0 leaves them as they are.
+    float mesopic = 0.0f;
 };
 static_assert(rhi::parameters_match<DisplayParams>(
     veach_render_shaders::layout::display,
@@ -123,6 +125,6 @@ static_assert(rhi::parameters_match<DisplayParams>(
      VEACH_PARAM(DisplayParams, exposure), VEACH_PARAM(DisplayParams, tonemap), VEACH_PARAM(DisplayParams, input_size),
      VEACH_PARAM(DisplayParams, exposure_state), VEACH_PARAM(DisplayParams, bloom),
      VEACH_PARAM(DisplayParams, linear_clamp), VEACH_PARAM(DisplayParams, bloom_texel),
-     VEACH_PARAM(DisplayParams, bloom_intensity)}));
+     VEACH_PARAM(DisplayParams, bloom_intensity), VEACH_PARAM(DisplayParams, mesopic)}));
 
 }  // namespace veach::render

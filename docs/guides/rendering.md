@@ -326,9 +326,14 @@ renders the goldens with it on WARP, so non-portable Slang fails CI either way.
   8. `space backdrop` (when there is one); `bloom: down 0..n`, `bloom: up n..0` ([spec](../specs/bloom/spec.md),
      [ADR 0099](../adr/0099-bloom.md)): the glare of a lens, threshold-free and energy-conserving, a 13-tap downsample
      chain from half resolution (Karis's average into level 0) and a tent upsample, its levels weighted by their size
-     on the screen (`render::bloom_chain`); metering (without the bloom); `display`: the bloom blended in
-     (`lerp(image, bloom, intensity)`), then AgX. A camera's `Bloom { intensity, radius }` tunes it (0.04 and 0.12 of
-     the image height by default; `intensity = 0` turns it off), every camera with `VEACH_DISABLE_BLOOM=1`.
+     on the screen (`render::bloom_chain`), half the glow per octave farther out ([ADR 0107](../adr/0107-limited-dark-adaptation-and-tight-glare.md)),
+     each pixel's part limited to 8 stops over white; metering (without the bloom); `display`: the bloom blended in
+     (`lerp(image, bloom, intensity)`), the rods' look on dim pixels (`DarkAdaptation::mesopic`), then AgX. A camera's
+     `Bloom { intensity, radius, falloff, source_max_stops }` tunes it (0.04, 0.12 of the image height, 1 and 8 by
+     default; `intensity = 0` turns it off), every camera with `VEACH_DISABLE_BLOOM=1`. Auto-exposure adapts as an
+     eye does unless the camera's `DarkAdaptation { mode = "full" }` says otherwise
+     ([spec](../specs/dark-adaptation/spec.md)); `VEACH_EXPOSURE_REPORT=1` logs each frame's adapted, target and metered
+     EV100 (category `exposure`).
 
   `FrameContext::blackboard` hands `visibility`, `depth`, `motion`, `hdr_color` (the resolved image) and
   `ambient_occlusion` to features recorded after it. What culling did (`render::CullStats`: instances visible and

@@ -39,6 +39,15 @@ struct ExposureParams {
     float highlight_white;    ///< exposed luminance (AgX shows 16.3 as white)
     uint reset;
     float highlight_max_pull;  ///< the most the highlight may darken the metered exposure (stops)
+    /// Limited dark adaptation (DarkAdaptation, docs/specs/dark-adaptation/spec.md): a target below dark_knee_ev100
+    /// is raised by dark_strength of each stop under it, at most dark_max_stops. dark_strength 0: full adaptation.
+    float dark_knee_ev100;
+    float dark_strength;
+    float dark_max_stops;
+    /// The light meter's highlight term (AutoExposureSettings) when limited adaptation sets its own above: what full
+    /// adaptation would pick, which the space backdrop's boost follows (state[4]).
+    float meter_highlight_percent;
+    float meter_highlight_max_pull;
 };
 [[vk::push_constant]] ConstantBuffer<ExposureParams> params;
 
@@ -90,6 +99,7 @@ float bin_ev(uint bin) {
 /// state[1] = (target ev100, metered ev100 before the range clamp, the band's low and high ev)
 /// state[2] = (non-finite, saturated, below-histogram, metered pixels)
 /// state[3] = (fraction of pixels AgX shows white, black at the new exposure; metered fraction; highlight EV100)
+/// state[4] = (stops limited dark adaptation adds to the target beyond the meter and the highlight, 0, 0, 0)
 [shader("compute")]
 [numthreads(128, 1, 1)]
 void exposure_resolve(uint index: SV_GroupIndex) {
@@ -109,10 +119,14 @@ void exposure_resolve(uint index: SV_GroupIndex) {
         float band_low = params.min_ev100;
         float band_high = params.min_ev100;
         float highlight = params.min_ev100;  ///< the lowest EV100 that keeps the highlight percentile unclipped
-        if (total >= max(1.0, 0.0005 * pixels)) {  // less than that is darkness: the lowest exposure value
+        float meter_highlight = params.min_ev100;  ///< the same at the light meter's percentile
+        const bool lit = total >= max(1.0, 0.0005 * pixels);  // less than that is darkness: the lowest exposure value
+        if (lit) {
             const float lo = params.low_percent * total;
             const float hi = params.high_percent * total;
             const float top = params.highlight_percent * total;
+            const float meter_top = params.meter_highlight_percent * total;
+            bool meter_found = false;
             const float bin_width = (params.histogram_max_ev - params.histogram_min_ev) / float(exposure_bins);
             bool highlight_found = false;
             float below = 0.0;
@@ -131,18 +145,36 @@ void exposure_resolve(uint index: SV_GroupIndex) {
                     }
                     band_high = bin_ev(b);
                 }
+                // Its upper edge exposed to highlight_white: 2^ev / 8 / (1.2 * 2^EV) = white.
+                const float unclipped = bin_ev(b) + 0.5 * bin_width - log2(params.highlight_white * 1.2 * 8.0);
                 if (!highlight_found && below + count >= top) {
-                    // Its upper edge exposed to highlight_white: 2^ev / 8 / (1.2 * 2^EV) = white.
-                    highlight = bin_ev(b) + 0.5 * bin_width - log2(params.highlight_white * 1.2 * 8.0);
+                    highlight = unclipped;
                     highlight_found = true;
+                }
+                if (!meter_found && below + count >= meter_top) {
+                    meter_highlight = unclipped;
+                    meter_found = true;
                 }
                 below += count;
             }
             metered = weight > 0.0 ? sum / weight : params.min_ev100;
         }
         const float average = metered + params.compensation;
-        const float target = clamp(max(average, min(highlight, average + params.highlight_max_pull)), params.min_ev100,
-                                   params.max_ev100);
+        // Limited dark adaptation: an eye does not bring a dark scene up to mid grey, it stays dark_strength of each
+        // stop under the knee darker (at most dark_max_stops). The highlight's pull darkens for the same reason (an
+        // eye cannot adapt past a bright opening), so the two do not add up: the darker of them wins. Darkness (no
+        // surface metered: deep space, the backdrop alone) keeps the floor, where stars are points an eye still sees.
+        const float full = clamp(average, params.min_ev100, params.max_ev100);
+        const float shortfall =
+            lit ? min(params.dark_strength * max(params.dark_knee_ev100 - full, 0.0), params.dark_max_stops) : 0.0;
+        const float limited = full + shortfall;
+        const float pulled = max(average, min(highlight, average + params.highlight_max_pull));
+        const float target = clamp(max(pulled, limited), params.min_ev100, params.max_ev100);
+        // What limited adaptation adds beyond the light meter (full adaptation): the space backdrop sets its boost from
+        // the exposure without it (ADR 0091's look), then dims with the rest of the image.
+        const float metered_target = clamp(max(average, min(meter_highlight, average + params.meter_highlight_max_pull)),
+                                           params.min_ev100, params.max_ev100);
+        const float dark = max(target - metered_target, 0.0);
         float ev = previous.x;
         if (params.reset != 0 || previous.w == 0.0) {
             ev = target;
@@ -166,6 +198,7 @@ void exposure_resolve(uint index: SV_GroupIndex) {
         params.state[2] = float4(float(resolve_bins[counter_nonfinite]), float(resolve_bins[counter_saturated]),
                                  float(resolve_bins[counter_below]), total);
         params.state[3] = float4(white / pixels, black / pixels, total / pixels, highlight);
+        params.state[4] = float4(dark, 0.0, 0.0, 0.0);
     }
     // Clear for the next frame (every thread has read its bins above).
     params.histogram[index] = 0;

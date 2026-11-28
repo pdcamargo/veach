@@ -111,6 +111,8 @@ export type AntiAliasing = {
 export type Bloom = {
 	intensity: number,
 	radius: number,
+	falloff: number,
+	source_max_stops: number,
 }
 export type Camera = {
 	fov_y: number,
@@ -139,6 +141,16 @@ export type CelestialFrame = {
 	index: number,
 	body_fixed: boolean,
 	radius: number,
+}
+export type DarkAdaptationMode = "limited" | "full"
+export type DarkAdaptation = {
+	mode: DarkAdaptationMode,
+	knee_ev100: number,
+	strength: number,
+	max_stops: number,
+	mesopic: number,
+	highlight_percent: number,
+	highlight_max_pull: number,
 }
 export type DirectionalLight = {
 	color: vector,
@@ -375,6 +387,7 @@ export type Veach = {
 		read Camera: Component<Camera>,
 		read CelestialBody: Component<CelestialBody>,
 		read CelestialFrame: Component<CelestialFrame>,
+		read DarkAdaptation: Component<DarkAdaptation>,
 		read DirectionalLight: Component<DirectionalLight>,
 		read FrameSpin: Component<FrameSpin>,
 		read Orrery: Component<Orrery>,

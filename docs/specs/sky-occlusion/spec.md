@@ -60,6 +60,9 @@ surfaces.
 - **skyocc.AC5** — Two frames of a still camera are identical, and so is the frame after the camera went away and came
   back (the height map drawn again).
 - **skyocc.AC6** — The Bistro goldens are regenerated and inspected; the facade at sunset reads as shadowed.
+- **skyocc.AC7** — In SP-14's cave (12 x 10 x 30 m inside, walls and roof half a meter thick) with the noon sun on its
+  roof and its mouth in the shade, the back wall and the floor 20 m in are within a stop of the path tracer (VCH-166,
+  [ADR 0109](../../adr/0109-sky-occlusion-amendments-from-vch-166.md)).
 
 ## Out of scope
 
@@ -75,10 +78,10 @@ None.
 
 ## Links
 
-- ADRs: [0101](../../adr/0101-large-scale-sky-occlusion.md), [0096](../../adr/0096-ambient-light-and-occlusion.md),
-  [0092](../../adr/0092-aerial-perspective-follows-the-air.md), [0095](../../adr/0095-sun-shadows.md),
-  [0039](../../adr/0039-realtime-renderer-is-raster-pbr.md)
-- Backlog: VCH-141
+- ADRs: [0101](../../adr/0101-large-scale-sky-occlusion.md),
+  [0109](../../adr/0109-sky-occlusion-amendments-from-vch-166.md), [0096](../../adr/0096-ambient-light-and-occlusion.md),
+  [0092](../../adr/0092-aerial-perspective-follows-the-air.md), [0095](../../adr/0095-sun-shadows.md), [0039](../../adr/0039-realtime-renderer-is-raster-pbr.md)
+- Backlog: VCH-141, VCH-166
 - Measurements and screenshots: [docs/research/sky-occlusion](../../research/sky-occlusion/README.md)
 - Code: `engine/render/src/sky_occlusion.cpp`, `engine/render/shaders/sky_occlusion.slang`,
   `engine/render/shaders/veach/sky_occlusion.slang`, `sky_ambient_occluded` in `engine/render/shaders/veach/ambient.slang`

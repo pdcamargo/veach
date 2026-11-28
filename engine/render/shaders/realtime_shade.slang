@@ -1,6 +1,7 @@
 // The real-time renderer's shading (docs/adr/0093-gpu-driven-core.md): rebuilds each pixel's surface from the
 // visibility buffer and lights it with the same materials and BRDF as photo mode. Every punctual light, the brightest
-// directional ones shadowed by their shadow maps (veach/shadows.slang); the sky's ambient light, diffuse and
+// directional ones shadowed by their shadow maps (veach/shadows.slang), a planet's suns and the light bodies reflect
+// evaluated per lit point (veach/sky_lights.slang); the sky's ambient light, diffuse and
 // specular, under ambient occlusion (veach/ambient.slang, ADR 0096); emission; the sky behind geometry and aerial
 // perspective in front of it. No ray tracing: it runs on any GPU the engine targets (ADR 0003).
 //
@@ -20,6 +21,7 @@ import veach.material;
 import veach.materials_generated;  // evaluateSurface(kind, c)
 import veach.scene;
 import veach.shadows;
+import veach.sky_lights;
 import veach.sky_occlusion;
 
 static const uint no_geometry = 0xFFFFFFFFu;  ///< the visibility buffer's clear value
@@ -159,10 +161,19 @@ float4 surface_pixel(SkyFrame sky, uint kind, uint2 visible_id, float2 pixel, fl
         for (uint i = 0; i < params.light_count; ++i) {
             float3 l;
             float distance;
-            const float3 irradiance = punctual_irradiance(veach_scene.lights[i], hit.surface.position, l, distance);
+            float3 irradiance = punctual_irradiance(veach_scene.lights[i], hit.surface.position, l, distance);
+            // A planet's sun and reflected light are evaluated here (veach/sky_lights.slang, ADR 0102): first their
+            // direction, then, if the surface faces it, what reaches it.
+            const bool per_receiver = sky_light_direction(sky, veach_scene.lights[i], hit.surface.position, origin, l);
             const float cos_l = dot(facing, l);
             if (cos_l <= 0.0) {
                 continue;  // behind the surface: a normal map would otherwise leak it in
+            }
+            if (per_receiver) {
+                irradiance = sky_light_irradiance(sky, veach_scene.lights[i], hit.surface.position, origin, l);
+                if (all(irradiance <= 0.0)) {
+                    continue;
+                }
             }
             // The one seam for shadows: the share of this light its shadow map lets through (1 if it casts none).
             const float shadow = light_shadow(shadows, i, hit.surface.position, facing, l, cos_l,

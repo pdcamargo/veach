@@ -108,6 +108,10 @@ public:
     };
     [[nodiscard]] LocalSun local_sun(std::uint32_t body, const math::dvec3& body_fixed, std::int64_t tick) const;
 
+    /// The body's albedo as a lit sphere seen from afar, per channel (ADR 0102): planet_albedo with an atmosphere, its
+    /// Bond albedo (grey) without.
+    [[nodiscard]] math::dvec3 albedo(std::uint32_t body) const;
+
     // The module's own state.
     struct Frames {
         ecs::entity_t orbit = 0;
@@ -128,7 +132,8 @@ public:
     SurfaceColors colors_ = SurfaceColors::automatic;
     bool legacy_terrain_ = false;
     std::vector<Pose> poses_;
-    std::string key_;  ///< the settings it was built from
+    std::vector<math::dvec3> albedos_;  ///< by body index (albedo())
+    std::string key_;                   ///< the settings it was built from
 };
 
 /// The renderer's atmosphere medium (kilometers) from a realized record (meters).

@@ -206,6 +206,18 @@ void build(World& world, Entity e, UniverseWorld& u, const Universe& settings) {
     u.home_ = home->index;
     u.key_ = key;
     u.poses_.assign(system->orbits.nodes().size(), Pose{});
+    u.albedos_.assign(system->bodies.size(), math::dvec3(0.0));
+    for (const RealizedBody& b : system->bodies) {
+        if (b.atmosphere) {
+            u.albedos_.at(b.index) = planet_albedo(*b.atmosphere);
+            continue;
+        }
+        for (const sg::BodyPhysics& p : system->physics) {
+            if (p.index == b.index) {
+                u.albedos_.at(b.index) = math::dvec3(p.bond_albedo);
+            }
+        }
+    }
     u.frames_.assign(system->bodies.size(), {});
 
     u.system_frame_ = world.entity().child_of(e).set_name("system").set(ReferenceFrame{});
@@ -277,6 +289,58 @@ void build(World& world, Entity e, UniverseWorld& u, const Universe& settings) {
               seconds_from_period_q(system->orbits.node(h.node).spin.period_q) / 3600.0,
               system->orbits.node(h.node).spin.obliquity * 180.0 / pi, h.atmosphere_top * 1e-3, system->hashes.universe,
               system->hashes.system, system->hashes.body_physics, system->hashes.atmosphere);
+}
+
+/// Every body but the star as a reflector of the star's light (ADR 0102): where it is, its albedo, and the starlight
+/// on it with what eclipses the star there (the planet's shadow on its moon). The renderer picks which to light with.
+template <class PositionOf>
+void extract_reflectors(const UniverseWorld& u, const PositionOf& position_of, const math::dvec3& camera,
+                        const RealizedBody* sky_planet, render::ResolvedSky& sky) {
+    const StarSystem& s = u.system();
+    const auto star = position_of(u.frames_.at(0).orbit);
+    if (!star) {
+        return;
+    }
+    std::vector<std::optional<math::dvec3>> centers(s.bodies.size());
+    for (const RealizedBody& b : s.bodies) {
+        if (b.index != 0) {
+            centers.at(b.index) = position_of(u.frames_.at(b.index).orbit);
+        }
+    }
+    for (const RealizedBody& b : s.bodies) {
+        const auto& c = centers.at(b.index);
+        if (b.index == 0 || !c || b.radius <= 0.0) {
+            continue;
+        }
+        const math::dvec3 to_star = *star - *c;
+        const double distance = math::length(to_star);
+        const math::dvec3 l = to_star / distance;
+        const double physical = s.physical_distance(distance);
+        double lux = s.star_luminosity / (4.0 * pi * physical * physical) * lux_per_watt;
+        const double star_radius = s.bodies.front().radius / distance;
+        for (const RealizedBody& o : s.bodies) {
+            const auto& oc = centers.at(o.index);
+            if (o.index == 0 || o.index == b.index || !oc) {
+                continue;
+            }
+            const math::dvec3 to = *oc - *c;
+            const double d = math::length(to);
+            if (d <= o.radius || math::dot(to, l) <= 0.0 || d >= distance) {
+                continue;
+            }
+            const double separation = std::acos(std::clamp(math::dot(to / d, l), -1.0, 1.0));
+            lux *= disk_visible_fraction(star_radius, std::asin(o.radius / d), separation);
+        }
+        render::ReflectedBody r;
+        r.center = math::vec3((*c - camera) * 1e-3);
+        r.radius = static_cast<float>(b.radius * 1e-3);
+        r.albedo = math::vec3(u.albedo(b.index));
+        r.sun_direction = math::vec3(l);
+        r.sun_illuminance = math::vec3(static_cast<float>(lux));
+        r.sky_planet = &b == sky_planet;
+        r.air_top = r.sky_planet && b.atmosphere ? static_cast<float>(b.atmosphere->top * 1e-3) : 0.0f;
+        sky.reflectors.push_back(r);
+    }
 }
 
 /// The sky: the body with an atmosphere nearest the camera (relative to its radius), the sun from the orbit tree.
@@ -398,11 +462,15 @@ void extract_sky(const World& world, const UniverseWorld& u, render::RenderWorld
             p.medium, std::max(p.altitude, 0.0f),
             math::vec3(static_cast<float>(std::sqrt(1.0 - y * y)), static_cast<float>(y), 0.0f));
     }
+    // What reaches the camera, for photo mode and for choosing the shadowed lights; the real-time shading lights each
+    // point by the sky's sun 0 there (sky_sun, ADR 0102), so a moon in the sun is lit from the night side (VCH-150).
     render::RenderLight light{.kind = LightKind::directional,
                               .direction = math::vec3(-sun),
                               .radiance = math::vec3(static_cast<float>(lux * visible)) * transmittance};
     light.size = angular_radius;
+    light.sky_sun = best != nullptr ? 0 : -1;
     out.lights.push_back(light);
+    extract_reflectors(u, position_of, camera, best, out.sky);
     render::AutoExposureSettings exposure;
     exposure.reset = out.frame <= 1;
     view.auto_exposure = exposure;
@@ -430,6 +498,10 @@ bool UniverseWorld::is_fixed_frame(std::uint64_t frame) const {
 
 Orientation UniverseWorld::orientation(std::uint32_t body, std::int64_t tick) const {
     return space::orientation(system_->orbits.node(system_->bodies.at(body).node).spin, tick);
+}
+
+math::dvec3 UniverseWorld::albedo(std::uint32_t body) const {
+    return body < albedos_.size() ? albedos_[body] : math::dvec3(0.0);
 }
 
 double UniverseWorld::spin_rate(std::uint32_t body) const {

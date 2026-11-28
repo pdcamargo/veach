@@ -89,6 +89,11 @@ inline constexpr math::dvec3 render_wavelengths{680e-9, 550e-9, 440e-9};
 /// absorber's tent), per channel.
 [[nodiscard]] math::dvec3 vertical_optical_depth(const AtmosphereRecord& record);
 
+/// A planet's albedo as a sphere seen from afar (ADR 0102: the color of its light on its moons), estimated from the
+/// vertical column: its ground through the air down and back up, plus half the light the air scatters (sent back to
+/// space), less what the absorbers take. Per channel. An Earth-like air over 0.3 ground gives about 0.3, bluer.
+[[nodiscard]] math::dvec3 planet_albedo(const AtmosphereRecord& record);
+
 /// An Earth-like N2/O2 atmosphere with Hillaire 2020's clear-sky aerosol and 300 DU of ozone.
 [[nodiscard]] Composition earth_air();
 /// A Mars-like CO2 atmosphere (610 Pa) with suspended dust (optical depth 0.5).

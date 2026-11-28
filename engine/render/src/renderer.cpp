@@ -497,6 +497,7 @@ void Renderer::extract(const World& world) {
         VEACH_ZONE_TEXT("extractor", extractor.name.data(), extractor.name.size());
         extractor.fn(world, render_world_);
     }
+    resolve_reflected_light(render_world_);
 }
 
 Result<> Renderer::ensure_targets(std::uint32_t width, std::uint32_t height) {

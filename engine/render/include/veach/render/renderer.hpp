@@ -24,6 +24,7 @@
 #include <veach/render/mesh_store.hpp>
 #include <veach/render/png.hpp>
 #include <veach/render/readback.hpp>
+#include <veach/render/reflected_light.hpp>
 #include <veach/render/render_graph.hpp>
 #include <veach/render/scene.hpp>
 #include <veach/render/upload.hpp>
@@ -169,6 +170,15 @@ struct RenderLight {
     float cos_inner = 1.0f;
     float cos_outer = 0.0f;
     float size = 0.0f;  ///< sphere radius (point, spot), angular radius (directional); 0 = punctual (ADR 0036)
+    /// A directional light that is sun `sky_sun` of the frame's PlanetSky (ADR 0102): the real-time shading takes its
+    /// illuminance from that sun at the top of the air and applies, at each lit point, the air's transmittance toward
+    /// it, the planet's shadow and the eclipses there, so a moon is lit while the camera is in the night. `radiance` is
+    /// what reaches the camera (photo mode, and which lights cast shadow maps). -1: none.
+    std::int32_t sky_sun = -1;
+    /// Light reflected by body `reflected` of ResolvedSky::reflected (ADR 0102), added by resolve_reflected_light:
+    /// the real-time shading evaluates its phase, distance and direction at each lit point; `radiance` is its value at
+    /// the camera. -1: none.
+    std::int32_t reflected = -1;
 };
 
 /// The frame's sky (ADR 0038), resolved by extraction from the Sky component (or its defaults) and the lights.
@@ -186,6 +196,10 @@ struct ResolvedSky {
     /// SpaceBackdrop component's seed, or a module's extractor (which sets its orientation every frame).
     std::optional<Backdrop> backdrop;
     SpaceBackdrop backdrop_settings;  ///< the first SpaceBackdrop in entity order, or the defaults
+    /// Bodies that reflect a sun's light onto others (ADR 0102), from a module's extractor; any number.
+    std::vector<ReflectedBody> reflectors;
+    /// The ones this frame lights with (at most max_reflected_lights), chosen by resolve_reflected_light.
+    std::vector<ReflectedBody> reflected;
 };
 
 /// Renderer-owned snapshot of what to draw this frame. Rebuilt by extraction every frame.
@@ -220,6 +234,14 @@ public:
 private:
     std::unordered_map<std::type_index, std::shared_ptr<void>> data_;
 };
+
+/// Runs after every extractor (Renderer::extract; ADR 0102): picks the reflected light of the frame from
+/// `sky.reflectors` (the sky's planet, if it is one, and the brightest other at the camera; at most
+/// max_reflected_lights), adds a directional RenderLight for each (its `reflected` index; its radiance at the camera,
+/// through the planet's air), and scatters the others' light in the planet's sky as extra suns without a disk when it
+/// is at least reflected_sky_threshold of the brightest direct light at the camera (moonlight in a night sky). In
+/// daylight inside a planet's air (every reflected light under that share of the sun at the camera) it adds none.
+void resolve_reflected_light(RenderWorld& world);
 
 using Extractor = std::function<void(const World& world, RenderWorld& out)>;
 

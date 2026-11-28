@@ -85,7 +85,13 @@ struct alignas(16) SkyFrame {
     rhi::DescriptorHandle linear_repeat;
     math::vec4 occlusion{1.0f, 0.0f, 0.0f, 0.0f};  ///< x = sky visibility, y = its reach (km)
     std::uint32_t occluder_count = 0;
-    std::array<std::uint32_t, 3> pad2{};
+    std::uint32_t reflected_suns = 0;   ///< bit i: sun i is light a body reflects (PlanetSun::reflected)
+    std::uint32_t reflector_count = 0;  ///< ResolvedSky::reflected (ADR 0102)
+    std::uint32_t planet_reflects = 0;  ///< 1: the planet is one of them: its ambient table fades above its air
+    std::array<math::vec4, max_reflected_lights> reflector_center{};  ///< xyz from the camera (km), w = radius (km)
+    std::array<math::vec4, max_reflected_lights>
+        reflector_light{};                                         ///< xyz = (2/3) albedo x its sun (lux), w = air top
+    std::array<math::vec4, max_reflected_lights> reflector_sun{};  ///< xyz from the body toward its sun
 };
 static_assert(offsetof(SkyFrame, inverse_view_projection) == 128);
 static_assert(offsetof(SkyFrame, transmittance) == 192);
@@ -103,7 +109,9 @@ static_assert(offsetof(SkyFrame, backdrop) == 704);
 static_assert(offsetof(SkyFrame, linear_repeat) == 712);
 static_assert(offsetof(SkyFrame, occlusion) == 720);
 static_assert(offsetof(SkyFrame, occluder_count) == 736);
-static_assert(sizeof(SkyFrame) == 752);
+static_assert(offsetof(SkyFrame, reflector_center) == 752);
+static_assert(offsetof(SkyFrame, reflector_sun) == 816);
+static_assert(sizeof(SkyFrame) == 848);
 
 /// The faintest luminance the backdrop's boost is measured against (nits): a quarter of the Milky Way's band. A lit
 /// sky hides the boost by how much brighter it is than the backdrop's band (veach/backdrop.slang's backdrop_gain);
@@ -484,6 +492,7 @@ void fill_planet(SkyFrame& f, const PlanetSky& p) {
     for (std::uint32_t i = 0; i < f.sun_count; ++i) {
         f.sun_directions.at(i) = math::vec4(math::normalize(p.suns.at(i).direction), p.suns.at(i).angular_radius);
         f.sun_colors.at(i) = math::vec4(p.suns.at(i).illuminance / reference, 0.0f);
+        f.reflected_suns |= p.suns.at(i).reflected ? 1u << i : 0u;
     }
     const math::vec3 primary = f.sun_count > 0 ? math::vec3(f.sun_directions[0]) : up;
     f.sun = math::vec4(primary, reference);
@@ -535,6 +544,16 @@ SkyResources AtmosphereRenderer::record(RenderGraph& graph, const ResolvedSky& s
     f.sun_colors[0] = math::vec4(1.0f, 1.0f, 1.0f, 0.0f);
     if (sky.planet && sky.mode == SkyMode::physical) {
         fill_planet(f, *sky.planet);
+    }
+    // The frame's reflected light (ADR 0102), evaluated per receiver by veach/sky_lights.slang.
+    f.reflector_count = static_cast<std::uint32_t>(std::min(sky.reflected.size(), max_reflected_lights));
+    for (std::uint32_t k = 0; k < f.reflector_count; ++k) {
+        const ReflectedBody& b = sky.reflected[k];
+        f.reflector_center.at(k) = math::vec4(b.center, b.radius);
+        f.reflector_light.at(k) =
+            math::vec4((2.0f / 3.0f) * b.albedo * b.sun_illuminance, b.sky_planet ? b.air_top : 0.0f);
+        f.reflector_sun.at(k) = math::vec4(math::normalize(b.sun_direction), 0.0f);
+        f.planet_reflects |= b.sky_planet && f.planet != 0 ? 1u : 0u;
     }
     f.occlusion = math::vec4(std::clamp(view.sky_visibility.visibility, 0.0f, 1.0f),
                              std::max(view.sky_visibility.reach, 0.0f) * 0.001f, 0.0f, 0.0f);

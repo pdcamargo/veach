@@ -234,7 +234,9 @@ TEST_CASE("[terrain_materials.AC3] slot weights follow the rules, sum to 1, and 
     CHECK(totals[0] > 20.0f);  // grass in the temperate lowlands
     CHECK(totals[4] > 5.0f);   // snow toward the poles and on the heights
     CHECK(totals[5] > 20.0f);  // soil in the digs
-    CHECK(hash_weights(home_w) == 0xb9f509284a5542faULL);
+    // Changed on purpose once (VCH-154): the surface read the next body's B1 and atmosphere records (they are held
+    // from body 1, at index - 1); with its own, home's mean temperature is its own.
+    CHECK(hash_weights(home_w) == 0xf88c8136ab52afd7ULL);
 }
 
 TEST_CASE(

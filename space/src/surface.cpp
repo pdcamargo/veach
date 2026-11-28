@@ -3,6 +3,8 @@
 
 #include <veach/space/surface.hpp>
 
+#include "surface_internal.hpp"
+
 #include <veach/core/hash.hpp>
 #include <veach/procgen/field_graph.hpp>
 #include <veach/space/gen/atmosphere.hpp>
@@ -90,8 +92,8 @@ Palette palette_of(const StarSystem& system, const RealizedBody& body) {
     p.sand = lin(std::min(1.0f, rock.at(r)[0] * 1.45f + 0.08f), std::min(1.0f, rock.at(r)[1] * 1.4f + 0.06f),
                  std::min(1.0f, rock.at(r)[2] * 1.3f + 0.04f));
     p.soil = p.rock * 0.45f;
-    const bool methane =
-        system.atmospheres.size() > body.index && system.atmospheres[body.index].kind == ::space::gen::atmosphere_hazy;
+    const auto* air = detail::air_of(system, body);
+    const bool methane = air != nullptr && air->kind == ::space::gen::atmosphere_hazy;
     p.snow = methane ? lin(0.92f, 0.80f, 0.76f) : lin(0.90f, 0.92f, 0.95f);
     p.ice = methane ? lin(0.70f, 0.62f, 0.66f) : lin(0.62f, 0.76f, 0.82f);
     p.salt = lin(0.86f, 0.84f, 0.80f);
@@ -134,7 +136,9 @@ constexpr std::array<std::array<std::string_view, 4>, 15> role_fallbacks{{
     {"sand", "beach_sand", "red_sand", "gravel"},
 }};
 
-std::optional<std::uint32_t> find_role(const TerrainLayerLibrary& library, std::string_view role) {
+}  // namespace
+
+std::optional<std::uint32_t> detail::find_role(const TerrainLayerLibrary& library, std::string_view role) {
     if (auto i = library.find(role)) {
         return i;
     }
@@ -150,6 +154,47 @@ std::optional<std::uint32_t> find_role(const TerrainLayerLibrary& library, std::
     }
     return std::nullopt;
 }
+
+math::vec3 detail::palette_color(const StarSystem& system, const RealizedBody& body, std::string_view name) {
+    const Palette p = palette_of(system, body);
+    if (name == "vegetation") {
+        return p.vegetation;
+    }
+    if (name == "sand") {
+        return p.sand;
+    }
+    if (name == "soil") {
+        return p.soil;
+    }
+    if (name == "snow") {
+        return p.snow;
+    }
+    if (name == "ice") {
+        return p.ice;
+    }
+    if (name == "salt") {
+        return p.salt;
+    }
+    if (name == "lava") {
+        return p.lava;
+    }
+    if (name == "regolith") {
+        return p.regolith;
+    }
+    return p.rock;
+}
+
+double detail::mean_temperature_k(const StarSystem& system, const RealizedBody& body) {
+    const auto* physics = physics_of(system, body);
+    const auto* air = air_of(system, body);
+    double k = physics != nullptr ? physics->equilibrium_temperature_k : 250.0;
+    if (air != nullptr && air->present() && air->surface_temperature_k > 0.0) {
+        k = air->surface_temperature_k;
+    }
+    return k;
+}
+
+namespace {
 
 std::vector<SlotPlan> plan(Biome biome, double relief, const Palette& p) {
     const auto rel = [&](double fraction) {
@@ -257,7 +302,7 @@ std::vector<TerrainSlot> slots_of(const std::vector<SlotPlan>& plans, const Terr
                                   Result<>& status) {
     std::vector<TerrainSlot> out;
     for (const SlotPlan& plan : plans) {
-        const auto layer = find_role(library, plan.role);
+        const auto layer = detail::find_role(library, plan.role);
         if (!layer) {
             status = std::unexpected(Error{ErrorCode::universe_settings_invalid,
                                            std::format("the terrain layer library has no layer for '{}'", plan.role),
@@ -292,16 +337,17 @@ Result<SurfaceColors> parse_surface_colors(std::string_view text) {
 }
 
 Biome biome_of(const StarSystem& system, const RealizedBody& body) {
-    const bool air = system.atmospheres.size() > body.index && system.atmospheres[body.index].present();
+    const auto* record = detail::air_of(system, body);
+    const bool air = record != nullptr && record->present();
     if (!air) {
         return Biome::airless;
     }
-    const auto& physics = system.physics;
-    const bool habitable = physics.size() > body.index && physics[body.index].potentially_habitable;
-    if (habitable || system.atmospheres[body.index].kind == ::space::gen::atmosphere_temperate) {
+    const auto* physics = detail::physics_of(system, body);
+    const bool habitable = physics != nullptr && physics->potentially_habitable;
+    if (habitable || record->kind == ::space::gen::atmosphere_temperate) {
         return Biome::temperate;
     }
-    const double t = system.atmospheres[body.index].surface_temperature_k;
+    const double t = record->surface_temperature_k;
     return t < 250.0 ? Biome::cold : Biome::arid;
 }
 
@@ -371,11 +417,7 @@ Result<TerrainSurfaceDesc> surface_desc(const StarSystem& system, const Realized
     if (!program) {
         return std::unexpected(program.error());
     }
-    double mean_k = system.physics.size() > body.index ? system.physics[body.index].equilibrium_temperature_k : 250.0;
-    if (system.atmospheres.size() > body.index && system.atmospheres[body.index].present() &&
-        system.atmospheres[body.index].surface_temperature_k > 0.0) {
-        mean_k = system.atmospheres[body.index].surface_temperature_k;
-    }
+    const double mean_k = detail::mean_temperature_k(system, body);
     double mean_c = mean_k - 273.15;
     if (biome == Biome::temperate) {
         // The atmosphere stage keeps the equilibrium temperature (no greenhouse warming yet, ADR 0088 rule 2): a

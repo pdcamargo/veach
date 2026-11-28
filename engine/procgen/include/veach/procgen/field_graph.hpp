@@ -59,6 +59,13 @@ enum class Op : std::uint32_t {
     max = 12,      ///< veach:max@1       max(a, b)
     spots = 13,    ///< veach:spots@1     payload: k, R (doubles), seed (2 words), chance, radius lo, radius hi
                    ///<                   scattered cones on a sphere, max over the spots (see field_eval.cpp)
+    // Landforms (docs/specs/biomes/spec.md, VCH-160):
+    abs = 14,       ///< veach:abs@1       |a|
+    strata = 15,    ///< veach:strata@1    payload: T, 1/T, cliff lo, cliff hi, bench, seed (2 words)
+                    ///<                   rock layers of thickness T: the offset that turns a cut surface at height
+                    ///<                   a into cliffs and benches (see field_eval.cpp), in [lo, hi] of T
+    altitude = 16,  ///< veach:altitude@1  payload: R (double), lo, hi   clamp(|p| - R, lo, hi), realized meters
+    fold = 17,      ///< veach:fold@1      payload: period, 1/period   |a - period * round(a / period)|
 };
 
 inline constexpr std::uint32_t op_header_words = 6;
@@ -71,7 +78,21 @@ inline constexpr std::uint32_t max_batch = 256;
 enum class PositionKind : std::uint8_t {
     p_planet,  ///< Unscaled body-fixed position, in planet_m: the same continents at every scale
     p_local,   ///< Realized body-fixed position, in meters (m): the same rocks at every scale
+    /// p_planet projected onto the body's sphere (its direction times the radius): a node reading it is the same at
+    /// every altitude, a heightfield. Features finer than the relief they raise need it (VCH-160): sampled at p, a
+    /// noise of a few kilometers changes with the height it is evaluated at and the ground folds over itself.
+    sphere_planet,
+    sphere_local,  ///< p_local projected onto the body's sphere, in meters
 };
+
+/// The position's unit is planet_m (p_planet, sphere_planet), else m.
+[[nodiscard]] constexpr bool in_planet_m(PositionKind k) {
+    return k == PositionKind::p_planet || k == PositionKind::sphere_planet;
+}
+/// Projected onto the body's sphere.
+[[nodiscard]] constexpr bool on_sphere(PositionKind k) {
+    return k == PositionKind::sphere_planet || k == PositionKind::sphere_local;
+}
 
 /// A parsed and validated field graph. Cheap to copy (shared, immutable).
 class FieldGraph {
@@ -117,6 +138,9 @@ struct FieldProgram {
     std::uint32_t registers = 0;       ///< Registers used
     std::vector<FieldOutput> outputs;  ///< In FieldGraph::outputs() order
     std::uint32_t noise_octaves = 0;   ///< Gradient-noise evaluations per sample (cost)
+    /// The body's realized radius, meters, when a node reads a sphere position (else 0): the lattice domain projects
+    /// each sample onto this sphere once per batch. A position port's source word (a) is 1 for a sphere position.
+    double sphere_radius_m = 0.0;
     std::uint64_t graph_hash = 0;
 };
 
@@ -209,5 +233,27 @@ struct FieldBound {
 /// so fine octaves stop counting once a box is many of their wavelengths across. Never more than
 /// lipschitz * radius_m. One pass over the op list: cheap enough per box.
 [[nodiscard]] std::vector<double> lattice_variation(const FieldProgram& program, double radius_m);
+
+/// Where an output's exact values lie, near a point.
+struct FieldRange {
+    double lo = 0.0;
+    double hi = 0.0;
+    /// |evaluate() - f| <= error there: like FieldBound::error, but from the local ranges (a mask near 0, a window
+    /// outside its ramps pass on no error), never more than it.
+    double error = 0.0;
+};
+
+/// The range of each output (exact values; evaluated ones add the error) within `radius_m` of a lattice point,
+/// tighter than the value there plus lattice_variation (VCH-161): the program runs once at the point and keeps
+/// every intermediate value, then interval arithmetic carries each one's local range through the op list. A noise
+/// is its value at the point plus its variation; a mask near 0 there scales what it multiplies down to near 0; a
+/// window, a terrace or a clamp maps the range it gets. Never wider than lattice_bounds. Canonical (+ - * / floor
+/// and integer hashing in double), so every machine proves the same boxes.
+[[nodiscard]] std::vector<FieldRange> lattice_range(const FieldProgram& program, const Lattice& lattice,
+                                                    const LatticePoint& center, double radius_m);
+
+/// Each op's result at one lattice point, in op order (lattice_range's first step; one float per op).
+void trace_point(const FieldProgram& program, const Lattice& lattice, const LatticePoint& point,
+                 std::span<float> per_op);
 
 }  // namespace veach::procgen

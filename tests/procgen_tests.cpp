@@ -581,3 +581,154 @@ TEST_CASE(
         "outputs": {"w": "w"}})");
     CHECK(window.message.find("rise") != std::string::npos);
 }
+
+namespace {
+
+/// The landform nodes (VCH-160): rock layers over a height, folded levels, the altitude, |x|, and noise on the
+/// body's sphere. Earth-sized at s = 0.01 like features_json.
+constexpr std::string_view landforms_json = R"({
+  "veach_graph": 1, "id": "test:landforms",
+  "inputs": { "p": "p_planet", "ps": "sphere_planet", "q": "p_local" },
+  "nodes": [
+    { "id": "flat", "type": "veach:fbm@1", "inputs": { "p": "ps" },
+      "params": { "wavelength": { "planet_m": 40000 }, "octaves": 3, "amplitude": 300 } },
+    { "id": "beds", "type": "veach:strata@1", "inputs": { "x": "flat" },
+      "params": { "thickness": 60, "cliff": [0.3, 0.6], "bench": 0.3 } },
+    { "id": "alt", "type": "veach:altitude@1", "inputs": { "p": "q" }, "params": { "range": [-5000, 5000] } },
+    { "id": "levels", "type": "veach:fold@1", "inputs": { "x": "alt" }, "params": { "period": 40 } },
+    { "id": "n", "type": "veach:fbm@1", "inputs": { "p": "p" },
+      "params": { "wavelength": { "planet_m": 90000 }, "octaves": 2 } },
+    { "id": "mag", "type": "veach:abs@1", "inputs": { "x": "n" } }
+  ],
+  "outputs": { "beds": "beds", "flat": "flat", "levels": "levels", "mag": "mag" }
+})";
+
+}  // namespace
+
+TEST_CASE("[procgen.AC14] landform nodes: strata, fold, altitude, abs, and positions on the body's sphere") {
+    const pg::BodyConstants body{.seed = 42, .radius_planet_m = 6.0e6, .planet_m_per_m = 100.0};
+    const pg::FieldProgram p = program_of(landforms_json, body);
+    REQUIRE(p.outputs.size() == 4);  // sorted: beds, flat, levels, mag
+    CHECK(p.sphere_radius_m == doctest::Approx(60000.0));
+
+    // A sample is a function of its point: boxes, batches of 256 and 1, and point lists give the same bits.
+    const std::int64_t r = 120'000;
+    const pg::LatticeBox box{.first = {r - 4000, -2000, -2000}, .step = 64, .count = {24, 24, 24}};
+    const std::vector<float> a = eval_box(p, box);
+    CHECK(bit_equal(a, eval_box(p, box, {.batch = 1})));
+    std::vector<pg::LatticePoint> points;
+    for (std::size_t i = 0; i < box.size(); i += 7) {
+        points.push_back(box.point(i));
+    }
+    std::vector<float> single(points.size() * 4);
+    pg::evaluate(p, lod0, points, single);
+    int mismatched = 0;
+    for (std::size_t k = 0; k < points.size(); ++k) {
+        for (std::size_t o = 0; o < 4; ++o) {
+            mismatched += single[o * points.size() + k] != a[o * box.size() + k * 7];
+        }
+    }
+    CHECK(mismatched == 0);
+    INFO(std::format("landforms 0x{:016X}", hash_floats(a)));
+    CHECK(hash_floats(a) == 0x36A6E1B0B62ADB4Cull);
+
+    // On the sphere a node is a heightfield: the same at two radii along a direction; on p it is not.
+    const std::array<pg::LatticePoint, 2> along{{{r, 3000, 1000}, {r * 101 / 100, 3030, 1010}}};
+    std::vector<float> two(8);
+    pg::evaluate(p, lod0, along, two);
+    CHECK(two[2] == two[3]);  // flat
+    CHECK(two[6] != two[7]);  // mag, from p
+    CHECK(two[4] >= 0.0f);    // the altitude folded onto [0, 20]
+    CHECK(two[4] <= 20.0f);
+
+    // Strata: continuous across layer boundaries (no steps in the ground), bounded, cliffs steeper than the cut and
+    // benches flatter.
+    const std::string_view strata_json = R"({"veach_graph": 1, "id": "t", "inputs": {"q": "p_local"}, "nodes": [
+        {"id": "alt", "type": "veach:altitude@1", "inputs": {"p": "q"}},
+        {"id": "beds", "type": "veach:strata@1", "inputs": {"x": "alt"}, "params": {"thickness": 50}}],
+        "outputs": {"beds": "beds"}})";
+    const pg::FieldProgram sp = program_of(strata_json, body);
+    std::vector<pg::LatticePoint> column;
+    for (std::int64_t k = 0; k < 2000; ++k) {
+        column.push_back({r - 1000 + k, 0, 0});  // 0.5 m apart, through 20 layers
+    }
+    std::vector<float> beds(column.size());
+    pg::evaluate(sp, lod0, column, beds);
+    const pg::FieldBound sb = pg::lattice_bounds(sp)[0];
+    double steepest = 0.0, flattest = 1e9, jump = 0.0;
+    int outside = 0;
+    for (std::size_t i = 1; i < beds.size(); ++i) {
+        const double change = static_cast<double>(beds[i]) - static_cast<double>(beds[i - 1]);
+        const double slope = 1.0 + change / 0.5;  // of the layered surface over the cut
+        steepest = std::max(steepest, slope);
+        flattest = std::min(flattest, slope);
+        jump = std::max(jump, std::fabs(change));
+        outside += beds[i] < sb.lo - sb.error || beds[i] > sb.hi + sb.error ? 1 : 0;
+    }
+    CHECK(outside == 0);
+    CHECK(steepest > 2.0);
+    CHECK(flattest < 0.5);
+    CHECK(jump <= 0.5 * sb.lipschitz + 2.0 * sb.error);
+
+    // Bounds hold, and the variation never exceeds the range.
+    const std::vector<pg::FieldBound> bounds = pg::lattice_bounds(p);
+    HashStream pick = HashStream::make(14, "procgen.landforms", 0);
+    std::vector<pg::LatticePoint> pairs;
+    for (int k = 0; k < 4000; ++k) {
+        const pg::LatticePoint q{r + pick.range(-2000, 2000), pick.range(-40000, 40000), pick.range(-40000, 40000)};
+        const std::int64_t step = pick.range(1, 4096);
+        pairs.push_back(q);
+        pairs.push_back({q[0] + (k % 3 == 0 ? step : 0), q[1] + step, q[2] + (k % 2 == 0 ? step : 0)});
+    }
+    std::vector<float> out(pairs.size() * 4);
+    pg::evaluate(p, lod0, pairs, out);
+    for (std::size_t o = 0; o < 4; ++o) {
+        const pg::FieldBound& bound = bounds[o];
+        int beyond = 0, steep = 0;
+        for (std::size_t i = 0; i < pairs.size(); i += 2) {
+            const float u = out[o * pairs.size() + i];
+            const float v = out[o * pairs.size() + i + 1];
+            beyond += u < bound.lo - bound.error || u > bound.hi + bound.error ? 1 : 0;
+            double d2 = 0.0;
+            for (std::size_t ax = 0; ax < 3; ++ax) {
+                const double d = static_cast<double>(pairs[i + 1][ax] - pairs[i][ax]) * lod0.spacing_m;
+                d2 += d * d;
+            }
+            const double change = std::fabs(static_cast<double>(v) - static_cast<double>(u)) - 2.0 * bound.error;
+            steep += change > bound.lipschitz * std::sqrt(d2) ||
+                             change > pg::lattice_variation(p, std::sqrt(d2))[o] * (1.0 + 1e-9)
+                         ? 1
+                         : 0;
+        }
+        INFO("output " << p.outputs[o].name);
+        CHECK(beyond == 0);
+        CHECK(steep == 0);
+        CHECK(pg::lattice_variation(p, 1.0e9)[o] <= (bound.hi - bound.lo) * (1.0 + 1e-9));
+    }
+
+    // Errors name the fix.
+    const auto node_with = [](std::string_view type, std::string_view params) {
+        return std::format(
+            R"({{"veach_graph": 1, "id": "t", "inputs": {{"q": "p_local"}}, "nodes": [
+            {{"id": "a", "type": "veach:altitude@1", "inputs": {{"p": "q"}}}},
+            {{"id": "s", "type": "{}", "inputs": {{"x": "a"}}, "params": {{{}}}}}],
+            "outputs": {{"s": "s"}}}})",
+            type, params);
+    };
+    CHECK(compile_error(node_with("veach:strata@1", R"("thickness": 10, "cliff": [0.5, 0.99])")).hint.find("cliff") !=
+          std::string::npos);
+    CHECK(compile_error(node_with("veach:strata@1", R"("cliff": [0.3, 0.5])")).message.find("thickness") !=
+          std::string::npos);
+    CHECK(compile_error(node_with("veach:fold@1", R"("period": 0)")).message.find("period") != std::string::npos);
+    const Error unknown_kind = compile_error(
+        R"({"veach_graph": 1, "id": "t", "inputs": {"p": "p_sphere"}, "nodes": [
+        {"id": "n", "type": "veach:fbm@1", "inputs": {"p": "p"}, "params": {"wavelength": {"m": 4}, "octaves": 1}}],
+        "outputs": {"n": "n"}})");
+    CHECK(unknown_kind.hint.find("sphere_planet") != std::string::npos);
+    // A sphere position needs the body's radius (compile_error compiles with no body).
+    const Error no_radius = compile_error(
+        R"({"veach_graph": 1, "id": "t", "inputs": {"p": "sphere_local"}, "nodes": [
+        {"id": "n", "type": "veach:fbm@1", "inputs": {"p": "p"}, "params": {"wavelength": {"m": 4}, "octaves": 1}}],
+        "outputs": {"n": "n"}})");
+    CHECK(no_radius.hint.find("radius_planet_m") != std::string::npos);
+}

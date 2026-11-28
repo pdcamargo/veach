@@ -150,6 +150,10 @@ struct Batch {
     alignas(64) double px[max_batch];
     alignas(64) double py[max_batch];
     alignas(64) double pz[max_batch];
+    /// The lattice positions projected onto the body's sphere (FieldProgram::sphere_radius_m), for sphere inputs.
+    alignas(64) double sx[max_batch];
+    alignas(64) double sy[max_batch];
+    alignas(64) double sz[max_batch];
     alignas(64) float reg[max_registers][max_batch];
 };
 
@@ -161,8 +165,11 @@ struct FaceDomain {
         z = b.z[i];
         return true;
     }
-    static void octave(const Batch& b, float* __restrict out, std::size_t n, float f, double /*lattice_f*/, float a,
-                       std::uint32_t seed) {
+    /// The cube-face domain is the sphere itself: altitude 0.
+    static double altitude(const Batch& /*b*/, std::size_t /*i*/, double /*radius*/) { return 0.0; }
+    /// Directions are on the sphere already: a sphere input reads the same positions.
+    static void octave(const Batch& b, bool /*sphere*/, float* __restrict out, std::size_t n, float f,
+                       double /*lattice_f*/, float a, std::uint32_t seed) {
         const float* __restrict px = b.x;
         const float* __restrict py = b.y;
         const float* __restrict pz = b.z;
@@ -185,11 +192,15 @@ struct LatticeDomain {
         z = b.pz[i] / len;
         return true;
     }
-    static void octave(const Batch& b, float* __restrict out, std::size_t n, float /*face_f*/, double f, float a,
-                       std::uint32_t seed) {
-        const double* __restrict px = b.px;
-        const double* __restrict py = b.py;
-        const double* __restrict pz = b.pz;
+    /// |p| - radius in realized meters, in double.
+    static double altitude(const Batch& b, std::size_t i, double radius) {
+        return std::sqrt(b.px[i] * b.px[i] + b.py[i] * b.py[i] + b.pz[i] * b.pz[i]) - radius;
+    }
+    static void octave(const Batch& b, bool sphere, float* __restrict out, std::size_t n, float /*face_f*/, double f,
+                       float a, std::uint32_t seed) {
+        const double* __restrict px = sphere ? b.sx : b.px;
+        const double* __restrict py = sphere ? b.sy : b.py;
+        const double* __restrict pz = sphere ? b.sz : b.pz;
         for (std::size_t i = 0; i < n; ++i) {
             out[i] = out[i] + a * noise(px[i], py[i], pz[i], f, seed);
         }
@@ -197,7 +208,7 @@ struct LatticeDomain {
 };
 
 template <class Domain>
-void fbm_kernel(const Batch& b, float* __restrict out, std::size_t n, const std::uint32_t* payload) {
+void fbm_kernel(const Batch& b, bool sphere, float* __restrict out, std::size_t n, const std::uint32_t* payload) {
     const std::uint32_t octaves = payload[0];
     float frequency = as_float(payload[1]);
     const float lacunarity = as_float(payload[2]);
@@ -208,7 +219,7 @@ void fbm_kernel(const Batch& b, float* __restrict out, std::size_t n, const std:
         out[i] = 0.0f;
     }
     for (std::uint32_t o = 0; o < octaves; ++o) {
-        Domain::octave(b, out, n, frequency, as_double(lattice_f + 2 * o), amplitude, payload[5 + o]);
+        Domain::octave(b, sphere, out, n, frequency, as_double(lattice_f + 2 * o), amplitude, payload[5 + o]);
         frequency = frequency * lacunarity;
         amplitude = amplitude * gain;
     }
@@ -292,8 +303,34 @@ void spots_kernel(const Batch& b, float* __restrict out, std::size_t n, const st
     }
 }
 
+/// veach:strata@1 at one value x: rock layers of thickness T (layer k spans [kT, (k+1)T)), each with its own cliff
+/// share c (from hash(seed, k)) in [c_lo, c_hi]. With f the position in the layer, the soft part f < a = 1 - c
+/// rises at `bench` times the cut's slope, the hard part f >= a climbs the rest to the next layer's base along a
+/// smoothstep (the cliff). The result is T (v(f) - f): what the layering adds to a cut surface at height x. Continuous
+/// (v(0) = 0, v(1) = 1), so the layers meet without steps. Float + - * / floor and integer hashing (ADR 0043).
+inline float strata_value(float x, float thickness, float inv_thickness, float c_lo, float c_hi, float bench,
+                          std::uint64_t seed) {
+    const float u = x * inv_thickness;
+    const float k = std::floor(u);
+    const float f = u - k;
+    const std::uint64_t h = veach::hash(seed, static_cast<std::uint64_t>(static_cast<std::int64_t>(k)));
+    const float c = c_lo + (c_hi - c_lo) * (static_cast<float>(h >> 40) * (1.0f / 16777216.0f));
+    const float a = 1.0f - c;
+    float v = 0.0f;
+    if (f < a) {
+        v = bench * f;
+    } else {
+        const float t = std::min((f - a) / c, 1.0f);
+        const float s = t * t * (3.0f - 2.0f * t);
+        const float base = bench * a;
+        v = base + (1.0f - base) * s;
+    }
+    return thickness * (v - f);
+}
+
+/// Runs the op list over the batch. `trace` (one sample) receives each op's result in op order.
 template <class Domain>
-void run(const FieldProgram& program, Batch& b, std::size_t n) {
+void run(const FieldProgram& program, Batch& b, std::size_t n, float* trace = nullptr) {
     const std::uint32_t* w = program.words.data();
     const std::size_t end = program.words.size();
     std::size_t pc = 0;
@@ -305,7 +342,7 @@ void run(const FieldProgram& program, Batch& b, std::size_t n) {
         const float* __restrict rc = b.reg[w[pc + 4]];
         const std::uint32_t* payload = w + pc + op_header_words;
         switch (op) {
-            case Op::fbm: fbm_kernel<Domain>(b, d, n, payload); break;
+            case Op::fbm: fbm_kernel<Domain>(b, w[pc + 2] == 1, d, n, payload); break;
             case Op::ridge: {
                 const float offset = as_float(payload[0]);
                 for (std::size_t i = 0; i < n; ++i) {
@@ -394,8 +431,57 @@ void run(const FieldProgram& program, Batch& b, std::size_t n) {
                 }
                 break;
             case Op::spots: spots_kernel<Domain>(b, d, n, payload); break;
+            case Op::abs:
+                for (std::size_t i = 0; i < n; ++i) {
+                    d[i] = std::fabs(ra[i]);
+                }
+                break;
+            case Op::strata: {
+                const float thickness = as_float(payload[0]);
+                const float inv = as_float(payload[1]);
+                const float c_lo = as_float(payload[2]);
+                const float c_hi = as_float(payload[3]);
+                const float bench = as_float(payload[4]);
+                const std::uint64_t seed = std::uint64_t{payload[5]} | (std::uint64_t{payload[6]} << 32);
+                for (std::size_t i = 0; i < n; ++i) {
+                    d[i] = strata_value(ra[i], thickness, inv, c_lo, c_hi, bench, seed);
+                }
+                break;
+            }
+            case Op::altitude: {
+                const double radius = as_double(payload);
+                const float lo = as_float(payload[2]);
+                const float hi = as_float(payload[3]);
+                for (std::size_t i = 0; i < n; ++i) {
+                    d[i] = std::min(std::max(static_cast<float>(Domain::altitude(b, i, radius)), lo), hi);
+                }
+                break;
+            }
+            case Op::fold: {
+                const float period = as_float(payload[0]);
+                const float inv = as_float(payload[1]);
+                for (std::size_t i = 0; i < n; ++i) {
+                    const float k = std::floor(ra[i] * inv + 0.5f);
+                    d[i] = std::fabs(ra[i] - k * period);
+                }
+                break;
+            }
+        }
+        if (trace != nullptr) {
+            *trace++ = d[0];
         }
         pc += op_header_words + w[pc + 5];
+    }
+}
+
+/// The batch's lattice positions onto the sphere of radius r, in double: p * (r / |p|) (the origin stays).
+void project(Batch& b, std::size_t n, double r) {
+    for (std::size_t i = 0; i < n; ++i) {
+        const double len = std::sqrt(b.px[i] * b.px[i] + b.py[i] * b.py[i] + b.pz[i] * b.pz[i]);
+        const double k = len > 0.0 ? r / len : 0.0;
+        b.sx[i] = b.px[i] * k;
+        b.sy[i] = b.py[i] * k;
+        b.sz[i] = b.pz[i] * k;
     }
 }
 
@@ -411,6 +497,9 @@ void drive(const FieldProgram& program, std::size_t samples, std::size_t begin, 
     for (std::size_t s = begin; s < end; s += width) {
         const std::size_t n = std::min<std::size_t>(width, end - s);
         fill(*batch, s, n);
+        if (program.sphere_radius_m > 0.0) {
+            project(*batch, n, program.sphere_radius_m);
+        }
         run<Domain>(program, *batch, n);
         for (std::size_t o = 0; o < program.outputs.size(); ++o) {
             std::memcpy(out.data() + o * samples + s, batch->reg[program.outputs[o].reg], n * sizeof(float));
@@ -507,6 +596,16 @@ void evaluate(const FieldProgram& program, std::span<const std::array<float, 3>>
                               b.z[k] = unit_directions[first + k][2];
                           }
                       });
+}
+
+void trace_point(const FieldProgram& program, const Lattice& lattice, const LatticePoint& point,
+                 std::span<float> per_op) {
+    thread_local const std::unique_ptr<Batch> batch = std::make_unique_for_overwrite<Batch>();
+    lattice_position(lattice, point, *batch, 0);
+    if (program.sphere_radius_m > 0.0) {
+        project(*batch, 1, program.sphere_radius_m);
+    }
+    run<LatticeDomain>(program, *batch, 1, per_op.data());
 }
 
 float gradient_noise(float x, float y, float z, float frequency, std::uint32_t seed) {

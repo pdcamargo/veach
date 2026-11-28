@@ -77,8 +77,8 @@ function procgen.m(x)
 end
 
 function Graph:input(name, kind)
-    if type(name) ~= "string" or (kind ~= "p_planet" and kind ~= "p_local") then
-        error("g:input(name, kind): kind is \"p_planet\" or \"p_local\"", 2)
+    if type(name) ~= "string" or (kind ~= "p_planet" and kind ~= "p_local" and kind ~= "sphere_planet" and kind ~= "sphere_local") then
+        error("g:input(name, kind): kind is \"p_planet\", \"p_local\", \"sphere_planet\" or \"sphere_local\"", 2)
     end
     if self.used[name] then
         error("'" .. name .. "' is used twice", 2)

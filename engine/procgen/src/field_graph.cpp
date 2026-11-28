@@ -24,7 +24,7 @@ namespace {
 
 using nlohmann::json;
 
-constexpr std::array<NodeType, 13> node_types{{
+constexpr std::array<NodeType, 17> node_types{{
     {"veach:fbm", 1, Op::fbm, {"p"}, {"wavelength", "octaves", "lacunarity", "gain", "amplitude"}},
     {"veach:ridge", 1, Op::ridge, {"x"}, {"offset"}},
     {"veach:remap", 1, Op::remap, {"x"}, {"from", "to"}},
@@ -38,16 +38,26 @@ constexpr std::array<NodeType, 13> node_types{{
     {"veach:min", 1, Op::min, {"a", "b"}, {}},
     {"veach:max", 1, Op::max, {"a", "b"}, {}},
     {"veach:spots", 1, Op::spots, {"p"}, {"cell", "chance", "radius"}},
+    {"veach:abs", 1, Op::abs, {"x"}, {}},
+    {"veach:strata", 1, Op::strata, {"x"}, {"thickness", "cliff", "bench"}},
+    {"veach:altitude", 1, Op::altitude, {"p"}, {"range"}},
+    {"veach:fold", 1, Op::fold, {"x"}, {"period"}},
 }};
 
 constexpr std::string_view unit_name(LengthUnit u) {
     return u == LengthUnit::planet_m ? "planet_m" : "m";
 }
 constexpr std::string_view kind_name(PositionKind k) {
-    return k == PositionKind::p_planet ? "p_planet" : "p_local";
+    switch (k) {
+        case PositionKind::p_planet: return "p_planet";
+        case PositionKind::p_local: return "p_local";
+        case PositionKind::sphere_planet: return "sphere_planet";
+        case PositionKind::sphere_local: return "sphere_local";
+    }
+    return "p_local";
 }
 constexpr LengthUnit unit_of(PositionKind k) {
-    return k == PositionKind::p_planet ? LengthUnit::planet_m : LengthUnit::m;
+    return in_planet_m(k) ? LengthUnit::planet_m : LengthUnit::m;
 }
 
 /// Builds errors that start with the graph's name.
@@ -292,6 +302,71 @@ Result<> parse_params(const Errors& err, const json& node_json, NodeIR& node) {
             }
             return {};
         }
+        case Op::strata: {
+            // values: thickness, cliff lo, cliff hi, bench
+            if (auto ok = take(read.number("thickness", std::nullopt), node.values[0]); !ok) {
+                return ok;
+            }
+            node.values[1] = 0.35;
+            node.values[2] = 0.65;
+            if (params.contains("cliff")) {
+                auto cliff = read.range("cliff");
+                if (!cliff) {
+                    return std::unexpected(cliff.error());
+                }
+                node.values[1] = (*cliff)[0];
+                node.values[2] = (*cliff)[1];
+            }
+            if (auto ok = take(read.number("bench", 0.2), node.values[3]); !ok) {
+                return ok;
+            }
+            if (!(node.values[0] > 0.0)) {
+                return err.node(ErrorCode::procgen_graph_invalid, node.id, "'thickness' must be positive",
+                                "the height of one rock layer, in the input's units (meters for a height)");
+            }
+            if (!(node.values[1] >= 0.05 && node.values[1] <= node.values[2] && node.values[2] <= 0.95)) {
+                return err.node(ErrorCode::procgen_graph_invalid, node.id,
+                                "'cliff' must be [lo, hi] with 0.05 <= lo <= hi <= 0.95",
+                                "the share of each layer's height that stands as a cliff (hard rock); the rest is a "
+                                "bench or slope (soft rock); each layer draws its own share in the range");
+            }
+            if (!(node.values[3] >= 0.0 && node.values[3] <= 0.9)) {
+                return err.node(ErrorCode::procgen_graph_invalid, node.id, "'bench' must be in [0, 0.9]",
+                                "the slope of a layer's soft part as a fraction of the cut's: 0 flat benches, 0.5 "
+                                "slopes half as steep as the cut");
+            }
+            return {};
+        }
+        case Op::altitude: {
+            node.values[0] = -1.0e5;
+            node.values[1] = 1.0e5;
+            if (params.contains("range")) {
+                auto r = read.range("range");
+                if (!r) {
+                    return std::unexpected(r.error());
+                }
+                node.values[0] = (*r)[0];
+                node.values[1] = (*r)[1];
+            }
+            if (!(node.values[1] > node.values[0]) ||
+                std::max(std::fabs(node.values[0]), std::fabs(node.values[1])) > 1.0e7) {
+                return err.node(ErrorCode::procgen_graph_invalid, node.id,
+                                "'range' must be [lo, hi] with lo < hi, within 10,000 km",
+                                "the altitude is clamped to it (realized meters above the body's radius), which keeps "
+                                "its rounding bound small");
+            }
+            return {};
+        }
+        case Op::fold:
+            if (auto ok = take(read.number("period", std::nullopt), node.values[0]); !ok) {
+                return ok;
+            }
+            if (!(node.values[0] > 0.0)) {
+                return err.node(ErrorCode::procgen_graph_invalid, node.id, "'period' must be positive",
+                                "x folds onto [0, period / 2]: its distance to the nearest multiple of period");
+            }
+            return {};
+        case Op::abs:
         case Op::blend:
         case Op::add:
         case Op::mul:
@@ -393,12 +468,18 @@ Result<FieldGraph> parse_field_graph_json(const json& doc, std::string_view sour
         }
         for (const auto& [name, kind] : in->items()) {
             const std::string k = kind.is_string() ? kind.get<std::string>() : std::string();
-            if (k != "p_planet" && k != "p_local") {
-                return err.graph(ErrorCode::procgen_graph_invalid, std::format("input '{}': unknown kind", name),
-                                 "an input is \"p_planet\" (unscaled body-fixed position, planet_m) or \"p_local\" "
-                                 "(realized position, m)");
+            std::optional<PositionKind> parsed;
+            for (const PositionKind c : {PositionKind::p_planet, PositionKind::p_local, PositionKind::sphere_planet,
+                                         PositionKind::sphere_local}) {
+                parsed = k == kind_name(c) ? std::optional(c) : parsed;
             }
-            impl->inputs.emplace_back(name, k == "p_planet" ? PositionKind::p_planet : PositionKind::p_local);
+            if (!parsed) {
+                return err.graph(ErrorCode::procgen_graph_invalid, std::format("input '{}': unknown kind", name),
+                                 "an input is \"p_planet\" (unscaled body-fixed position, planet_m), \"p_local\" "
+                                 "(realized position, m), or either projected onto the body's sphere "
+                                 "(\"sphere_planet\", \"sphere_local\": a heightfield)");
+            }
+            impl->inputs.emplace_back(name, *parsed);
         }
     }
     auto input_kind = [&](std::string_view name) -> std::optional<PositionKind> {
@@ -590,6 +671,15 @@ Result<FieldProgram> compile(const FieldGraph& graph, const BodyConstants& body)
                 src[s] = reg[*n];
             }
         }
+        // A position port reads p, or (source word 1) p projected onto the body's sphere.
+        if (node.type->ports[0] == "p" && on_sphere(node.position)) {
+            if (!(body.radius_planet_m > 0.0 && body.planet_m_per_m > 0.0)) {
+                return err.node(ErrorCode::procgen_graph_invalid, node.id, "a sphere position needs the body's radius",
+                                "set BodyConstants::radius_planet_m (positions are projected onto that sphere)");
+            }
+            src[0] = 1;
+            program.sphere_radius_m = body.radius_planet_m / body.planet_m_per_m;
+        }
 
         std::vector<std::uint32_t> payload;
         const std::array<double, 6>& v = node.values;
@@ -599,9 +689,8 @@ Result<FieldProgram> compile(const FieldGraph& graph, const BodyConstants& body)
                 const auto octaves = static_cast<std::uint32_t>(v[1]);
                 // Cube-face domain: the position is the unit direction, so the radius (in the position's unit) folds
                 // into the frequency.
-                const double radius = node.position == PositionKind::p_planet
-                                          ? body.radius_planet_m
-                                          : body.radius_planet_m / body.planet_m_per_m;
+                const double radius =
+                    in_planet_m(node.position) ? body.radius_planet_m : body.radius_planet_m / body.planet_m_per_m;
                 payload.insert(payload.end(), {octaves, bits(radius / wavelength), bits(v[2]), bits(v[3]), bits(v[4])});
                 // ADR 0052: the node's seed is hash(body_seed, hash_id(node_id)); each octave hashes its index into it.
                 const std::uint64_t node_seed = veach::hash(body.seed, hash_id(node.id));
@@ -610,7 +699,7 @@ Result<FieldProgram> compile(const FieldGraph& graph, const BodyConstants& body)
                     payload.push_back(static_cast<std::uint32_t>(h ^ (h >> 32)));
                 }
                 // Lattice domain: cycles per realized meter for each octave, in double.
-                double f = (node.position == PositionKind::p_planet ? body.planet_m_per_m : 1.0) / wavelength;
+                double f = (in_planet_m(node.position) ? body.planet_m_per_m : 1.0) / wavelength;
                 for (std::uint32_t o = 0; o < octaves; ++o) {
                     push_double(payload, f);
                     f = f * v[2];
@@ -638,14 +727,13 @@ Result<FieldProgram> compile(const FieldGraph& graph, const BodyConstants& body)
             case Op::spots: {
                 // Positions in cells: k cells per realized meter on the lattice; the sphere's radius in cells (the
                 // body's radius in the position's unit over the cell).
-                const double radius = node.position == PositionKind::p_planet
-                                          ? body.radius_planet_m
-                                          : body.radius_planet_m / body.planet_m_per_m;
+                const double radius =
+                    in_planet_m(node.position) ? body.radius_planet_m : body.radius_planet_m / body.planet_m_per_m;
                 if (!(radius > 0.0)) {
                     return err.node(ErrorCode::procgen_graph_invalid, node.id, "veach:spots@1 needs the body's radius",
                                     "set BodyConstants::radius_planet_m (the spots lie on that sphere)");
                 }
-                push_double(payload, (node.position == PositionKind::p_planet ? body.planet_m_per_m : 1.0) / v[0]);
+                push_double(payload, (in_planet_m(node.position) ? body.planet_m_per_m : 1.0) / v[0]);
                 push_double(payload, radius / v[0]);
                 const std::uint64_t node_seed = veach::hash(body.seed, hash_id(node.id));
                 payload.insert(payload.end(),
@@ -653,6 +741,20 @@ Result<FieldProgram> compile(const FieldGraph& graph, const BodyConstants& body)
                                 bits(v[1]), bits(v[2]), bits(v[3])});
                 break;
             }
+            case Op::strata: {
+                const std::uint64_t node_seed = veach::hash(body.seed, hash_id(node.id));
+                payload.insert(payload.end(),
+                               {bits(v[0]), bits(1.0 / v[0]), bits(v[1]), bits(v[2]), bits(v[3]),
+                                static_cast<std::uint32_t>(node_seed), static_cast<std::uint32_t>(node_seed >> 32)});
+                break;
+            }
+            case Op::altitude:
+                // The realized radius: |p| - R in realized meters whatever the position's unit.
+                push_double(payload, body.planet_m_per_m > 0.0 ? body.radius_planet_m / body.planet_m_per_m : 0.0);
+                payload.insert(payload.end(), {bits(v[0]), bits(v[1])});
+                break;
+            case Op::fold: payload.insert(payload.end(), {bits(v[0]), bits(1.0 / v[0])}); break;
+            case Op::abs:
             case Op::blend:
             case Op::add:
             case Op::mul:

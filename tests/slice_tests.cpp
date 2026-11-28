@@ -29,11 +29,12 @@ struct Expected {
 };
 
 // Regenerate only on purpose: a different value means the realization, the flight model, Jolt, the terrain or the
-// scene changed. The INFO lines of a failing run print the new values. Changed once on purpose (VCH-158): the
-// slice planet's terrain comes from its biomes.
+// scene changed. The INFO lines of a failing run print the new values. Changed on purpose: VCH-158 (the slice
+// planet's terrain comes from its biomes), VCH-160 (its landforms and caves; the autopilot also lands at rest on
+// uneven ground).
 constexpr Expected expected[] = {
-    {0.01, "scripts/slice_s0.01.luau", 0x450508fc7a071a88ULL, 0x1124a962f637f44cULL},
-    {1.0, "scripts/slice_s1.luau", 0x5213731e0b7dbafeULL, 0x7d60a10902616cf8ULL},
+    {0.01, "scripts/slice_s0.01.luau", 0x28db764e37a9ccabULL, 0x3304c2293347c0aaULL},
+    {1.0, "scripts/slice_s1.luau", 0xe5d5371175991e9cULL, 0x492a4d30f803532bULL},
 };
 
 std::string hex(std::uint64_t v) {
@@ -99,7 +100,12 @@ void fly_record_replay(const Expected& e) {
         double min_depth = 0.0;
         while (pilot.phase() != slice::Autopilot::Phase::done) {
             run.inject(c);
-            REQUIRE_MESSAGE(run.engine->frame(), "stopped in " << slice::Autopilot::name(pilot.phase()));
+            REQUIRE_MESSAGE(run.engine->frame(), "stopped in "
+                                                     << slice::Autopilot::name(pilot.phase()) << " at "
+                                                     << (run.readout() ? run.readout()->latitude : 0.0) << ", "
+                                                     << (run.readout() ? run.readout()->longitude : 0.0) << " height "
+                                                     << (run.readout() ? run.readout()->height : 0.0) << " speed "
+                                                     << (run.readout() ? run.readout()->speed : 0.0));
             const slice::SliceReadout* r = run.readout();
             REQUIRE(r != nullptr);
             cruise = cruise || r->mode == "cruise";

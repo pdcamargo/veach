@@ -88,7 +88,9 @@ Controls Autopilot::next(const SliceReadout& r) {
             break;
         case Phase::land:
             tu = -std::clamp(r.height * 0.25, 0.5, 5.0);
-            if ((r.height < 0.6 && r.speed < 1.0) || (r.scene == "surface" && r.height < 0.05)) {
+            // Down: low and slow, or at rest for two seconds on uneven ground (legs on a slope hold the center up).
+            if ((r.height < 0.6 && r.speed < 1.0) || (r.scene == "surface" && r.height < 0.05) ||
+                (r.speed < 0.05 && r.height < 1.5 && timer_ >= 120)) {
                 touchdown_speed = r.speed;
                 landing_offset = std::sqrt(r.to_right * r.to_right + r.to_forward * r.to_forward);
                 phase_ = Phase::landed;

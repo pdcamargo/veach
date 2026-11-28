@@ -406,7 +406,7 @@ Result<Lowered> lower_ranges(Builder& g, const Ctx& ctx, const json& params, con
     VEACH_TRY(lw, horizontal(ctx, params, "wavelength", {{"planet_m", 30000}}));
     VEACH_TRY(top, height(ctx, params, "height", {{"relief", 0.75}}));
     VEACH_TRY(octaves, number(ctx, params, "octaves", 5, 1, 8));
-    VEACH_TRY(warp, number(ctx, params, "warp", 0.8, 0.0, 1.5));
+    VEACH_TRY(warp, number(ctx, params, "warp", 1.2, 0.0, 2.0));
     VEACH_TRY(peaks, number(ctx, params, "peaks", 0.6, 0.0, 1.0));
     VEACH_TRY(foothills, number(ctx, params, "foothills", 0.3, 0.0, 0.95));
     if (auto ok = same_unit(ctx, *bw, "belt_wavelength", *bwidth, "belt_width"); !ok) {
@@ -457,7 +457,7 @@ Result<Lowered> lower_ranges(Builder& g, const Ctx& ctx, const json& params, con
         amplitude *= 0.5;
     }
     g.scale(s + "spurs", ridged, 1.0 / total);
-    g.add(s + "shape", g.scale(s + "chain_w", s + "chain", 0.3), g.scale(s + "spurs_w", s + "spurs", 0.85));
+    g.add(s + "shape", g.scale(s + "chain_w", s + "chain", 0.12), g.scale(s + "spurs_w", s + "spurs", 1.0));
     g.mul(s + "ranged", s + "shape", s + "core");
     const std::string delta = g.scale(s + "lift", s + "ranged", *top);
     return Lowered{g.add(s + "sum", base, delta), delta, {}};

@@ -144,8 +144,8 @@ TEST_CASE("[biomes.AC3] terrain with features is canonical: committed shape hash
         std::uint64_t terrain, density;
     };
     // Regenerate only on purpose (a feature kind, a built-in biome or a node changed: a version bump).
-    constexpr Expected expected[] = {{0.01, 0x8f8b802106f54161ULL, 0x717b9653fc467612ULL},
-                                     {1.0, 0x885e98366ceab82cULL, 0x0e019def52ca0324ULL}};
+    constexpr Expected expected[] = {{0.01, 0x9117f36f6195af74ULL, 0xcaa4f5967c672597ULL},
+                                     {1.0, 0x324fa8cfbbd01656ULL, 0x1269634274743d52ULL}};
     for (const Expected& e : expected) {
         const vs::StarSystem s = realized(e.scale);
         const vs::RealizedBody& home = *s.home();

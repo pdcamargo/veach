@@ -212,6 +212,19 @@ if (!added) {
 6. Test the handler with `McpTools::call` (see `tests/mcp_tools_tests.cpp`), and the app over stdio in
    `tests/mcp/test_mcp_lab.py`.
 
+**The same query for Luau.** A read-only query a script needs too goes into the `veach::ScriptFunctions` service
+(`veach/script/script_functions.hpp`, provided next to `McpTools`) with the same handler, and scripts call it as
+`veach.call("health_of", { limit = 3 })`: agents and scripts then share one API. Arguments arrive as JSON (Luau tables
+become objects or arrays, vectors `[x, y, z]`) and the result goes back the same way. The handler must not write the
+world (it runs inside a script's transaction) and must be deterministic (scripts run in replays). See
+`space/src/weather_module.cpp`, which registers `weather_at`, `forecast` and `weather_systems` in both.
+
+```cpp
+veach::services(world).get<veach::ScriptFunctions>().add({
+    .name = "health_of", .description = "...", .handler = [](veach::World& w, const nlohmann::json& args)
+        -> veach::Result<nlohmann::json> { return nlohmann::json{{"health", 3}}; }});
+```
+
 ## (l) Procedural generation: a stage, a field graph or a generator hook
 
 Generated content that gameplay reads goes through `engine/procgen`

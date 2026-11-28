@@ -106,6 +106,11 @@ occlusion replaces the hidden sky with the surroundings' bounce, and the occlude
 top, so the chamber gets sunlit-ground bounce, while the camera's `SkyVisibility` only applies where the occlusion
 fades out. Not this change's: VCH-166.
 
+VCH-166 fixed the trace's defects behind the stripes and the roof's sunlight
+([findings](../sky-occlusion/README.md#vch-166-sp-14s-cave)): the cave now meters 9.6, evenly lit. That much light is
+right for a mouth 12 x 10 m (the path tracer agrees within a stop on the same cave); the dark cave above comes from
+SP-14's `SkyVisibility` stand-in, and a dark cave with the occlusion on needs a narrower, deeper or bent one.
+
 ![](cave_with_sky_occlusion.png)
 
 ## The glare

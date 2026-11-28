@@ -399,8 +399,10 @@ renders the goldens with it on WARP, so non-portable Slang fails CI either way.
   [spec](../specs/sky-occlusion/spec.md)): `sky_occlusion.cpp` draws the scene from above around the camera (the
   highest surface, the lowest, the highest face turned down; 1024² over 500 m, through the GPU-driven culling), again
   only when its center crosses a 62.5 m cell or every 60 frames; `sky_occlusion.slang` traces it per 8 x 8 pixel cell
-  in 8 azimuths out to about 180 m, asks the sun shadow maps whether what each azimuth sees is sunlit, and stores the
-  share of the ambient table's diffuse and specular light that the scene leaves (`sky_ambient_occluded`).
+  in 8 azimuths out to about 160 m, never stepping over a wall
+  ([ADR 0109](../adr/0109-sky-occlusion-amendments-from-vch-166.md)), asks the sun shadow maps (or, where they do not
+  reach, the height map) whether what each azimuth sees is sunlit (a slab's underside never is), and stores the share
+  of the ambient table's diffuse and specular light that the scene leaves (`sky_ambient_occluded`).
   `ambient_light` scales the sky's light by it (`AmbientSurface::sky`, `sky_occlusion_at`); within its reach it
   replaces the camera's `SkyVisibility`. `AmbientOcclusion::sky_distance` (200 m; 0 off) tunes it;
   `VEACH_DISABLE_SKY_OCCLUSION=1` turns it off and `VEACH_SHOW_SKY_OCCLUSION=1` draws the ambient light alone on white

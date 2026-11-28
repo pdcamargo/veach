@@ -245,3 +245,55 @@ TEST_CASE("[skyocc.AC5] a still camera's image never changes, whether the height
     f.look({0.0, 1.7, 0.0}, {-3.0, 1.0, -12.0});
     CHECK(f.capture(on).rgba == first.rgba);
 }
+
+TEST_CASE("[skyocc.AC7] SP-14's cave with its roof in the sun is lit within a stop of the path tracer, 20 m in") {
+    auto device = test::gpu_device();
+    if (!device) {
+        return;
+    }
+    if (!device->capabilities().hardware_ray_tracing) {
+        MESSAGE("no hardware ray tracing: the path-traced reference cannot be drawn");
+        return;
+    }
+    Scene f(std::move(device));
+    f.world.component<PhotoMode>();
+    f.world.component<Window>();
+    f.world.entity("window").add<PrimaryWindow>().set(Window{.width = 320, .height = 180});  // WARP path traces it too
+    // North is +Z: the noon sun comes from -Z, over the back of the cave and onto its roof; its mouth is in the shade.
+    // The ground's albedo is the boxes' (the ambient table's ground stands for the scene's).
+    f.world.entity("sky").set(Sky{.mode = SkyMode::physical,
+                                  .time_of_day = 12.0f,
+                                  .north = math::pi<float>(),
+                                  .ground_albedo = 0.6f,
+                                  .aerial_perspective = false});
+    // SP-14's cave (VCH-166): a chamber 12 x 10 x 30 m inside, open at its south end (z = 0), its walls and roof half a
+    // meter thick, a texel of the height map. The roof rests between the walls (a height map cannot tell a wall from
+    // air under a roof that overlaps it: the spec's limits). The camera stands 20 m in, looking at the back wall.
+    f.place("roof", {0.0, 10.25, -15.0}, {12.0f, 0.5f, 30.0f});
+    f.place("west", {-6.25, 5.25, -15.25}, {0.5f, 10.5f, 30.5f});
+    f.place("east", {6.25, 5.25, -15.25}, {0.5f, 10.5f, 30.5f});
+    f.place("back", {0.0, 5.25, -30.25}, {12.0f, 10.5f, 0.5f});
+    f.look({0.0, 1.7, -20.0}, {0.0, 2.0, -30.0});
+    const auto exposed = [&](float ev100) {
+        f.camera.set(Camera{.fov_y = math::radians(60.0f), .near_plane = 0.1f, .ev100 = ev100});
+        return f.capture(on);
+    };
+    const render::Image brighter = exposed(9.0f);
+    const render::Image darker = exposed(11.0f);
+    // The reference at the stop between: 256 samples a pixel.
+    f.camera.set(Camera{.fov_y = math::radians(60.0f), .near_plane = 0.1f, .ev100 = 10.0f});
+    f.camera.set(PhotoMode{.samples_per_frame = 64, .max_bounces = 8});
+    render::Image reference;
+    for (int i = 0; i < 4; ++i) {
+        reference = f.capture(on);
+    }
+    // The back wall 10 m in front of the camera and the floor (the side walls, lit through the 8 azimuths' sectors,
+    // read a stop bright).
+    for (const math::vec3& p : {math::vec3(0.0f, 2.0f, -29.95f), math::vec3(0.0f, 0.01f, -25.0f)}) {
+        const float traced = f.mean_at(reference, p);
+        MESSAGE("path traced ", traced, "; real time a stop brighter ", f.mean_at(brighter, p), ", a stop darker ",
+                f.mean_at(darker, p));
+        CHECK(f.mean_at(darker, p) < traced);
+        CHECK(f.mean_at(brighter, p) > traced);
+    }
+}

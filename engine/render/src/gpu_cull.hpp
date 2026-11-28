@@ -96,7 +96,7 @@ struct alignas(16) VisibilityParams {
     rhi::DescriptorHandle visible;
     std::array<float, 2> inverse_size{};
     std::uint32_t list_offset = 0;
-    std::uint32_t pad0 = 0;
+    std::uint32_t frame = 0;        ///< the device frame: dissolving draws' dither pattern changes every frame
     std::array<float, 2> jitter{};  ///< UV: the projection's sub-pixel offset this frame (ADR 0061); 0 for shadows
 };
 static_assert(rhi::parameters_match<VisibilityParams>(
@@ -104,7 +104,7 @@ static_assert(rhi::parameters_match<VisibilityParams>(
     {VEACH_PARAM(VisibilityParams, view_projection), VEACH_PARAM(VisibilityParams, previous_view_projection),
      VEACH_PARAM(VisibilityParams, instances), VEACH_PARAM(VisibilityParams, materials),
      VEACH_PARAM(VisibilityParams, visible), VEACH_PARAM(VisibilityParams, inverse_size),
-     VEACH_PARAM(VisibilityParams, list_offset), VEACH_PARAM(VisibilityParams, pad0),
+     VEACH_PARAM(VisibilityParams, list_offset), VEACH_PARAM(VisibilityParams, frame),
      VEACH_PARAM(VisibilityParams, jitter)}));
 
 /// Indirect-style group counts for a direct dispatch of `groups` groups: rows of groups_per_row.

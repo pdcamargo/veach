@@ -734,8 +734,10 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
         for (std::uint32_t slot = 0; slot < slot_count; ++slot) {
             const bool masked = (materials[inst.material_base + slot].flags & (alpha_mask | alpha_blend)) != 0;
             inst.flags |= masked ? instance_has_alpha : 0u;
+            // Dissolving draws are drawn in the alpha-tested lists too (realtime_visibility.slang dithers them).
+            const bool tested = masked || draw.dissolve != 0.0f;
             for (std::uint32_t bucket = 0; bucket < draw_bucket_count; ++bucket) {
-                list_capacity.at(draw_list_of(masked, 0) + bucket) += mesh->slot_buckets[slot].at(bucket);
+                list_capacity.at(draw_list_of(tested, 0) + bucket) += mesh->slot_buckets[slot].at(bucket);
             }
         }
         task_count += inst.meshlet_count > 1 ? (inst.meshlet_count + 63) / 64 : 0;
@@ -751,6 +753,8 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
         inst.normal_to_world = rows_of(math::mat4(math::transpose(math::inverse(linear))));
         inst.id = surface_id(draw.entity);
         inst.material_origin = draw.material_origin;
+        inst.material_wraps = {draw.material_wraps[0], draw.material_wraps[1], draw.material_wraps[2], 0};
+        inst.dissolve = draw.dissolve;
         instances.push_back(inst);
         entities.push_back(draw.entity);
         draws.push_back(&draw);
@@ -891,6 +895,9 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
         t.blas_index =
             static_cast<std::uint32_t>(std::ranges::find(s.tlas_meshes, draws[i]->mesh) - s.tlas_meshes.begin());
         t.mask = (inst.flags & instance_has_alpha) != 0 ? instance_mask_alpha : instance_mask_opaque;
+        if (inst.dissolve < 0.0f) {
+            t.mask = 0;  // a disappearing LOD: its replacement is drawn whole (MeshDraw::dissolve)
+        }
         t.opaque = (inst.flags & instance_has_alpha) == 0;  // alpha-tested: candidates for visibility rays
         for (std::size_t r = 0; r < 3; ++r) {
             t.transform.at(r) = {inst.object_to_world.at(r).x, inst.object_to_world.at(r).y,

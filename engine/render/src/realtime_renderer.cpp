@@ -902,6 +902,7 @@ void RealtimeRenderer::record(RenderGraph& graph, const FrameContext& frame, con
         .view_projection = jittered,
         .previous_view_projection = previous_view_projection,
         .inverse_size = {1.0f / static_cast<float>(width), 1.0f / static_cast<float>(height)},
+        .frame = static_cast<std::uint32_t>(s.device->current_frame().index),
         .jitter = {view.jitter.x / static_cast<float>(width), view.jitter.y / static_cast<float>(height)}};
     const auto draw = [&](std::uint32_t phase) {
         graph.add_graphics_pass(

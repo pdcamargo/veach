@@ -158,6 +158,15 @@ struct MeshDraw {
     /// (SurfaceInput::material_origin): procedural materials continue across meshes there. Terrain chunks give their
     /// origin in the body frame modulo 65,536 m (docs/specs/terrain-materials/spec.md).
     math::vec3 material_origin{0.0f};
+    /// How many whole periods material_origin was wrapped by, per axis: the unwrapped origin is material_wraps *
+    /// period + material_origin (SurfaceInput::material_wraps). Terrain chunks: the body-frame position for far
+    /// terrain's per-pixel layer weights (ADR 0103).
+    std::array<std::int16_t, 3> material_wraps{};
+    /// A dithered cross-fade (terrain LOD swaps, ADR 0103). 0: drawn whole. In (0, 1]: drawn where a per-pixel noise,
+    /// new every frame, is below it (appearing); in [-1, 0): where the noise is at or above its magnitude
+    /// (disappearing). A draw at d and its replacement at -d cover each pixel exactly once between them. Shadows take
+    /// the appearing draw from d = 0.5 on and the disappearing one before; photo mode skips disappearing draws.
+    float dissolve = 0.0f;
 };
 
 /// A punctual light this frame (ADR 0036). `radiance` is color x intensity (lux or candela).

@@ -19,7 +19,7 @@ struct VisibilityParams {
     DescriptorHandle<StructuredBuffer<uint2>> visible;  ///< the draw lists: instance, meshlet
     float2 inverse_size;                                ///< 1 / the target's size in pixels
     uint list_offset;                                   ///< this draw's list in `visible`
-    uint pad0;
+    uint frame;  ///< the device frame: dissolving instances' dither changes every frame (MeshDraw::dissolve)
     float2 jitter;  ///< UV: how far view_projection's sub-pixel jitter moves every point this frame (ADR 0061)
 };
 [[vk::push_constant]] ConstantBuffer<VisibilityParams> visibility;
@@ -77,17 +77,22 @@ VisibilityTargets vis_fs(VisibilityVertex in) {
     return out;
 }
 
-/// Alpha-tested lists: masked materials test their cutoff, blended ones 0.5 (no transparency yet).
+/// Alpha-tested lists: masked materials test their cutoff, blended ones 0.5 (no transparency yet); dissolving
+/// instances (terrain LOD cross-fades) cover their share of a per-pixel dither.
 [shader("fragment")]
 VisibilityTargets vis_fs_masked(VisibilityVertex in) {
     const InstanceRecord inst = visibility.instances[in.id.x];
+    if (!dissolve_covers(inst.dissolve, in.position.xy, visibility.frame)) {
+        discard;
+    }
     const uint slot = nonuniform(inst.meshlets)[(in.id.y >> 7) * 8 + 4];
     const MaterialRecord material = visibility.materials[inst.material_base + slot];
     SurfaceInput surface = {};
     surface.uv = in.uv;
     MaterialContext ctx = { surface, material };
     const float cutoff = (material.flags & material_alpha_mask) != 0 ? material.alpha_cutoff : 0.5;
-    if (evaluateAlpha(material.kind, ctx) < cutoff) {
+    if ((material.flags & (material_alpha_mask | material_alpha_blend)) != 0 &&
+        evaluateAlpha(material.kind, ctx) < cutoff) {
         discard;
     }
     VisibilityTargets out;
@@ -180,7 +185,8 @@ void shadow_fs_masked(ShadowVertex in) {
     surface.uv = in.uv;
     MaterialContext ctx = { surface, material };
     const float cutoff = (material.flags & material_alpha_mask) != 0 ? material.alpha_cutoff : 0.5;
-    if (evaluateAlpha(material.kind, ctx) < cutoff) {
+    if ((material.flags & (material_alpha_mask | material_alpha_blend)) != 0 &&
+        evaluateAlpha(material.kind, ctx) < cutoff) {
         discard;
     }
 }

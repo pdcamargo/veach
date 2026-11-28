@@ -1,6 +1,7 @@
 # Biomes and terrain features, and the planet lab
 
-**Status:** Implemented (phase 1, VCH-158; phase 2, landforms and cave systems, VCH-160/161: AC11-AC13)
+**Status:** Implemented (phase 1, VCH-158; phase 2, landforms and cave systems, VCH-160/161: AC11-AC13; phase 3,
+canyon systems, mountain chains and specialized chunk programs, VCH-160/168: AC12, AC14, AC15)
 **Area:** space, procgen, voxel, apps
 **Owner:** dev lead (the owner set the direction on 2026-11-28: biomes are creator data plus Luau, edited live in a
 planet lab, one API for humans and agents)
@@ -102,14 +103,21 @@ Components (planet lab): `PlanetLab {planet_type, disabled_biomes, disabled_feat
   some columns hold passages and most do not, passages open at the ground somewhere, the ground above is air and
   nothing below the band is carved; a 16 m box in the band away from every system proves solid (phase 1's caves
   cannot prove it) and its local rounding bound is no more than the global one.
-- **biomes.AC12** — The desert's canyon (`space:canyons@2`) at s = 0.1 is deeper than a quarter of the relief, its
-  walls hold at least 6 cliff steps (steeper than 50 degrees) and 20 bench steps (flatter than 9 degrees) on two
-  transects, and side canyons cut more than a tenth of the relief beyond 4 km from its deepest place.
+- **biomes.AC12** — The desert's canyon system (`space:canyons@3` since phase 3) at s = 0.1 is deeper than a quarter
+  of the relief, its walls hold at least 6 cliff steps (steeper than 50 degrees) and 20 bench steps (flatter than 9
+  degrees) on two transects, and side canyons cut more than a tenth of the relief beyond 4 km from its deepest place.
 - **biomes.AC13** — Mountain ranges, rifts and layered mesas each change the slice planet's ground by their committed
   share of the relief (`[biomes.AC4]`); with every new feature off the temperate planet is still the legacy terrain
   (`[biomes.AC2]`); the screenshots, the relief previews and the streaming numbers (VCH-161: chunk jobs per second of
   a governed descent and chunks/s, legacy against features at s = 0.01, 0.1 and 1, `veach-bench-planet`) are in the
   [findings](../../research/spikes/biomes/README.md#phase-2-landforms).
+- **biomes.AC14** — A mountain range (`space:ranges@2`) at s = 0.1, on two 40 km transects through its strongest
+  place, holds at least 6 crests (the highest point within 1.5 km, 100 m over the lowest on both sides) and 20 steps
+  steeper than 0.6, rises more than 0.7 of the relief and spans more than half of it.
+- **biomes.AC15** — Chunks at a canyon, a range and plain grassland, at levels 0, 2 and 4, sample the same bit for bit
+  with their box's specialized program as with the whole one (VCH-168), and every one of them evaluates fewer noise
+  octaves; the streaming numbers and the screenshots against the owner's references are in the
+  [findings](../../research/spikes/biomes/README.md#phase-3-canyon-systems-mountain-chains-pruned-chunks).
 
 ## Out of scope
 
@@ -119,7 +127,8 @@ Water bodies and coastline shaping (VCH-155), the scatter engine (VCH-159), the 
 
 ## Links
 
-- ADRs: [0103](../../adr/0103-biomes-and-terrain-features.md), [0052](../../adr/0052-procgen-runtime.md),
+- ADRs: [0103](../../adr/0103-biomes-and-terrain-features.md), [0108](../../adr/0108-landforms-on-the-sphere-and-local-box-ranges.md),
+  [0110](../../adr/0110-canyon-systems-mountain-chains-and-chunk-programs.md), [0052](../../adr/0052-procgen-runtime.md),
   [0070](../../adr/0070-generator-sandbox-rules.md), [0053](../../adr/0053-terrain-density-field.md),
   [0098](../../adr/0098-terrain-materials.md), [0055](../../adr/0055-universe-identity-and-versioning.md)
 - Backlog: VCH-158 (this), VCH-159, VCH-160, VCH-161, VCH-155, VCH-146, VCH-151, VCH-152, VCH-153

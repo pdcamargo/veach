@@ -2,28 +2,19 @@
   "$schema": "../../schemas/biome.schema.json",
   "veach_biome": 1,
   "id": "space:desert",
-  "version": 2,
+  "version": 3,
   "name": "Desert",
-  "description": "Where a temperate world is dry and warm: sand on the plateaus, deep canyons with layered red walls, side canyons and buttes, layered mesas, caves opening in the canyon walls.",
+  "description": "Where a temperate world is dry and warm: sand on the plateaus, canyon systems with layered red walls broken along joints, side canyons and amphitheaters, buttes and temples, caves opening in the canyon walls.",
   "envelope": { "priority": 10, "temperature": { "above": [1, 5] }, "moisture": { "below": [0.2, 0.3] } },
   "features": [
-    {
-      "id": "canyons",
-      "kind": "space:canyons@2",
-      "params": { "wavelength": { "planet_m": 800000 }, "width": { "planet_m": 36000 }, "depth": { "relief": 0.3 } }
-    },
-    {
-      "id": "mesas",
-      "kind": "space:escarpments@1",
-      "params": { "wavelength": { "planet_m": 120000 }, "threshold": 0.3, "height": { "relief": 0.14 } }
-    },
-    { "id": "caves", "kind": "space:caves@2" }
+    { "id": "canyons", "kind": "space:canyons@3" },
+    { "id": "caves", "kind": "space:caves@2", "params": { "chance": 0.15 } }
   ],
   "surface": [
     {
       "role": "beach_sand",
       "palette": "sand",
-      "tint": [0.34, 0.22, 0.13],
+      "tint": [0.25, 0.13, 0.07],
       "rules": [
         {
           "slope": { "below": [0.1, 0.2] },
@@ -36,7 +27,7 @@
     {
       "role": "sandstone",
       "palette": "rock",
-      "tint": [0.3, 0.1, 0.045],
+      "tint": [0.3, 0.085, 0.03],
       "rules": [
         {
           "slope": { "above": [0.12, 0.22] },

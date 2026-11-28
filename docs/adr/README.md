@@ -119,3 +119,4 @@ An ADR records one decision: the context, what we chose, what it costs, and what
 | 0106 | [Water and weather: tides in meters, no flooding yet, weather is data](0106-water-and-weather-owner-decisions.md) | Accepted |
 | 0107 | [Auto-exposure adapts to darkness as an eye does, by default; bloom's glare stays close to its source](0107-limited-dark-adaptation-and-tight-glare.md) | Accepted |
 | 0108 | [Landforms are heightfields on the body's sphere; boxes are proven from local ranges; caves come in systems](0108-landforms-on-the-sphere-and-local-box-ranges.md) | Accepted |
+| 0110 | [Canyon systems from a drainage network, mountain chains from a valley network, chunks sample a program specialized to their box](0110-canyon-systems-mountain-chains-and-chunk-programs.md) | Accepted |

@@ -15,6 +15,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <format>
@@ -144,8 +145,8 @@ TEST_CASE("[biomes.AC3] terrain with features is canonical: committed shape hash
         std::uint64_t terrain, density;
     };
     // Regenerate only on purpose (a feature kind, a built-in biome or a node changed: a version bump).
-    constexpr Expected expected[] = {{0.01, 0x9117f36f6195af74ULL, 0xcaa4f5967c672597ULL},
-                                     {1.0, 0x324fa8cfbbd01656ULL, 0x1269634274743d52ULL}};
+    constexpr Expected expected[] = {{0.01, 0x769825c6738f331dULL, 0x5332672f28bf102cULL},
+                                     {1.0, 0xd9cf7689a533657eULL, 0x189fdd883d60c00aULL}};
     for (const Expected& e : expected) {
         const vs::StarSystem s = realized(e.scale);
         const vs::RealizedBody& home = *s.home();
@@ -190,7 +191,6 @@ TEST_CASE("[biomes.AC4] the query finds each feature where it shapes the ground"
     CHECK(strongest["space:temperate/ranges"] > 0.4 * home.relief);
     CHECK(strongest["space:temperate/rifts"] > 0.15 * home.relief);
     CHECK(strongest["space:desert/canyons"] > 0.25 * home.relief);
-    CHECK(strongest["space:desert/mesas"] > 0.08 * home.relief);
     CHECK(strongest["space:grassland/rivers"] > 0.03 * home.relief);
     CHECK(weights["space:desert"] > 0.9);
     CHECK(weights["space:snowfields"] > 0.9);
@@ -555,7 +555,7 @@ TEST_CASE(
     CHECK(t1->density()->classify(box_around(c)) == voxel::BoxClass::surface);
 }
 
-TEST_CASE("[biomes.AC12] a canyon is a deep gorge with layered walls: cliffs over benches, and side canyons") {
+TEST_CASE("[biomes.AC12] a canyon system: a deep gorge with layered walls (cliffs over benches) and side canyons") {
     const vs::StarSystem s = realized(0.1);
     const vs::RealizedBody& home = *s.home();
     const auto t = terrain_of(s, home, builtin());
@@ -599,4 +599,98 @@ TEST_CASE("[biomes.AC12] a canyon is a deep gorge with layered walls: cliffs ove
     }
     INFO("deepest cut beyond 4 km of the strongest place: " << side << " m");
     CHECK(side > 0.1 * home.relief);
+}
+
+TEST_CASE("[biomes.AC14] a mountain range is a chain of ridges and valleys, steep on its faces, low at its feet") {
+    const vs::StarSystem s = realized(0.1);
+    const vs::RealizedBody& home = *s.home();
+    const auto t = terrain_of(s, home, builtin());
+    const math::dvec3 at = strongest(*t, home.radius, "space:temperate/ranges");
+    const math::dvec3 east = math::normalize(math::cross(math::dvec3(0.0, 1.0, 0.0), at));
+    const math::dvec3 north = math::cross(at, east);
+    // Two transects 40 km long, 50 m apart: crests (the highest point within 1.5 km, standing 100 m over the
+    // lowest on both sides) and steep faces.
+    int crests = 0, steep = 0;
+    double highest = -1e9, lowest = 1e9;
+    for (const math::dvec3& axis : {east, north}) {
+        std::vector<double> h;
+        for (int i = -400; i <= 400; ++i) {
+            const math::dvec3 n = math::normalize(at * home.radius + axis * (50.0 * i));
+            double meters = 0.0;
+            for (const auto& f : t->query(n * home.radius).features) {
+                meters += f.feature == "space:temperate/ranges" ? f.meters : 0.0;
+            }
+            h.push_back(meters);
+        }
+        for (std::size_t i = 30; i + 30 < h.size(); ++i) {
+            const auto [lo_l, hi_l] = std::minmax_element(h.begin() + static_cast<std::ptrdiff_t>(i) - 30,
+                                                          h.begin() + static_cast<std::ptrdiff_t>(i));
+            const auto [lo_r, hi_r] = std::minmax_element(h.begin() + static_cast<std::ptrdiff_t>(i) + 1,
+                                                          h.begin() + static_cast<std::ptrdiff_t>(i) + 31);
+            crests += h[i] >= *hi_l && h[i] >= *hi_r && h[i] - *lo_l > 100.0 && h[i] - *lo_r > 100.0 ? 1 : 0;
+        }
+        for (std::size_t i = 1; i < h.size(); ++i) {
+            steep += std::fabs(h[i] - h[i - 1]) / 50.0 > 0.6 ? 1 : 0;
+        }
+        highest = std::max(highest, *std::max_element(h.begin(), h.end()));
+        lowest = std::min(lowest, *std::min_element(h.begin(), h.end()));
+    }
+    INFO("crests " << crests << ", steep steps " << steep << ", the range adds " << lowest << " to " << highest
+                   << " m (relief " << home.relief << ")");
+    CHECK(crests >= 6);
+    CHECK(steep >= 20);
+    CHECK(highest > 0.7 * home.relief);
+    CHECK(highest - lowest > 0.5 * home.relief);
+}
+
+TEST_CASE("[biomes.AC15] chunks sample the same with their box's specialized program, and evaluate less") {
+    const vs::StarSystem s = realized(0.1);
+    const vs::RealizedBody& home = *s.home();
+    const auto t = terrain_of(s, home, builtin());
+    const voxel::ProgramDensity& d = *t->density();
+    REQUIRE(d.settings().specialize);
+    voxel::ProgramDensitySettings off = d.settings();
+    off.specialize = false;
+    auto whole = voxel::ProgramDensity::make(d.program(), off);
+    REQUIRE(whole);
+    // Chunks at the ground of a canyon, a range and plain grassland, at a few levels.
+    const procgen::Lattice lod0{.spacing_m = voxel::lod0_cell_meters, .origin_m = {0.0, 0.0, 0.0}};
+    int compared = 0, lighter = 0;
+    for (const math::dvec3& n : {strongest(*t, home.radius, "space:desert/canyons"),
+                                 strongest(*t, home.radius, "space:temperate/ranges"), direction(20.0, 0.0)}) {
+        const double ground = ground_at(*t, n, home.radius);
+        for (int level = 0; level < 5; level += 2) {
+            const double size = voxel::lod0_cell_meters * static_cast<double>(voxel::chunk_units(level));
+            const math::dvec3 p = n * ground;
+            const voxel::ChunkKey key{.level = static_cast<std::uint8_t>(level),
+                                      .x = static_cast<std::int32_t>(std::floor(p.x / size)),
+                                      .y = static_cast<std::int32_t>(std::floor(p.y / size)),
+                                      .z = static_cast<std::int32_t>(std::floor(p.z / size))};
+            voxel::ChunkSamples a, b;
+            d.sample(key, 0x3F, a);
+            (*whole)->sample(key, 0x3F, b);
+            bool same = a.grid.size() == b.grid.size() && a.has_surface == b.has_surface;
+            for (std::size_t i = 0; same && i < a.grid.size(); ++i) {
+                same = a.grid[i].distance == b.grid[i].distance && a.grid[i].material == b.grid[i].material;
+            }
+            for (std::size_t f = 0; same && f < 6; ++f) {
+                same = a.faces[f].size() == b.faces[f].size() &&
+                       std::equal(a.faces[f].begin(), a.faces[f].end(), b.faces[f].begin(),
+                                  [](const voxel::Sample& x, const voxel::Sample& y) {
+                                      return x.distance == y.distance && x.material == y.material;
+                                  });
+            }
+            CHECK(same);
+            ++compared;
+            const auto o = voxel::chunk_origin(key);
+            const std::int64_t step = voxel::cell_units(level);
+            const std::int64_t half = voxel::chunk_cells / 2;
+            const procgen::FieldProgram local =
+                procgen::specialize(d.program(), lod0, {o[0] + half * step, o[1] + half * step, o[2] + half * step},
+                                    std::sqrt(3.0) * static_cast<double>((half + 2) * step) * voxel::lod0_cell_meters);
+            lighter += local.noise_octaves < d.program().noise_octaves ? 1 : 0;
+        }
+    }
+    CHECK(compared == 9);
+    CHECK(lighter == 9);  // every box is far from some biome or feature
 }

@@ -359,6 +359,7 @@ Result<TerrainSurfaceDesc> surface_desc(const StarSystem& system, const Realized
     }
     desc.up = TerrainUp::radial;
     desc.datum_m = body.radius;
+    desc.field_map_height_m = relief;  // the climate below is linear in height across the relief
 
     // The climate: temperature from the body's mean surface temperature, cooler toward the poles (the spin axis is
     // the body frame's +Y) and with height, plus a wobble; moisture from continental noise, a little drier up high.

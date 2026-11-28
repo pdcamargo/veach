@@ -90,9 +90,28 @@ terrain.add(frame, body, {.materials = {*(*surface)->material(store)}, .surface 
   layers' heights decide their borders), `triplanar_sharpness`, `fade_start` / `fade_end` (detail fades by the pixel's
   footprint relative to each tile), `ao_strength`, `normal_scale`.
 
+## Far terrain
+
+A vertex's weights are only as fine as its chunk's triangles, which far away span kilometers. So past a pixel
+footprint of `far_from_m` (0.04 m) and fully from `far_to_m` (0.25 m), about 60 to 400 m away at 1440p, the material
+evaluates the rules itself per pixel ([ADR 0103](../adr/0103-far-terrain-weights-and-lod-cross-fades.md)): altitude
+and slope from the pixel, depth 0, and the fields from a **field map**. Borders then follow the ground's contours at
+any distance, and never get thinner than a pixel.
+
+- **The field map.** A radial surface with `fields` gets one: TerrainModule bakes it once on the job system (the
+  fields at each of `field_map_size`² octahedral directions, at the datum and `field_map_height_m` above it), then
+  attaches it to the material (`TerrainSurface::attach_field_map`); the log says `far terrain's field map (1024x1024)
+  baked in ... s`. Per pixel the two shells are interpolated linearly in altitude, so make `field_map_height_m` span
+  the range where your fields are linear in height (the toolbox: the body's relief). Until it is attached, far
+  terrain keeps the vertices' weights.
+- **What counts far away:** up to four rules per slot (`terrain_far_rules`), the first ones that can show at depth 0;
+  a rule only a dig shows is left out. Keep the rules that matter from orbit first.
+- **Flat bodies with fields** (`TerrainUp::y`) have no map: their weights stay the vertices' at every distance. A
+  surface without fields needs none. `field_map_size = 0` turns far weights off for bodies with fields.
+
 ## What the shader does
 
-Per pixel: read the six weights; per layer with weight, sample both arrays triplanar in the chunk's object space (the
+Per pixel: read the six weights (far away, evaluate the rules instead and cross-fade, above); per layer with weight, sample both arrays triplanar in the chunk's object space (the
 body frame) at a near tile and a far one (about 2.7 times larger), varying the near one by the far one; past each
 scale's fade, the layer's mean color and roughness stand in (no texture read). Then height blending (weight plus
 height near the best wins: sand fills the cracks between stones), a low-frequency noise in the body frame against
@@ -121,3 +140,8 @@ veach.spawn("universe"):set(c.Universe, { seed = "42", system = "S:1000400100008
 - `VEACH_SLICE_AUTOPILOT=1 VEACH_SLICE_SHOTS=out veach-slice --script scripts/slice_s1.luau --rhi metal --headless
   --frames 40000`: the flight, with shots at 10 km and of a cliff close-up; `scripts/slice_alien_s1.luau` in palettes.
 - The log's `frame times at ...` lines give the `shade` pass, where TerrainMaterial runs.
+- Popping and far terrain: `VEACH_SLICE_STRIP=n` (a screenshot every n steps of the descent), `VEACH_SLICE_HOLD=m`
+  (the camera stops m meters up while terrain streams around the descending craft, a screenshot a step for
+  `VEACH_SLICE_HOLD_FRAMES`), `VEACH_SLICE_SIZE=1280x720` ([findings](../research/spikes/terrain-distance/README.md)).
+  For A/B runs, `VEACH_TERRAIN_NO_FAR_WEIGHTS=1` keeps the vertices' weights at every distance and
+  `VEACH_TERRAIN_NO_FADE=1` swaps LOD changes at once.

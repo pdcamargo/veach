@@ -2,10 +2,12 @@
 
 #include <veach/runtime/terrain_surface.hpp>
 
+#include <veach/core/jobs.hpp>
 #include <veach/render/mesh_store.hpp>
 #include <veach/rhi/types.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <format>
@@ -99,12 +101,52 @@ void TerrainSurface::weights(std::span<const TerrainVertexInput> vertices, std::
     }
 }
 
-TextureAsset TerrainSurface::table() const {
-    constexpr std::uint32_t width = 4;
+namespace {
+
+/// The layer table's shape (terrain_material.slang): per slot four texels of look, a rule count, then the far rules.
+constexpr std::uint32_t table_look = 4;
+constexpr std::uint32_t table_rule_texels = 5;
+constexpr std::uint32_t table_width = table_look + 1 + terrain_far_rules * table_rule_texels;
+
+float sign_not_zero(double x) {
+    return x < 0.0 ? -1.0f : 1.0f;
+}
+
+}  // namespace
+
+math::vec2 terrain_octahedral_uv(math::dvec3 d) {
+    const double l1 = std::abs(d.x) + std::abs(d.y) + std::abs(d.z);
+    d = l1 > 0.0 ? d / l1 : math::dvec3(0.0, 1.0, 0.0);
+    double u = d.x;
+    double v = d.z;
+    if (d.y < 0.0) {
+        u = (1.0 - std::abs(d.z)) * sign_not_zero(d.x);
+        v = (1.0 - std::abs(d.x)) * sign_not_zero(d.z);
+    }
+    return {static_cast<float>(u * 0.5 + 0.5), static_cast<float>(v * 0.5 + 0.5)};
+}
+
+math::dvec3 terrain_octahedral_direction(math::vec2 uv) {
+    double u = static_cast<double>(uv.x) * 2.0 - 1.0;
+    double v = static_cast<double>(uv.y) * 2.0 - 1.0;
+    const double y = 1.0 - std::abs(u) - std::abs(v);
+    if (y < 0.0) {
+        const double fu = (1.0 - std::abs(v)) * sign_not_zero(u);
+        const double fv = (1.0 - std::abs(u)) * sign_not_zero(v);
+        u = fu;
+        v = fv;
+    }
+    return math::normalize(math::dvec3(u, y, v));
+}
+
+TextureAsset TerrainSurface::table(const std::array<float, 4>* field_ranges) const {
     constexpr std::uint32_t rows = terrain_surface_slots + 1;
-    std::vector<math::vec4> texels(std::size_t{width} * rows, math::vec4(0.0f));
+    std::vector<math::vec4> texels(std::size_t{table_width} * rows, math::vec4(0.0f));
     const auto at = [&](std::uint32_t row, std::uint32_t column) -> math::vec4& {
-        return texels[std::size_t{row} * width + column];
+        return texels[std::size_t{row} * table_width + column];
+    };
+    const auto window = [](const TerrainWindow& w) {
+        return math::vec4(w.lo0, w.lo1, w.hi0, w.hi1);
     };
     for (std::uint32_t s = 0; s < desc_.slots.size(); ++s) {
         const TerrainSlot& slot = desc_.slots[s];
@@ -118,15 +160,62 @@ TextureAsset TerrainSurface::table() const {
         at(s, 2) = math::vec4(slot.palette, slot.palette_contrast);
         at(s, 3) = math::vec4(info.mean_roughness * slot.roughness_scale, slot.roughness_scale, info.mean_height,
                               slot.normal_strength);
+        // Far rules: depth is 0 on untouched ground, so its window folds into the strength; rules it shuts are left
+        // out.
+        std::uint32_t count = 0;
+        for (const TerrainRule& rule : slot.rules) {
+            const auto strength = static_cast<float>(rule.strength * rule.depth.at(0.0));
+            if (strength <= 0.0f || count == terrain_far_rules) {
+                continue;
+            }
+            const std::uint32_t c = table_look + 1 + count * table_rule_texels;
+            at(s, c) = window(rule.altitude);
+            at(s, c + 1) = window(rule.slope);
+            at(s, c + 2) = window(rule.field0);
+            at(s, c + 3) = window(rule.field1);
+            at(s, c + 4) = math::vec4(strength, 0.0f, 0.0f, 0.0f);
+            ++count;
+        }
+        at(s, table_look) = math::vec4(static_cast<float>(count), 0.0f, 0.0f, 0.0f);
     }
-    at(terrain_surface_slots, 0) = math::vec4(desc_.fade_start, desc_.fade_end, desc_.ao_strength, desc_.normal_scale);
+    constexpr std::uint32_t g = terrain_surface_slots;
+    at(g, 0) = math::vec4(desc_.fade_start, desc_.fade_end, desc_.ao_strength, desc_.normal_scale);
+    // Far terrain: 0 off, 1 radial, 2 flat; whether it needs the field map.
+    const bool fields = static_cast<bool>(desc_.fields);
+    float mode = desc_.up == TerrainUp::radial ? 1.0f : 2.0f;
+    if (fields && (desc_.up != TerrainUp::radial || desc_.field_map_size == 0)) {
+        mode = 0.0f;
+    }
+    at(g, 1) = math::vec4(static_cast<float>(desc_.datum_m), static_cast<float>(desc_.field_map_height_m), mode,
+                          fields ? 1.0f : 0.0f);
+    at(g, 2) = math::vec4(desc_.far_from_m, desc_.far_to_m, static_cast<float>(desc_.field_map_size), 0.0f);
+    if (field_ranges != nullptr) {
+        at(g, 3) = math::vec4((*field_ranges)[0], (*field_ranges)[1], (*field_ranges)[2], (*field_ranges)[3]);
+    }
     TextureAsset t;
     t.format = TextureFormat::rgba32_float;
-    t.width = width;
+    t.width = table_width;
     t.height = rows;
     t.mips.emplace_back(texels.size() * sizeof(math::vec4));
     std::memcpy(t.mips[0].data(), texels.data(), t.mips[0].size());
     return t;
+}
+
+MaterialAsset TerrainSurface::material_asset(AssetId table, AssetId field_map) const {
+    MaterialAsset m;
+    m.name = desc_.name.empty() ? "terrain" : desc_.name;
+    m.kind = "TerrainMaterial";
+    m.metallic = 0.0f;
+    m.roughness = 0.9f;
+    m.normal_texture = table;
+    if (field_map != AssetId{}) {
+        m.base_color_texture = field_map;  // far terrain's fields (none until attach_field_map)
+    }
+    m.array_textures = {arrays_[0], arrays_[1]};
+    m.custom = math::vec4(static_cast<float>(desc_.slots.size()), desc_.macro_strength, desc_.height_blend,
+                          desc_.triplanar_sharpness);
+    m.max_anisotropy = rhi::terrain_anisotropy;  // ADR 0090
+    return m;
 }
 
 Result<AssetId> TerrainSurface::material(render::MeshStore& store) const {
@@ -142,19 +231,110 @@ Result<AssetId> TerrainSurface::material(render::MeshStore& store) const {
     if (!table_id) {
         return std::unexpected(table_id.error());
     }
-    MaterialAsset m;
-    m.name = desc_.name.empty() ? "terrain" : desc_.name;
-    m.kind = "TerrainMaterial";
-    m.metallic = 0.0f;
-    m.roughness = 0.9f;
-    m.normal_texture = *table_id;
-    m.array_textures = {(*arrays)[0], (*arrays)[1]};
-    m.custom = math::vec4(static_cast<float>(desc_.slots.size()), desc_.macro_strength, desc_.height_blend,
-                          desc_.triplanar_sharpness);
-    m.max_anisotropy = rhi::terrain_anisotropy;  // ADR 0090
-    material_ = store.add_material(std::move(m));
+    arrays_ = *arrays;
+    table_ = *table_id;
+    material_ = store.add_material(material_asset(table_, AssetId{}));
     store_ = &store;
     return material_;
+}
+
+bool TerrainSurface::needs_field_map() const {
+    return desc_.fields && desc_.up == TerrainUp::radial && desc_.field_map_size > 0;
+}
+
+void TerrainSurface::bake_field_rows(std::uint32_t first, std::uint32_t count,
+                                     std::span<std::array<float, 4>> out) const {
+    const std::uint32_t n = desc_.field_map_size;
+    std::vector<math::dvec3> positions(std::size_t{n} * 2);
+    std::vector<std::array<float, 2>> values(positions.size());
+    for (std::uint32_t row = first; row < first + count && row < n; ++row) {
+        for (std::uint32_t i = 0; i < n; ++i) {
+            const math::vec2 uv((static_cast<float>(i) + 0.5f) / static_cast<float>(n),
+                                (static_cast<float>(row) + 0.5f) / static_cast<float>(n));
+            const math::dvec3 d = terrain_octahedral_direction(uv);
+            positions[2 * i] = d * desc_.datum_m;
+            positions[2 * i + 1] = d * (desc_.datum_m + desc_.field_map_height_m);
+        }
+        desc_.fields(positions, values);
+        for (std::uint32_t i = 0; i < n; ++i) {
+            out[std::size_t{row} * n + i] = {values[2 * i][0], values[2 * i][1], values[2 * i + 1][0],
+                                             values[2 * i + 1][1]};
+        }
+    }
+}
+
+Result<> TerrainSurface::attach_field_map(render::MeshStore& store, std::span<const std::array<float, 4>> raw) const {
+    const std::scoped_lock lock(mutex_);
+    const std::uint32_t n = desc_.field_map_size;
+    if (store_ != &store || raw.size() != std::size_t{n} * n) {
+        return make_error(
+            ErrorCode::render_mesh_invalid,
+            std::format("terrain surface '{}': a field map of {} texels for a {}x{} map", desc_.name, raw.size(), n, n),
+            "Call material(store) first, then attach the map bake_field_rows filled.");
+    }
+    // Each field's range over both shells, then 8 bits across it.
+    std::array<float, 2> lo{std::numeric_limits<float>::max(), std::numeric_limits<float>::max()};
+    std::array<float, 2> hi{std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest()};
+    for (const auto& t : raw) {
+        for (std::size_t c = 0; c < 4; ++c) {
+            lo[c % 2] = std::min(lo[c % 2], t[c]);
+            hi[c % 2] = std::max(hi[c % 2], t[c]);
+        }
+    }
+    const std::array<float, 2> range{std::max(hi[0] - lo[0], 1e-6f), std::max(hi[1] - lo[1], 1e-6f)};
+    TextureAsset map;
+    map.format = TextureFormat::rgba8_unorm;
+    map.width = n;
+    map.height = n;
+    map.mips.emplace_back(raw.size() * 4);
+    for (std::size_t i = 0; i < raw.size(); ++i) {
+        for (std::size_t c = 0; c < 4; ++c) {
+            const float x = std::clamp((raw[i][c] - lo[c % 2]) / range[c % 2], 0.0f, 1.0f);
+            map.mips[0][i * 4 + c] = static_cast<std::byte>(static_cast<std::uint8_t>(std::lround(x * 255.0f)));
+        }
+    }
+    auto map_id = store.add_texture(std::move(map));
+    if (!map_id) {
+        return std::unexpected(map_id.error());
+    }
+    const std::array<float, 4> ranges{lo[0], range[0], lo[1], range[1]};
+    auto table_id = store.add_texture(table(&ranges));
+    if (!table_id) {
+        return std::unexpected(table_id.error());
+    }
+    if (Result<> r = store.update_material(material_, material_asset(*table_id, *map_id)); !r) {
+        return r;
+    }
+    static_cast<void>(store.remove_texture(table_));
+    table_ = *table_id;
+    return {};
+}
+
+TerrainFieldBake::TerrainFieldBake(std::shared_ptr<const TerrainSurface> surface, JobSystem& jobs)
+    : surface_(std::move(surface)), group_(std::make_unique<TaskGroup>(jobs)) {
+    const std::uint32_t n = surface_->desc().field_map_size;
+    raw_.resize(std::size_t{n} * n);
+    constexpr std::uint32_t band = 16;
+    const std::uint32_t bands = (n + band - 1) / band;
+    left_.store(bands, std::memory_order_release);
+    const auto start = std::chrono::steady_clock::now();
+    for (std::uint32_t b = 0; b < bands; ++b) {
+        group_->run("terrain: field map", [this, b, start] {
+            surface_->bake_field_rows(b * band, band, raw_);
+            const std::chrono::duration<double> took = std::chrono::steady_clock::now() - start;
+            seconds_.store(took.count(), std::memory_order_release);  // the last band's is the bake's
+            left_.fetch_sub(1, std::memory_order_acq_rel);
+        });
+    }
+}
+
+TerrainFieldBake::~TerrainFieldBake() {
+    group_->wait();
+}
+
+std::vector<std::array<float, 4>> TerrainFieldBake::take() {
+    group_->wait();
+    return std::move(raw_);
 }
 
 }  // namespace veach

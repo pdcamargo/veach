@@ -347,9 +347,9 @@ TEST_CASE("[terrain_materials.AC4] each body gets its own surface, and an airles
     for (std::uint32_t s = 0; s < (*moon_surface)->desc().slots.size(); ++s) {
         const TerrainSlot& slot = (*moon_surface)->desc().slots[s];
         const TerrainLayerInfo& info = (*library)->layers()[slot.layer];
-        const math::vec4 mean = texels[std::size_t{s} * 4 + 1];
-        const math::vec4 palette = texels[std::size_t{s} * 4 + 2];
-        CHECK(texels[std::size_t{s} * 4].w == 1.0f);  // palette mode
+        const math::vec4 mean = texels[std::size_t{s} * moon_table.width + 1];
+        const math::vec4 palette = texels[std::size_t{s} * moon_table.width + 2];
+        CHECK(texels[std::size_t{s} * moon_table.width].w == 1.0f);  // palette mode
         CHECK(math::vec3(mean) == info.mean_color);
         CHECK(mean.w == info.mean_luminance);
         CHECK(math::vec3(palette) == slot.palette);

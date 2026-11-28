@@ -157,4 +157,4 @@ What it showed:
   across, sampled in 3D, came out as floating slabs in the lab. `sphere_planet` inputs make them heightfields. The
   legacy planetary band stays 3D and at s = 0.01 can leave pockets of air deep under high ground (VCH-167).
 - **A bright horizontal line** crosses many near-ground shots at the horizon's height: a renderer artifact, not the
-  terrain (noted for the render work).
+  terrain. It was aerial perspective; fixed by VCH-169 ([findings](../../aerial-horizon/README.md)).

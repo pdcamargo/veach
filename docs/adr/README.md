@@ -119,3 +119,4 @@ An ADR records one decision: the context, what we chose, what it costs, and what
 | 0106 | [Water and weather: tides in meters, no flooding yet, weather is data](0106-water-and-weather-owner-decisions.md) | Accepted |
 | 0107 | [Auto-exposure adapts to darkness as an eye does, by default; bloom's glare stays close to its source](0107-limited-dark-adaptation-and-tight-glare.md) | Accepted |
 | 0108 | [Landforms are heightfields on the body's sphere; boxes are proven from local ranges; caves come in systems](0108-landforms-on-the-sphere-and-local-box-ranges.md) | Accepted |
+| 0110 | [Aerial perspective reads each cell by how its ray ends: the span fraction alike, the distance across the horizon](0110-aerial-cells-read-by-how-their-rays-end.md) | Accepted |

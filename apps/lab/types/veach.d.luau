@@ -345,6 +345,21 @@ export type RuntimeMeshDemo = {
 export type SceneInstance = {
 	path: string,
 }
+export type TextAnchor = "top_left" | "top" | "top_right" | "left" | "center" | "right" | "bottom_left" | "bottom" | "bottom_right"
+export type vec2 = {
+	x: number,
+	y: number,
+}
+export type ScreenText = {
+	text: string,
+	anchor: TextAnchor,
+	offset: vec2,
+	scale: number,
+	color: vector,
+	opacity: number,
+	background: number,
+	visible: boolean,
+}
 export type SealedInterior = {
 	sealed: boolean,
 }
@@ -529,6 +544,7 @@ export type Veach = {
 		read RigidBody: Component<RigidBody>,
 		read RuntimeMeshDemo: Component<RuntimeMeshDemo>,
 		read SceneInstance: Component<SceneInstance>,
+		read ScreenText: Component<ScreenText>,
 		read SealedInterior: Component<SealedInterior>,
 		read Sky: Component<Sky>,
 		read SkyVisibility: Component<SkyVisibility>,

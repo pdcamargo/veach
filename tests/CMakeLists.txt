@@ -44,6 +44,7 @@ add_executable(veach-tests
     weather_tests.cpp  # VCH-154: the canonical weather
     clouds_tests.cpp  # VCH-186: volumetric clouds
     particles_tests.cpp  # VCH-174: particles
+    text_overlay_tests.cpp  # VCH-192: the screen-space text overlay
     slice_tests.cpp  # VCH-115: the first slice, end to end (links the slice app's module)
     mcp_tools_tests.cpp
     nature_tests.cpp  # VCH-152: procedural plants, rocks and grass

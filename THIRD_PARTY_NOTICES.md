@@ -1441,6 +1441,7 @@ Sample content in the repository that is not Veach's own work.
 |---|---|---|---|
 | [FlightHelmet](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/4995a638c96dbc94376d3d6164e70fee3ac7f7a2/Models/FlightHelmet) (Khronos glTF Sample Assets) | `apps/lab/assets/flight_helmet/` | CC0 1.0 | Lab scenes and golden tests. |
 | [Amazon Lumberyard Bistro](https://developer.nvidia.com/orca/amazon-lumberyard-bistro), exterior (NVIDIA ORCA) | `apps/lab/assets/bistro/` | CC BY 4.0 (modified) | Lab scenes, goldens and benchmarks. |
+| IBM VGA 8x8 font glyphs (Marcel Sondaar's `font8_8`, the glyph data as SDL3 ships it in `src/render/SDL_render_debug_font.h`) | `engine/render/src/text_font.inl` | Public domain | Engine (the screen-space text overlay's font). Only the glyph bytes are taken, no SDL code. |
 
 ### FlightHelmet
 

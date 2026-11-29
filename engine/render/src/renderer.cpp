@@ -11,6 +11,7 @@
 #include <veach/platform/window.hpp>
 #include <veach/render/clouds.hpp>
 #include <veach/render/png.hpp>
+#include <veach/render/text.hpp>
 
 #include "atmosphere.hpp"
 #include "scene_records.hpp"
@@ -620,9 +621,12 @@ void Renderer::render() {
                              .uploads = &uploads_,
                              .blackboard = &blackboard,
                              .features = prepared};
-    for (std::size_t i = 0; i < features_.size(); ++i) {
-        if (prepared_[i]) {
-            features_[i]->record(graph, frame);
+    // Every feature in registration order, then the overlays (RenderFeature::overlay) over the finished frame.
+    for (const bool overlays : {false, true}) {
+        for (RenderFeature* feature : prepared) {
+            if (feature->overlay() == overlays) {
+                feature->record(graph, frame);
+            }
         }
     }
 
@@ -907,6 +911,23 @@ RenderModule::RenderModule(World& world) {
         .member(&Aurora::green, "green")
         .member(&Aurora::red, "red")
         .add<Scriptable>();
+    // The screen-space text overlay (render/text.hpp, VCH-192): every app has it, on every RHI.
+    world.component<TextAnchor>();
+    world.component<ScreenText>()
+        .member(&ScreenText::text, "text")
+        .member(&ScreenText::anchor, "anchor")
+        .member(&ScreenText::offset, "offset")
+        .member(&ScreenText::scale, "scale")
+        .member(&ScreenText::color, "color")
+        .member(&ScreenText::opacity, "opacity")
+        .member(&ScreenText::background, "background")
+        .member(&ScreenText::visible, "visible")
+        .add<Scriptable>();
+    Services* registry = find_services(world);  // none in a bare world (tests that drive a Renderer by hand)
+    if (auto* renderer = registry != nullptr ? registry->find<Renderer>() : nullptr) {
+        renderer->add_extractor("screen_text", extract_screen_text);
+        renderer->add_feature(std::make_unique<TextRenderer>());
+    }
     world.observer<const SceneInstance>("SpawnSceneInstances")
         .event(flecs::OnSet)
         .each([](Entity e, const SceneInstance& instance) { spawn_scene(e, instance); });

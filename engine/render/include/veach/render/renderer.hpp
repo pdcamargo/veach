@@ -417,7 +417,8 @@ struct FrameContext {
     UploadRing* uploads = nullptr;
     /// This frame's shared resources (FrameBlackboard); never null in a frame.
     FrameBlackboard* blackboard = nullptr;
-    /// The prepared features in registration order: the real-time renderer calls their stage hooks.
+    /// The prepared features in registration order (overlays included): the real-time renderer calls their stage
+    /// hooks.
     std::span<RenderFeature* const> features;
 };
 
@@ -443,6 +444,11 @@ public:
     /// Where in the transparent stage record_transparent is called: lower first, then registration order. Surfaces
     /// that write depth (water, 0) come before what blends over them without writing it (particles, 100).
     [[nodiscard]] virtual int transparent_order() const { return 0; }
+    /// True for an overlay: Renderer::render records overlays' record() after every other feature's (each group in
+    /// registration order), so what it draws into FrameContext::scene_color lands over the finished, display-referred
+    /// frame whatever order the features were added in (the text overlay, render/text.hpp). An overlay must not
+    /// write anything a later feature reads.
+    [[nodiscard]] virtual bool overlay() const { return false; }
 };
 
 inline constexpr rhi::Format scene_color_format = rhi::Format::rgba8_unorm;

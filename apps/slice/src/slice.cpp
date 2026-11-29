@@ -1335,7 +1335,7 @@ private:
             } else if (coast_view) {
                 // Coasting in orbit: around the craft, behind and above it (the planet below), the mouse looking
                 // all around it.
-                orbit_around(subject.r, 35.0, std::clamp(0.6 - look_pitch_, -1.45, 1.45));
+                orbit_around(subject.r, 35.0, std::clamp(0.95 - look_pitch_, -1.45, 1.45));
                 look = subject.r;
             } else {
                 const double altitude = std::max(length(subject.r) - home_->radius, 1.0);
@@ -1588,8 +1588,8 @@ private:
                 return "F1 all controls   W/S/A/D walk   mouse look   Q/E turn   Shift run   Space jump   G dig\n"
                        "X get in (by the craft)   Up/Down time   Esc quit";
             case ControlMode::orbit:
-                return "F1 all controls   W/S prograde/retrograde   R/F radial out/in   A/D sideways   Q/E turn   "
-                       "T/G pitch   Shift boost\n"
+                return "F1 all controls   W/S prograde/retro   R/F radial   A/D sideways   Q/E turn   T/G pitch   "
+                       "Shift boost\n"
                        "Space+F descend   O circular orbit   Up/Down time   mouse look   V planet view   Esc quit";
             case ControlMode::craft: break;
         }

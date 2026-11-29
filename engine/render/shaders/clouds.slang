@@ -421,7 +421,10 @@ float2 cloud_shapes(CloudGpu c, Point pt, Column col, float detail, float footpr
     if (anvil_band > 0.0) {
         const float3 q_anvil = q_col - wind_dir * (max(above_base - 0.74 * depth, 0.0) * 1.5);
         const float wide = formation_filtered(c, q_anvil, max(footprint, c.wrapped.w / 10.0));
-        const float reach = smoothstep(threshold + 0.02, threshold + 0.12, wide);
+        // Over a raining storm the anvils merge into one shield: seen from above a thunderstorm is a bright, lumpy,
+        // spreading top, not towers ringed around a gap down to the rain deck.
+        const float shield = smoothstep(0.35, 0.75, col.rain) * smoothstep(0.85, 0.95, col.kind);
+        const float reach = max(smoothstep(threshold + 0.02, threshold + 0.12, wide), shield);
         anvil = anvil_band * reach * saturate((shape.r - 0.35) * 2.5 + (shape.g - 0.5)) * 1.5;
         // Far away the erosion noise is gone: the anvil's top keeps a texture of its own, a few km across (times
         // s_a), so a storm seen from above is a lumpy shield, not a smooth disc.
@@ -1009,19 +1012,13 @@ Marched march_clouds(SkyFrame s, CloudGpu c, float3 d, float limit, float offset
             const float3 p = d * t;
             const Point pt = point_at(c, p);
             const Column col = column_at(c, pt.up);
-            // Never past a whole cloud: a thin deck seen from above (a stratus a hundred meters deep) is shorter along
-            // the ray than the long strides far from the eye, which skipped it in some pixels (a dotted pattern of
-            // holes) and sampled it once or twice in the others (a dithered one). Flat clouds are 30 % of up to 700 m
-            // (times s_a) deep at their column's base: there the strides stay under a third of that along the
-            // vertical, and a quarter inside the cloud.
-            const float depth_m = max(col.top - col.base, 60.0 * hs);
-            const float flat_band = min(depth_m, 700.0 * hs);
-            const float above_base = pt.alt - col.base;
-            const bool near_base = above_base > -500.0 * hs && above_base < flat_band + 100.0 * hs;
-            const float thinnest = near_base ? max(0.3 * flat_band, 40.0 * hs) : depth_m;
-            const float vertical = max(abs(dot(d, from_body(c, pt.up))), 0.12);
+            // The march's own sampling (main's): long steps far from the eye, the first sample in a cloud landing at
+            // some depth inside it (the look from above: cells and their relief, not just the sunlit skin). Only one
+            // thing is added: an empty step that would carry the ray down through a whole thin deck (a stratus a
+            // hundred meters deep, shorter along the ray than the step) stops in the middle of it instead, so decks
+            // never show holes. Flat clouds are 30 % of up to 700 m (times s_a) deep at their column's base.
             const float far_stride = clamp(max(t * 0.008, (t - start) * 0.03), min_step, max_step);
-            const float stride = max(min(far_stride, 0.6 * thinnest / vertical), min_step);
+            const float stride = far_stride;
             const float footprint = t * pixel_angle;
             const float cheap = cloud_density(c, pt, col, 0.0, footprint).x;
             if (fine == 0) {
@@ -1029,8 +1026,19 @@ Marched march_clouds(SkyFrame s, CloudGpu c, float3 d, float limit, float offset
                     fine = 4;
                     t = max(start, t - stride * 2.0);
                 } else {
-                    const float skip = far_stride * (footprint > c.wrapped.w / 64.0 ? 1.5 : 2.5);
-                    t += max(min(skip, 0.35 * thinnest / vertical), min_step);
+                    float next = t + far_stride * (footprint > c.wrapped.w / 64.0 ? 1.5 : 2.5);
+                    const float band = max(0.3 * min(max(col.top - col.base, 60.0 * hs), 700.0 * hs), 40.0 * hs);
+                    const float deck = col.base + 0.5 * band;
+                    if (pt.alt > deck && next < end) {
+                        const float below = point_at(c, d * next).alt;
+                        if (below < deck) {
+                            // Crossing the deck's middle within the step: land there (the altitude along the step is
+                            // close to linear), a little early by the jitter so the samples spread through it.
+                            const float at = (pt.alt - deck) / max(pt.alt - below, 1e-3);
+                            next = max(t + (next - t) * at * (0.6 + 0.4 * offset), t + min_step);
+                        }
+                    }
+                    t = next;
                 }
                 continue;
             }
@@ -1084,13 +1092,7 @@ Marched march_clouds(SkyFrame s, CloudGpu c, float3 d, float limit, float offset
                         source += light_at(s, c, p, l2, c.light2_color.xyz) * phase2 * (exp(-tau * 0.3) + 0.3 * exp(-tau * 0.1)) *
                                   occluded;
                     }
-                    // What the eye sees of a cloud is the light diffused out of its first hundreds of meters (times
-                    // s_a), not its very surface: the view's extinction saturates there. Seen from above a deck shows its
-                    // cells, its lit and shaded tops; a march resolving the surface exactly saw a flat white sheet.
-                    // Looking down onto tops only: from below, cumulus keep their crisp sides and bases.
-                    const float onto = smoothstep(-0.05, -0.35, dot(d, up_render));
-                    const float seen = 800.0 * hs * (1.0 - 0.6 * rain_closure(col)) * onto;
-                    const float segment = exp(-sigma / (1.0 + sigma * seen) * stride);
+                    const float segment = exp(-sigma * stride);
                     const float taken = transmittance * (1.0 - segment);
                     radiance += source * taken;
                     met += t * taken;
@@ -1103,7 +1105,7 @@ Marched march_clouds(SkyFrame s, CloudGpu c, float3 d, float limit, float offset
             }
             t += stride;
         }
-        if (false && t < end && transmittance >= 0.01) {  // EXP
+        if (t < end && transmittance >= 0.01) {
             // The steps ran out on the way (a long ray under a deck toward the horizon): the rest of it holds the
             // column's share of cloud, lit as the last cloud met or, before any, as a base in its own shade (the sky
             // around it, little from above); without it the clear sky showed through as a bright band between the

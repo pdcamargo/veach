@@ -56,21 +56,21 @@ The causes, measured:
    into it (to a quarter at the ground's horizon); and the air in front of far clouds is marched per pixel instead of
    read from the volume. Clouds along the limb redden and dim into the haze, as the sky above them does: measured at
    31 km, the band's rise into the sky spreads over twice the rows and ends below the limb's own brightness.
-5. **The march never skips a deck**: near a column's base, empty strides stay under a third and strides inside
-   cloud under 0.6 of the thinnest cloud it can hold, along the ray; it stops at the farthest of the full-resolution pixels a
-   texel covers (no clear sky leaking along silhouettes); a ray that runs out of steps inside the layer holds the
+5. **The march never skips a deck, and keeps its sampling**: main's steps (long far from the eye, the first sample in
+   a cloud landing at some depth inside it, which is what gives a deck from above its cells and relief), with one
+   addition: an empty step that would carry the ray down through a whole thin deck lands in its middle instead
+   (jittered by the pixel's offset), so decks show no holes. It stops at the farthest of the full-resolution pixels
+   a texel covers (no clear sky leaking along silhouettes); a ray that runs out of steps inside the layer holds the
    column's share of cloud for the rest of its way. The shadow map marches only through the clouds of the columns its
-   path crosses, 32 steps.
-7. **The eye sees into a cloud as far as its light diffuses.** The view's extinction saturates at 1 / (800 m × s_a)
-   (less in a raining deck): what a camera sees of a dense cloud is the light diffused out of its first hundreds of
-   meters, not its exact surface. The old march, whose long strides landed inside clouds at random depths, showed this
-   by accident; a march that found every surface exactly (decision 5) drew decks from above as flat white sheets. Far
-   away, cumulonimbus tops follow the formations at a third of their frequency (towers and overshooting tops) and
-   anvils keep a texture a few km across, so storms from above are lumpy shields, not discs.
-8. **Silhouettes under clouds**: temporal AA resolves edges and foliage against the clear sky before the clouds are
+   path crosses, 32 steps. (A first version bounded every step by the thinnest deck: it found each surface exactly
+   and drew decks from above as flat white sheets; a view extinction that saturated at a diffusion depth brought some
+   relief back but greyed them. Both are gone.)
+6. **Storms from above**: far away, cumulonimbus tops follow the formations at a third of their frequency (towers and
+   overshooting tops), anvils keep a texture a few km across and merge into one shield over a raining storm.
+7. **Silhouettes under clouds**: temporal AA resolves edges and foliage against the clear sky before the clouds are
    composited; the composite replaces that sky's share (the sky pixels among the neighbors, or the pixel's brightness
    against the clear sky in front of a cloudy one) with the clouds, never removing more than the pixel holds.
-6. **Forced weather** (`space::WeatherOverride`, VCH-171's local half): a component on any entity picks a condition
+8. **Forced weather** (`space::WeatherOverride`, VCH-171's local half): a component on any entity picks a condition
    (clear, partly or mostly cloudy, overcast, rain, heavy rain, thunderstorm, snow), a coverage and a precipitation, over
    a region (center, radius, edge) or a whole body, faded in and out over seconds of fixed steps (deterministic, warp
    independent; `WeatherOverrideState` eases a change of condition). It is a **layer over the canonical weather**:

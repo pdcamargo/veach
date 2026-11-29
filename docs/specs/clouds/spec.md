@@ -36,8 +36,7 @@ against the stars, cloud shadows on the ground (opt-out), an aurora; Ultra Dynam
 - Rain and snow particles MUST fall only under clouds drawn raining, never above their tops (clouds.AC9).
 - Where the weather rains, the sky drawn over it MUST be closed: a deck under the clouds, overcast from 3 mm/h, under
   towers that keep their own cover (cumulonimbus and anvils over a nimbostratus deck from above), resolved around the
-  camera (clouds.AC10). Seen from above, a deck MUST keep its cells and relief (the eye sees the light diffused out of a
-  cloud's first hundreds of meters, not its exact surface).
+  camera (clouds.AC10). Seen from above, a deck MUST keep its cells and relief, without holes.
 - The air under the clouds MUST be in their shade (grey, dim haze under an overcast); seen from above, the cloud layer
   along the limb MUST fade into the haze with no hard edge, and thin decks MUST never be skipped (no holes).
 - Forced weather (`space::WeatherOverride`, [weather](../weather/spec.md)) MUST draw over the maps, blended per frame

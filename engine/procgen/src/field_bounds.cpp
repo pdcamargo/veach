@@ -225,6 +225,17 @@ std::vector<Value> pass(const FieldProgram& program, double radius, std::vector<
                 out = {v, v, 0.0, 0.0};
                 break;
             }
+            case Op::map: {
+                // A B-spline of the channel's nodes: within their range; per meter of p the direction turns by at
+                // most 1.25 / R (|p| >= 0.8 R, as for sphere positions). Computed in double, rounded once.
+                const FieldMap& map = *program.maps[payload[0]];
+                const std::size_t channel = payload[1];
+                const std::array<double, 2> all = map.bounds(channel);
+                const double slope = map.lipschitz(channel) * sphere_stretch / as_double(payload + 2);
+                out = {all[0], all[1], radius < 0.0 ? slope : slope * radius,
+                       1.0e-12 * (1.0 + std::max(std::fabs(all[0]), std::fabs(all[1])))};
+                break;
+            }
         }
         if (radius >= 0.0) {
             out.lipschitz = std::min(out.lipschitz, out.hi - out.lo);  // never more than the whole range
@@ -341,6 +352,26 @@ std::vector<Span> range_ops(const FieldProgram& program, const Lattice& lattice,
             case Op::spots:
             case Op::cells:
             case Op::altitude: out = leaf; break;
+            case Op::map: {
+                // The nodes under the box's footprint bound every sample in it (field_map.hpp): tighter than the
+                // value here plus the slope, and exactly one value where they are all equal (a map's flat outside).
+                const FieldMap& map = *program.maps[payload[0]];
+                const double r = as_double(payload + 2);
+                const double px = lattice.origin_m[0] + static_cast<double>(center[0]) * lattice.spacing_m;
+                const double py = lattice.origin_m[1] + static_cast<double>(center[1]) * lattice.spacing_m;
+                const double pz = lattice.origin_m[2] + static_cast<double>(center[2]) * lattice.spacing_m;
+                const double len = std::sqrt(px * px + py * py + pz * pz);
+                if (len > 0.5 * r) {
+                    const std::array<double, 2> span =
+                        map.range(payload[1], {px / len, py / len, pz / len}, sphere_stretch * radius_m / r);
+                    const double margin = g.error;
+                    out = {span[0] == span[1] ? span[0] : span[0] - margin,
+                           span[0] == span[1] ? span[1] : span[1] + margin, span[0] == span[1] ? 0.0 : g.error};
+                } else {
+                    out = leaf;
+                }
+                break;
+            }
             case Op::ridge: {
                 const double offset = as_float(payload[0]);
                 const Span m = abs_span(a);
@@ -489,6 +520,7 @@ std::array<bool, 3> register_inputs(Op op) {
         case Op::spots:
         case Op::altitude:
         case Op::cells:
+        case Op::map:
         case Op::constant: return {false, false, false};
         case Op::ridge:
         case Op::remap:
@@ -579,6 +611,12 @@ FieldProgram specialize(const FieldProgram& program, const Lattice& lattice, con
             f = {Folded::alias, 0.0f, src[i][k]};
         };
         switch (op) {
+            case Op::map:
+                // Every node under the box's footprint is one value: the samples are exactly it (field_map.cpp).
+                if (span[i].lo == span[i].hi) {
+                    make_const(static_cast<float>(span[i].lo));
+                }
+                break;
             case Op::remap:
                 if (is_const(0)) {
                     make_const(value(0) * as_float(payload[0]) + as_float(payload[1]));
@@ -719,6 +757,7 @@ FieldProgram specialize(const FieldProgram& program, const Lattice& lattice, con
     FieldProgram out;
     out.sphere_radius_m = program.sphere_radius_m;
     out.graph_hash = program.graph_hash;
+    out.maps = program.maps;
     std::vector<std::uint32_t> reg_of(n, 0);
     std::vector<std::uint32_t> free_regs;
     for (std::uint32_t r = max_registers; r-- > 0;) {

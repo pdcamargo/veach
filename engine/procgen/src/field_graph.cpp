@@ -24,7 +24,7 @@ namespace {
 
 using nlohmann::json;
 
-constexpr std::array<NodeType, 18> node_types{{
+constexpr std::array<NodeType, 19> node_types{{
     {"veach:fbm", 1, Op::fbm, {"p"}, {"wavelength", "octaves", "lacunarity", "gain", "amplitude"}},
     {"veach:ridge", 1, Op::ridge, {"x"}, {"offset"}},
     {"veach:remap", 1, Op::remap, {"x"}, {"from", "to"}},
@@ -43,6 +43,7 @@ constexpr std::array<NodeType, 18> node_types{{
     {"veach:altitude", 1, Op::altitude, {"p"}, {"range"}},
     {"veach:fold", 1, Op::fold, {"x"}, {"period"}},
     {"veach:cells", 1, Op::cells, {"p"}, {"cell"}},
+    {"veach:map", 1, Op::map, {"p"}, {"map", "channel"}},
 }};
 
 constexpr std::string_view unit_name(LengthUnit u) {
@@ -374,6 +375,21 @@ Result<> parse_params(const Errors& err, const json& node_json, NodeIR& node) {
             }
             node.values[0] = cell->first;
             node.unit = cell->second;
+            return {};
+        }
+        case Op::map: {
+            // Names, not numbers: the map a body supplies (BodyConstants::maps) and one of its channels.
+            for (std::size_t k = 0; k < 2; ++k) {
+                const char* key = k == 0 ? "map" : "channel";
+                const auto it = params.find(key);
+                if (it == params.end() || !it->is_string() || it->get<std::string>().empty()) {
+                    return err.node(ErrorCode::procgen_graph_invalid, node.id,
+                                    std::format("'{}' must be a non-empty string", key),
+                                    "veach:map@1 reads {\"map\": \"<a map the body supplies>\", \"channel\": "
+                                    "\"<one of its channels>\"}");
+                }
+                node.names[k] = it->get<std::string>();
+            }
             return {};
         }
         case Op::abs:
@@ -774,6 +790,44 @@ Result<FieldProgram> compile(const FieldGraph& graph, const BodyConstants& body)
                 payload.insert(payload.end(), {bits(radius / v[0]), static_cast<std::uint32_t>(node_seed),
                                                static_cast<std::uint32_t>(node_seed >> 32)});
                 push_double(payload, (in_planet_m(node.position) ? body.planet_m_per_m : 1.0) / v[0]);
+                break;
+            }
+            case Op::map: {
+                if (!(body.radius_planet_m > 0.0 && body.planet_m_per_m > 0.0)) {
+                    return err.node(ErrorCode::procgen_graph_invalid, node.id, "veach:map@1 needs the body's radius",
+                                    "set BodyConstants::radius_planet_m (a map lies on that sphere)");
+                }
+                const auto named = std::find_if(body.maps.begin(), body.maps.end(),
+                                                [&](const NamedMap& m) { return m.name == node.names[0]; });
+                if (named == body.maps.end() || named->map == nullptr) {
+                    std::string names;
+                    for (const NamedMap& m : body.maps) {
+                        names += std::format("{}{}", names.empty() ? "" : ", ", m.name);
+                    }
+                    return err.node(ErrorCode::procgen_graph_invalid, node.id,
+                                    std::format("the body supplies no map '{}'", node.names[0]),
+                                    names.empty() ? std::string("BodyConstants::maps is empty")
+                                                  : std::format("it supplies {}", names));
+                }
+                const std::ptrdiff_t channel = named->map->find(node.names[1]);
+                if (channel < 0) {
+                    std::string names;
+                    for (std::size_t c = 0; c < named->map->channel_count(); ++c) {
+                        names += std::format("{}{}", names.empty() ? "" : ", ", named->map->channel(c).name);
+                    }
+                    return err.node(ErrorCode::procgen_graph_invalid, node.id,
+                                    std::format("map '{}' has no channel '{}'", node.names[0], node.names[1]),
+                                    std::format("its channels are {}", names));
+                }
+                auto at = std::find(program.maps.begin(), program.maps.end(), named->map);
+                if (at == program.maps.end()) {
+                    program.maps.push_back(named->map);
+                    at = program.maps.end() - 1;
+                }
+                payload.insert(payload.end(), {static_cast<std::uint32_t>(at - program.maps.begin()),
+                                               static_cast<std::uint32_t>(channel)});
+                // The realized radius bounds the slope: a direction turns by at most 1.25 / R per meter of p.
+                push_double(payload, body.planet_m_per_m > 0.0 ? body.radius_planet_m / body.planet_m_per_m : 0.0);
                 break;
             }
             case Op::abs:

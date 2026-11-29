@@ -67,6 +67,10 @@ VEACH_ERROR(procgen_graph_invalid, "procgen.graph_invalid",
 VEACH_ERROR(procgen_stage_invalid, "procgen.stage_invalid",
             "A generation stage cannot be registered: a duplicate id and version, a malformed id, a tier violation")
 VEACH_ERROR(procgen_stage_failed, "procgen.stage_failed", "A generation stage failed; nothing of its output was kept")
+VEACH_ERROR(procgen_erosion_invalid, "procgen.erosion_invalid",
+            "An erosion run's grid or settings are out of range: too few nodes, a wrong count, unsorted strata")
+VEACH_ERROR(procgen_map_invalid, "procgen.map_invalid",
+            "A field map is malformed, or a cached one is unreadable: a degenerate chart, a wrong size, a ragged border")
 VEACH_ERROR(physics_shape_invalid, "physics.shape_invalid",
             "A physics shape or terrain collider cannot be built: bad dimensions, indices or triangles")
 VEACH_ERROR(physics_capacity, "physics.capacity",

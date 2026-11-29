@@ -59,7 +59,9 @@ math::dvec3 turn(const math::dvec3& v, const math::dvec3& axis, double angle) {
 
 render::CloudColumn column_of(const WeatherSample& w) {
     render::CloudColumn c;
-    c.cover = static_cast<float>(cloud_drawn_cover(w));
+    // The weather's own cover: the towers keep their gaps; where it rains the renderer closes the deck under them
+    // (cloud_drawn_cover, clouds.slang's rain_deck).
+    c.cover = static_cast<float>(w.cloud_cover);
     c.kind = render::cloud_kind(c.cover, static_cast<float>(w.cloud_type));
     c.rain = render::cloud_rain(static_cast<float>(w.precipitation));
     c.storm = static_cast<float>(w.storm);

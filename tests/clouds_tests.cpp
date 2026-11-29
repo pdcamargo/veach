@@ -179,7 +179,7 @@ TEST_CASE("[clouds.AC6] the toolbox's clouds are its canonical weather's: cover,
     REQUIRE(f->local.columns->size() == std::size_t{f->local.size} * f->local.size);
     // Every local texel is the canonical weather where the systems wind it from (cloud_weather_place): the mean of
     // 2 x 2 to 6 x 6 samples (more where texels are wider) spread evenly over the texel of the focused square (its
-    // texels crowd toward the camera), the cover closed where it rains (cloud_drawn_cover), smoothed with its neighbors
+    // texels crowd toward the camera), smoothed with its neighbors
     // (1 2 1 binomial), at the universe's tick (the map was built a frame or two earlier: the weather moved by a tick).
     REQUIRE(f->local.focus > 0.0);
     const auto model = weather.model(home.index);
@@ -207,7 +207,7 @@ TEST_CASE("[clouds.AC6] the toolbox's clouds are its canonical weather's: cover,
             CHECK(u >= static_cast<double>(i) - 1e-6);
             CHECK(u <= static_cast<double>(i + 1) + 1e-6);
             const vs::WeatherSample w = model->sample(tick, vs::cloud_weather_place(tick, d) * home.radius, 10.0);
-            cover += vs::cloud_drawn_cover(w) / static_cast<double>(count);
+            cover += w.cloud_cover / static_cast<double>(count);
             rain += vr::cloud_rain(static_cast<float>(w.precipitation)) / static_cast<double>(count);
         }
         return std::pair{cover, rain};
@@ -350,8 +350,8 @@ TEST_CASE("[clouds.AC10] where it rains the sky drawn over it is closed: a storm
     w.precipitation = 0.0;
     CHECK(vs::cloud_drawn_cover(w) == 0.0);  // clear stays clear
 
-    // The slice's storm bookmark: the local map's texel over the camera holds the storm (overcast, raining,
-    // cumulonimbus), as the weather at the camera does.
+    // The slice's storm bookmark: the local map's texel over the camera holds the storm (raining hard enough for the
+    // renderer's deck to close, cumulonimbus), as the weather at the camera does, not the cumulus around it.
     const std::vector<std::string> args{"--project", std::string(VEACH_SOURCE_DIR) + "/apps/slice", "--headless",
                                         "--script", "scripts/slice_storm.luau"};
     const std::vector<std::string_view> views(args.begin(), args.end());
@@ -386,8 +386,9 @@ TEST_CASE("[clouds.AC10] where it rains the sky drawn over it is closed: a storm
     const vr::CloudColumn& c = (*f->local.columns)[mid * f->local.size + mid];
     MESSAGE(std::format("over the storm: cover {:.2f} kind {:.2f} rain {:.2f}; at the camera {:.1f} mm/h", c.cover,
                         c.kind, c.rain, here.precipitation));
-    CHECK(c.cover > 0.95f);
-    CHECK(c.rain > 0.6f);
+    CHECK(c.cover > 0.5f);
+    CHECK(c.kind > 0.8f);
+    CHECK(c.rain > 0.6f);  // above 0.63 the deck under the towers is closed (clouds.slang's rain_closure)
     engine.shutdown();
 }
 

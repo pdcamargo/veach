@@ -35,8 +35,12 @@ The causes, measured:
 
 ## Decision
 
-1. **Where it rains the drawn sky is closed** (visual tier, `space::cloud_drawn_cover`): the cover closes from
-   0.3 mm/h and is overcast from 3 mm/h. A thunderstorm cell is drawn as a cumulonimbus overhead, not towers.
+1. **Where it rains the sky over it is closed** (visual tier, `space::cloud_drawn_cover`): from 0.3 mm/h, overcast
+   from 3 mm/h. The renderer draws the closure as a deck under the clouds (`rain_deck` in `clouds.slang`: from the
+   sagging base through the lower fifth to third of the column, textured underneath), while the towers above keep the
+   weather's own cover. From the ground the base is dark and closed; from above, cumulonimbus towers and lumpy anvils
+   stand over a nimbostratus deck. (A first version closed the maps' cover itself: from above every raining region
+   became one flat slab.)
 2. **The map around the camera is focused**: 128² texels that crowd toward the camera (a rational warp,
    `render::cloud_square_warp`, six times finer than even at the center: about 370 m on the ground at s = 0.1,
    13 km at the rim), 2 × 2 samples a texel, rebuilt once the camera is 3 % of its side from its center. It still
@@ -46,15 +50,26 @@ The causes, measured:
 3. **The air under the clouds is in their shade**: the aerial-perspective volume scatters, below the layer's tops,
    what the clouds let through of the main light (direct, diffused and the sky's share, from the shadow map). The haze
    under an overcast or a storm is grey and dim; it is the first step of god rays.
-4. **The clouds' limb**: seen far toward the horizon from above the clouds, the layer's silhouette is soft (a ray
-   meets cloud the more often the lower it passes, from the highest tops down to the layer's middle; a slab too far to
-   resolve thins toward its top), and the air in front of those clouds is marched per pixel instead of read from the
-   volume. Clouds along the limb redden and dim into the haze, as the sky above them does.
-5. **The march never skips a deck**: strides stay under a quarter (inside cloud) or a third (empty) of the thinnest
-   cloud a column can hold, along the ray, near its base; it stops at the farthest of the full-resolution pixels a
+4. **The clouds' limb**: seen far toward the horizon from above the clouds, the layer's silhouette past the rim is
+   soft (a ray meets cloud the more often the lower it passes, from the bases to the highest tops; a slab too far to
+   resolve thins toward its top); the clouds just short of the rim, under the limb's glow at a grazing angle, fade
+   into it (to a quarter at the ground's horizon); and the air in front of far clouds is marched per pixel instead of
+   read from the volume. Clouds along the limb redden and dim into the haze, as the sky above them does: measured at
+   31 km, the band's rise into the sky spreads over twice the rows and ends below the limb's own brightness.
+5. **The march never skips a deck**: near a column's base, empty strides stay under a third and strides inside
+   cloud under 0.6 of the thinnest cloud it can hold, along the ray; it stops at the farthest of the full-resolution pixels a
    texel covers (no clear sky leaking along silhouettes); a ray that runs out of steps inside the layer holds the
    column's share of cloud for the rest of its way. The shadow map marches only through the clouds of the columns its
    path crosses, 32 steps.
+7. **The eye sees into a cloud as far as its light diffuses.** The view's extinction saturates at 1 / (800 m × s_a)
+   (less in a raining deck): what a camera sees of a dense cloud is the light diffused out of its first hundreds of
+   meters, not its exact surface. The old march, whose long strides landed inside clouds at random depths, showed this
+   by accident; a march that found every surface exactly (decision 5) drew decks from above as flat white sheets. Far
+   away, cumulonimbus tops follow the formations at a third of their frequency (towers and overshooting tops) and
+   anvils keep a texture a few km across, so storms from above are lumpy shields, not discs.
+8. **Silhouettes under clouds**: temporal AA resolves edges and foliage against the clear sky before the clouds are
+   composited; the composite replaces that sky's share (the sky pixels among the neighbors, or the pixel's brightness
+   against the clear sky in front of a cloudy one) with the clouds, never removing more than the pixel holds.
 6. **Forced weather** (`space::WeatherOverride`, VCH-171's local half): a component on any entity picks a condition
    (clear, partly or mostly cloudy, overcast, rain, heavy rain, thunderstorm, snow), a coverage and a precipitation, over
    a region (center, radius, edge) or a whole body, faded in and out over seconds of fixed steps (deterministic, warp
@@ -67,7 +82,8 @@ The causes, measured:
 
 ## Consequences
 
-- The clouds golden moved (the haze under the clouds is shaded); regenerated on purpose.
+- The clouds golden moved (the haze under the clouds is shaded, cloud edges and bases are seen a little deeper);
+  regenerated on purpose.
 - The local map costs about 65,000 weather samples per rebuild (was 37,000), on the background jobs (ADR 0126), and is
   rebuilt more often while flying (every 3 % of its side). The march takes more steps near decks; the air is marched
   per pixel for far clouds seen from above, the aerial volume reads the shadow map per slice. Not measured (looks

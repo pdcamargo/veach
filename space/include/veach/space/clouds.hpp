@@ -20,8 +20,10 @@ class Weather;
 /// maps sample the weather there, and so do the rain and snow particles, so they fall under the clouds drawn raining.
 [[nodiscard]] math::dvec3 cloud_weather_place(const WeatherTick& w, const math::dvec3& up);
 
-/// The cover the clouds over a column are drawn with: the weather's, closing where it rains (from 0.3 mm/h, overcast
-/// from 3 mm/h), so the sky over hard rain is never blue between towers (visual tier).
+/// The cover of the sky seen from under a column: the weather's, closing where it rains (from 0.3 mm/h, overcast from
+/// 3 mm/h), so the sky over hard rain is never blue between towers (visual tier). The renderer draws the closure as a
+/// deck under the clouds (clouds.slang's rain_deck, the same thresholds on the map's rain); the towers above keep the
+/// weather's cover.
 [[nodiscard]] double cloud_drawn_cover(const WeatherSample& w);
 
 /// Where the map around the camera samples the weather: texel by texel (row j, then column i), a grid of body-fixed

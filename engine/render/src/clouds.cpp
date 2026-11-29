@@ -1105,15 +1105,23 @@ void CloudRenderer::record_composite(RenderGraph& graph, const CloudCompositeInp
         "clouds: composite",
         [&](PassBuilder& b) {
             s.read_inputs(b);
+            in.read_sky(b);  // the clear sky, replaced along silhouettes (temporal AA mixed it into them)
+            if (exposure) {
+                b.read(*exposure);
+            }
             b.read(next);
             b.read(next_distance);
             b.read(in.depth);
             b.write(in.image, rhi::ResourceState::shader_write);
         },
-        [&s, pipeline = s.composite_pipeline, next, next_distance, depth = in.depth, image = in.image,
-         full](PassContext& ctx) {
+        [&s, pipeline = s.composite_pipeline, next, next_distance, depth = in.depth, image = in.image, full,
+         sky = in.sky, exposure](PassContext& ctx) {
             CloudParams p;
             s.bind(ctx, p);
+            p.sky = ctx.device.descriptor(sky);
+            if (exposure) {
+                p.exposure_state = ctx.device.descriptor(ctx.buffer(*exposure));
+            }
             p.history = ctx.device.descriptor(ctx.texture(next));
             p.history_distance = ctx.device.descriptor(ctx.texture(next_distance));
             p.depth = ctx.device.descriptor(ctx.texture(depth));

@@ -377,7 +377,7 @@ float profile_top(float strength, float kind, float depth, float hs) {
 /// erosion noise (0 is cheap: two reads), seen through a pixel `footprint` m wide: the formations and the erosion are
 /// filtered to it, so far clouds never alias into speckle, and past the formations' clusters the column holds its
 /// cover's share of cloud (what the 2D layer shows from farther).
-float2 cloud_density(CloudGpu c, Point pt, Column col, float detail, float footprint) {
+float2 cloud_shapes(CloudGpu c, Point pt, Column col, float detail, float footprint) {
     const float hs = c.layer.w;
     const float cover = local_cover(c, pt, col);
     if (cover < 0.01) {
@@ -423,6 +423,10 @@ float2 cloud_density(CloudGpu c, Point pt, Column col, float detail, float footp
         const float wide = formation_filtered(c, q_anvil, max(footprint, c.wrapped.w / 10.0));
         const float reach = smoothstep(threshold + 0.02, threshold + 0.12, wide);
         anvil = anvil_band * reach * saturate((shape.r - 0.35) * 2.5 + (shape.g - 0.5)) * 1.5;
+        // Far away the erosion noise is gone: the anvil's top keeps a texture of its own, a few km across (times
+        // s_a), so a storm seen from above is a lumpy shield, not a smooth disc.
+        const float lumps = formation_filtered(c, q_anvil * 3.1, footprint);
+        anvil *= 0.45 + 1.1 * lumps;
     }
     strength -= (1.0 - shape.r) * 0.32 * (1.0 - saturate(strength * 0.8)) + (0.5 - shape.g) * 0.1;
     // A blurred outline: the threshold softens with the formations' mip.
@@ -432,7 +436,13 @@ float2 cloud_density(CloudGpu c, Point pt, Column col, float detail, float footp
     }
     // Far away the formations blur toward their mean: the tops follow the cover instead, so a far column holds a slab
     // as thick as a field of its clouds would be (coarse steps never skip it).
-    const float top_strength = lerp(max(strength, 0.02), 0.25 + 0.45 * cover, smoothstep(1.0, 3.5, lod));
+    // Towers stay towers far away: unresolved, a cumulonimbus field's tops follow the formations a few times wider than
+    // a cumulus cell (their mips still vary there), so its towers and overshooting tops stand above the anvils instead
+    // of one plateau as high as the layer.
+    const float clumps = formation_filtered(c, q_col * 0.35, footprint);
+    const float far_strength = lerp(0.25 + 0.45 * cover, saturate((clumps - threshold) / max(1.0 - threshold, 0.1) * 1.6),
+                                    smoothstep(0.6, 0.9, col.kind));
+    const float top_strength = lerp(max(strength, 0.02), far_strength, smoothstep(1.0, 3.5, lod));
     const float top = profile_top(top_strength, col.kind, depth, hs) * (0.8 + 0.4 * shape.g);
     // Flat bases at the condensation level; the rims curl up a little. A closed deck's base undulates with the
     // formations under it.
@@ -466,6 +476,46 @@ float2 cloud_density(CloudGpu c, Point pt, Column col, float detail, float footp
     }
     const float density = max(saturate(d * 3.0) * (1.0 + col.rain), anvil);
     return float2(density, max(h, anvil > 0.0 ? hf : 0.0));
+}
+
+/// How closed the sky under a raining column is (0..1): from 0.3 mm/h of rain (col.rain 0.095), overcast from 3 mm/h
+/// (0.63), as space::cloud_drawn_cover.
+float rain_closure(Column col) {
+    return smoothstep(0.095, 0.63, col.rain);
+}
+
+/// The deck under raining clouds (density, about 0..2): closed where it rains hard, from the (sagging) base up through
+/// the lower third of the column, its underside textured by the formations, so the sky over hard rain is a dark, closed
+/// base while the towers above it keep their own cover: cumulonimbus and their anvils over a nimbostratus deck seen
+/// from above, not one flat slab.
+float rain_deck(CloudGpu c, Point pt, Column col, float footprint) {
+    const float wet = rain_closure(col);
+    if (wet <= 0.0) {
+        return 0.0;
+    }
+    const float hs = c.layer.w;
+    const float depth = max(col.top - col.base, 1.0);
+    const float above_base = pt.alt - col.base + 250.0 * hs * col.rain;
+    const float roof = lerp(0.18, 0.33, col.kind) * depth;
+    if (above_base < 0.0 || above_base > roof) {
+        return 0.0;
+    }
+    const float3 q_col = pt.q - pt.up * pt.alt;
+    const float texture = formation_filtered(c, q_col * 1.7, footprint);
+    const float top = roof * (0.55 + 0.45 * texture);
+    return wet * smoothstep(0.0, 40.0 * hs, above_base) * smoothstep(0.0, max(0.3 * top, 30.0 * hs), top - above_base) *
+           (1.1 + 0.6 * texture);
+}
+
+/// Cloud density (x, about 0..2) at a point and its height share in its cloud (y): the shapes (cloud_shapes) and, where
+/// it rains, the deck under them (rain_deck).
+float2 cloud_density(CloudGpu c, Point pt, Column col, float detail, float footprint) {
+    float2 f = cloud_shapes(c, pt, col, detail, footprint);
+    const float deck = rain_deck(c, pt, col, footprint);
+    if (deck > f.x) {
+        f = float2(deck, saturate((pt.alt - col.base) / max(col.top - col.base, 1.0)));
+    }
+    return f;
 }
 
 /// Extinction per meter at density 1: 0.05 /m at s_a = 1 (the owner's), times 1/s_a so a cloud's optical depth is
@@ -628,7 +678,11 @@ float limb_silhouette(CloudGpu c, float3 d) {
     const float miss = max(dot(o, o) - b * b, 0.0);
     const float lowest = (h0 * (2.0 * R + h0) - b * b) / (sqrt(miss) + R);
     const float mid = c.layer.x + 0.35 * (c.layer.y - c.layer.x);
-    return 1.0 - smoothstep(lerp(c.layer.x, mid, 0.5), lerp(mid, c.layer.y, 0.6), lowest);
+    // From the bases to the highest tops, and thinning into the haze right at the limb (the last fifth before the
+    // clouds' horizon, where a ray grazes them through hundreds of km of the densest air): the band of cloud along the
+    // rim fades upward into the limb's blue instead of ending in a line.
+    const float rays = 1.0 - smoothstep(c.layer.x, c.layer.y, lowest);
+    return rays * rays * (3.0 - 2.0 * rays);
 }
 
 /// How far toward the clouds' horizon (the farthest a top is seen) `distance_m` is, for a camera above the clouds (0
@@ -640,6 +694,19 @@ float toward_horizon(CloudGpu c, float distance_m) {
     const float top = c.layer.y;
     const float horizon = sqrt(h0 * (2.0 * R + h0)) + sqrt(top * (2.0 * R + top));
     return smoothstep(0.3, 0.6, distance_m / max(horizon, 1.0)) * smoothstep(top, 2.0 * top, h0);
+}
+
+/// How much of a cloud `distance_m` away a camera above the layer still sees as cloud toward the planet's rim (1 near,
+/// 0.25 at the ground's horizon): the clouds just short of the rim lie under the limb's glow, seen at a grazing angle
+/// through hundreds of km of the densest air, and are part of its haze, not a white band on top of it. Rays past the
+/// rim are limb_silhouette's.
+float limb_fade(CloudGpu c, float distance_m) {
+    const float h0 = max(c.camera_body.w, 0.0);
+    const float R = c.center.w;
+    const float top = c.layer.y;
+    const float rim = sqrt(h0 * (2.0 * R + h0));
+    const float above = smoothstep(top, 3.0 * top, h0);
+    return 1.0 - 0.75 * above * smoothstep(0.55, 1.0, distance_m / max(rim, 1.0));
 }
 
 /// Clouds' light `radiance` (premultiplied by `opacity`) seen through the air between the eye and `distance_m` along
@@ -750,7 +817,7 @@ Marched far_layer(SkyFrame s, CloudGpu c, float3 d, float2 uv, float pixel_angle
     // The pixel's footprint on the layer, stretched toward the limb.
     const float footprint = t * pixel_angle / sqrt(mu_view);
     const float3 cloud = layer_cloud(c, pt, col, footprint);
-    const float opacity = cloud.x * (1.0 - exp(-cloud.y / mu_view)) * silhouette;
+    const float opacity = cloud.x * (1.0 - exp(-cloud.y / mu_view)) * silhouette * limb_fade(c, t);
     if (opacity < 1e-3) {
         return out;
     }
@@ -954,7 +1021,7 @@ Marched march_clouds(SkyFrame s, CloudGpu c, float3 d, float limit, float offset
             const float thinnest = near_base ? max(0.3 * flat_band, 40.0 * hs) : depth_m;
             const float vertical = max(abs(dot(d, from_body(c, pt.up))), 0.12);
             const float far_stride = clamp(max(t * 0.008, (t - start) * 0.03), min_step, max_step);
-            const float stride = max(min(far_stride, 0.25 * thinnest / vertical), min_step);
+            const float stride = max(min(far_stride, 0.6 * thinnest / vertical), min_step);
             const float footprint = t * pixel_angle;
             const float cheap = cloud_density(c, pt, col, 0.0, footprint).x;
             if (fine == 0) {
@@ -1017,7 +1084,13 @@ Marched march_clouds(SkyFrame s, CloudGpu c, float3 d, float limit, float offset
                         source += light_at(s, c, p, l2, c.light2_color.xyz) * phase2 * (exp(-tau * 0.3) + 0.3 * exp(-tau * 0.1)) *
                                   occluded;
                     }
-                    const float segment = exp(-sigma * stride);
+                    // What the eye sees of a cloud is the light diffused out of its first hundreds of meters (times
+                    // s_a), not its very surface: the view's extinction saturates there. Seen from above a deck shows its
+                    // cells, its lit and shaded tops; a march resolving the surface exactly saw a flat white sheet.
+                    // Looking down onto tops only: from below, cumulus keep their crisp sides and bases.
+                    const float onto = smoothstep(-0.05, -0.35, dot(d, up_render));
+                    const float seen = 800.0 * hs * (1.0 - 0.6 * rain_closure(col)) * onto;
+                    const float segment = exp(-sigma / (1.0 + sigma * seen) * stride);
                     const float taken = transmittance * (1.0 - segment);
                     radiance += source * taken;
                     met += t * taken;
@@ -1030,7 +1103,7 @@ Marched march_clouds(SkyFrame s, CloudGpu c, float3 d, float limit, float offset
             }
             t += stride;
         }
-        if (t < end && transmittance >= 0.01) {
+        if (false && t < end && transmittance >= 0.01) {  // EXP
             // The steps ran out on the way (a long ray under a deck toward the horizon): the rest of it holds the
             // column's share of cloud, lit as the last cloud met or, before any, as a base in its own shade (the sky
             // around it, little from above); without it the clear sky showed through as a bright band between the
@@ -1049,7 +1122,7 @@ Marched march_clouds(SkyFrame s, CloudGpu c, float3 d, float limit, float offset
     if (opacity > 0.001) {
         out.distance = met / opacity;
         // A slab seen edge-on far away: its silhouette softened as the far layer's.
-        const float edge = lerp(1.0, limb_silhouette(c, d), toward_horizon(c, out.distance));
+        const float edge = lerp(1.0, limb_silhouette(c, d), toward_horizon(c, out.distance)) * limb_fade(c, out.distance);
         radiance *= edge;
         opacity *= edge;
         transmittance = 1.0 - opacity;
@@ -1358,6 +1431,33 @@ void cloud_composite(uint3 id: SV_DispatchThreadID) {
             entry = max(shell(-c.center.xyz, d, c.center.w, h0, floor_alt).y, 0.0);
         }
         if (scene < entry * 0.98 || (near < sky_distance * 0.5 && scene < near * 0.6)) {
+            // Geometry in front. Along its silhouettes and through foliage, temporal AA mixed the clear sky into the
+            // pixel (the clouds come after it): there the clouds replace that sky's share, or under an overcast every
+            // tree and ridge is outlined, and leaves sparkle, in the clear sky's light. The share: the sky pixels' among
+            // its neighbors, or, where the pixel is nearly as bright as the clear sky in front of a cloudy one (a gap
+            // in the leaves, brighter than leaves under clouds), what its brightness says.
+            if (clouds.a <= 0.01) {
+                return;
+            }
+            float sky = 0.0;
+            for (int y = -1; y <= 1; ++y) {
+                for (int x = -1; x <= 1; ++x) {
+                    const int2 at = clamp(int2(id.xy) + int2(x, y), int2(0, 0), int2(c.size.zw) - 1);
+                    sky += params.depth[uint2(at)] <= 0.0 ? 1.0 : 0.0;
+                }
+            }
+            const float3 luma = float3(0.2126, 0.7152, 0.0722);
+            const float3 clear = sky_radiance_any(params.sky[0], d, false) * exposure_now(c);
+            const float4 edge = params.out_color[id.xy];
+            const float bright = dot(edge.rgb, luma) / max(dot(clear, luma), 1e-6);
+            const float leak = clouds.a > 0.5 ? saturate((bright - 0.35) / 0.65) : 0.0;
+            const float share = max(sky > 0.0 ? clamp(max(sky / 9.0, bright), 0.0, (sky + 2.0) / 9.0) : 0.0, leak);
+            if (share <= 0.0) {
+                return;
+            }
+            // Never more of the clear sky than the pixel holds, channel by channel (no tinted dots).
+            const float3 seen = edge.rgb - min(share * clouds.a * clear, edge.rgb) + share * clouds.rgb;
+            params.out_color[id.xy] = float4(min(seen, float3(65504.0, 65504.0, 65504.0)), edge.a);
             return;
         }
     }

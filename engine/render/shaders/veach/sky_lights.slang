@@ -139,6 +139,9 @@ float3 sky_light_irradiance(SkyFrame s, LightRecord light, float3 position, floa
         const float bottom = min(s.atmosphere.planet.x, length(p) * 0.999999);
         e *= sky_air_toward(s, p, l) * sky_disk_past(p, l, radius, float4(0.0, 0.0, 0.0, bottom));
     }
+    if (any(e > 0.0) && s.cloud_center.w > 0.0) {
+        e *= cloud_light(s, position, camera, l).x;  // the clouds' shadow (docs/specs/clouds/spec.md)
+    }
     if (sun && any(e > 0.0)) {
         [unroll]
         for (uint k = 0; k < planet_max_occluders; ++k) {

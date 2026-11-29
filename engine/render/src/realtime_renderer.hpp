@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 
 namespace veach::render {
 
@@ -43,6 +44,10 @@ struct RealtimeScene {
     rhi::BufferHandle sky;                       ///< SkyFrame (ADR 0038)
     std::function<void(PassBuilder&)> read_sky;  ///< declares it and the sky's LUTs
     bool still = false;  ///< nothing in the scene moved, came, went or changed since the frame before
+    /// Draws over the image after temporal AA and the space backdrop, before bloom and metering (the clouds,
+    /// clouds_renderer.hpp): the image (written in place), the depth and the exposure state. Optional.
+    std::function<void(RenderGraph&, GraphResource image, GraphResource depth, std::optional<GraphResource> exposure)>
+        composite_sky;
 };
 
 class RealtimeRenderer {

@@ -1364,6 +1364,12 @@ void RealtimeRenderer::record(RenderGraph& graph, const FrameContext& frame, con
             });
     }
 
+    // ---- the clouds (docs/specs/clouds/spec.md): over the backdrop and the sky, after temporal AA (they keep their
+    // own history), before bloom and metering.
+    if (scene.composite_sky) {
+        scene.composite_sky(graph, image, depth, exposure_state);
+    }
+
     // ---- bloom (docs/specs/bloom/spec.md): the glow of the image as shown, the backdrop included, before the display
     // transform blends it in. Metering below reads the image without it.
     const std::optional<BloomResult> bloom = s.bloom.record(graph, image, view, width, height);

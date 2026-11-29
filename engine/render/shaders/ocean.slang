@@ -1125,6 +1125,8 @@ OceanOut ocean_fs(OceanVertex in) {
         const bool per_receiver = sky_light_direction(sky, veach_scene.lights[i], p, origin, l);
         if (per_receiver) {
             irradiance = sky_light_irradiance(sky, veach_scene.lights[i], p, origin, l);
+        } else if (veach_scene.lights[i].kind == light_directional && sky.cloud_center.w > 0.0) {
+            irradiance *= cloud_light(sky, p, origin, l).x;  // the clouds' shadow
         }
         sun_irradiance += irradiance * max(dot(up_render, l), 0.0);
         if (dot(normal, l) > 0.0) {

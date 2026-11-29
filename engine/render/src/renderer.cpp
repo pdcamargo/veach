@@ -9,6 +9,7 @@
 #include <veach/ecs/services.hpp>
 #include <veach/platform/platform_module.hpp>
 #include <veach/platform/window.hpp>
+#include <veach/render/clouds.hpp>
 #include <veach/render/png.hpp>
 
 #include "atmosphere.hpp"
@@ -448,6 +449,9 @@ Renderer::Renderer(rhi::Device& device) : device_(device), pool_(device), readba
         });
         resolve_sky(world, out);
     });
+    // The clouds without a module that knows the weather: the Clouds component's fields everywhere, moved by its
+    // wind (veach/render/clouds.hpp). A module's extractor registered later replaces the frame.
+    add_extractor("clouds", cloud_extractor());
 }
 
 Renderer::~Renderer() {
@@ -856,6 +860,33 @@ RenderModule::RenderModule(World& world) {
         .member(&OceanLook::sediment, "sediment")
         .member(&OceanLook::tint, "tint")
         .member(&OceanLook::shore, "shore")
+        .add<Scriptable>();
+    world.component<Clouds>()
+        .member(&Clouds::enabled, "enabled")
+        .member(&Clouds::coverage, "coverage")
+        .member(&Clouds::coverage_bias, "coverage_bias")
+        .member(&Clouds::kind, "kind")
+        .member(&Clouds::precipitation, "precipitation")
+        .member(&Clouds::base, "base")
+        .member(&Clouds::thickness, "thickness")
+        .member(&Clouds::density, "density")
+        .member(&Clouds::shape_scale, "shape_scale")
+        .member(&Clouds::cirrus, "cirrus")
+        .member(&Clouds::wind_speed, "wind_speed")
+        .member(&Clouds::wind_heading, "wind_heading")
+        .member(&Clouds::shadows, "shadows")
+        .member(&Clouds::shadow_strength, "shadow_strength")
+        .member(&Clouds::evolution, "evolution")
+        .member(&Clouds::quality, "quality")
+        .add<Scriptable>();
+    world.component<Aurora>()
+        .member(&Aurora::enabled, "enabled")
+        .member(&Aurora::intensity, "intensity")
+        .member(&Aurora::activity, "activity")
+        .member(&Aurora::oval_latitude, "oval_latitude")
+        .member(&Aurora::speed, "speed")
+        .member(&Aurora::green, "green")
+        .member(&Aurora::red, "red")
         .add<Scriptable>();
     world.observer<const SceneInstance>("SpawnSceneInstances")
         .event(flecs::OnSet)

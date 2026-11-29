@@ -7,6 +7,7 @@
 
 #include <veach/core/error.hpp>
 #include <veach/render/atmosphere.hpp>
+#include <veach/render/clouds.hpp>
 #include <veach/render/render_graph.hpp>
 #include <veach/render/renderer.hpp>
 #include <veach/render/scene.hpp>
@@ -33,7 +34,9 @@ public:
 
     [[nodiscard]] Result<> prepare(rhi::Device& device);
     /// Builds this frame's tables for `view` (the physical sky only) and uploads its SkyFrame.
-    [[nodiscard]] SkyResources record(RenderGraph& graph, const ResolvedSky& sky, const RenderView& view);
+    /// `clouds`: the clouds' shadow map for the SkyFrame's cloud block (none: no clouds).
+    [[nodiscard]] SkyResources record(RenderGraph& graph, const ResolvedSky& sky, const RenderView& view,
+                                      const CloudShadowInfo* clouds = nullptr);
     /// Media whose transmittance and multiple-scattering tables were built so far (AtmosphereLutCache::builds).
     [[nodiscard]] std::uint64_t medium_builds() const;
 

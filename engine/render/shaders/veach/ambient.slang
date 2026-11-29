@@ -90,8 +90,9 @@ struct AmbientSun {
     AmbientSh sh;
 };
 
-/// Sun `i` of the physical sky at `position` (render space, meters).
-AmbientSun ambient_sun(SkyFrame s, float3 position, float3 camera, uint i) {
+/// Sun `i` of the physical sky at `position` (render space, meters). `under_clouds`: the clouds over the point dim
+/// the sky's light and add the sun's light they diffuse (cloud_light; the clouds' own lighting turns it off).
+AmbientSun ambient_sun(SkyFrame s, float3 position, float3 camera, uint i, bool under_clouds = true) {
     const float bottom = s.atmosphere.planet.x;
     const float thickness = s.atmosphere.planet.y - bottom;
     const float3 p = s.origin.xyz + (position - camera) * 0.001;  // km from the planet's center
@@ -119,6 +120,21 @@ AmbientSun ambient_sun(SkyFrame s, float3 position, float3 camera, uint i) {
         sun.color *= planet_sun_visible(s, p, i);
     }
     sun.sh = ambient_sh_at(s, mu, t);
+    if (under_clouds && s.cloud_center.w > 0.0) {
+        const float3 through = cloud_light(s, position, camera, l);
+        [unroll]
+        for (uint k = 0; k < 6; ++k) {
+            sun.sh.c[k] *= through.z;
+        }
+        // The sun's light the cloud diffuses arrives about evenly from the sky above: radiance L per lux of the sun,
+        // L = E mu T / pi, into the SH bands of a uniform upper hemisphere (Y00: L sqrt(pi), Y10: L pi 0.4886).
+        if (through.y > 0.0 && mu > 0.0) {
+            const float3 air = sample_transmittance(s, clamp(r, bottom, s.atmosphere.planet.y), mu);
+            const float3 radiance = air * (through.y * mu / 3.14159265);
+            sun.sh.c[0] += radiance * 1.7724539;
+            sun.sh.c[1] += radiance * 1.5349850;
+        }
+    }
     return sun;
 }
 

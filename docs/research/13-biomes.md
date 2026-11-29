@@ -126,7 +126,7 @@ so keys, Luau and MCP drive it the same way; `planet_find` aims the camera, `pla
 | Phase | Contents | Status |
 |---|---|---|
 | 1 | Data model, catalog, built-ins converted from the four biome sets (16 biomes on 4 planet types), feature kinds (continents, basins, detail, volcanoes, craters, canyons and river valleys, mesas, dunes, flats, caves, raw graphs), hooks, hot reload, the lab, the MCP tools, the slice planet on biomes | built (VCH-158) |
-| 2 | Scatter engine from scatter sets (VCH-159); water and coastlines (VCH-155); more features: trenches, overhangs and arches, sinkholes, glacial valleys, swamps with water, erosion-like channels; Luau feature builders; the lab on moons and other bodies (VCH-160) | backlog |
+| 2 | Scatter engine from scatter sets (VCH-159: built, [ADR 0123](../adr/0123-scatter-as-data-in-tiers.md)); water and coastlines (VCH-155); more features: trenches, overhangs and arches, sinkholes, glacial valleys, swamps with water, erosion-like channels; Luau feature builders; the lab on moons and other bodies (VCH-160) | backlog |
 | 3 | The climate stage replacing the stand-in; more surface layers per body (VCH-146); tighter terrain bounds (VCH-161); vendoring files into saves; a visual node editor over the same data (VCH-151) | backlog |
 
 ## Measured

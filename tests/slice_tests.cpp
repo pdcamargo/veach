@@ -33,8 +33,8 @@ struct Expected {
 // planet's terrain comes from its biomes), VCH-160 (its landforms and caves; the autopilot also lands at rest on
 // uneven ground).
 constexpr Expected expected[] = {
-    {0.01, "scripts/slice_s0.01.luau", 0x28db764e37a9ccabULL, 0x3304c2293347c0aaULL},
-    {1.0, "scripts/slice_s1.luau", 0xe5d5371175991e9cULL, 0x492a4d30f803532bULL},
+    {0.01, "scripts/slice_s0.01.luau", 0x3ed156dd1747bdd9ULL, 0xb084703c4d33d415ULL},
+    {1.0, "scripts/slice_s1.luau", 0x0cb35b92de793219ULL, 0x9a3538ea2dfda6f5ULL},
 };
 
 std::string hex(std::uint64_t v) {

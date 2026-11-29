@@ -18,6 +18,7 @@ veach_add_engine_library(render
         src/png.cpp
         src/readback.cpp
         src/render_graph.cpp
+        src/text.cpp
         src/upload.cpp
         src/renderer.cpp
     PUBLIC_DEPS veach::ecs veach::rhi veach::asset
@@ -95,6 +96,8 @@ veach_add_shader(veach_render shaders/particles.slang
     ENTRIES particles_reset:compute particles_begin:compute particles_emit:compute particles_update:compute
             particles_finish:compute particles_scatter:compute particles_vs:vertex particles_fs:fragment
     INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/shaders/default_materials")
+# The screen-space text overlay: panels, shadows and glyphs over the finished frame (text.cpp, VCH-192).
+veach_add_shader(veach_render shaders/text.slang ENTRIES text_vs:vertex text_fs:fragment)
 veach_shader_library(veach_render NAMESPACE veach_render_shaders)
 # png.cpp compiles stb's implementation; its warnings are not ours.
 set_source_files_properties(src/png.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)

@@ -15,7 +15,7 @@ tracing ([ADR 0039](../adr/0039-realtime-renderer-is-raster-pbr.md)). It is a GP
 
 ```
 Extract:  extractors read components   ->  RenderWorld (renderer-owned, rebuilt every frame)
-Render:   RenderGraph: "clear" -> every RenderFeature::record() -> "present" / "screenshot"
+Render:   RenderGraph: "clear" -> every RenderFeature::record() -> the overlays' record() -> "present" / "screenshot"
           compile (order, culling, barriers) -> execute into one CommandList -> submit
 ```
 
@@ -88,6 +88,16 @@ Rules:
   `color_target(..., LoadOp::load)` or write it as a storage texture from compute (`shader_write`).
 - See what the graph decided: `--log-level debug` prints `RenderGraph::describe()` (order, culled passes,
   barriers) whenever it changes.
+
+## Overlays: drawn over the finished frame
+
+Features record in registration order, and an app usually registers its scene renderer after the engine's modules.
+A feature that must draw over the finished, display-referred image (a HUD, a debug label) returns true from
+`RenderFeature::overlay()`: `Renderer::render` records every other feature first, then the overlays, each group in
+registration order. An overlay draws into `frame.scene_color` with `LoadOp::load` and must not write anything a later
+feature reads. The screen-space text overlay is the example: `render::TextRenderer` (`src/text.cpp`,
+`shaders/text.slang`, [spec](../specs/text-overlay/spec.md)), which draws every `ScreenText` component as one
+instanced pass, "text overlay".
 
 ## The transparent stage: forward surfaces
 

@@ -315,6 +315,17 @@ C++ components tagged `veach::Scriptable` (all fields Luau-representable). The e
   ```lua
   camera:set(veach.components.SpaceBackdrop, { seed = 7, visible = true, exposure_compensation = 4, exposure_follow = 0.1 })
   ```
+- `ScreenText` (on any entity, no Transform needed): a block of text over the finished frame, in an 8x8 bitmap font
+  with a dark panel behind it and a drop shadow under every glyph. `text` (lines split by `"\n"`; printable ASCII and
+  `°`, anything else draws a box), `anchor` (`"top_left"` default, `"top"`, `"top_right"`, `"left"`, `"center"`,
+  `"right"`, `"bottom_left"`, `"bottom"`, `"bottom_right"`), `offset` (`{ x, y }` pixels inward from that corner or
+  edge, default 16, 16), `scale` (pixels per font pixel; 0, the default, picks 1 at 720p, 2 at 1080p...), `color`
+  (display-referred), `opacity`, `background` (the panel's opacity, 0.55; 0: none) and `visible`. Blocks draw in
+  entity-id order. See [text overlay](../specs/text-overlay/spec.md).
+
+  ```lua
+  veach.spawn("hud"):set(veach.components.ScreenText, { text = "ALT 1.2 km\n-12 °C", anchor = "top_right" })
+  ```
 
 ```lua
 local camera = veach.spawn("camera")

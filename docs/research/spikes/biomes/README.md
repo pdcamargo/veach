@@ -1,4 +1,4 @@
-# Biomes and terrain features: findings (phase 1, VCH-158; phase 2, VCH-160 and VCH-161)
+# Biomes and terrain features: findings (phase 1, VCH-158; phase 2, VCH-160 and VCH-161; phase 3, VCH-160 and VCH-168)
 
 VCH-158, [spec](../../../specs/biomes/spec.md), [ADR 0103](../../../adr/0103-biomes-and-terrain-features.md),
 [design](../../13-biomes.md). Every shot is the planet lab on the slice planet (seed 42, `S:1000400100008000`,
@@ -158,3 +158,86 @@ What it showed:
   legacy planetary band stays 3D and at s = 0.01 can leave pockets of air deep under high ground (VCH-167).
 - **A bright horizontal line** crosses many near-ground shots at the horizon's height: a renderer artifact, not the
   terrain (noted for the render work).
+
+## Phase 3: canyon systems, mountain chains, pruned chunks
+
+VCH-160 phase 3 and VCH-168, [ADR 0111](../../../adr/0111-canyon-systems-mountain-chains-and-chunk-programs.md).
+The dev lead's review of phase 2: canyon walls smooth and plastic with wavy bands, a narrow straight trench from the
+air, ranges a pale band from orbit and buried in snow. Same lab as above (release, Metal, headless, 300 frames at
+s = 0.1 and 400 at s = 1); the sun at 17:00 over the canyons, 15:00 over the ranges. The canyon shots are all one
+place (2.7°, −168.24°), the ranges one temperate place (27.9°, −31.7°) and one arctic (69.3°, −2.57°). The relief
+previews are `veach-bench-planet preview` (shaded heights, 30 km square, true scale).
+
+### Canyon systems (`space:canyons@3`)
+
+| Owner's reference | Phase 3 |
+|---|---|
+| ![](../../references/canyons/owner_ref_4.png) | ![](61_canyon_air_s0.1.png) From 4 km at s = 0.1: side canyons and their forks eaten back into the plateau, stepped buttes and temples, the main canyon meandering off to the horizon. |
+| ![](../../references/canyons/owner_ref_3.png) | ![](62_canyon_system_s0.1.png) From 9 km: a branching system with an irregular rim and promontories, not one trench. |
+| ![](../../references/canyons/owner_ref_1.png) | ![](63_canyon_rim_s0.1.png) From the rim, 150 m up: walls of beds inside formations, sheer cliff bands over talus and benches, notched along joints into buttresses and slots. |
+| ![](../../references/canyons/owner_ref_2.png) | ![](64_canyon_inside_s0.1.png) Inside, 50 m over the floor: stepped walls on the left, a broad lumpy floor, temples and walls down the canyon. |
+| ![](21_canyon_air_s0.1.png) phase 2 | ![](65_canyon_air_s1.png) s = 1 from 12 km: the same system 50 km wide and 1.8 km deep, layered walls along every side canyon. |
+| ![](23_canyon_walls_s0.1.png) phase 2 | ![](66_canyon_rim_s1.png) s = 1 from 500 m: the far walls stepped in beds and formations. |
+| | ![](67_canyon_inside_s1.png) s = 1 on the floor: the floor is broad and bumpy, the walls far off. |
+| | ![](60_canyon_relief_s0.1.png) The plan from above (30 km): the main canyon, side canyons, forks, buttes, an amphitheater where the course's noise is flat. |
+
+What changed: the erosion is a drainage network (main canyon, side canyons whose floors rise to the plateau,
+forks, chutes) instead of one zero line with grooves; the wall profile is never flat, so cliffs spread over the whole
+wall; buttes fall off over a wide ramp, so they stand stepped like temples instead of as sheer blocks; the beds are
+sheer (cliff shares 0.1 to 0.4) and sit inside thicker formations; joints from `veach:cells@1` notch the cut surface;
+the desert's escarpments are gone from its canyons (they stood as smooth blocks inside them) and its caves are
+sparser (their mouths pocked every wall).
+
+Still short of the references: color is two slots (red cliffs, tan benches), so formations do not get their own
+bands (VCH-146); the plateau keeps the meter band's bumps, so it reads lumpy where the references are flat; from high
+up the light is hazy and pale where the references are deep red in low sun; at s = 1 the canyon is wide and shallow
+for its width (the relief exponent) and its floor dominates from inside; side canyons far from the river are
+sometimes cut off from it (their noise's lines need not reach the main canyon).
+
+### Mountain chains (`space:ranges@2`)
+
+| | |
+|---|---|
+| ![](31_ranges_orbit_s0.1.png) phase 2 | ![](71_ranges_orbit_s0.1.png) From 150 km at s = 0.1: a chain with snow on its crest line, not a pale band. |
+| ![](32_ranges_air_s0.1.png) phase 2 | ![](72_ranges_air_s0.1.png) From 3.5 km: peaks and divides with V valleys between, rock on the faces. |
+| | ![](73_ranges_valley_s0.1.png) From a valley, 400 m up: peaks, a pass, valleys running off. |
+| | ![](74_ranges_arctic_air_s0.1.png) At 69° N: snow on the gentle slopes, rock on the steep faces. |
+| | ![](75_ranges_orbit_s1.png) s = 1 from 600 km: a field of massifs, snow only on the highest. |
+| | ![](76_ranges_air_s1.png) s = 1 from 10 km: the same ranges, gentler (slopes fall with the relief exponent). |
+| | ![](77_ranges_valley_s1.png) s = 1 from a valley. |
+| | ![](70_ranges_relief_s0.1.png) The plan (30 km): a network of valleys joined as drainage is, divides between. |
+
+The first try here (ridged multifractal over the belt, stronger) made a net of crests around closed pits: from
+above, a plateau of craters. Carving the coarse octaves as min(|n|, |m|) of two noises gives V valleys along either
+noise's lines, joined into one network, with a sharp divide where the two meet. Short of real ranges: the summits are
+rounded domes between valleys, and the highlands slot paints most of a range one pale grey; at s = 1 they read as
+hills (relief exponent: the same wavelengths, a third of the slope).
+
+### Streaming cost (VCH-168)
+
+`veach-bench-planet stream --descent 0` (release, M5 Max, 17 job threads): the chunks of the selection 100 m over
+the place, sampled and meshed by the whole program and by each chunk's specialized one, interleaved; then every
+chunk's samples compared (all identical, bit for bit, at every scale and place), and on one thread each chunk's grid
+evaluated by both programs in turn. The machine was shared with other builds (load about 30), so the parallel chunks/s
+swing by ±20 % run to run (the legacy terrain, where nothing folds, measured 921 against 1,139); the one-thread
+interleaved times are the comparison.
+
+| s | Place | Noise octaves per sample (whole: 83) | One thread, ms per chunk grid (specialized / whole) | Speedup |
+|---|---|---|---|---|
+| 0.01 | grassland (20°, 0°) | 74.2 | 44.1 / 46.6 | 1.06 |
+| 0.01 | the desert canyon | 61.7 | 67.0 / 78.2 | 1.17 |
+| 0.1 | grassland | 62.8 | 43.8 / 51.7 | 1.18 |
+| 0.1 | the desert canyon | 58.5 | 62.4 / 73.8 | 1.18 |
+| 1 | grassland | 53.0 | 47.4 / 61.2 | 1.29 |
+| 1 | the desert canyon | 54.6 | 33.7 / 40.7 | 1.21 |
+| 0.1 | legacy terrain (nothing to fold) | 19 | 4.6 / 4.6 | 1.00 |
+
+What it showed:
+
+- **Near the ground a chunk evaluates a fraction of the program**: the first chunk of the grassland selection kept
+  21 of 83 octaves (the continents, a volcano's size noise and the meter band). The average stays high because the
+  selection's coarse chunks are kilometers across (hundreds of km in planet meters at s = 0.01): they see every biome
+  and feature, and they are as many as the fine ones. Specializing per sub-box of a coarse chunk is the next lever.
+- **Specializing costs 0.01 to 0.05 ms a chunk** against 40 to 80 ms of sampling.
+- **The canyon system costs more than phase 2's** (83 octaves and 2,467 words for the whole program against 78 and
+  2,140, and two `veach:cells@1` nodes at 27 hashed cells a sample), paid only where a chunk can see a desert.

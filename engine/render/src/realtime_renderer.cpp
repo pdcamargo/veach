@@ -1165,7 +1165,8 @@ void RealtimeRenderer::record(RenderGraph& graph, const FrameContext& frame, con
                                        view.near_plane, 0.02f),
                 .camera = math::vec4(view.position, 0.0f),
                 .size = {width, height},
-                .frame = static_cast<std::uint32_t>(s.device->current_frame().index)};
+                // The march's start jitters per frame only when temporal AA averages it; otherwise a fixed pattern.
+                .frame = view.temporal_aa ? static_cast<std::uint32_t>(s.device->current_frame().index) : 0u};
             graph.add_compute_pass(
                 "contact shadows",
                 [&](PassBuilder& b) {

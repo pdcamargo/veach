@@ -33,6 +33,12 @@ constexpr float fade_share = 0.2f;  ///< the last cascade fades out over this sh
 constexpr float cache_radius_scale = 1.125f;
 /// Rasterized bias on the casters (reverse-Z: negative pushes them away from the light), against the acne the
 /// receiver's own offsets leave on steep slopes.
+/// The texel grid's anchor: the render origin rounded to cells this wide (meters). A sun that turns by an angle moves
+/// the grid against the scene by its distance from the anchor times that angle; anchored at the frame's own origin (a
+/// planet's center, hundreds of kilometers away), a sun turning with the planet slid every cascade by a fraction of a
+/// texel each frame, re-rasterizing thin casters (grass, leaves) into new shadow speckles every frame. Near the camera
+/// the slide is a hundredth of a texel a frame.
+constexpr double grid_anchor_m = 256.0;
 constexpr rhi::DepthBias caster_bias{.constant = 0, .slope = -1.5f, .clamp = 0.0f};
 
 /// Mirrors PyramidParams in shaders/shadow_pyramids.slang.
@@ -133,9 +139,10 @@ CascadeFit fit_cascade(const RenderView& view, const math::dvec3& origin, math::
     const math::vec3 y = math::cross(l, x);
 
     // Snap the center to a whole texel of a grid fixed in the render frame (in double: render space moves by whole
-    // 64 m cells, which are not whole texels).
+    // 64 m cells, which are not whole texels), through an anchor near the camera (grid_anchor_m).
     const float texel = 2.0f * radius / static_cast<float>(resolution);
-    const math::dvec3 absolute = origin + math::dvec3(center);
+    const math::dvec3 anchor = math::floor(origin / grid_anchor_m + 0.5) * grid_anchor_m;
+    const math::dvec3 absolute = (origin - anchor) + math::dvec3(center);
     const auto snap = [&](math::vec3 axis) {
         const double u = math::dot(absolute, math::dvec3(axis));
         const double t = static_cast<double>(texel);

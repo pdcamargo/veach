@@ -9,8 +9,10 @@
 //   its own) and linear depth; a pixel whose surface is in none of the 3x3 history texels around where it was (by id,
 //   or by the depth last frame's camera would have seen it at) is disoccluded and starts over. Jitter moves every edge
 //   by up to a pixel between frames, so the surface an edge pixel shows alternates: a neighbor's match keeps it;
-// - clipped toward this frame's 3x3 neighborhood in YCoCg (variance clipping inside the min/max box), so what the
-//   reprojection got wrong cannot ghost;
+//   so does a surface in front of what was there (something thin came into view), and a pixel that does not move over
+//   history that did not either (ADR 0127: thin foliage the jitter samples in turn must not start over);
+// - clipped toward this frame's 3x3 neighborhood in YCoCg (variance clipping inside the min/max box, wider for a
+//   still pixel), so what the reprojection got wrong cannot ghost;
 // - blended in Karis's luminance-compressed space, c / (1 + luma), so one bright sample cannot dominate. The weight of
 //   this frame is 1 / samples while the history is young (a fresh pixel converges as a plain average), and at least
 //   min_weight still, rising to moving_weight for a pixel that moves moving_pixels a frame; edge_weight where its
@@ -29,9 +31,10 @@ static const uint taa_history_valid = 1u;     ///< flags: the history is last fr
 static const uint taa_auto_exposure = 2u;     ///< flags: the exposure ratio is state[0].y / state[0].z (exposure.slang)
 static const uint no_geometry = 0xFFFFFFFFu;  ///< the visibility buffer's clear value
 static const uint id_mask = 0x00FFFFFFu;      ///< meta.x: the surface id in the low 24 bits, samples above
+static const uint moving_bit = 0x80000000u;   ///< meta.x: the pixel moved still_pixels or more that frame
 static const uint sky_id = 0x00FFFFFFu;       ///< the sky's surface id (render::surface_id never makes it)
 static const uint forward_surface = 0x80000000u;  ///< visibility.x of a forward surface: its id below (ADR 0110)
-static const uint max_samples = 255u;
+static const uint max_samples = 127u;
 static const float fp16_max = 65504.0;
 static const float sky_depth = 3.0e38;  ///< the linear depth the history keeps for the sky
 
@@ -46,7 +49,7 @@ struct TaaParams {
     DescriptorHandle<Texture2D<uint2>> visibility;  ///< instance, meshlet << 7 | triangle
     DescriptorHandle<StructuredBuffer<InstanceRecord>> instances;
     DescriptorHandle<Texture2D<float4>> history;      ///< last frame's result, at last frame's pre-exposure
-    DescriptorHandle<Texture2D<uint2>> history_meta;  ///< surface id | samples << 24, linear depth bits
+    DescriptorHandle<Texture2D<uint2>> history_meta;  ///< surface id | samples << 24 | moving, linear depth bits
     DescriptorHandle<SamplerState> linear_clamp;
     DescriptorHandle<RWTexture2D<float4>> history_out;  ///< next frame's history
     DescriptorHandle<RWTexture2D<uint2>> meta_out;
@@ -62,7 +65,11 @@ struct TaaParams {
     float clip_gamma;   ///< the variance clip's half-width, in standard deviations
     float edge_weight;  ///< the least weight where the surface was found only beside where it was, while moving
     float sharpness;    ///< taa_sharpen: the most it sharpens, for pixels that move a pixel a frame or more
-    float pad0;
+    float front_pixels;  ///< a surface in front of its history is kept while it moves less than this a frame
+    float still_pixels;  ///< a pixel that moves less than this a frame, over history that did too, keeps it
+    float still_gamma;  ///< the clip's half-width for a pixel that does not move (moving: clip_gamma)
+    float pad1;
+    float pad2;
 };
 [[vk::push_constant]] ConstantBuffer<TaaParams> params;
 
@@ -212,8 +219,16 @@ void taa_resolve(uint3 id: SV_DispatchThreadID, uint3 group: SV_GroupID, uint in
         const int2 closest = clamp(int2(round(previous_uv * float2(params.size) - 0.5)), int2(0, 0), last);
         // The texel it lands on first: most pixels find their surface there and read nothing more.
         const uint2 center_meta = params.history_meta.Load(int3(closest, 0));
-        samples = center_meta.x >> 24;
+        samples = (center_meta.x >> 24) & max_samples;
         at_center = shows(center_meta, surface, expected, tolerance);
+        // Or it is in front of what was there: something thin came into view (a blade of grass, a leaf's edge the
+        // jitter now samples), not something uncovered. Rejecting it would show this frame's raw, aliased sample for a
+        // frame, as a blinking dot; clipping keeps the background from ghosting into it. Only for a pixel that moves
+        // little: a cut or a fast turn has nothing worth keeping.
+        at_center = at_center || (moved < params.front_pixels && asfloat(center_meta.y) > expected + tolerance);
+        // Or neither moved: with nothing moving there is nothing to uncover, and what changes between the two is the
+        // jitter alone (thin needles and blades sampled in turn, a crown's front and back meters apart).
+        at_center = at_center || (moved < params.still_pixels && (center_meta.x & moving_bit) == 0u);
         bool kept = at_center;
         for (uint k = 0; k < 9 && !kept; ++k) {
             const int2 q = clamp(closest + int2(int(k % 3) - 1, int(k / 3) - 1), int2(0, 0), last);
@@ -233,8 +248,9 @@ void taa_resolve(uint3 id: SV_DispatchThreadID, uint3 group: SV_GroupID, uint in
             ratio = state.y / max(state.z, 1e-30);
         }
         // Variance clipping inside the neighborhood's min/max box: tighter than the box, so less ghosting.
-        const float3 box_lo = max(lo, mean - params.clip_gamma * sigma);
-        const float3 box_hi = min(hi, mean + params.clip_gamma * sigma);
+        const float gamma = lerp(params.still_gamma, params.clip_gamma, saturate(moved / params.moving_pixels));
+        const float3 box_lo = max(lo, mean - gamma * sigma);
+        const float3 box_hi = min(hi, mean + gamma * sigma);
         const float3 h = clip_to_box(compressed(history.rgb * ratio), box_lo, box_hi);
         const float history_share = clamp(saturate(history.a - 1.0), share_lo, share_hi);
         count = min(samples + 1, max_samples);
@@ -251,7 +267,8 @@ void taa_resolve(uint3 id: SV_DispatchThreadID, uint3 group: SV_GroupID, uint in
     // A NaN or infinite pixel never enters the history (it would stay forever): it starts over next frame.
     const bool finite = !any(isnan(result)) && !any(isinf(result));
     params.history_out[pixel] = finite ? out_color : float4(0.0, 0.0, 0.0, 1.0);
-    params.meta_out[pixel] = uint2(surface | ((finite ? count : 0u) << 24), asuint(linear_depth));
+    params.meta_out[pixel] = uint2(surface | ((finite ? count : 0u) << 24) | (moved < params.still_pixels ? 0u : moving_bit),
+                                   asuint(linear_depth));
 }
 
 /// After the resolve, on the displayed image only (the history stays unsharpened): every reprojection resamples the

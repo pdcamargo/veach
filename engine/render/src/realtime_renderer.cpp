@@ -261,7 +261,11 @@ struct alignas(16) TaaParams {
     float clip_gamma = 1.0f;
     float edge_weight = 0.5f;
     float sharpness = 0.0f;
-    float pad0 = 0.0f;
+    float front_pixels = 0.0f;
+    float still_pixels = 0.0f;
+    float still_gamma = 1.0f;
+    float pad1 = 0.0f;
+    float pad2 = 0.0f;
 };
 static_assert(rhi::parameters_match<TaaParams>(
     veach_render_shaders::layout::taa, {VEACH_PARAM(TaaParams, reprojection),   VEACH_PARAM(TaaParams, radiance),
@@ -275,7 +279,9 @@ static_assert(rhi::parameters_match<TaaParams>(
                                         VEACH_PARAM(TaaParams, flags),          VEACH_PARAM(TaaParams, min_weight),
                                         VEACH_PARAM(TaaParams, moving_weight),  VEACH_PARAM(TaaParams, moving_pixels),
                                         VEACH_PARAM(TaaParams, clip_gamma),     VEACH_PARAM(TaaParams, edge_weight),
-                                        VEACH_PARAM(TaaParams, sharpness),      VEACH_PARAM(TaaParams, pad0)}));
+                                        VEACH_PARAM(TaaParams, sharpness),      VEACH_PARAM(TaaParams, front_pixels),
+                                        VEACH_PARAM(TaaParams, still_pixels),   VEACH_PARAM(TaaParams, still_gamma),
+                                        VEACH_PARAM(TaaParams, pad1),           VEACH_PARAM(TaaParams, pad2)}));
 constexpr std::uint32_t taa_history_valid = 1u;
 constexpr std::uint32_t taa_auto_exposure = 2u;
 // The blend (taa.slang), tuned on SP-16's field by eye and by FLIP against 16-sample references, still and moving
@@ -289,6 +295,9 @@ constexpr float taa_moving_pixels = 1.0f;
 constexpr float taa_edge_weight = 1.0f;
 constexpr float taa_clip_gamma = 1.0f;
 constexpr float taa_sharpness = 1.0f;
+constexpr float taa_front_pixels = 8.0f;
+constexpr float taa_still_pixels = 0.5f;
+constexpr float taa_still_gamma = 3.0f;
 
 constexpr std::uint32_t exposure_histogram_size = 132;  ///< 128 bins and the counters (exposure.slang)
 constexpr std::uint32_t exposure_state_size = 5;        ///< float4s
@@ -1417,7 +1426,10 @@ void RealtimeRenderer::record(RenderGraph& graph, const FrameContext& frame, con
                           .moving_pixels = taa_moving_pixels,
                           .clip_gamma = taa_clip_gamma,
                           .edge_weight = taa_edge_weight,
-                          .sharpness = taa_sharpness};
+                          .sharpness = taa_sharpness,
+                          .front_pixels = taa_front_pixels,
+                          .still_pixels = taa_still_pixels,
+                          .still_gamma = taa_still_gamma};
             graph.add_compute_pass(
                 "taa",
                 [&](PassBuilder& b) {

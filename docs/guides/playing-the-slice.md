@@ -114,4 +114,8 @@ picked when it starts, from the planet and the weather at that moment, so it is 
 - The craft is a plain box and the pilot a small orange box.
 - Time warp never applies while flying under power (ADR 0125): there is no physics warp yet.
 - Only home and its moons have terrain; other planets are points of light. Landing on the moon is not in yet.
-- Frame rates are not tuned yet (a performance pass comes later); on the ground expect lower ones than in space.
+- Frame rates (first performance pass, VCH-170, [findings](../research/spikes/perf/README.md)): a steady 60 fps in
+  orbit and in space; 40 to 52 fps on the ground and in the air below the clouds at 2560 x 1440 pixels on an M5 Max,
+  where the GPU is the limit; flying low and fast past canyon walls still stutters now and then. The window opens at
+  2560 x 1440 points: on a Retina screen that is up to twice the pixels, so a smaller window (or an external 1440p
+  display) runs faster.

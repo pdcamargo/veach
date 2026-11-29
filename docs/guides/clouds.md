@@ -28,7 +28,10 @@ intensity and activity from the star and the body; the component's values win wh
 ## What drives them
 
 - **The weather.** The toolbox samples the canonical weather (ADR 0112) into a whole-body map and a finer one around
-  the camera: cover, kind, rain, storm and heights. Clear weather draws no cloud; rain falls from the darker, thicker
+  the camera: cover, kind, rain, storm and heights, every 10 and 2 minutes of game clock (or when the camera nears
+  the near map's edge), rebuilt on background jobs and installed six frames later (ADR 0126; time warp makes them due
+  every few frames). The clouds' shadow map is drawn every other frame (`VEACH_CLOUDS_SHADOW_EVERY_FRAME=1`: every
+  frame). Clear weather draws no cloud; rain falls from the darker, thicker
   columns. The weather's moving systems wind what the clouds show into spirals (a low's shield into a comma, a
   tropical cyclone's bands into arms): `space::cloud_weather_place`. Rain and snow particles read the same place
   through `space::weather_under_clouds`, so they fall only under clouds drawn raining and never above their tops;

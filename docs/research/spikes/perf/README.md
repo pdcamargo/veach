@@ -1,0 +1,156 @@
+# Performance pass, round 1: the first slice (VCH-170)
+
+Date: 2026-11-29. Machine: Apple M5 Max (18 cores, 17 job threads), release preset, Metal, the slice's
+`slice.luau` seed and bookmarks, local Quixel assets. Every number from `tools/scripts/slice_bench.py` through
+`bench.sh` (load before each run 3.1 to 4.0; the load printed after includes the run itself). Decision record:
+[ADR 0126](../../../adr/0126-frames-never-wait-on-streaming.md).
+
+## How it is measured
+
+`VEACH_SLICE_BENCH` flies a scripted player ([bench.cpp](../../../../apps/slice/src/bench.cpp)) and the engine writes
+one CSV row per frame (`VEACH_FRAME_CSV`, [profiling guide](../../../guides/profiling.md#frame-times-per-frame-veach_frame_csv)):
+
+- **flight** (`slice.luau`): sit 10 s on the ground start (the ground streams in), take off, fly 40 s low (80 m) and
+  fast (about 100 m/s, boost), climb to 2.5 times the atmosphere's top, insert into orbit, coast 10 s, warp 1,000x
+  and 10,000x, descend to 50 m, land, warp 1,000x and 10,000x on the ground.
+- **coast**, **storm**, **canyon** (their bookmarks): sit 10 s, take off, fly 30 s low and fast.
+- **warp** (`slice.luau`): sit 10 s, warp 1,000x then 10,000x on the ground.
+
+Windowed runs use a 1280 x 720 point window, which is **2560 x 1440 pixels** on the built-in Retina display
+(`VEACH_SLICE_SIZE=1280x720`; the slice's default 2560 x 1440 point window is clamped to the screen and renders
+3024 x 1834 pixels there, about 50% more pixels). *frame* is wall clock per frame, *CPU* the main thread's work (the
+frame minus GPU waits and pacing), *GPU* the GPU's time for the last completed frame. A windowed run is paced to 60
+frames a second at most: the simulation is a fixed 60 Hz without render interpolation, so more frames would repeat
+images (VCH-194).
+
+## Baseline and final, windowed at 2560 x 1440
+
+Baseline → **final** (the baseline is the commit before this pass plus the benchmark harness, built and run the same way):
+
+#### flight
+
+| segment | frame ms avg / p99 / max | CPU ms avg / p99 | GPU ms avg / p99 | fps |
+|---|---|---|---|---|
+| ground_start | 77.3 / 225.9 / 227.1 → **19.1 / 27.3 / 210.9** | 76.9 / 225.5 → **6.5 / 27.3** | 18.3 / 26.2 → **20.6 / 30.0** | 13 → **52** |
+| takeoff | 58.2 / 169.4 / 169.4 → **23.0 / 70.8 / 90.1** | 58.0 / 169.3 → **12.2 / 70.7** | 19.7 / 20.7 → **22.6 / 29.7** | 17 → **43** |
+| low_flight | 275.3 / 1413.2 / 1864.6 → **27.1 / 107.2 / 244.0** | 275.3 / 1413.1 → **21.2 / 107.2** | 23.3 / 34.2 → **19.4 / 29.3** | 4 → **37** |
+| climb | 34.4 / 140.1 / 242.2 → **21.5 / 33.8 / 125.3** | 25.5 / 140.1 → **6.5 / 16.1** | 17.7 / 29.1 → **20.3 / 33.3** | 29 → **47** |
+| orbit_insert | 20.3 / 77.6 / 77.6 → **16.7 / 16.7 / 16.7** | 7.2 / 77.6 → **3.5 / 4.9** | 10.2 / 10.5 → **9.8 / 10.8** | 49 → **60** |
+| orbit | 18.9 / 18.8 / 99.3 → **16.7 / 16.7 / 49.0** | 4.3 / 5.5 → **2.5 / 4.1** | 7.4 / 8.2 → **8.1 / 12.2** | 53 → **60** |
+| orbit_warp_1000 | 19.0 / 29.6 / 63.5 → **16.7 / 16.7 / 30.2** | 5.2 / 29.5 → **2.2 / 3.8** | 7.4 / 8.7 → **8.2 / 12.3** | 53 → **60** |
+| orbit_warp_10000 | 23.1 / 53.4 / 71.7 → **16.9 / 28.8 / 38.2** | 15.4 / 53.3 → **2.7 / 28.7** | 7.0 / 10.5 → **7.5 / 11.0** | 43 → **59** |
+| descent | 59.4 / 642.3 / 1653.9 → **23.7 / 33.5 / 540.9** | 48.5 / 642.3 → **8.5 / 21.7** | 19.9 / 29.9 → **23.0 / 29.6** | 17 → **42** |
+| landing | 130.5 / 622.9 / 816.5 → **24.2 / 33.5 / 86.6** | 130.3 / 622.9 → **19.2 / 26.1** | 21.0 / 26.4 → **24.1 / 29.3** | 8 → **41** |
+| landed | 207.7 / 825.5 / 825.5 → **21.8 / 33.0 / 33.1** | 207.6 / 825.4 → **12.4 / 19.2** | 16.7 / 25.3 → **22.4 / 29.2** | 5 → **46** |
+| ground_warp_1000 | 19.4 / 43.1 / 639.4 → **24.0 / 33.5 / 47.5** | 17.8 / 43.0 → **14.6 / 23.2** | 16.8 / 18.1 → **24.1 / 29.0** | 52 → **42** |
+| ground_warp_10000 | 35.2 / 52.3 / 56.7 → **23.0 / 32.8 / 33.5** | 35.2 / 52.3 → **15.3 / 22.3** | 14.9 / 18.0 → **20.6 / 28.4** | 28 → **44** |
+| all | 55.0 / 657.2 / 1864.6 → **22.4 / 70.9 / 540.9** | 47.2 / 657.1 → **10.3 / 70.9** | 16.1 / 29.6 → **19.4 / 30.0** | 18 → **45** |
+
+#### coast
+
+| segment | frame ms avg / p99 / max | CPU ms avg / p99 | GPU ms avg / p99 | fps |
+|---|---|---|---|---|
+| ground_start | 74.8 / 241.4 / 245.9 → **18.2 / 25.3 / 93.1** | 73.4 / 241.4 → **5.4 / 23.6** | 15.4 / 17.0 → **17.9 / 26.9** | 13 → **55** |
+| takeoff | 52.5 / 163.2 / 163.2 → **20.4 / 39.0 / 58.0** | 51.7 / 163.1 → **10.6 / 39.0** | 17.4 / 18.1 → **20.2 / 21.8** | 19 → **49** |
+| low_flight | 248.2 / 1127.7 / 1545.6 → **22.2 / 84.5 / 287.0** | 248.1 / 1127.7 → **13.6 / 84.5** | 20.1 / 33.0 → **19.5 / 25.8** | 4 → **45** |
+| all | 174.8 / 1060.1 / 1545.6 → **21.0 / 74.5 / 287.0** | 174.2 / 1060.0 → **11.3 / 74.4** | 18.4 / 32.5 → **19.2 / 26.6** | 6 → **48** |
+
+#### storm
+
+| segment | frame ms avg / p99 / max | CPU ms avg / p99 | GPU ms avg / p99 | fps |
+|---|---|---|---|---|
+| ground_start | 61.1 / 208.7 / 209.6 → **19.1 / 25.2 / 195.0** | 60.3 / 208.6 → **6.3 / 11.6** | 16.6 / 69.5 → **20.2 / 27.2** | 16 → **52** |
+| takeoff | 53.7 / 150.1 / 150.1 → **22.8 / 34.0 / 57.1** | 53.4 / 150.1 → **10.8 / 22.0** | 17.6 / 21.0 → **22.9 / 28.5** | 19 → **44** |
+| low_flight | 238.5 / 897.0 / 1085.3 → **22.9 / 74.2 / 109.3** | 238.4 / 897.0 → **14.0 / 74.2** | 24.0 / 35.0 → **20.4 / 31.3** | 4 → **44** |
+| all | 157.4 / 791.5 / 1085.3 → **21.9 / 68.9 / 195.0** | 157.0 / 791.5 → **11.8 / 68.9** | 20.8 / 34.1 → **20.5 / 31.3** | 6 → **46** |
+
+#### canyon
+
+| segment | frame ms avg / p99 / max | CPU ms avg / p99 | GPU ms avg / p99 | fps |
+|---|---|---|---|---|
+| ground_start | 102.5 / 243.3 / 273.3 → **17.1 / 16.7 / 223.2** | 100.5 / 243.3 → **5.1 / 6.6** | 11.1 / 20.3 → **9.7 / 10.5** | 10 → **58** |
+| takeoff | 83.6 / 156.8 / 156.8 → **16.7 / 16.7 / 16.7** | 83.3 / 156.8 → **6.0 / 7.1** | 11.5 / 19.8 → **10.8 / 11.1** | 12 → **60** |
+| low_flight | 777.4 / 7110.4 / 14951.0 → **27.3 / 406.5 / 1372.1** | 775.3 / 7110.4 → **17.2 / 406.5** | 14.1 / 24.8 → **10.2 / 17.9** | 1 → **37** |
+| all | 561.1 / 6338.5 / 14951.0 → **24.1 / 307.2 / 1372.1** | 559.2 / 6338.5 → **13.4 / 307.2** | 13.2 / 24.8 → **10.1 / 12.8** | 2 → **42** |
+
+The headless flight (frame-exact; streaming still waits for its jobs there, by design), baseline against final (the
+baseline run's load was 5.4: a test from another checkout held one core):
+
+| segment | frame ms avg / p99 / max | CPU ms avg / p99 | GPU ms avg / p99 | fps |
+|---|---|---|---|---|
+| ground_start | 60.7 / 275.0 / 320.0 → **46.4 / 233.0 / 486.3** | 57.1 / 274.9 → **41.0 / 233.0** | 21.5 / 32.8 → **18.9 / 24.1** | 16 → **22** |
+| takeoff | 26.3 / 94.9 / 98.8 → **19.4 / 25.4 / 25.7** | 19.5 / 94.8 → **11.0 / 25.4** | 25.3 / 28.5 → **19.5 / 24.1** | 38 → **52** |
+| low_flight | 133.5 / 804.6 / 1176.8 → **70.9 / 672.6 / 2668.8** | 133.4 / 804.6 → **69.6 / 672.5** | 23.3 / 32.8 → **24.1 / 39.1** | 7 → **14** |
+| climb | 25.5 / 106.1 / 622.9 → **29.6 / 133.3 / 601.4** | 17.7 / 106.1 → **16.8 / 133.3** | 18.8 / 29.3 → **22.6 / 40.3** | 39 → **34** |
+| orbit_insert | 12.1 / 96.5 / 99.0 → **14.8 / 102.7 / 106.0** | 6.7 / 96.5 → **6.0 / 102.7** | 10.2 / 10.4 → **12.7 / 15.2** | 83 → **68** |
+| orbit | 7.2 / 8.9 / 123.3 → **8.7 / 10.7 / 152.6** | 3.4 / 5.1 → **2.6 / 3.4** | 6.9 / 7.3 → **8.4 / 9.3** | 139 → **115** |
+| orbit_warp_1000 | 7.4 / 28.6 / 86.3 → **8.9 / 9.9 / 98.2** | 4.6 / 28.5 → **2.4 / 3.0** | 6.9 / 9.9 → **8.7 / 13.1** | 134 → **113** |
+| orbit_warp_10000 | 16.3 / 55.7 / 140.6 → **15.1 / 102.7 / 209.1** | 15.9 / 55.7 → **10.0 / 102.6** | 6.8 / 9.6 → **9.4 / 23.4** | 61 → **66** |
+| descent | 43.7 / 460.7 / 2169.1 → **34.3 / 173.8 / 2132.5** | 33.8 / 460.7 → **20.2 / 173.8** | 20.2 / 32.8 → **23.8 / 34.8** | 23 → **29** |
+| landing | 31.5 / 285.1 / 567.3 → **27.0 / 41.5 / 69.6** | 26.5 / 285.1 → **10.5 / 41.5** | 23.5 / 28.3 → **27.0 / 38.2** | 32 → **37** |
+| landed | 20.0 / 21.6 / 22.1 → **21.9 / 27.8 / 29.0** | 15.0 / 16.0 → **7.2 / 9.9** | 20.1 / 21.2 → **22.6 / 29.6** | 50 → **46** |
+| ground_warp_1000 | 20.8 / 39.4 / 43.6 → **23.5 / 28.7 / 29.5** | 17.0 / 39.4 → **7.1 / 10.0** | 21.0 / 23.2 → **23.6 / 28.9** | 48 → **43** |
+| ground_warp_10000 | 36.5 / 64.5 / 69.0 → **24.3 / 56.9 / 73.3** | 36.5 / 64.5 → **13.3 / 38.3** | 15.6 / 21.9 → **23.3 / 35.5** | 27 → **41** |
+| all | 48.3 / 513.2 / 2169.1 → **34.9 / 210.2 / 2668.8** | 42.9 / 513.1 → **24.3 / 210.2** | 18.9 / 31.2 → **21.7 / 38.2** | 21 → **29** |
+
+GPU passes at the ground start, windowed 2560 x 1440, median of 120 frames (`VEACH_GPU_TIMINGS=120,500`):
+
+| pass | baseline ms | final ms |
+|---|---:|---:|
+| shade | 4.22 | 4.22 |
+| visibility | 3.27 | 3.28 |
+| clouds: march | 2.85 | 2.84 |
+| clouds: shadow map | 1.57 | 0.76 (every other frame) |
+| mesh blend | 1.16 | 1.17 |
+| shadow 3: casters | 1.11 | kept (redrawn every fourth frame) |
+| contact shadows | 0.52 | 0.52 |
+| taa | 0.49 | 0.48 |
+| shadow 2: casters | 0.28 | 0.44 (drawn whole every other frame) |
+| sky occlusion, AO traces | 0.82 | 0.82 |
+| **total** | **21.2** | **19.7** (run to run: 19.7 to 21.6) |
+
+## What each fix bought
+
+| commit | fix | measured |
+|---|---|---|
+| perf(slice) | the benchmark and per-frame times | |
+| perf(jobs) | job priorities; a waiting thread runs only its own priority or above | the main thread had spent 40 to 70% of low flight inside other systems' streaming jobs picked up while waiting on its own loops |
+| perf(terrain) | background classification ahead of the viewer, incremental restriction, unchanged selections reused, no chunk-job waits windowed, collider prefetch | low flight headless 133 -> 88 ms CPU; windowed, update_colliders 50% -> 5% of the main thread |
+| perf(clouds) | weather maps on background jobs | ground warp 10,000x headless 36.5 -> 14.7 ms CPU |
+| perf(ocean) | sea mask hashed once, stale shore bakes not waited on | 1.5 ms a frame on the ground; 20% of the main thread in low flight |
+| perf(scatter) | batches merged per model over 256 m squares; per-model work once a frame in the renderer | 20,410 -> 2,194 batches at the ground start (same 151k GPU records); 6 to 9 ms of renderer CPU in forests |
+| perf(engine) | precise pacing; at most four steps a frame | orbit 18.7 -> 16.7 ms (53 -> 60 fps) at 3 ms CPU |
+| perf(render) | cloud shadow map every other frame; far cascades kept a few frames while the scene moves | GPU 21.2 -> 19.7 ms at the ground start |
+| perf(slice) | the camera's spring arm reused at rest | 11% of the main thread on the ground |
+| perf(terrain) | windowed selections defer unclassified splits; per-chunk collider prefetch from three times the probe height | canyon low flight CPU 43 -> 16 ms average, worst frame 6.8 s -> 1.2 s; coast 25.5 -> 13.8 ms |
+
+Images: the ground start at frame 600, headless, baseline against final, FLIP mean 0.0033 (the readout's numbers and
+the trees' sway phase rounding; no visible change). Goldens are unchanged (fast and `full` sets pass).
+
+## Where it stands
+
+- **Orbit and space: 60 fps, steady** (frame 16.7 ms, p99 16.7, CPU 2 to 3 ms, GPU 8 to 12 ms); headless it runs at
+  113 to 115 fps. Warp in orbit holds 59 to 60.
+- **On the ground and in the air below the clouds: GPU-bound at 19 to 25 ms** (40 to 52 fps). The CPU is 5 to 15 ms
+  there now (it was 15 to 60). The steady-60 floor is not met on the GPU: see the review packet in the report and
+  VCH-195.
+- **Low fast flight: 37 to 45 fps with hitches**: p99 75 to 107 ms in the flight, coast and storm runs; the canyon
+  keeps a long tail (p99 400 ms, worst 1.4 s) from canonical LOD0 collider meshing near canyon walls, where one chunk
+  samples in 30 to 70 ms (VCH-122).
+- **Hitches left**: the first frames at the ground start (0.6 s and 0.2 s once loaded: the first colliders under the
+  craft, and procedural models generated on the main thread when the scatter first needs them, VCH-196); two 0.5 s
+  frames late in the descent, near the ground (not profiled yet); canyon collider bursts. Warp holds: 10,000x in orbit
+  is 59 fps (it was 43, p99 53 ms), on the ground 44 fps (it was 28); the weather maps no longer stall it. The
+  ground-warp rows at 1,000x show a lower GPU time in the baseline (16.8 against 24.1 ms): its slower run had less
+  of the landing site's terrain and scatter streamed in when it warped.
+
+## Next biggest costs
+
+1. GPU on the ground (VCH-195): shade 4.2 ms, visibility 3.3, the clouds' march 2.8, mesh blend 1.2, contact shadows
+   0.5 at 2560 x 1440. Exact wins left: mesh blend restricted to tiles holding a seam, the clouds' march every other
+   frame with reprojection. Trades for the owner: render scale with temporal upsampling, cloud quality, fewer cascades.
+2. Canonical collider meshing near steep ground (VCH-122): pipeline it over the two-tick install delay, reuse the
+   drawn LOD0 chunks, cheaper LOD0 sampling of the eroded field.
+3. The scene renderer still writes two records per scattered instance and rebuilds headers per batch every frame
+   (VCH-191); headless low flight, which waits for its streaming, is 70 ms a frame.
+4. 90 to 120 fps needs render interpolation of the fixed 60 Hz simulation (VCH-194) before any frame budget matters.

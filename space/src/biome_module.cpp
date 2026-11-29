@@ -679,66 +679,66 @@ json planet_type_schema() {
     erosion_props["routing"] = {{"enum", {"mfd", "d8"}}};
     erosion_props["uplift"] = relief;
     erosion_props["rock"] = rock;
-    const json region = {
+    // Built in pieces: as one initializer expression the schema ran MSVC out of heap (C1060).
+    const json triple = {{"type", "array"},
+                         {"items", {{"type", "number"}, {"minimum", 0}, {"maximum", 1}}},
+                         {"minItems", 3},
+                         {"maxItems", 3}};
+    const json bed_range = {{"type", "array"},
+                            {"items", {{"type", "integer"}, {"minimum", 1}, {"maximum", 64}}},
+                            {"minItems", 2},
+                            {"maxItems", 2}};
+    const json formation = {{"type", "object"},
+                            {"properties", {{"color", triple}, {"beds", bed_range}}},
+                            {"required", {"color"}},
+                            {"additionalProperties", false}};
+    const json colors = {
         {"type", "object"},
-        {"properties",
-         {{"id", {{"type", "string"}}},
-          {"at",
-           {{"type", "string"}, {"description", "<owner id>/<feature id>: centered where it changes the ground most"}}},
-          {"size", relief},
-          {"nodes", {{"type", "integer"}, {"minimum", 64}, {"maximum", 4096}}},
-          {"blend", {{"type", "number"}, {"exclusiveMinimum", 0}, {"maximum", 0.4}}},
-          {"input",
-           {{"type", "object"},
-            {"additionalProperties",
-             {{"type", "object"},
-              {"properties", {{"kind", {{"type", "string"}}}, {"params", {{"type", "object"}}}}},
-              {"required", {"params"}},
-              {"additionalProperties", false}}}}},
-          {"exclude", {{"type", "array"}, {"items", {{"type", "string"}}}}},
-          {"avoid", {{"type", "array"}, {"items", {{"type", "string"}}}}},
-          {"inland", relief},
-          {"max_latitude", {{"type", "number"}, {"exclusiveMinimum", 0}, {"maximum", 90}}},
-          {"seek", {{"enum", {"point", "area"}}}},
-          {"erosion", {{"type", "object"}, {"properties", erosion_props}, {"additionalProperties", false}}},
-          {"strata",
-           {{"type", "object"},
-            {"properties",
-             {{"thickness", number},
-              {"cliff", {{"type", "array"}, {"items", number}, {"minItems", 2}, {"maxItems", 2}}},
-              {"bench", number},
-              {"hard", rock},
-              {"soft", rock},
-              {"colors",
-               {{"type", "object"},
-                {"properties",
-                 {{"formations",
-                   {{"type", "array"},
-                    {"items",
-                     {{"type", "object"},
-                      {"properties",
-                       {{"color",
-                         {{"type", "array"},
-                          {"items", {{"type", "number"}, {"minimum", 0}, {"maximum", 1}}},
-                          {"minItems", 3},
-                          {"maxItems", 3}}},
-                        {"beds",
-                         {{"type", "array"},
-                          {"items", {{"type", "integer"}, {"minimum", 1}, {"maximum", 64}}},
-                          {"minItems", 2},
-                          {"maxItems", 2}}}}},
-                      {"required", {"color"}},
-                      {"additionalProperties", false}}}}},
-                  {"soft", number},
-                  {"vary", number}}},
-                {"additionalProperties", false}}}}},
-            {"additionalProperties", false}}},
-          {"detail",
-           {{"type", "object"},
-            {"properties", {{"keep", number}, {"beds", number}, {"wetness", number}, {"talus", number}}},
-            {"additionalProperties", false}}}}},
-        {"required", {"id", "at"}},
+        {"properties", {{"formations", {{"type", "array"}, {"items", formation}}}, {"soft", number}, {"vary", number}}},
         {"additionalProperties", false}};
+    const json strata = {{"type", "object"},
+                         {"properties",
+                          {{"thickness", number},
+                           {"cliff", {{"type", "array"}, {"items", number}, {"minItems", 2}, {"maxItems", 2}}},
+                           {"bench", number},
+                           {"hard", rock},
+                           {"soft", rock},
+                           {"colors", colors}}},
+                         {"additionalProperties", false}};
+    const json detail = {{"type", "object"},
+                         {"properties", {{"keep", number}, {"beds", number}, {"wetness", number}, {"talus", number}}},
+                         {"additionalProperties", false}};
+    const json input_source = {{"type", "object"},
+                               {"properties", {{"kind", {{"type", "string"}}}, {"params", {{"type", "object"}}}}},
+                               {"required", {"params"}},
+                               {"additionalProperties", false}};
+    json region_props = json::object();
+    region_props["id"] = {{"type", "string"}};
+    region_props["at"] = {{"type", "string"},
+                          {"description", "<owner id>/<feature id>: centered where it changes the ground most"}};
+    region_props["size"] = relief;
+    region_props["nodes"] = {{"type", "integer"}, {"minimum", 64}, {"maximum", 4096}};
+    region_props["blend"] = {{"type", "number"}, {"exclusiveMinimum", 0}, {"maximum", 0.4}};
+    region_props["input"] = {{"type", "object"}, {"additionalProperties", input_source}};
+    region_props["exclude"] = {{"type", "array"}, {"items", {{"type", "string"}}}};
+    region_props["avoid"] = {{"type", "array"}, {"items", {{"type", "string"}}}};
+    region_props["inland"] = relief;
+    region_props["max_latitude"] = {{"type", "number"}, {"exclusiveMinimum", 0}, {"maximum", 90}};
+    region_props["seek"] = {{"enum", {"point", "area"}}};
+    region_props["erosion"] = {{"type", "object"}, {"properties", erosion_props}, {"additionalProperties", false}};
+    region_props["strata"] = strata;
+    region_props["detail"] = detail;
+    const json region = {
+        {"type", "object"}, {"properties", region_props}, {"required", {"id", "at"}}, {"additionalProperties", false}};
+    const json sea_cover = {{"type", "array"},
+                            {"items", {{"type", "number"}, {"minimum", 0}, {"maximum", 1}}},
+                            {"minItems", 2},
+                            {"maxItems", 2}};
+    const json sea_object = {{"type", "object"},
+                             {"properties", {{"cover", sea_cover}, {"frozen", {{"type", "boolean"}}}}},
+                             {"required", {"cover"}},
+                             {"additionalProperties", false}};
+    const json sea_level = {{"oneOf", {{{"type", {"number", "null"}}}, sea_object}}};
     return {{"$schema", "https://json-schema.org/draft/2020-12/schema"},
             {"$id", "planet.schema.json"},
             {"description",
@@ -757,19 +757,7 @@ json planet_type_schema() {
               {"climate", {{"type", "object"}, {"properties", climate_props}, {"additionalProperties", false}}},
               {"colors", {{"enum", {"scanned", "palette"}}}},
               {"cave_depth_m", {{"type", "number"}, {"exclusiveMinimum", 0}}},
-              {"sea_level",
-               {{"oneOf",
-                 {{{"type", {"number", "null"}}},
-                  {{"type", "object"},
-                   {"properties",
-                    {{"cover",
-                      {{"type", "array"},
-                       {"items", {{"type", "number"}, {"minimum", 0}, {"maximum", 1}}},
-                       {"minItems", 2},
-                       {"maxItems", 2}}},
-                     {"frozen", {{"type", "boolean"}}}}},
-                   {"required", {"cover"}},
-                   {"additionalProperties", false}}}}}},
+              {"sea_level", sea_level},
               {"features", feature_schema()},
               {"finish", feature_schema()},
               {"biomes", {{"type", "array"}, {"items", {{"type", "string"}}}, {"minItems", 1}}},

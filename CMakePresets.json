@@ -120,8 +120,8 @@
       "name": "asan",
       "inherits": "base",
       "configurePreset": "asan",
-      "description": "Without the slice replays and the canonical terrain suites (biomes, sea level, backdrop, landing): sanitized they take 100-900 s each, 5400 s of the job. The debug gate, Windows and the leak check run them.",
-      "filter": { "exclude": { "name": "the slice at s =|\\[biomes\\.AC|\\[water\\.AC9\\]|\\[backdrop\\.AC6\\]|\\[sp13\\.AC3\\]" } }
+      "description": "Without the slice replays, the planet lab's start and the canonical terrain suites (biomes, sea level, backdrop, landing): sanitized they take 100-900 s each, 5400 s of the job. The debug gate, Windows and the leak check run them.",
+      "filter": { "exclude": { "name": "the slice at s =|\\[biomes\\.AC|\\[water\\.AC9\\]|\\[backdrop\\.AC6\\]|\\[sp13\\.AC3\\]|^planet lab: starts" } }
     },
     {
       "name": "leaks",

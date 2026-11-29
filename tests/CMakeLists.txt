@@ -43,6 +43,7 @@ add_executable(veach-tests
     biome_tests.cpp  # VCH-158: biomes and terrain features
     weather_tests.cpp  # VCH-154: the canonical weather
     clouds_tests.cpp  # VCH-186: volumetric clouds
+    particles_tests.cpp  # VCH-174: particles
     slice_tests.cpp  # VCH-115: the first slice, end to end (links the slice app's module)
     mcp_tools_tests.cpp
     nature_tests.cpp  # VCH-152: procedural plants, rocks and grass
@@ -391,6 +392,9 @@ if(APPLE)
     veach_golden_test("golden: ocean" ocean_realtime ocean_realtime metal FRAMES 6)
     # clouds.AC7: scattered cumulus over the Sky's flat world toward a late sun, their shadows, cirrus (Clouds alone).
     veach_golden_test("golden: clouds" clouds_realtime clouds_realtime metal FRAMES 8)
+    # particles.AC6: a lit dust plume and an ash plume over the terrain-materials hills: sorted, soft, shadowed. The
+    # counting sort keeps no order inside a depth bucket, so two runs differ by a few FLIP thousandths.
+    veach_golden_test("golden: particles" particles_puffs particles_puffs metal FRAMES 150)
     # taa.AC3: temporal AA after 24 frames of a turning helmet and a panning camera, in front of the stars.
     veach_golden_test("golden: temporal AA in motion" taa_motion taa_motion metal TAA FRAMES 24)
     # taa.AC4: the history survives the render origin's 64 m jump: the frame right after it matches the same strafe

@@ -141,7 +141,7 @@ core → jobs → platform → ecs → assets → script → rhi → render → 
 | assets | `AssetServer` rooted at the project directory |
 | script | `ScriptRuntime` (Luau VM), the `luau-script` loader |
 | rhi | `rhi::Device` (null by default), plus a surface from the primary window's native handle |
-| render | `Renderer` and `RenderModule` (Extract and Render systems) |
+| render | `Renderer` and `RenderModule` (Extract and Render systems); `ParticleModule` (the particle components, ADR 0119) |
 | modules | User modules in `import<T>()` order, then the reflection check |
 
 Then `start()` loads the startup script through the asset system and runs Startup once. Shutdown runs the

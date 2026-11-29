@@ -77,3 +77,59 @@ heading, pitch).
 | ![](09_sunset.png) 09: 17:42, toward the sun (-34.081, 43.8, 20, 270, -3) | ![](10_open_s0.01.png) 10: open sea at s = 0.01 (as 05, 10 m/s) |
 | ![](11_open_s1.png) 11: open sea at s = 1 (as 05, 10 m/s) | ![](12_weather_wind.png) 12: the weather's wind, no WindStub (as 02) |
 | ![](13_seas_coast_400m.png) 13: ADR 0115's coast from 400 m (its 03), now with the visual ocean: the shelves are under water (-34.76, 43.945, 400, 45, -10) | |
+
+## Round 2: the look after review
+
+Date: 2026-11-29. Decisions: [ADR 0120](../../../adr/0120-ocean-look-amendments.md). The dev lead's review: a gale
+turned the sea grey-white and mottled like snow (06); the water in front of the camera at a beach looked milky (01).
+
+### What it was
+
+Rendering the water's terms one at a time (the sun's glint, the sky's reflection, the light from inside, the foam)
+showed that neither was foam or fog:
+
+1. **The glint's GGX tail.** The sun's lobe was GGX over the slopes no band draws (σ² 0.034 at 10 m/s, 0.08 at
+   20 m/s). GGX falls as the fourth power of a facet's slope where Cox and Munk measured a Gaussian; three standard
+   deviations out it is a thousand times brighter. With the sun 30° up it lit every wave face in a gale (the grey
+   "snow") and a broad haze over the shallows (the "milk"). Now the glint is the Gaussian, wider along the wind.
+2. **No glints near the camera.** Most of Cox and Munk's variance is in waves under 0.4 m, which no band draws, so
+   near the camera it was all roughness: a smooth lobe. Band 3 drawn again at two smaller scales and turned now carries
+   most of it where a pixel can show it: the glitter path breaks into glints (01, 02, 16).
+3. **The path through shallow water.** It was the unrefracted view ray, a few times the real path at eye height; now
+   the depth over the refracted ray's cosine. A meter of water is clear to the sand again (01, 16, 17).
+4. **No whitecaps at all.** The Jacobian threshold (0.55, 0.35) was never reached: the canonical bands' compression
+   has a standard deviation of 0.06 to 0.11 even at 20 m/s. Now the threshold is the quantile that leaves Monahan's
+   coverage for the wind (half of it fresh), and aging foam thins into lace and streaks along the wind (06, 15).
+5. **Caustics** on shallow bottoms from the Laplacian of band 3 and the first ripple octave (17).
+
+The sky's reflection, the water's own color and the sunset were right; the calm sea (05) is darker because the
+glint's peak is higher and the camera's exposure meters it; from orbit (08) the glint is a soft patch about as bright
+as land, as a Gaussian of 0.05 variance gives (the committed 08 above, with a bright core, predates the per-pixel
+slopes from altitude; the "before" here is the same code's).
+
+### Not yet
+
+- **Spindrift and spray** off gale crests: the particle system's.
+- **Whitecaps as crest lines**: they are patches the size of the 500 m band's texels (3.9 m); a breaking crest is a
+  line across the wind.
+- **Surf foam** keeps round 1's look: flat patches with holes (17).
+- **GPU cost**: the ripples and the foam's warp add five grid reads a pixel, caustics up to eight where a bottom is
+  seen; measured in the performance pass (VCH-170).
+
+### Screenshots
+
+The same setup as above (release build, 2560 × 1440, 320 frames, TAA on), before (main at `696e590`) and after.
+15 to 17 are new views: the gale from 120 m straight down, and from 2 m at the beach looking 35° down toward the sun
+(16) and 30° down out to sea (17).
+
+| Before | After |
+|---|---|
+| ![](round2/01_beach_2m_before.png) | ![](round2/01_beach_2m_after.png) 01: a beach from 2 m |
+| ![](round2/16_shallows_toward_sun_before.png) | ![](round2/16_shallows_toward_sun_after.png) 16: the shallows toward the sun (-34.0792, 43.8, 2, 0, -35) |
+| ![](round2/17_shallows_seaward_before.png) | ![](round2/17_shallows_seaward_after.png) 17: the shallows out to sea, caustics (-34.0792, 43.8, 2, 200, -30) |
+| ![](round2/02_beach_20m_before.png) | ![](round2/02_beach_20m_after.png) 02: from 20 m |
+| ![](round2/06_open_gale_before.png) | ![](round2/06_open_gale_after.png) 06: open sea at 20 m/s |
+| ![](round2/15_gale_from_120m_before.png) | ![](round2/15_gale_from_120m_after.png) 15: 20 m/s from 120 m, straight down (-34.72, 44.25, 120, 0, -90) |
+| ![](round2/05_open_calm_before.png) | ![](round2/05_open_calm_after.png) 05: open sea at 3 m/s |
+| ![](round2/09_sunset_before.png) | ![](round2/09_sunset_after.png) 09: 17:42 toward the sun |
+| ![](round2/08_orbit_glint_before.png) | ![](round2/08_orbit_glint_after.png) 08: from 2,000 km |

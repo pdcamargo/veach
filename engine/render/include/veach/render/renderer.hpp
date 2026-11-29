@@ -359,6 +359,9 @@ public:
                                     const TransparentStage& /*stage*/) {}
     /// True to get TransparentStage::opaque_radiance and opaque_depth (a copy each frame).
     [[nodiscard]] virtual bool reads_opaque_copy() const { return false; }
+    /// Where in the transparent stage record_transparent is called: lower first, then registration order. Surfaces
+    /// that write depth (water, 0) come before what blends over them without writing it (particles, 100).
+    [[nodiscard]] virtual int transparent_order() const { return 0; }
 };
 
 inline constexpr rhi::Format scene_color_format = rhi::Format::rgba8_unorm;

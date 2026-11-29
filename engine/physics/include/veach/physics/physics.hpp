@@ -413,6 +413,8 @@ public:
 
     /// The gravity hook (ADR 0058, 0059). Without one, nothing falls.
     void set_gravity(GravityFn gravity);
+    /// The gravity hook's answer to `query`; nullopt without a hook. For whatever else falls the same way (particles).
+    [[nodiscard]] std::optional<math::dvec3> gravity(const GravityQuery& query) const;
 
     // Terrain colliders.
     /// Requests colliders at this tick: cooked on the job system now, installed before step tick() + K in chunk-key

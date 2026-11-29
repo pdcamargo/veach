@@ -65,3 +65,68 @@ crisper billows close by, saturated aurora. The next rounds, by eye against `sid
 Rain shafts and lightning, clouds in the sea's mirror, god rays, a cloudy sky-view table, the checkerboard march, and
 the maps' rebuild in the background (it is synchronous on the job system). GPU cost was not measured (looks first;
 VCH-170).
+
+## Round 2 (VCH-190)
+
+Date: 2026-11-29. Decisions: [ADR 0123](../../../adr/0123-clouds-look-round-2.md). The dev lead's review of round 1:
+pixelated patches from orbit, cartoon puffs with bright bases, flat grey decks before rain, a greyed aurora, no night
+scene, rain particles unrelated to the clouds.
+
+### What it showed
+
+1. **The pixelated patches from orbit were the composite, not the weather.** Seen from above, clouds over the sea are
+   only a few percent nearer than the sea; the composite's test (cloud distance against the scene's, with filtered
+   distances that blend a cloud's with the sky's 10⁸ m) dropped them pixel by pixel. Tested by turning it off; now
+   geometric (the layer's entry along the ray). Aliased weather texels added squares on top: the convective cells are
+   finer than a texel; more samples per texel and a 1-2-1 smoothing removed them.
+2. **Far clouds were thinner than the march's steps.** Weak, blurred cells got tops a few hundred meters up and the
+   coarse steps skipped them: far columns now hold a slab as thick as their cover.
+3. **Structure comes from the systems.** The canonical shields are round bumps; winding the weather about each system
+   (most at the center, nothing at the rim) turns them into commas and spiral arms (01, 02); the tropical cyclone at
+   26° N 20° E at s = 1 (found with `weather_systems`) reads from 1,600 km. Swirling only the noise left round blobs.
+4. **Crisp masses need a threshold, not a veil.** The weather's cover is smooth; drawn as a share of the area it
+   read as grey haze from orbit. Thresholding the structure by the cover keeps the mean and draws masses with edges as
+   soft as the pixel does not resolve (03, 05).
+5. **Bright bases came from the multiple-scattering term.** 1 / (1 + 0.08 τ) left interiors at half the tops'
+   brightness; measured against UDS, our bases were 189/189/191 (sRGB) beside tops of 189, UDS's 117/135/159 beside
+   200. Octaves (Wrenninge) with isotropic higher orders give blue-grey bases and bright tops, and tops seen from above
+   stay white.
+6. **The aurora was greyed by the display's mesopic shift** (alpha is the metered share); its luminance now rides in the
+   distance texture's free channel and is subtracted from the metered share.
+
+### Screenshots
+
+Release build, 1280 × 720. Lab shots: the Sky's flat world (s_a = 1) with a `Clouds` component. Planet shots: the
+planet lab on the slice's home, s = 0.1 or 1 as named, the canonical weather unless said. `side_by_side_r2.png`:
+UDS (left) and ours (right): above the tops, the aurora, dusk, overcast, moonlit, toward the low sun.
+
+| | |
+|---|---|
+| ![](r2_01_cyclone_1600km_s1.png) 01: the tropical cyclone, 1,600 km, s = 1 | ![](r2_02_frontal_low_2500km_s1.png) 02: a storm low's comma, 2,500 km, s = 1 |
+| ![](r2_03_orbit_2000km_s1.png) 03: cloud masses and their shadows, 2,000 km, s = 1, 17:20 | ![](r2_04_far_space_s1.png) 04: 16,000 km, s = 1 |
+| ![](r2_05_terminator_s0.1.png) 05: the terminator, 1,600 km, s = 0.1 | ![](r2_06_orbit_400km_s0.1.png) 06: 400 km, s = 0.1 |
+| ![](r2_07_orbit_150km_s0.1.png) 07: 150 km, s = 0.1 | ![](r2_08_orbit_150km_s1.png) 08: 150 km, s = 1, inside the cyclone's shield |
+| ![](r2_09_cloud_deck_40km_s1.png) 09: a deck from 40 km, s = 1 (was pixelated) | ![](r2_10_above_the_tops.png) 10: just above the tops, 2.2 km |
+| ![](r2_11_cloud_sea.png) 11: a sea of clouds from 3.5 km | ![](r2_12_cloud_level.png) 12: at cloud level |
+| ![](r2_13_shadows_from_9km.png) 13: shadows from 9 km | ![](r2_14_cumulus_ground.png) 14: cumulus from the ground |
+| ![](r2_15_toward_the_low_sun.png) 15: toward the low sun, 18:48 | ![](r2_16_dusk.png) 16: dusk, 20:06 |
+| ![](r2_17_overcast.png) 17: overcast | ![](r2_18_before_rain.png) 18: before rain |
+| ![](r2_19_towers_anvils_rain.png) 19: cumulonimbus, anvils overhead, a rain shaft | ![](r2_20_planet_ground_s0.1.png) 20: the planet's weather from the ground, s = 0.1 |
+| ![](r2_21_under_the_cyclone_s1.png) 21: under the cyclone's outer bands, s = 1 | ![](r2_22_night_moon_s0.1.png) 22: night, the moon behind a cloud (silver lining) |
+| ![](r2_23_aurora_s0.1.png) 23: the aurora, 62° S | ![](side_by_side_r2.png) the references and ours |
+
+### Against the references, still
+
+Closer: shaded blue-grey bases under bright tops, silver linings toward the sun and the moon, layered textured
+overcast, dark decks before rain, dusk silhouettes in UDS's palette, a saturated aurora with curtains and rays, and
+from orbit weather systems that read like satellite views. Still short of UDS: cirrus are straight streaks; moonlit
+nights read dark brown-grey where UDS is blue (the night sky and dark adaptation set most of it); the aurora is more
+saturated and curtain-like than UDS's soft glow (closer to photographs, less to UDS); overcast is neutral grey without
+the sun glowing through thin parts; cloud tops close by look cottony; the cyclone's arms are sheared into streaks and
+it has no eye. These are round 3 (VCH-190).
+
+### Not yet
+
+Lightning, clouds in the sea's mirror, god rays, the maps' rebuild in the background. GPU cost was not measured (looks
+first; VCH-170); the whole-body map's rebuild took 25 ms on the job system on an idle machine, 340 ms under load
+(approximate).

@@ -36,7 +36,16 @@ struct CloudColumn {
     float storm = 0.0f;      ///< 0 to 1
     float base_m = 1000.0f;  ///< above the ground
     float top_m = 3500.0f;   ///< the highest tops above the ground
+    /// Where this column's cloud texture comes from: the displacement (unit-sphere lengths, along the map axes east
+    /// and north of cloud_map_axes) that winds it into the weather systems' spirals. A module that swirls its weather
+    /// sets it so the shapes swirl with the cover; 0 elsewhere.
+    float flow_east = 0.0f;
+    float flow_north = 0.0f;
 };
+
+/// The axes a map column's flow is along at body-fixed unit `up`: east = (0, 1, 0) × up normalized ((1, 0, 0) at the
+/// poles), north = up × east. clouds.slang uses the same.
+void cloud_map_axes(const math::dvec3& up, math::dvec3& east, math::dvec3& north);
 
 /// The clouds' kind (0 stratus, 0.5 cumulus, 1 cumulonimbus) from a weather's cover and its cloud type (0
 /// stratiform to 1 cumulonimbus, ADR 0112): where nothing convects, broken cover reads as cumulus and stratocumulus and

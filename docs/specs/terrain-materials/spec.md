@@ -98,10 +98,15 @@ gradients, material origin and transform; `IMaterial::evalSurface` for materials
 - **terrain_materials.AC6** — The slice draws its planets with terrain materials at s = 0.01 and s = 1, from orbit to
   the dug hole, and with `surface_colors = "palette"` (screenshots and GPU times in
   [the findings](../../research/spikes/terrain-materials/README.md)).
+- **terrain_materials.AC7** — A surface's rock beds and broken rock reach the layer table (ADR 0121): without beds the
+  table is 25 x 7; with them three more rows a texel per bed wide and one more (soft color and hard share, hard color,
+  running sums), each slot's strata and rock shares, the rock detail's settings (screenshots in
+  [the findings](../../research/spikes/terrain-look/README.md)).
 
 ## Out of scope
 
-- More than six layers on a body, or per-region layer sets (a per-chunk palette of slots): VCH-146.
+- More than six layers on a body, or per-region layer sets (a per-chunk palette of slots): VCH-146. Rock beds' colors
+  need no slots (ADR 0121).
 - Parallax or displacement from the height maps, cliff-specific projection: VCH-147. Coarse borders from orbit: far
   terrain evaluates the rules per pixel ([terrain distance](../terrain-distance/spec.md), ADR 0104, VCH-162).
 - Vegetation, rocks and other scattered meshes on the layers (the renderer pass's vegetation items).

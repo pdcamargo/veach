@@ -114,10 +114,14 @@ void TerrainSurface::weights(std::span<const TerrainVertexInput> vertices, std::
 
 namespace {
 
-/// The layer table's shape (terrain_material.slang): per slot four texels of look, a rule count, then the far rules.
+/// The layer table's shape (terrain_material.slang): per slot four texels of look, a rule count, then the far rules;
+/// the globals; three rows of strata beds (when there are beds) at least a texel per bed and one more wide.
 constexpr std::uint32_t table_look = 4;
 constexpr std::uint32_t table_rule_texels = 5;
-constexpr std::uint32_t table_width = table_look + 1 + terrain_far_rules * table_rule_texels;
+constexpr std::uint32_t table_slots_width = table_look + 1 + terrain_far_rules * table_rule_texels;
+constexpr std::uint32_t table_strata_rows = 3;
+/// The most beds a surface's strata carry (the table's width).
+constexpr std::size_t table_max_beds = 4095;
 
 float sign_not_zero(double x) {
     return x < 0.0 ? -1.0f : 1.0f;
@@ -151,7 +155,10 @@ math::dvec3 terrain_octahedral_direction(math::vec2 uv) {
 }
 
 TextureAsset TerrainSurface::table(const std::array<float, 4>* field_ranges) const {
-    constexpr std::uint32_t rows = terrain_surface_slots + 1;
+    const TerrainStrata& strata = desc_.strata;
+    const std::size_t beds = strata.thickness_m > 0.0 ? std::min(strata.beds.size(), table_max_beds) : std::size_t{0};
+    const std::uint32_t rows = terrain_surface_slots + 1 + (beds > 0 ? table_strata_rows : 0u);
+    const std::uint32_t table_width = std::max(table_slots_width, static_cast<std::uint32_t>(beds + 1));
     std::vector<math::vec4> texels(std::size_t{table_width} * rows, math::vec4(0.0f));
     const auto at = [&](std::uint32_t row, std::uint32_t column) -> math::vec4& {
         return texels[std::size_t{row} * table_width + column];
@@ -187,7 +194,8 @@ TextureAsset TerrainSurface::table(const std::array<float, 4>* field_ranges) con
             at(s, c + 4) = math::vec4(strength, 0.0f, 0.0f, 0.0f);
             ++count;
         }
-        at(s, table_look) = math::vec4(static_cast<float>(count), 0.0f, 0.0f, 0.0f);
+        at(s, table_look) = math::vec4(static_cast<float>(count), beds > 0 ? std::clamp(slot.strata, 0.0f, 1.0f) : 0.0f,
+                                       std::clamp(slot.rock, 0.0f, 1.0f), 0.0f);
     }
     constexpr std::uint32_t g = terrain_surface_slots;
     at(g, 0) = math::vec4(desc_.fade_start, desc_.fade_end, desc_.ao_strength, desc_.normal_scale);
@@ -203,6 +211,27 @@ TextureAsset TerrainSurface::table(const std::array<float, 4>* field_ranges) con
     if (field_ranges != nullptr) {
         at(g, 3) = math::vec4((*field_ranges)[0], (*field_ranges)[1], (*field_ranges)[2], (*field_ranges)[3]);
     }
+    // The strata: where they start, each bed's height, how many; the debris rule. Then per bed its soft color and
+    // where its hard part starts, its hard color, and the running sum of the colors below it (in beds), so a pixel
+    // averages the beds it spans in two reads (terrain_strata_mean).
+    if (beds > 0) {
+        at(g, 4) = math::vec4(static_cast<float>(strata.bottom_m), static_cast<float>(strata.thickness_m),
+                              static_cast<float>(beds), strata.talus_beds);
+        at(g, 5) = math::vec4(strata.bare.lo0, strata.bare.lo1, strata.talus_light, 0.0f);
+        math::vec3 sum(0.0f);
+        for (std::uint32_t k = 0; k < beds; ++k) {
+            const TerrainBed& bed = strata.beds[k];
+            const float a = std::clamp(bed.hard_from, 0.0f, 1.0f);
+            at(g + 1, k) = math::vec4(bed.soft, a);
+            at(g + 2, k) = math::vec4(bed.hard, 0.0f);
+            at(g + 3, k) = math::vec4(sum, 0.0f);
+            sum += bed.soft * a + bed.hard * (1.0f - a);
+        }
+        at(g + 3, static_cast<std::uint32_t>(beds)) = math::vec4(sum, 0.0f);
+    }
+    const TerrainRockDetail& rock = desc_.rock;
+    at(g, 6) = math::vec4(rock.block_m, rock.block_height, rock.ledge_m, rock.tilt);
+    at(g, 7) = math::vec4(rock.faces.lo0, rock.faces.lo1, rock.crack, 0.0f);
     TextureAsset t;
     t.format = TextureFormat::rgba32_float;
     t.width = table_width;

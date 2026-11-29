@@ -175,6 +175,44 @@ struct TerrainSlot {
     float palette_contrast = 1.0f;  ///< how strongly the scan's luminance shows through the palette color
     float roughness_scale = 1.0f;
     float normal_strength = 1.0f;
+    /// 0 to 1: how much the surface's rock beds (TerrainSurfaceDesc::strata) paint this slot: the bed at the pixel's
+    /// height on steep faces, the beds above it on debris slopes. The scan's light and shade stay.
+    float strata = 0.0f;
+    /// 0 to 1: fractured rock on this slot's steep faces up close (TerrainSurfaceDesc::rock): joint blocks, cracks,
+    /// thin ledges.
+    float rock = 0.0f;
+};
+
+/// One rock bed of a TerrainStrata column. Colors are linear.
+struct TerrainBed {
+    math::vec3 soft{0.5f};   ///< its lower part (the slope or bench under the cliff)
+    math::vec3 hard{0.5f};   ///< its upper part (the cliff)
+    float hard_from = 0.0f;  ///< where the upper part starts, a share of the bed's height (0 to 1)
+};
+
+/// Horizontal rock beds of color over altitude (ADR 0119): the beds a terrain generator laid down, so slots with
+/// TerrainSlot::strata show a canyon wall's red, white and grey bands from orbit to the foot of the wall. Display data.
+struct TerrainStrata {
+    double bottom_m = 0.0;         ///< altitude of beds[0]'s base
+    double thickness_m = 0.0;      ///< every bed's height; 0: no strata
+    std::vector<TerrainBed> beds;  ///< bottom up; below the first and above the last, the end beds go on
+    /// Debris: ground gentler than `bare` shows the mean of the beds from its height to `talus_beds` beds above it
+    /// (talus is what fell from the walls over it), lightened by `talus_light`; steeper ground its own bed.
+    TerrainWindow bare{0.14f, 0.30f, std::numeric_limits<float>::max(), std::numeric_limits<float>::max()};
+    float talus_beds = 2.5f;
+    float talus_light = 1.08f;
+};
+
+/// Fractured rock up close (TerrainSlot::rock): faces broken into blocks by vertical joints and the bedding's courses,
+/// each block turned its own way with cracks between, and thin laminae inside. Meters; display data.
+struct TerrainRockDetail {
+    float block_m = 7.0f;        ///< the vertical joints' spacing: the blocks' width
+    float block_height = 0.55f;  ///< the bedding's courses, in block widths: the blocks' height
+    float ledge_m = 0.6f;        ///< the laminae inside a course, apart
+    float tilt = 0.14f;          ///< how far a block's face turns
+    float crack = 0.4f;          ///< how dark the cracks between blocks are
+    /// Where faces count as rock: slope 1 - cos(angle from up), as TerrainRule::slope (45 to 60 degrees and up).
+    TerrainWindow faces{0.30f, 0.50f, std::numeric_limits<float>::max(), std::numeric_limits<float>::max()};
 };
 
 enum class TerrainUp : std::uint8_t {
@@ -209,6 +247,8 @@ struct TerrainSurfaceDesc {
     /// beyond. 0, or a flat body with fields: weights stay the vertices' at every distance.
     std::uint32_t field_map_size = 1024;
     double field_map_height_m = 1000.0;
+    TerrainStrata strata;    ///< the rock beds slots with TerrainSlot::strata show (none by default)
+    TerrainRockDetail rock;  ///< the fractured rock slots with TerrainSlot::rock show
 };
 
 /// The most rules per slot far terrain evaluates per pixel (TerrainSurfaceDesc::far_from_m).
@@ -257,8 +297,9 @@ public:
 
     [[nodiscard]] const TerrainSurfaceDesc& desc() const { return desc_; }
     [[nodiscard]] const TerrainLayerLibrary& library() const { return *library_; }
-    /// The layer table TerrainMaterial reads (rgba32f, 25 x 7): rows of slots (their look, then their far rules), then
-    /// the globals. `field_ranges`: each field's low end and range in the attached field map.
+    /// The layer table TerrainMaterial reads (rgba32f, at least 25 x 7): rows of slots (their look, then their far
+    /// rules), the globals, then three rows of strata beds when there are any. `field_ranges`: each field's low end and
+    /// range in the attached field map.
     [[nodiscard]] TextureAsset table(const std::array<float, 4>* field_ranges = nullptr) const;
 
     TerrainSurface(std::shared_ptr<const TerrainLayerLibrary> library, TerrainSurfaceDesc desc);

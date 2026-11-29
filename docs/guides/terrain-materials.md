@@ -90,6 +90,31 @@ terrain.add(frame, body, {.materials = {*(*surface)->material(store)}, .surface 
   layers' heights decide their borders), `triplanar_sharpness`, `fade_start` / `fade_end` (detail fades by the pixel's
   footprint relative to each tile), `ao_strength`, `normal_scale`.
 
+### Rock beds and broken rock
+
+[ADR 0121](../adr/0121-rock-beds-broken-rock-and-inland-canyon-country.md): canyon walls banded by bed, cliffs that
+break into blocks up close.
+
+```cpp
+desc.strata.bottom_m = -600.0;   // altitude of the first bed's base (above the datum)
+desc.strata.thickness_m = 57.0;  // every bed's height
+desc.strata.beds = {{.soft = {0.30f, 0.07f, 0.03f}, .hard = {0.38f, 0.09f, 0.04f}, .hard_from = 0.12f}, ...};  // linear
+desc.slots[1].strata = 1.0f;     // the cliff slot takes the beds' colors
+desc.slots[1].rock = 1.0f;       // and breaks into joint blocks up close
+desc.rock.block_m = 7.0f;        // TerrainRockDetail: joint spacing, course height, laminae, tilt, cracks
+```
+
+- **Strata** (`TerrainStrata`): a column of beds over altitude, bottom up; below the first and above the last, the end
+  beds go on. A slot's `strata` share repaints its color with the bed at the pixel's height, keeping the scan's light and
+  shade. On ground gentler than `bare` (a slope window), the slot shows the mean of the beds from its height to
+  `talus_beds` above, times `talus_light`: debris is the color of the walls it fell from. A pixel spanning several beds
+  shows their mean, so bands stay steady from orbit. The beds need no slots or vertex data: they are three rows of the
+  layer table.
+- **Rock** (`TerrainRockDetail`, a slot's `rock` share): on faces steeper than `faces`, vertical joints `block_m` apart
+  crossed by courses `block_height` × `block_m` high make blocks, each tilted by up to `tilt`, cracks darkened by up to
+  `crack`; finer facets and laminae `ledge_m` apart, and dark streaks down the face. Normals and shade only, each scale
+  faded by the pixel's footprint: from a few hundred meters on, only the scans and the bands remain.
+
 ## Far terrain
 
 A vertex's weights are only as fine as its chunk's triangles, which far away span kilometers. So past a pixel
@@ -115,8 +140,9 @@ Per pixel: read the six weights (far away, evaluate the rules instead and cross-
 body frame) at a near tile and a far one (about 2.7 times larger), varying the near one by the far one; past each
 scale's fade, the layer's mean color and roughness stand in (no texture read). Then height blending (weight plus
 height near the best wins: sand fills the cracks between stones), a low-frequency noise in the body frame against
-tiling, AO into the color, and the bumps added to the vertex normal. From orbit only the means remain, so a planet
-shows the colors of its ground.
+tiling, AO into the color, and the bumps added to the vertex normal. Slots with `strata` take the beds' colors at the
+pixel's altitude; slots with `rock` add the broken-rock normals and shade on steep faces near the camera. From orbit
+only the means (and the bands) remain, so a planet shows the colors of its ground.
 
 ## The space toolbox's surfaces
 

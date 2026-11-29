@@ -8,6 +8,7 @@
 
 #include <veach/platform/platform.hpp>
 #include <veach/runtime/replay.hpp>
+#include <veach/space/universe.hpp>
 
 #include <doctest/doctest.h>
 
@@ -97,7 +98,7 @@ void fly_record_replay(const Expected& e) {
         SliceRun run(e.script, {"--record", recording, "--frames", "40000"});
         slice::Controls c;  // the first step runs before there is a readout
         bool landed_shown = false, cruise = false, assisted = false, surface = false;
-        double min_depth = 0.0;
+        double min_depth = 0.0, landed_altitude = 0.0;
         while (pilot.phase() != slice::Autopilot::Phase::done) {
             run.inject(c);
             REQUIRE_MESSAGE(run.engine->frame(), "stopped in "
@@ -112,6 +113,9 @@ void fly_record_replay(const Expected& e) {
             assisted = assisted || (r->mode == "assisted" && r->frame == "body_fixed");
             surface = surface || r->scene == "surface";
             landed_shown = landed_shown || r->landed;
+            if (r->landed && landed_altitude == 0.0) {
+                landed_altitude = r->altitude;
+            }
             min_depth = std::max(min_depth, r->depth);
             c = pilot.next(*r);
             ++frames;
@@ -129,6 +133,14 @@ void fly_record_replay(const Expected& e) {
         CHECK(pilot.hover_max < 55.0);
         CHECK(pilot.touchdown_speed < 1.5);
         CHECK(pilot.landing_offset < 10.0);
+        // [seas.AC5] The site is on land: home has seas over about half its surface (ADR 0112).
+        const auto& u = run.engine->services().get<veach::space::UniverseWorld>();
+        const auto planet = u.planet(u.home().index);
+        REQUIRE(planet != nullptr);
+        REQUIRE(planet->sea_level_m().has_value());
+        CHECK(u.ocean(u.home().index) != nullptr);
+        INFO("landed " << landed_altitude << " m above the radius, sea level " << *planet->sea_level_m() << " m");
+        CHECK(landed_altitude > *planet->sea_level_m() + 5.0);
         CHECK(r.step == frames);
         // [slice.AC6] Out of the craft, three digs, standing in the hole: the colliders were swapped under the pilot.
         CHECK(r.mode == "on_foot");

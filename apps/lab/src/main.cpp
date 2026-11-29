@@ -15,6 +15,7 @@ int main(int argc, char** argv) {
     engine.import<veach::space::SpaceMcpModule>();  // MCP tools orrery_state and generate_system (VCH-100)
     engine.import<veach::PhysicsModule>();          // rigid bodies and characters, inspected with physics_* tools
     engine.import<veach::TerrainModule>();          // engine/voxel terrain bodies, streamed and drawn (VCH-114)
+    engine.import<veach::OceanModule>();            // seas on round bodies (OceanBody), drawn by OceanSurface (VCH-155)
     engine.import<lab::LabModule>();
     return engine.run();
 }

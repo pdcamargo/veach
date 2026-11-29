@@ -17,20 +17,47 @@ namespace veach::render {
 
 namespace {
 
-constexpr std::uint32_t rings = 256;
-constexpr std::uint32_t segments = 192;
+constexpr std::uint32_t rings = 384;
+constexpr std::uint32_t segments = 320;
+constexpr std::uint32_t vertex_float4s = 7;  ///< ocean_displace's output per vertex
 constexpr std::uint32_t max_sea_cells = 32;
 constexpr std::uint32_t auto_exposure_flag = 1u;
-constexpr std::array<double, 2> band_size_m{500.0, 85.0};
+constexpr std::uint32_t opaque_copy_flag = 2u;
+constexpr std::uint32_t band_count = 4;
+const std::array<double, 4>& band_size_m = ocean_band_size_m;
 
 constexpr std::uint32_t band_side(std::uint32_t b) {
     return static_cast<std::uint32_t>(2 * ocean_band_radius.at(b) + 1);
 }
-constexpr std::uint32_t wave_count = ocean_max_slots * (band_side(0) * band_side(0) + band_side(1) * band_side(1));
-constexpr std::uint32_t row_count =
-    ocean_max_slots * 2u * (band_side(0) * ocean_band_grid[0] + band_side(1) * ocean_band_grid[1]);
-constexpr std::uint32_t grid_count =
-    ocean_max_slots * 2u * (ocean_band_grid[0] * ocean_band_grid[0] + ocean_band_grid[1] * ocean_band_grid[1]);
+/// Grids per band: a slot's each for the canonical bands, the local sea's for the visual ones.
+constexpr std::uint32_t band_grids(std::uint32_t b) {
+    return b < 2 ? ocean_max_slots : 1u;
+}
+constexpr std::uint32_t wave_base(std::uint32_t b) {
+    std::uint32_t base = 0;
+    for (std::uint32_t i = 0; i < b; ++i) {
+        base += ocean_max_slots * band_side(i) * band_side(i);
+    }
+    return base;
+}
+constexpr std::uint32_t wave_count = wave_base(band_count);
+constexpr std::uint32_t row_count = [] {
+    std::uint32_t n = 0;
+    for (std::uint32_t b = 0; b < band_count; ++b) {
+        n += band_grids(b) * band_side(b) * ocean_band_grid.at(b) * 3u;
+    }
+    return n;
+}();
+constexpr std::uint32_t grid_count = [] {
+    std::uint32_t n = 0;
+    for (std::uint32_t b = 0; b < band_count; ++b) {
+        n += band_grids(b) * 3u * ocean_band_grid.at(b) * ocean_band_grid.at(b);
+    }
+    return n;
+}();
+constexpr std::uint32_t foam_count = ocean_band_grid[0] * ocean_band_grid[0] + ocean_band_grid[1] * ocean_band_grid[1];
+/// The shore map on the GPU: every level's ground, then every level's distance to the shoreline.
+constexpr std::uint32_t shore_count = 2 * ocean_shore_levels * ocean_shore_size * ocean_shore_size;
 
 /// Mirrors OceanFace in shaders/ocean.slang.
 struct OceanFaceGpu {
@@ -39,13 +66,15 @@ struct OceanFaceGpu {
     math::vec4 t{0.0f};
     math::vec4 camera{0.0f};
     math::vec4 chart{0.0f};
+    math::vec4 chart2{0.0f};
 };
-static_assert(sizeof(OceanFaceGpu) == 80);
+static_assert(sizeof(OceanFaceGpu) == 96);
 
 /// Mirrors OceanConstants in shaders/ocean.slang (a StructuredBuffer element: 16-byte members only).
 struct OceanConstants {
     math::mat4 view_projection{1.0f};
     math::mat4 previous_view_projection{1.0f};
+    math::mat4 inverse_view_projection{1.0f};
     std::array<math::vec4, 3> render_from_body{};
     math::vec4 footpoint{0.0f};
     math::vec4 camera_direction{0.0f};
@@ -59,12 +88,22 @@ struct OceanConstants {
     std::array<std::uint32_t, 8> slot_face{};
     std::array<math::vec4, ocean_max_raisers> raisers{};
     std::array<OceanFaceGpu, 6> faces{};
-    math::vec4 color{0.0f};
     math::vec4 viewport{0.0f};
+    std::array<math::vec4, 2> visual_weights{};
+    math::vec4 local{0.0f};
+    math::vec4 slope_variance{0.0f};
+    math::vec4 sea{0.0f};
+    math::vec4 absorption{0.0f};
+    math::vec4 backscatter{0.0f};
+    math::vec4 sediment{0.0f};
+    std::array<math::vec4, ocean_shore_levels> shore_center{};
+    std::array<math::vec4, ocean_shore_levels> shore_e1{};
+    std::array<math::vec4, ocean_shore_levels> shore_e2{};
+    math::vec4 look{1.0f};
 };
-static_assert(sizeof(OceanConstants) == 928);
-static_assert(offsetof(OceanConstants, counts) == 288);
-static_assert(offsetof(OceanConstants, faces) == 416);
+static_assert(sizeof(OceanConstants) == 1312);
+static_assert(offsetof(OceanConstants, counts) == 352);
+static_assert(offsetof(OceanConstants, faces) == 480);
 
 /// Mirrors OceanParams in shaders/ocean.slang.
 struct OceanParams {
@@ -77,6 +116,13 @@ struct OceanParams {
     rhi::DescriptorHandle grids;
     rhi::DescriptorHandle probes;
     rhi::DescriptorHandle probe_out;
+    rhi::DescriptorHandle foam;
+    rhi::DescriptorHandle foam_out;
+    rhi::DescriptorHandle shore;
+    rhi::DescriptorHandle vertices_out;
+    rhi::DescriptorHandle vertices;
+    rhi::DescriptorHandle opaque_radiance;
+    rhi::DescriptorHandle opaque_depth;
     rhi::DescriptorHandle sky;
     rhi::DescriptorHandle lights;
     rhi::DescriptorHandle shadows;
@@ -86,14 +132,31 @@ struct OceanParams {
     std::uint32_t light_count = 0;
     std::uint32_t surface_id = 0;
 };
-static_assert(rhi::parameters_match<OceanParams>(
-    veach_render_shaders::layout::ocean,
-    {VEACH_PARAM(OceanParams, constants), VEACH_PARAM(OceanParams, waves), VEACH_PARAM(OceanParams, weights),
-     VEACH_PARAM(OceanParams, mask), VEACH_PARAM(OceanParams, rows), VEACH_PARAM(OceanParams, grids_out),
-     VEACH_PARAM(OceanParams, grids), VEACH_PARAM(OceanParams, probes), VEACH_PARAM(OceanParams, probe_out),
-     VEACH_PARAM(OceanParams, sky), VEACH_PARAM(OceanParams, lights), VEACH_PARAM(OceanParams, shadows),
-     VEACH_PARAM(OceanParams, exposure_state), VEACH_PARAM(OceanParams, band), VEACH_PARAM(OceanParams, flags),
-     VEACH_PARAM(OceanParams, light_count), VEACH_PARAM(OceanParams, surface_id)}));
+static_assert(rhi::parameters_match<OceanParams>(veach_render_shaders::layout::ocean,
+                                                 {VEACH_PARAM(OceanParams, constants),
+                                                  VEACH_PARAM(OceanParams, waves),
+                                                  VEACH_PARAM(OceanParams, weights),
+                                                  VEACH_PARAM(OceanParams, mask),
+                                                  VEACH_PARAM(OceanParams, rows),
+                                                  VEACH_PARAM(OceanParams, grids_out),
+                                                  VEACH_PARAM(OceanParams, grids),
+                                                  VEACH_PARAM(OceanParams, probes),
+                                                  VEACH_PARAM(OceanParams, probe_out),
+                                                  VEACH_PARAM(OceanParams, foam),
+                                                  VEACH_PARAM(OceanParams, foam_out),
+                                                  VEACH_PARAM(OceanParams, shore),
+                                                  VEACH_PARAM(OceanParams, vertices_out),
+                                                  VEACH_PARAM(OceanParams, vertices),
+                                                  VEACH_PARAM(OceanParams, opaque_radiance),
+                                                  VEACH_PARAM(OceanParams, opaque_depth),
+                                                  VEACH_PARAM(OceanParams, sky),
+                                                  VEACH_PARAM(OceanParams, lights),
+                                                  VEACH_PARAM(OceanParams, shadows),
+                                                  VEACH_PARAM(OceanParams, exposure_state),
+                                                  VEACH_PARAM(OceanParams, band),
+                                                  VEACH_PARAM(OceanParams, flags),
+                                                  VEACH_PARAM(OceanParams, light_count),
+                                                  VEACH_PARAM(OceanParams, surface_id)}));
 
 double positive_mod(double x, double m) {
     const double r = std::fmod(x, m);
@@ -113,10 +176,97 @@ double ring_growth(double first, double last, std::uint32_t n) {
 
 }  // namespace
 
+WaterOptics water_optics(float temperature_c) {
+    // Warm seas are clear and blue (little life, little dissolved matter);
+    // temperate ones greener (plankton absorbs the blue); polar ones darker and
+    // grey-green. Coefficients per meter, after Morel's clear-water values.
+    WaterOptics o;
+    const float t = std::clamp((temperature_c - 2.0f) / 24.0f, 0.0f,
+                               1.0f);  // 0 polar, 1 tropical
+    const math::vec3 tropical_absorption{0.45f, 0.064f, 0.017f};
+    const math::vec3 polar_absorption{0.47f, 0.085f, 0.075f};
+    const math::vec3 tropical_backscatter{0.0006f, 0.0011f, 0.0024f};
+    const math::vec3 polar_backscatter{0.0012f, 0.0019f, 0.0016f};
+    o.absorption = math::mix(polar_absorption, tropical_absorption, t);
+    o.backscatter = math::mix(polar_backscatter, tropical_backscatter, t);
+    o.scatter_ratio = 25.0f + 15.0f * (1.0f - t);
+    return o;
+}
+
+std::vector<float> ocean_shore_distance(std::span<const float> ground_m, double texel_m) {
+    // Two chamfer passes (3-4 weights, in texels × 1/3) over each side, then signed: land positive.
+    const std::uint32_t n = ocean_shore_size;
+    constexpr float far = 1e9f;
+    const auto pass = [&](bool land) {
+        std::vector<float> d(std::size_t{n} * n, far);
+        for (std::size_t i = 0; i < d.size(); ++i) {
+            if ((ground_m[i] >= 0.0f) != land) {
+                d[i] = 0.0f;  // the other side: the shoreline is next to it
+            }
+        }
+        const auto at = [&](std::int64_t x, std::int64_t y) -> float& {
+            return d[static_cast<std::size_t>(y) * n + static_cast<std::size_t>(x)];
+        };
+        const auto relax = [&](std::int64_t x, std::int64_t y, std::int64_t dx, std::int64_t dy, float w) {
+            const std::int64_t u = x + dx;
+            const std::int64_t v = y + dy;
+            if (u >= 0 && v >= 0 && u < n && v < n) {
+                at(x, y) = std::min(at(x, y), at(u, v) + w);
+            }
+        };
+        const auto nn = static_cast<std::int64_t>(n);
+        for (std::int64_t y = 0; y < nn; ++y) {
+            for (std::int64_t x = 0; x < nn; ++x) {
+                relax(x, y, -1, 0, 3.0f), relax(x, y, 0, -1, 3.0f), relax(x, y, -1, -1, 4.0f), relax(x, y, 1, -1, 4.0f);
+            }
+        }
+        for (std::int64_t y = nn - 1; y >= 0; --y) {
+            for (std::int64_t x = nn - 1; x >= 0; --x) {
+                relax(x, y, 1, 0, 3.0f), relax(x, y, 0, 1, 3.0f), relax(x, y, 1, 1, 4.0f), relax(x, y, -1, 1, 4.0f);
+            }
+        }
+        return d;
+    };
+    const std::vector<float> to_water = pass(true);
+    const std::vector<float> to_land = pass(false);
+    std::vector<float> out(to_water.size());
+    const auto scale = static_cast<float>(texel_m / 3.0);
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        // Half a texel either side of the shoreline, which runs between the texels.
+        out[i] = ground_m[i] >= 0.0f ? std::min(to_water[i], 3e6f) * scale - 0.5f * static_cast<float>(texel_m)
+                                     : -(std::min(to_land[i], 3e6f) * scale - 0.5f * static_cast<float>(texel_m));
+    }
+    return out;
+}
+
+void ocean_shore_axes(const math::dvec3& center, math::dvec3& e1, math::dvec3& e2) {
+    const math::dvec3 helper = std::abs(center.y) < 0.9 ? math::dvec3(0.0, 1.0, 0.0) : math::dvec3(1.0, 0.0, 0.0);
+    e1 = math::normalize(math::cross(helper, center));
+    e2 = math::cross(center, e1);
+}
+
+std::vector<math::dvec3> ocean_shore_directions(const math::dvec3& center, double extent_m, double radius_m) {
+    math::dvec3 e1, e2;
+    ocean_shore_axes(center, e1, e2);
+    const double texel = extent_m / ocean_shore_size;
+    std::vector<math::dvec3> out;
+    out.reserve(std::size_t{ocean_shore_size} * ocean_shore_size);
+    for (std::uint32_t j = 0; j < ocean_shore_size; ++j) {
+        for (std::uint32_t i = 0; i < ocean_shore_size; ++i) {
+            const double u = (i + 0.5 - 0.5 * ocean_shore_size) * texel;
+            const double v = (j + 0.5 - 0.5 * ocean_shore_size) * texel;
+            out.push_back(math::normalize(center + (e1 * u + e2 * v) / radius_m));
+        }
+    }
+    return out;
+}
+
 struct OceanSurface::Impl {
     rhi::Device* device = nullptr;
     rhi::PipelineHandle rows_pipeline;
     rhi::PipelineHandle columns_pipeline;
+    rhi::PipelineHandle foam_pipeline;
+    rhi::PipelineHandle displace_pipeline;
     rhi::PipelineHandle probe_pipeline;
     rhi::PipelineHandle surface_pipeline;
     std::vector<rhi::BufferHandle> constants;  ///< upload memory, one per frame in flight
@@ -127,18 +277,27 @@ struct OceanSurface::Impl {
     rhi::BufferHandle rows;
     rhi::BufferHandle grids;
     rhi::BufferHandle probe_out;
+    std::array<rhi::BufferHandle, 2> foam;  ///< ping-pong
+    rhi::BufferHandle shore;
+    rhi::BufferHandle vertices;
     bool waves_written = false;
     bool mask_written = false;
     bool grids_written = false;
     bool probes_written = false;
+    std::array<bool, 2> foam_written{};
+    bool shore_written = false;
+    bool vertices_written = false;
+    std::uint32_t foam_last = 0;           ///< which foam buffer holds last frame's
     std::vector<std::uint64_t> slot_keys;  ///< what `waves` holds
     std::uint64_t mask_key = 0;
     std::uint32_t mask_cells = 0;
+    std::array<std::uint64_t, ocean_shore_levels> shore_keys{};
     bool warned_slots = false;
 
     // This frame's.
     std::uint64_t prepared = UINT64_MAX;  ///< the device frame the resources below are for
-    std::optional<GraphResource> constants_resource, weights_resource, mask_resource, waves_resource, grids_resource;
+    std::optional<GraphResource> constants_resource, weights_resource, mask_resource, waves_resource, grids_resource,
+        foam_resource, vertices_resource;
     std::uint32_t slot_count = 0;
     bool drawn = false;
 
@@ -160,12 +319,13 @@ struct OceanSurface::Impl {
                 device->destroy(b);
             }
         }
-        for (const rhi::BufferHandle b : {waves, mask, rows, grids, probe_out}) {
+        for (const rhi::BufferHandle b : {waves, mask, rows, grids, probe_out, foam[0], foam[1], shore, vertices}) {
             if (b.is_valid()) {
                 device->destroy(b);
             }
         }
-        for (const rhi::PipelineHandle p : {rows_pipeline, columns_pipeline, probe_pipeline, surface_pipeline}) {
+        for (const rhi::PipelineHandle p :
+             {rows_pipeline, columns_pipeline, foam_pipeline, displace_pipeline, probe_pipeline, surface_pipeline}) {
             if (p.is_valid()) {
                 device->destroy(p);
             }
@@ -180,7 +340,7 @@ struct OceanSurface::Impl {
             device->wait_idle();
             device->destroy(mask);
         }
-        const std::uint64_t n = std::max<std::uint64_t>(6ull * cells * cells, 1);
+        const std::uint64_t n = std::max<std::uint64_t>(2ull * 6ull * cells * cells, 1);  // reach, then the ground
         auto b = device->create_buffer({.size = n * 4,
                                         .usage = rhi::BufferUsage::storage | rhi::BufferUsage::copy_dst,
                                         .debug_name = "ocean mask",
@@ -198,11 +358,13 @@ struct OceanSurface::Impl {
     OceanConstants current;  ///< this frame's constants
     std::size_t constants_slot = 0;
 
-    /// Writes this frame's constants, with the view's matrices when the transparent stage gave them.
+    /// Writes this frame's constants, with the view's matrices when the
+    /// transparent stage gave them.
     void apply_stage(const TransparentStage* stage) {
         if (stage != nullptr) {
             current.view_projection = stage->view_projection;
             current.previous_view_projection = stage->previous_view_projection;
+            current.inverse_view_projection = math::inverse(stage->view_projection);
             current.camera_position = math::vec4(stage->view->position, stage->view->exposure);
             current.viewport = {stage->jitter_uv.x, stage->jitter_uv.y, 1.0f / static_cast<float>(stage->width),
                                 1.0f / static_cast<float>(stage->height)};
@@ -212,7 +374,31 @@ struct OceanSurface::Impl {
         }
     }
 
-    /// The constants, weights and uploads of this frame, then the waves' grids and the probes. Once per frame.
+    /// Copies `bytes` of `data` into `target` at `offset` through the frame's
+    /// upload memory.
+    void upload(RenderGraph& graph, const FrameContext& frame, GraphResource target, const void* data,
+                std::uint64_t bytes, std::uint64_t offset, const char* name) {
+        auto staging = frame.uploads->allocate(bytes, 16);
+        if (!staging) {
+            log::error("render", staging.error());
+            return;
+        }
+        std::memcpy(staging->data, data, bytes);
+        const GraphResource source = graph.import(staging->buffer, name, rhi::ResourceState::copy_src);
+        graph.add_transfer_pass(
+            name,
+            [&](PassBuilder& b) {
+                b.read(source, rhi::ResourceState::copy_src);
+                b.write(target, rhi::ResourceState::copy_dst);
+            },
+            [source, target, from = staging->offset, offset, bytes](PassContext& ctx) {
+                const std::array<rhi::BufferCopy, 1> region{{{from, offset, bytes}}};
+                ctx.cmd.copy_buffer_regions(ctx.buffer(source), ctx.buffer(target), region);
+            });
+    }
+
+    /// The constants, weights and uploads of this frame, then the waves' grids,
+    /// the foam, the vertices and the probes. Once per frame.
     void prepare_frame(RenderGraph& graph, const FrameContext& frame, const OceanFrame& ocean,
                        const TransparentStage* stage);
 };
@@ -235,6 +421,8 @@ Result<> OceanSurface::prepare(rhi::Device& device) {
     for (const auto& [entry, group, out] :
          {std::tuple{"ocean_rows", std::array<std::uint32_t, 3>{64, 1, 1}, &s.rows_pipeline},
           std::tuple{"ocean_columns", std::array<std::uint32_t, 3>{8, 8, 1}, &s.columns_pipeline},
+          std::tuple{"ocean_foam", std::array<std::uint32_t, 3>{8, 8, 1}, &s.foam_pipeline},
+          std::tuple{"ocean_displace", std::array<std::uint32_t, 3>{64, 1, 1}, &s.displace_pipeline},
           std::tuple{"ocean_probe", std::array<std::uint32_t, 3>{64, 1, 1}, &s.probe_pipeline}}) {
         auto pipeline = device.create_compute_pipeline({&library, entry, group, entry});
         if (!pipeline) {
@@ -285,7 +473,11 @@ Result<> OceanSurface::prepare(rhi::Device& device) {
           std::tuple{&s.rows, std::uint64_t{row_count} * 16, 16u, rw, "ocean rows"},
           std::tuple{&s.grids, std::uint64_t{grid_count} * 16, 16u, rw, "ocean grids"},
           std::tuple{&s.probe_out, std::uint64_t{ocean_max_probes} * 32, 16u, rw | rhi::BufferUsage::copy_src,
-                     "ocean probe results"}}) {
+                     "ocean probe results"},
+          std::tuple{&s.foam[0], std::uint64_t{foam_count} * 4, 4u, rw, "ocean foam 0"},
+          std::tuple{&s.foam[1], std::uint64_t{foam_count} * 4, 4u, rw, "ocean foam 1"},
+          std::tuple{&s.shore, std::uint64_t{shore_count} * 4, 4u, rw | rhi::BufferUsage::copy_dst, "ocean shore"},
+          std::tuple{&s.vertices, std::uint64_t{rings} * segments * vertex_float4s * 16, 16u, rw, "ocean vertices"}}) {
         auto b = buffer(size, usage, rhi::MemoryType::gpu, stride, name);
         if (!b) {
             return std::unexpected(b.error());
@@ -294,6 +486,38 @@ Result<> OceanSurface::prepare(rhi::Device& device) {
     }
     return s.ensure_mask(1);
 }
+
+namespace {
+
+/// A slot's weight at a face's angles: bilinear over the face's cell centers,
+/// clamped (slot_weight in the shader).
+float slot_weight_at(const OceanFrame::Slot& slot, std::uint32_t cells, math::dvec2 angles) {
+    constexpr double half_pi = 1.5707963267948966;
+    const auto coord = [&](double a, std::uint32_t& i0, double& f) {
+        const double u = std::clamp((a + half_pi / 2.0) / half_pi * cells - 0.5, 0.0, static_cast<double>(cells - 1));
+        i0 = static_cast<std::uint32_t>(std::floor(u));
+        f = u - std::floor(u);
+        if (cells > 1 && i0 + 1 >= cells) {
+            i0 = cells - 2;
+            f = 1.0;
+        }
+    };
+    std::uint32_t ix = 0, iy = 0;
+    double fx = 0.0, fy = 0.0;
+    coord(angles.x, ix, fx);
+    coord(angles.y, iy, fy);
+    const std::uint32_t jx = std::min(ix + 1, cells - 1);
+    const std::uint32_t jy = std::min(iy + 1, cells - 1);
+    const auto w = [&](std::uint32_t i, std::uint32_t j) {
+        const std::size_t k = std::size_t{j} * cells + i;
+        return k < slot.weights.size() ? static_cast<double>(slot.weights[k]) : 0.0;
+    };
+    const double a = w(ix, iy) + (w(jx, iy) - w(ix, iy)) * fx;
+    const double b = w(ix, jy) + (w(jx, jy) - w(ix, jy)) * fx;
+    return static_cast<float>(a + (b - a) * fy);
+}
+
+}  // namespace
 
 void OceanSurface::Impl::prepare_frame(RenderGraph& graph, const FrameContext& frame, const OceanFrame& ocean,
                                        const TransparentStage* stage) {
@@ -337,7 +561,7 @@ void OceanSurface::Impl::prepare_frame(RenderGraph& graph, const FrameContext& f
     slot_count = static_cast<std::uint32_t>(slots.size());
     const std::uint32_t cells = std::clamp(ocean.sea_cells, 1u, max_sea_cells);
 
-    // ---- the waves, when the slots changed.
+    // ---- the waves, when the slots changed: every band of every slot.
     std::vector<std::uint64_t> keys;
     for (const auto* s : slots) {
         keys.push_back(s->key);
@@ -347,36 +571,23 @@ void OceanSurface::Impl::prepare_frame(RenderGraph& graph, const FrameContext& f
         slot_keys = keys;
         std::vector<OceanWave> all(wave_count);
         for (std::size_t i = 0; i < slots.size(); ++i) {
-            for (std::uint32_t b = 0; b < 2; ++b) {
-                const std::vector<OceanWave>& w = slots[i]->waves.at(b);
+            for (std::uint32_t b = 0; b < band_count; ++b) {
+                const std::vector<OceanWave>* w = nullptr;
+                if (b < 2) {
+                    w = &slots[i]->waves.at(b);
+                } else if (slots[i]->visual) {
+                    w = &slots[i]->visual->at(b - 2);
+                }
+                if (w == nullptr) {
+                    continue;
+                }
                 const std::uint32_t side = band_side(b);
-                const std::size_t base =
-                    (b == 0 ? 0u : std::size_t{ocean_max_slots} * band_side(0) * band_side(0)) + i * side * side;
-                std::copy_n(w.begin(), std::min<std::size_t>(w.size(), std::size_t{side} * side),
+                const std::size_t base = wave_base(b) + i * side * side;
+                std::copy_n(w->begin(), std::min<std::size_t>(w->size(), std::size_t{side} * side),
                             all.begin() + static_cast<std::ptrdiff_t>(base));
             }
         }
-        const std::uint64_t bytes = all.size() * sizeof(OceanWave);
-        auto staging = frame.uploads->allocate(bytes, 16);
-        if (!staging) {
-            log::error("render", staging.error());
-            slot_keys.clear();
-        } else {
-            std::memcpy(staging->data, all.data(), bytes);
-            const GraphResource source =
-                graph.import(staging->buffer, "ocean waves upload", rhi::ResourceState::copy_src);
-            const GraphResource target = *waves_resource;
-            graph.add_transfer_pass(
-                "ocean: waves upload",
-                [&](PassBuilder& b) {
-                    b.read(source, rhi::ResourceState::copy_src);
-                    b.write(target, rhi::ResourceState::copy_dst);
-                },
-                [source, target, offset = staging->offset, bytes](PassContext& ctx) {
-                    const std::array<rhi::BufferCopy, 1> region{{{offset, 0, bytes}}};
-                    ctx.cmd.copy_buffer_regions(ctx.buffer(source), ctx.buffer(target), region);
-                });
-        }
+        upload(graph, frame, *waves_resource, all.data(), all.size() * sizeof(OceanWave), 0, "ocean: waves upload");
     }
 
     // ---- the mask, when it changed.
@@ -388,26 +599,29 @@ void OceanSurface::Impl::prepare_frame(RenderGraph& graph, const FrameContext& f
     mask_resource = import(mask, "ocean mask", mask_written);
     if (ocean.mask && ocean.mask_key != mask_key && !ocean.mask->empty()) {
         mask_key = ocean.mask_key;
-        const std::uint64_t bytes = ocean.mask->size() * 4;
-        auto staging = frame.uploads->allocate(bytes, 16);
-        if (staging) {
-            std::memcpy(staging->data, ocean.mask->data(), bytes);
-            const GraphResource source =
-                graph.import(staging->buffer, "ocean mask upload", rhi::ResourceState::copy_src);
-            const GraphResource target = *mask_resource;
-            graph.add_transfer_pass(
-                "ocean: mask upload",
-                [&](PassBuilder& b) {
-                    b.read(source, rhi::ResourceState::copy_src);
-                    b.write(target, rhi::ResourceState::copy_dst);
-                },
-                [source, target, offset = staging->offset, bytes](PassContext& ctx) {
-                    const std::array<rhi::BufferCopy, 1> region{{{offset, 0, bytes}}};
-                    ctx.cmd.copy_buffer_regions(ctx.buffer(source), ctx.buffer(target), region);
-                });
-        } else {
-            log::error("render", staging.error());
-            mask_key = 0;
+        upload(graph, frame, *mask_resource, ocean.mask->data(), ocean.mask->size() * 4, 0, "ocean: mask upload");
+    }
+
+    // ---- the shore map's levels, when they changed.
+    const GraphResource shore_r = import(shore, "ocean shore", shore_written);
+    std::uint32_t shore_present = 0;
+    for (std::uint32_t level = 0; level < ocean_shore_levels; ++level) {
+        const OceanFrame::Shore& sh = ocean.shore.at(level);
+        const bool usable =
+            sh.ground_m && sh.ground_m->size() == std::size_t{ocean_shore_size} * ocean_shore_size && sh.extent_m > 0.0;
+        if (!usable) {
+            continue;
+        }
+        shore_present |= 1u << level;
+        if (sh.key != shore_keys.at(level)) {
+            shore_keys.at(level) = sh.key;
+            const std::uint64_t texels = std::uint64_t{ocean_shore_size} * ocean_shore_size;
+            upload(graph, frame, shore_r, sh.ground_m->data(), sh.ground_m->size() * 4, level * texels * 4,
+                   "ocean: shore upload");
+            const std::vector<float> distance =
+                ocean_shore_distance(*sh.ground_m, sh.extent_m / static_cast<double>(ocean_shore_size));
+            upload(graph, frame, shore_r, distance.data(), distance.size() * 4,
+                   (ocean_shore_levels + level) * texels * 4, "ocean: shore distance upload");
         }
     }
 
@@ -455,13 +669,14 @@ void OceanSurface::Impl::prepare_frame(RenderGraph& graph, const FrameContext& f
         static_cast<std::uint32_t>(std::min<std::size_t>(ocean.raisers.size(), ocean_max_raisers));
     const auto probe_count = static_cast<std::uint32_t>(std::min<std::size_t>(ocean.probes.size(), ocean_max_probes));
     c.counts = {slot_count, raiser_count, ocean.mask ? mask_n : 0u, probe_count};
-    c.grid = {rings, segments, ocean_band_grid[0], ocean_band_grid[1]};
     for (std::size_t i = 0; i < slots.size(); ++i) {
         c.slot_face.at(i) = slots[i]->face;
     }
     for (std::size_t i = 0; i < raiser_count; ++i) {
         c.raisers.at(i) = ocean.raisers[i];
     }
+    std::uint32_t local_face = 0;
+    double best = -2.0;
     for (std::size_t f = 0; f < 6; ++f) {
         const auto& axes = ocean.faces.at(f);
         OceanFaceGpu& out = c.faces.at(f);
@@ -471,6 +686,10 @@ void OceanSurface::Impl::prepare_frame(RenderGraph& graph, const FrameContext& f
         const double a = math::dot(n, axes[1]);
         const double b = math::dot(n, axes[2]);
         const double m = math::dot(n, axes[0]);
+        if (m > best) {
+            best = m;
+            local_face = static_cast<std::uint32_t>(f);
+        }
         const bool relative = m > 0.02;
         out.camera = {static_cast<float>(a), static_cast<float>(b), static_cast<float>(m), relative ? 1.0f : 0.0f};
         if (relative) {
@@ -482,9 +701,71 @@ void OceanSurface::Impl::prepare_frame(RenderGraph& graph, const FrameContext& f
                          static_cast<float>(positive_mod(y, band_size_m[0])),
                          static_cast<float>(positive_mod(x, band_size_m[1])),
                          static_cast<float>(positive_mod(y, band_size_m[1]))};
+            out.chart2 = {static_cast<float>(positive_mod(x, band_size_m[3])),
+                          static_cast<float>(positive_mod(y, band_size_m[3])), 0.0f, 0.0f};
         }
     }
-    c.color = math::vec4(ocean.color, ocean.roughness);
+    c.grid = {rings, segments, local_face, shore_present};
+
+    // ---- the local sea: the slots of the camera's face as weighted at the
+    // camera (visual bands, foam, the shore).
+    {
+        const auto& axes = ocean.faces.at(local_face);
+        const double m = math::dot(n, axes[0]);
+        const math::dvec2 angles{std::atan(math::dot(n, axes[1]) / m), std::atan(math::dot(n, axes[2]) / m)};
+        std::array<float, ocean_max_slots> w{};
+        float total = 0.0f;
+        for (std::size_t i = 0; i < slots.size(); ++i) {
+            if (slots[i]->face == local_face) {
+                w.at(i) = std::max(slot_weight_at(*slots[i], cells, angles), 0.0f);
+                total += w.at(i);
+            }
+        }
+        float speed = 0.0f, hs = 0.0f, peak = 0.0f;
+        math::vec2 heading{0.0f};
+        std::array<float, 5> variance{};
+        for (std::size_t i = 0; i < slots.size(); ++i) {
+            if (total <= 0.0f) {
+                break;
+            }
+            w.at(i) /= total;
+            const OceanFrame::Slot& s = *slots[i];
+            speed += s.wind_speed * w.at(i);
+            hs += s.significant_height_m * w.at(i);
+            peak += s.peak_wavelength_m * w.at(i);
+            heading += math::vec2(std::cos(s.wind_angle), std::sin(s.wind_angle)) * w.at(i);
+            for (std::size_t k = 0; k < variance.size(); ++k) {
+                variance.at(k) += s.slope_variance.at(k) * w.at(i);
+            }
+        }
+        for (std::size_t i = 0; i < ocean_max_slots; ++i) {
+            c.visual_weights.at(i / 4)[static_cast<int>(i % 4)] = w.at(i);
+        }
+        // The surf's period: the peak's, whole divisions of the waves' 1000 s
+        // period so the clock wraps without a jump.
+        const double gravity = std::max(ocean.gravity, 0.01);
+        const double period = peak > 0.0f ? std::sqrt(6.283185307179586 * peak / gravity) : 8.0;
+        const double divisions = std::max(std::round(1000.0 / std::clamp(period, 3.0, 20.0)), 1.0);
+        const double seconds = static_cast<double>(tick_mod) / 60.0 + ocean.fraction / 60.0;
+        const float run_up = std::clamp(0.3f * hs + 0.12f, 0.12f, 2.2f) * std::max(ocean.look.swash, 0.0f);
+        c.local = {std::atan2(heading.y, heading.x), hs, static_cast<float>(1000.0 / divisions), speed};
+        c.slope_variance = {variance[0], variance[1], variance[2], variance[3]};
+        c.sea = {std::max(variance[4], 0.0004f), static_cast<float>(seconds), static_cast<float>(gravity), run_up};
+    }
+    const OceanLook& look = ocean.look;
+    c.absorption = math::vec4(ocean.optics.absorption, ocean.optics.scatter_ratio);
+    c.backscatter = math::vec4(ocean.optics.backscatter * look.tint, ocean.optics.sediment_depth_m);
+    c.sediment = math::vec4(ocean.optics.sediment * std::max(look.sediment, 0.0f), std::max(look.foam_decay, 0.1f));
+    c.look = {std::max(look.foam, 0.0f), std::max(look.surf, 0.0f), std::max(look.swash, 0.0f),
+              std::max(look.clarity, 0.05f)};
+    for (std::uint32_t level = 0; level < ocean_shore_levels; ++level) {
+        const OceanFrame::Shore& sh = ocean.shore.at(level);
+        // Relative to the camera's direction, in double: the shader adds small
+        // offsets to it.
+        c.shore_center.at(level) = math::vec4(math::vec3(sh.center - n), static_cast<float>(sh.extent_m));
+        c.shore_e1.at(level) = math::vec4(math::vec3(sh.e1), 0.0f);
+        c.shore_e2.at(level) = math::vec4(math::vec3(sh.e2), 0.0f);
+    }
     constants_slot = slot;
     apply_stage(stage);
     if (auto* probe_data = static_cast<math::vec4*>(device->map(probe_in[slot])); probe_data != nullptr) {
@@ -502,6 +783,8 @@ void OceanSurface::Impl::prepare_frame(RenderGraph& graph, const FrameContext& f
     const GraphResource constants_r = *constants_resource;
     const GraphResource waves_r = *waves_resource;
     const GraphResource grids_r = *grids_resource;
+    const GraphResource weights_r = *weights_resource;
+    const GraphResource mask_r = *mask_resource;
     const auto bind = [=](PassContext& ctx, std::uint32_t band) {
         OceanParams p;
         p.constants = ctx.device.descriptor(ctx.buffer(constants_r));
@@ -512,7 +795,8 @@ void OceanSurface::Impl::prepare_frame(RenderGraph& graph, const FrameContext& f
         ctx.cmd.set_parameters(p);
     };
     if (slot_count > 0) {
-        for (std::uint32_t b = 0; b < 2; ++b) {
+        for (std::uint32_t b = 0; b < band_count; ++b) {
+            const std::uint32_t count = b < 2 ? slot_count : 1u;
             graph.add_compute_pass(
                 std::format("ocean: rows {}", b),
                 [&](PassBuilder& pb) {
@@ -520,7 +804,7 @@ void OceanSurface::Impl::prepare_frame(RenderGraph& graph, const FrameContext& f
                     pb.read(waves_r);
                     pb.write(rows_resource);
                 },
-                [=, pipeline = rows_pipeline, count = slot_count](PassContext& ctx) {
+                [=, pipeline = rows_pipeline](PassContext& ctx) {
                     ctx.cmd.set_pipeline(pipeline);
                     bind(ctx, b);
                     ctx.cmd.dispatch((ocean_band_grid.at(b) + 63) / 64, band_side(b), count);
@@ -532,7 +816,7 @@ void OceanSurface::Impl::prepare_frame(RenderGraph& graph, const FrameContext& f
                     pb.read(rows_resource);
                     pb.write(grids_r);
                 },
-                [=, pipeline = columns_pipeline, count = slot_count](PassContext& ctx) {
+                [=, pipeline = columns_pipeline](PassContext& ctx) {
                     ctx.cmd.set_pipeline(pipeline);
                     bind(ctx, b);
                     ctx.cmd.dispatch(ocean_band_grid.at(b) / 8, ocean_band_grid.at(b) / 8, count);
@@ -540,11 +824,64 @@ void OceanSurface::Impl::prepare_frame(RenderGraph& graph, const FrameContext& f
         }
     }
 
+    // ---- the foam: last frame's, decayed and drifted, and this frame's folding.
+    const std::uint32_t foam_read = foam_last;
+    const std::uint32_t foam_write = 1 - foam_last;
+    foam_last = foam_write;
+    const GraphResource foam_in = import(foam.at(foam_read), "ocean foam (last)", foam_written.at(foam_read));
+    foam_resource = import(foam.at(foam_write), "ocean foam", foam_written.at(foam_write));
+    const GraphResource foam_out = *foam_resource;
+    if (slot_count > 0) {
+        for (std::uint32_t b = 0; b < 2; ++b) {
+            graph.add_compute_pass(
+                std::format("ocean: foam {}", b),
+                [&](PassBuilder& pb) {
+                    pb.read(constants_r);
+                    pb.read(grids_r);
+                    pb.read(foam_in);
+                    pb.write(foam_out);
+                },
+                [=, pipeline = foam_pipeline](PassContext& ctx) {
+                    OceanParams p;
+                    p.constants = ctx.device.descriptor(ctx.buffer(constants_r));
+                    p.grids = ctx.device.descriptor(ctx.buffer(grids_r));
+                    p.foam = ctx.device.descriptor(ctx.buffer(foam_in));
+                    p.foam_out = ctx.device.descriptor(ctx.buffer(foam_out), rhi::View::storage);
+                    p.band = b;
+                    ctx.cmd.set_pipeline(pipeline);
+                    ctx.cmd.set_parameters(p);
+                    ctx.cmd.dispatch(ocean_band_grid.at(b) / 8, ocean_band_grid.at(b) / 8);
+                });
+        }
+    }
+
+    // ---- the rings' vertices.
+    vertices_resource = import(vertices, "ocean vertices", vertices_written);
+    const GraphResource vertices_r = *vertices_resource;
+    graph.add_compute_pass(
+        "ocean: vertices",
+        [&](PassBuilder& pb) {
+            pb.read(constants_r);
+            pb.read(grids_r);
+            pb.read(weights_r);
+            pb.read(shore_r);
+            pb.write(vertices_r);
+        },
+        [=, pipeline = displace_pipeline](PassContext& ctx) {
+            OceanParams p;
+            p.constants = ctx.device.descriptor(ctx.buffer(constants_r));
+            p.grids = ctx.device.descriptor(ctx.buffer(grids_r));
+            p.weights = ctx.device.descriptor(ctx.buffer(weights_r));
+            p.shore = ctx.device.descriptor(ctx.buffer(shore_r));
+            p.vertices_out = ctx.device.descriptor(ctx.buffer(vertices_r), rhi::View::storage);
+            ctx.cmd.set_pipeline(pipeline);
+            ctx.cmd.set_parameters(p);
+            ctx.cmd.dispatch((rings * segments + 63) / 64, 1);
+        });
+
     // ---- the probes, read back (tests: water.AC10).
     if (probe_count > 0) {
         const GraphResource out = import(probe_out, "ocean probe results", probes_written);
-        const GraphResource weights_r = *weights_resource;
-        const GraphResource mask_r = *mask_resource;
         graph.add_compute_pass(
             "ocean: probes",
             [&](PassBuilder& pb) {
@@ -609,9 +946,12 @@ void OceanSurface::record_transparent(RenderGraph& graph, const FrameContext& fr
     s.apply_stage(&stage);  // record() may have prepared the frame before the stage
     s.drawn = true;
     const GraphResource constants_r = *s.constants_resource;
-    const GraphResource weights_r = *s.weights_resource;
     const GraphResource mask_r = *s.mask_resource;
     const GraphResource grids_r = *s.grids_resource;
+    const GraphResource foam_r = *s.foam_resource;
+    const GraphResource vertices_r = *s.vertices_resource;
+    const std::optional<GraphResource> opaque = stage.opaque_radiance;
+    const std::optional<GraphResource> opaque_depth = stage.opaque_depth;
     const std::function<void(PassBuilder&)> read_lighting = stage.read_lighting;
     graph.add_graphics_pass(
         "ocean surface",
@@ -621,9 +961,14 @@ void OceanSurface::record_transparent(RenderGraph& graph, const FrameContext& fr
             b.color_target_uint(stage.visibility, rhi::LoadOp::load);
             b.depth_target(stage.depth, rhi::LoadOp::load);
             b.read(constants_r);
-            b.read(weights_r);
             b.read(mask_r);
             b.read(grids_r);
+            b.read(foam_r);
+            b.read(vertices_r);
+            if (opaque && opaque_depth) {
+                b.read(*opaque);
+                b.read(*opaque_depth);
+            }
             if (read_lighting) {
                 read_lighting(b);
             }
@@ -633,9 +978,15 @@ void OceanSurface::record_transparent(RenderGraph& graph, const FrameContext& fr
          id = forward_surface_id(ocean->surface)](PassContext& ctx) {
             OceanParams p;
             p.constants = ctx.device.descriptor(ctx.buffer(constants_r));
-            p.weights = ctx.device.descriptor(ctx.buffer(weights_r));
             p.mask = ctx.device.descriptor(ctx.buffer(mask_r));
             p.grids = ctx.device.descriptor(ctx.buffer(grids_r));
+            p.foam = ctx.device.descriptor(ctx.buffer(foam_r));
+            p.vertices = ctx.device.descriptor(ctx.buffer(vertices_r));
+            if (opaque && opaque_depth) {
+                p.opaque_radiance = ctx.device.descriptor(ctx.texture(*opaque));
+                p.opaque_depth = ctx.device.descriptor(ctx.texture(*opaque_depth));
+                p.flags |= opaque_copy_flag;
+            }
             p.sky = ctx.device.descriptor(sky);
             p.lights = ctx.device.descriptor(lights);
             p.shadows = ctx.device.descriptor(shadows);

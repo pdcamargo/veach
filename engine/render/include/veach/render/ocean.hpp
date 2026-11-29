@@ -1,10 +1,11 @@
 #pragma once
 
-// The ocean's GPU side, first version (docs/specs/water/spec.md, ADR 0110): the canonical band of veach::water's waves
-// evaluated on the GPU from the same coefficients, the same chart and the same integer phases, and a plain shaded
-// sea-level surface displaced by it, drawn in the transparent stage (TransparentStage) so it has depth, motion and a
-// surface id. Not the final look: no short waves, foam, refraction or reflections yet (VCH-155 phase 5); the owner's
-// bar for that look is in the spec.
+// The ocean's GPU side (docs/specs/water/spec.md, docs/specs/visual-ocean/spec.md; ADR 0110, ADR 0111): the canonical
+// band of veach::water's waves evaluated on the GPU from the same coefficients, the same chart and the same integer
+// phases, the visual band's short waves on top (normals and roughness), and the surface drawn in the transparent stage
+// (TransparentStage) with depth, motion and a surface id: Fresnel reflection of the sky and the sun's glint, refraction
+// of the opaque image through absorbing, scattering water, foam from the waves' folding, and the shore: shoaling,
+// surf, swash running up the beach and back, wet sand.
 //
 // The renderer never sees veach::water: a module's extractor fills an OceanFrame (veach/runtime/ocean.hpp does it from
 // a water::Ocean) and the OceanSurface feature draws it.
@@ -23,6 +24,7 @@
 #include <cmath>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -32,9 +34,14 @@ namespace veach::render {
 inline constexpr std::uint32_t ocean_max_slots = 8;
 inline constexpr std::uint32_t ocean_max_raisers = 4;
 inline constexpr std::uint32_t ocean_max_probes = 256;
-/// The canonical bands as the GPU evaluates them: water::canonical_bands (veach/runtime/ocean.hpp checks they agree).
-inline constexpr std::array<std::uint32_t, 2> ocean_band_grid{128, 64};
-inline constexpr std::array<std::int32_t, 2> ocean_band_radius{36, 16};
+/// The bands as the GPU evaluates them: water::canonical_bands, then water::visual_bands (veach/runtime/ocean.hpp
+/// checks they agree).
+inline constexpr std::array<std::uint32_t, 4> ocean_band_grid{128, 64, 128, 128};
+inline constexpr std::array<std::int32_t, 4> ocean_band_radius{36, 16, 40, 32};
+inline constexpr std::array<double, 4> ocean_band_size_m{500.0, 85.0, 85.0, 13.0};
+/// Texels a side of each level of the shore map (OceanFrame::Shore).
+inline constexpr std::uint32_t ocean_shore_size = 256;
+inline constexpr std::uint32_t ocean_shore_levels = 2;
 
 /// How far the surface's rings reach from the footpoint, m: past the horizon from `height_m` above mean sea level.
 [[nodiscard]] inline double ocean_ring_reach(double radius_m, double height_m) {
@@ -53,6 +60,19 @@ struct OceanWave {
 static_assert(sizeof(OceanWave) == 32);
 
 /// What the ocean looks like this frame, from a module's extractor (RenderWorld::emplace<OceanFrame>).
+/// How the water absorbs and scatters light (per meter, linear rgb), from where it is: the sea's own (clear tropical
+/// water is blue, temperate water greener, polar water dark) and the sediment near coasts.
+struct WaterOptics {
+    math::vec3 absorption{0.45f, 0.065f, 0.018f};       ///< pure water plus what is dissolved in it
+    math::vec3 backscatter{0.0006f, 0.0011f, 0.0024f};  ///< what scatters back up (particles, molecules)
+    float scatter_ratio = 25.0f;                        ///< all scattering over the backscatter: how far one sees
+    math::vec3 sediment{0.012f, 0.011f, 0.007f};        ///< backscatter of suspended sediment in the shallows
+    float sediment_depth_m = 18.0f;                     ///< water shallower than this carries sediment, more nearer
+};
+
+/// Water optics by the sea's surface temperature: clear blue warm seas, greener temperate ones, dark polar ones.
+[[nodiscard]] WaterOptics water_optics(float temperature_c);
+
 struct OceanFrame {
     std::uint64_t surface = 0;  ///< a stable key: the surface id (temporal AA), and a new key restarts motion
     double radius_m = 0.0;      ///< mean sea level from the body's center
@@ -62,6 +82,7 @@ struct OceanFrame {
     math::dvec3 camera_direction{0.0, 1.0, 0.0};  ///< body-fixed unit direction of the footpoint
     double camera_height_m = 2.0;                 ///< above mean sea level (how far the rings reach)
     std::int64_t tick = 0;                        ///< the universe tick the waves are at
+    double gravity = 9.81;                        ///< m/s² at sea level (the surf's speed)
     float fraction = 0.0f;  ///< of a tick past it (render interpolation; 0 until the clock has one)
     float choppiness = 0.9f;
     double blend_band_m = 1500.0;
@@ -73,17 +94,50 @@ struct OceanFrame {
         std::uint32_t face = 0;
         std::array<std::vector<OceanWave>, 2> waves;  ///< per band, dense over |ix|, |iy| <= radius, (iy, ix) order
         std::vector<float> weights;                   ///< its weight at each sea-state cell of its face (cells²)
+        /// The visual band (water::visual_bands), like `waves`; null: none (calm, or a test).
+        std::shared_ptr<const std::array<std::vector<OceanWave>, 2>> visual;
+        float wind_speed = 0.0f;  ///< m/s
+        float wind_angle = 0.0f;  ///< radians in its face's chart axes: where the wind blows to
+        float significant_height_m = 0.0f;
+        float peak_wavelength_m = 0.0f;
+        /// Mean square slope of each band: the canonical two, the visual two, and the rest (Cox and Munk's total less
+        /// the drawn bands): what becomes roughness where a band is too small to draw.
+        std::array<float, 5> slope_variance{};
     };
     std::vector<Slot> slots;
-    std::vector<math::vec4> raisers;                         ///< tide raisers: body-fixed direction, amplitude (m)
-    std::shared_ptr<const std::vector<std::uint32_t>> mask;  ///< 1 where water reaches, per mask cell; null: everywhere
+    std::vector<math::vec4> raisers;  ///< tide raisers: body-fixed direction, amplitude (m)
+    /// 1 where water reaches, per mask cell (face, row, column), then the ground above mean sea level at each cell's
+    /// center (float bits, the same order; optional): far away, where the terrain is coarser than its coasts, the
+    /// coastline follows it. Null: water everywhere.
+    std::shared_ptr<const std::vector<std::uint32_t>> mask;
     std::uint32_t mask_cells = 0;
     std::uint64_t mask_key = 0;  ///< a changed key re-uploads the mask
     /// Body-fixed unit directions whose displacement the GPU evaluates and reads back (OceanSurface::probes()).
     std::vector<math::dvec3> probes;
-    math::vec3 color{0.006f, 0.03f, 0.045f};  ///< the plain surface's diffuse color (deep water)
-    float roughness = 0.08f;
+    WaterOptics optics;
+    OceanLook look;  ///< the OceanLook component's, when a world has one
+    /// The ground near the camera (visual tier): heights above mean sea level on a square in the tangent plane at
+    /// `center`, for shoaling, surf and swash. Two levels, fine then coarse; a level with no heights is not used (the
+    /// sea is deep there as far as the shore effects go).
+    struct Shore {
+        math::dvec3 center{0.0, 1.0, 0.0};  ///< body-fixed unit direction of the square's center
+        math::dvec3 e1{1.0, 0.0, 0.0};      ///< body-fixed tangent axes: texel (i, j) is at (i + 0.5 - n/2) e1 ...
+        math::dvec3 e2{0.0, 0.0, 1.0};
+        double extent_m = 0.0;                               ///< the square's side
+        std::shared_ptr<const std::vector<float>> ground_m;  ///< ocean_shore_size², row j then column i
+        std::uint64_t key = 0;                               ///< a changed key re-uploads it
+    };
+    std::array<Shore, ocean_shore_levels> shore;
 };
+
+/// The signed distance to the shoreline (mean sea level) of a shore level's ground, m: positive on land, negative in
+/// the water (two chamfer passes; within a texel of the exact distance). The swash reaches only so far up a beach.
+[[nodiscard]] std::vector<float> ocean_shore_distance(std::span<const float> ground_m, double texel_m);
+/// The tangent axes the shore map uses at a center direction (OceanFrame::Shore::e1, e2).
+void ocean_shore_axes(const math::dvec3& center, math::dvec3& e1, math::dvec3& e2);
+/// The body-fixed points (on the unit sphere) of a shore level's texels, in its order: what to sample the ground at.
+[[nodiscard]] std::vector<math::dvec3> ocean_shore_directions(const math::dvec3& center, double extent_m,
+                                                              double radius_m);
 
 /// What the GPU computed at a probe direction: the forward displacement of the chart point there.
 struct OceanProbe {
@@ -109,6 +163,8 @@ public:
     void record(RenderGraph& graph, const FrameContext& frame) override;
     /// The waves' grids, then the surface.
     void record_transparent(RenderGraph& graph, const FrameContext& frame, const TransparentStage& stage) override;
+    /// The water refracts the opaque image and fades into the ground by its depth.
+    [[nodiscard]] bool reads_opaque_copy() const override { return true; }
 
     /// The last probes the GPU read back (frames in flight frames late; Renderer::readbacks().flush() delivers now),
     /// and the tick they were for.

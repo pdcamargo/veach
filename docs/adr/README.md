@@ -131,3 +131,4 @@ An ADR records one decision: the context, what we chose, what it costs, and what
 | 0118 | [Terrain reads erosion simulated once at generation and cached; field programs read generated maps](0118-terrain-from-generated-erosion-maps.md) | Accepted |
 | 0119 | [Particles are components simulated per emitter on the GPU, with a CPU path in the fixed step](0119-particles.md) | Accepted |
 | 0120 | [Amendments to the visual ocean: Cox and Munk's Gaussian glint, ripples near the camera, whitecaps by coverage, a refracted path and caustics](0120-ocean-look-amendments.md) | Accepted |
+| 0121 | [Volumetric clouds in a shell around the sky's planet, from the canonical weather; the aurora in the same march](0121-volumetric-clouds-and-aurora.md) | Accepted |

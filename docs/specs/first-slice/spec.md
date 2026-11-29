@@ -98,6 +98,29 @@ Backlog: VCH-115, VCH-091.
   the autopilot's descent, so the committed hashes were regenerated on purpose.
 - MUST let the pilot get back into the landed craft with the exit button within the craft's `Boardable` reach; the
   controls and the camera hand over both ways.
+
+**Controls by mode (VCH-199, after the playtest)**
+
+- On foot MUST be a standard third-person character (`space::walk`, `CharacterControl` on the pilot, Scriptable):
+  W/S and A/D (the left stick) walk along and across the camera's heading, the pilot turning to face where it
+  walks; the mouse (and Q/E, the right stick) turn the view around it, which the walk follows, so the view's heading
+  is canonical state read in the fixed step (`Controls::look`, the mouse's x quantized); Shift runs, Space (the
+  pad's east button) jumps from the ground. In a window the cursor is captured for mouse look.
+- Coasting above the atmosphere top with the engine off, the flight controls MUST work as direct thrust
+  (`FlightAssist::orbit_thrust`, 10 m/s²; the boost four times it): W/S prograde and retrograde along the nose, R/F
+  radial out and in, A/D sideways, Q/E turn, T/G pitch the nose (the assist levels it again once the engine or the
+  air takes over); a burn holds the warp at 1. Space and F (the engine with the stick down) still descend. The
+  camera orbits the craft there (mouse look); V shows the wide view of the planet.
+- The bottom hint and the F1 list MUST show the controls of the current mode (on foot, in orbit, flying).
+
+**Collisions with the scatter (VCH-199, [scatter](../scatter/spec.md))**
+
+- The craft and the pilot MUST collide with trunks, boulders and large rocks (the biomes' `collides` items) in the
+  surface scene, at every scale: each step their positions and velocities are probes of
+  `ScatterBodies::update_colliders` on the body's frame (`ScatterCollision`: 30 m around each probe's path over the
+  next second), so a craft at 100 m/s meets a trunk promoted 100 m ahead. Grass and small plants never collide.
+  A craft still for a second with the engine off counts as landed on a boulder too (less than 8 m over the ground).
+
 - MUST speed up the game clock with keys on the ladder 1, 10, 100, 1,000, 10,000 ([ADR 0125](../../adr/0125-rails-warp-in-play.md)):
   `TimeWarp` on the universe; the slice allows it at rest (landed, or settled in the surface scene with the engine
   off), on foot and coasting in a bound orbit above the air (on rails), holds it at 1 otherwise and says why.
@@ -166,8 +189,21 @@ VEACH_SLICE_AUTOPILOT=1 VEACH_SLICE_SHOTS=out veach-slice --script scripts/slice
   readout says so; F1 shows the controls list in place of the hint and hides it again; screenshots of the readout
   from the ground and from orbit are in the [guide](../../guides/playing-the-slice.md).
 
+- **slice.AC12** — On foot at s = 0.1 through the engine on the null RHI: D walks at 5 m/s across the view with the
+  pilot turned 90° to face it, A and S likewise, E for a second turns the view 1.5 rad and W then walks along it,
+  Shift runs over 9 m/s, a jump leaves the ground by more than 0.5 m and lands; the hint and F1 list are the on-foot
+  ones.
+- **slice.AC13** — Coasting in orbit at s = 0.1: the camera is 35 m from the craft and V swaps in the wide view; W
+  for a second adds 10 m/s of orbital speed (mode `thrust`) and raises the apoapsis, S takes it back, Shift with W
+  adds 20 m/s in half a second; R raises the vertical speed, Q turns the heading 0.6 rad, T pitches the nose 0.6 rad
+  and W then climbs; Space and F take the craft down in the cruise drive with the nose levelled; the hint and F1 list
+  are the orbit ones.
+- **slice.AC14** — At s = 0.1 the pilot walking at a tree stops at its bark and walks through it with
+  `ScatterCollision.enabled` off; the craft flown at a tall tree at up to 85 m/s has its trunk's collider 60 m ahead
+  of it or more, meets it and never passes through it.
+
 Tests: `[slice.AC1]` to `[slice.AC4]` in `tests/space_realization_tests.cpp`, `[slice.AC5] [slice.AC6]` and
-`[slice.AC8]` to `[slice.AC11]` in `tests/slice_tests.cpp` (one case per scale), `[slice.AC10]`'s warp and
+`[slice.AC8]` to `[slice.AC14]` in `tests/slice_tests.cpp` (one case per scale), `[slice.AC10]`'s warp and
 two-body cases in `tests/space_tests.cpp`, all in `veach-tests`.
 
 ## Out of scope

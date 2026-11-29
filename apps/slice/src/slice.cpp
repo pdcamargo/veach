@@ -15,6 +15,7 @@
 #include <veach/render/scene_renderer.hpp>
 #include <veach/render/text.hpp>
 #include <veach/rhi/rhi.hpp>
+#include <veach/runtime/scatter.hpp>
 #include <veach/runtime/terrain_colliders.hpp>
 #include <veach/runtime/terrain_surface.hpp>
 #include <veach/space/clock.hpp>
@@ -26,6 +27,7 @@
 #include <veach/space/sun.hpp>
 #include <veach/space/surface.hpp>
 #include <veach/space/universe.hpp>
+#include <veach/space/walk.hpp>
 #include <veach/space/weather_module.hpp>
 #include <veach/space/weather_particles.hpp>
 
@@ -61,9 +63,8 @@ constexpr double dt = 1.0 / 60.0;
 // The craft and the character never scale (ADR 0049).
 constexpr dvec3 craft_half{2.0, 1.0, 2.0};
 constexpr double craft_mass = 20'000.0;
-constexpr double walk_speed = 5.0;
-constexpr double turn_rate = 1.0;  ///< rad/s at full stick, on foot
 constexpr double up_tau = 0.15;    ///< s (ADR 0059)
+constexpr double level_tau = 1.0;  ///< s: out of the coast, the assist levels a pitched nose
 constexpr double flight_recenter_distance = 256.0;
 constexpr double flight_recenter_speed = 4.0;
 constexpr double probe_height = 100.0;  ///< the craft asks for terrain colliders below this height
@@ -190,6 +191,7 @@ public:
         bands_ = vs::HandoffBands::of(*home_, u.system().scale.s_a);
         top_ = bands_.body_fixed_below;
         up_alpha_ = vs::filter_alpha(dt, up_tau);
+        level_alpha_ = vs::filter_alpha(dt, level_tau);
         autopilot_ = options.autopilot || veach::env_is_one("VEACH_SLICE_AUTOPILOT");
         if (const auto route = veach::env("VEACH_SLICE_BENCH");
             route && (*route == "flight" || *route == "low" || *route == "warp")) {
@@ -288,6 +290,16 @@ public:
         }
         craft_entity_.set(vs::Boardable{.occupied = true});
         pilot_entity_ = world.entity("pilot");
+        if (!pilot_entity_.has<vs::CharacterControl>()) {
+            pilot_entity_.set(vs::CharacterControl{});
+        }
+        // The trees and rocks the craft and the pilot run into: the scatter's colliders around them, in the surface
+        // scene (ScatterCollision on the body's frame: its settings; update_colliders each step).
+        scatter_ = veach::services(world).find<veach::ScatterBodies>();
+        if (!fixed_.has<veach::ScatterCollision>()) {
+            // VEACH_SLICE_SCATTER_COLLISION=0: none (the benchmark's A/B, docs/research/spikes/perf/README.md).
+            fixed_.set(veach::ScatterCollision{.enabled = veach::env("VEACH_SLICE_SCATTER_COLLISION") != "0"});
+        }
         camera_ = world.entity("camera").child_of(inertial_).set(veach::Camera{.near_plane = 0.3f, .active = true});
         auto* device = veach::services(world).find<veach::rhi::Device>();
         if (device != nullptr && device->backend() != veach::rhi::Backend::null) {
@@ -333,8 +345,10 @@ public:
         Controls c = autopilot_ ? autopilot_controls_ : bench_ ? bench_controls_ : read_controls(world);
         const bool exit_edge = c.exit && !last_exit_;
         const bool dig_edge = c.dig && !last_dig_;
+        jump_edge_ = c.jump && !last_jump_;
         last_exit_ = c.exit;
         last_dig_ = c.dig;
+        last_jump_ = c.jump;
         controls_ = c;
 
         // The ground under the craft at the start of the step: one bisection, shared by the handoffs, the colliders
@@ -351,6 +365,7 @@ public:
             dig(world);
         }
         update_colliders(world);
+        scatter_colliders();
         if (on_foot_) {
             walk();
         }
@@ -391,6 +406,7 @@ public:
             }
             if (bench_->phase() != last_bench_phase_) {
                 veach::log::info("slice", "benchmark: {} at step {}", BenchPilot::name(bench_->phase()), steps_);
+                log_scatter_cost();
                 last_bench_phase_ = bench_->phase();
             }
             if (bench_->phase() == BenchPilot::Phase::done) {
@@ -862,8 +878,10 @@ private:
         if (down) {
             warp.requested = vs::warp_step(warp.requested, -1, warp_top);
         }
+        const bool thrusting = !on_foot_ && (c.lift != 0 || c.right != 0 || c.forward != 0);
         const bool coasting = !on_foot_ && craft_scene_ == vs::FlightScene::free_flight &&
-                              craft_frame_ == vs::FlightFrame::inertial && fixed(c.engine) <= 0.5 && !c.orbit;
+                              craft_frame_ == vs::FlightFrame::inertial && fixed(c.engine) <= 0.5 && !c.orbit &&
+                              !thrusting;
         std::int64_t limit = warp_top;
         std::string why;
         const bool resting = craft_scene_ == vs::FlightScene::surface && fixed(c.engine) <= 0.5 &&
@@ -883,7 +901,7 @@ private:
             }
         } else {
             limit = 1;
-            why = fixed(c.engine) > 0.5 || c.orbit ? "flying" : "not at rest";
+            why = fixed(c.engine) > 0.5 || c.orbit || thrusting ? "flying" : "not at rest";
         }
         warp.limit = limit;
         warp.limited_by = warp.requested > limit ? why : "";
@@ -1010,6 +1028,8 @@ private:
         walker_ = *id;
         on_foot_ = true;
         exit_point_ = feet;
+        view_heading_ = walker_heading_;  // the camera behind the pilot, looking where the craft looked
+        look_yaw_ = 0.0;
         if (const vs::Boardable* b = craft_entity_.try_get<vs::Boardable>()) {
             craft_entity_.set(vs::Boardable{.reach = b->reach, .occupied = false});
         }
@@ -1036,6 +1056,7 @@ private:
         physics_->remove_character(walker_);
         walker_ = {};
         on_foot_ = false;
+        look_yaw_ = 0.0;
         pilot_entity_.remove<veach::RuntimeMeshInstance>();
         craft_entity_.set(vs::Boardable{.reach = craft_entity_.get<vs::Boardable>().reach, .occupied = true});
         veach::log::info("slice", "the pilot gets back into the craft");
@@ -1078,16 +1099,32 @@ private:
                          digs_, dig_radius_mm * 1e-3, depth, r->changed.size(), terrain_->edits().hash());
     }
 
+    /// The pilot's CharacterControl (its defaults without one).
+    [[nodiscard]] vs::CharacterControl character_control() const {
+        const vs::CharacterControl* c = pilot_entity_.try_get<vs::CharacterControl>();
+        return c != nullptr ? *c : vs::CharacterControl{};
+    }
+
+    /// Third person (space::walk): W/S/A/D or the left stick along the view, the pilot turning to face the walk; Q/E,
+    /// the right stick and the mouse turn the view; Shift runs, Space jumps.
     void walk() {
         const Kin k = walker_body();
-        const double yaw = fixed(controls_.yaw) * turn_rate * dt;
-        walker_heading_ = vs::transport(walker_heading_, unit(k.r), up_alpha_, yaw);
-        const double forward = std::clamp(fixed(controls_.forward), -1.0, 1.0);
-        ph::CharacterInput input{.up = walker_heading_.up, .rotation = walker_heading_.rotation()};
-        if (forward != 0.0) {
-            input.move = walker_heading_.forward * (forward * walk_speed);
+        const ph::CharacterState state = physics_->character(walker_);
+        const vs::WalkStep step = vs::walk(character_control(), view_heading_, walker_heading_, unit(k.r), up_alpha_,
+                                           {.forward = fixed(controls_.forward),
+                                            .right = fixed(controls_.right),
+                                            .turn = fixed(controls_.yaw),
+                                            .look = fixed(controls_.look),
+                                            .run = controls_.boost,
+                                            .jump = jump_edge_},
+                                           state.ground == ph::GroundState::on_ground, dt);
+        view_heading_ = step.view;
+        walker_heading_ = step.facing;
+        if (step.jumped) {
+            ++jumps_;
         }
-        physics_->set_input(walker_, input);
+        physics_->set_input(walker_,
+                            {.up = walker_heading_.up, .rotation = walker_heading_.rotation(), .move = step.move});
     }
 
     // ---- Flight ----------------------------------------------------------------------------------------------
@@ -1103,6 +1140,15 @@ private:
         const double height = length(kb.r) - craft_ground_ - craft_half.y;
         const double yaw = on_foot_ ? 0.0 : fixed(controls_.yaw) * params_.yaw_rate * dt;
         heading_ = vs::transport(heading_, unit(kb.r), up_alpha_, yaw);
+        // The nose: pitched by T/G coasting above the air (the direct thrust's axes), levelled by the assist anywhere
+        // else. Exactly 0 unless pitched, so the craft's rotation is the heading's.
+        const bool coast = !on_foot_ && altitude > top_ && fixed(controls_.engine) <= 0.5 && !controls_.orbit;
+        if (coast) {
+            pitch_ = std::clamp(pitch_ + fixed(controls_.pitch) * params_.yaw_rate * dt, -0.5 * pi, 0.5 * pi);
+        } else if (pitch_ != 0.0) {
+            pitch_ -= pitch_ * level_alpha_;
+            pitch_ = std::abs(pitch_) < 1e-4 ? 0.0 : pitch_;
+        }
         const vs::FlightControls fc{.lift = on_foot_ ? 0.0 : fixed(controls_.lift),
                                     .right = on_foot_ ? 0.0 : fixed(controls_.right),
                                     .forward = on_foot_ ? 0.0 : fixed(controls_.forward),
@@ -1116,7 +1162,8 @@ private:
                                     .altitude = altitude,
                                     .height = height,
                                     .gravity = vs::gravity(*home_, kb.r),
-                                    .spin = omega_b()};
+                                    .spin = omega_b(),
+                                    .pitch = pitch_};
         command_ = vs::fly(governor_, params_, fc, state, top_);
         // The air's drag against the canonical wind (ADR 0059; VCH-154): a force on the craft, not part of the
         // assist's command, so gusts buffet it and a steady wind drifts it by what the assist leaves.
@@ -1128,19 +1175,70 @@ private:
             physics_->set_origin(flight_, craft_kin().r, target.v);
             physics_->set_linear_velocity(craft_, dvec3(0.0));
         } else {
-            const dvec3 force = (command_.engine ? command_.acceleration * craft_mass : dvec3(0.0)) + drag;
+            const dvec3 force =
+                (command_.engine || command_.thrust ? command_.acceleration * craft_mass : dvec3(0.0)) + drag;
             if (force != dvec3(0.0)) {
                 physics_->add_force(craft_, craft_frame_ == vs::FlightFrame::inertial ? o.to_system(force) : force);
             }
         }
         physics_->set_rotation(
-            craft_, craft_frame_ == vs::FlightFrame::inertial ? quat_of(o) * heading_.rotation() : heading_.rotation());
-        // Landed: in the surface scene, engine off, at rest.
+            craft_, craft_frame_ == vs::FlightFrame::inertial ? quat_of(o) * craft_rotation() : craft_rotation());
+        // Landed: in the surface scene, engine off, at rest on the ground, or a second at rest on anything (a boulder's
+        // collider holds it over the terrain).
         const bool was = landed_;
-        landed_ = craft_scene_ == vs::FlightScene::surface && !command_.engine && length(kb.v) < 0.3 && height < 1.0;
+        const bool still = craft_scene_ == vs::FlightScene::surface && !command_.engine && length(kb.v) < 0.3;
+        rest_steps_ = still ? rest_steps_ + 1 : 0;
+        landed_ = still && (height < 1.0 || (rest_steps_ >= 60 && height < 8.0));
         if (landed_ && !was && landed_since_ < 0) {
             landed_since_ = steps_;
         }
+    }
+
+    /// The craft's attitude: the heading's, pitched about its right by pitch_ (nose up).
+    [[nodiscard]] dquat craft_rotation() const {
+        if (pitch_ == 0.0) {
+            return heading_.rotation();
+        }
+        const dquat p(dmath::cos(0.5 * pitch_), dmath::sin(0.5 * pitch_), 0.0, 0.0);
+        return math::normalize(heading_.rotation() * p);
+    }
+
+    /// The scatter's colliders (trees, boulders, large rocks) along the craft's and the pilot's paths in the surface
+    /// scene, by the frame's ScatterCollision: canonical, before the physics step.
+    void scatter_colliders() {
+        if (scatter_ == nullptr) {
+            return;
+        }
+        std::vector<veach::ScatterProbe> probes;
+        if (craft_scene_ == vs::FlightScene::surface) {
+            const Kin kb = craft_body();
+            probes.push_back({.position = kb.r, .velocity = kb.v});
+        }
+        if (on_foot_) {
+            const Kin k = walker_body();
+            probes.push_back({.position = k.r, .velocity = k.v});
+        }
+        if (probes.empty() && scatter_colliders_ == 0) {
+            return;
+        }
+        const double begin = veach::clock::now_seconds();  // statistics only, never fed back
+        const veach::ScatterColliderStats s = scatter_->update_colliders(fixed_, *physics_, surface_, probes);
+        const double ms = (veach::clock::now_seconds() - begin) * 1e3;
+        scatter_colliders_ = s.colliders;
+        scatter_most_ = std::max(scatter_most_, s.colliders);
+        scatter_cells_placed_ += s.cells_placed;
+        scatter_ms_ += ms;
+        scatter_ms_max_ = std::max(scatter_ms_max_, ms);
+        ++scatter_steps_;
+    }
+
+    /// The scatter colliders' cost so far, for the log (wall clock: statistics only).
+    void log_scatter_cost() const {
+        veach::log::info("slice",
+                         "scatter colliders: {} steps, {:.3f} ms a step on average, {:.2f} ms at most, {} cells placed "
+                         "for them, up to {} colliders",
+                         scatter_steps_, scatter_steps_ > 0 ? scatter_ms_ / static_cast<double>(scatter_steps_) : 0.0,
+                         scatter_ms_max_, scatter_cells_placed_, scatter_most_);
     }
 
     void update_colliders(veach::World world) {
@@ -1174,17 +1272,26 @@ private:
         const auto axis = [&](std::size_t i) {
             return veach::quantize_axis(static_cast<double>(veach::axis_value(world, axis_actions.at(i).name)));
         };
+        const auto down = [&](const ButtonAction& a) {
+            return veach::action_down(world, a.name) ? 1.0 : 0.0;
+        };
+        // The mouse and J/L, as the view's turn on foot (radians; positive turns left).
+        const double look = static_cast<double>(veach::axis_value(world, "slice_look_x")) +
+                            (down(look_right_action) - down(look_left_action)) * 1.5 * dt;
         return {.lift = axis(0),
                 .right = axis(1),
                 .forward = axis(2),
                 .yaw = axis(3),
                 .engine = axis(4),
+                .look = veach::quantize_axis(-look),
+                .pitch = veach::quantize_axis(down(pitch_up_action) - down(pitch_down_action)),
                 .exit = veach::action_down(world, exit_action.name),
                 .dig = veach::action_down(world, dig_action.name),
                 .boost = veach::action_down(world, boost_action.name),
                 .orbit = veach::action_down(world, orbit_action.name),
                 .warp_up = veach::action_down(world, warp_up_action.name),
-                .warp_down = veach::action_down(world, warp_down_action.name)};
+                .warp_down = veach::action_down(world, warp_down_action.name),
+                .jump = veach::action_down(world, jump_action.name)};
     }
 
     // ---- Output ----------------------------------------------------------------------------------------------
@@ -1205,12 +1312,14 @@ private:
             subject = k;
             h = walker_heading_;
         }
-        // The camera: a wide view of the planet while coasting in orbit, a chase view in flight, over the shoulder
-        // on foot (looking down into the hole once there is one).
+        // The camera: around the craft while coasting in orbit (the mouse looks around it; V or the demo: a wide view
+        // of the planet), a chase view in flight, third person on foot (the view the walk follows; looking down into
+        // the hole once there is one).
         dvec3 eye{0.0}, look{0.0}, up_hint{0.0};
         veach::Entity camera_frame = fixed_;
-        if (!on_foot_ && !command_.engine && craft_scene_ == vs::FlightScene::free_flight &&
-            craft_frame_ == vs::FlightFrame::inertial) {
+        const bool coast_view = !on_foot_ && !command_.engine && craft_scene_ == vs::FlightScene::free_flight &&
+                                craft_frame_ == vs::FlightFrame::inertial;
+        if (coast_view && (wide_view_ || autopilot_)) {
             camera_frame = inertial_;
             const dvec3 star = sun_direction_inertial();
             const dvec3 y{0.0, 1.0, 0.0};
@@ -1222,10 +1331,21 @@ private:
             up_hint = y;
         } else {
             const dvec3 up = unit(subject.r);
-            // The player turns the camera around the subject (look_yaw_, look_pitch_; display only).
-            if (look_yaw_ != 0.0) {
+            // The player turns the camera around the subject (look_yaw_, look_pitch_; display only). On foot the
+            // view's heading is the simulation's (the walk follows it), turned by the mouse in the fixed step.
+            if (on_foot_) {
+                h = view_heading_;
+            } else if (look_yaw_ != 0.0) {
                 h.forward = unit(h.forward * dmath::cos(look_yaw_) + h.right() * dmath::sin(look_yaw_));
             }
+            bool pitched = false;  // look_pitch_ already in the orbit around the subject
+            /// Around `pivot`, `distance` back along the heading, `elevation` rad above it, looking along that line.
+            const auto orbit_around = [&](const dvec3& pivot, double distance, double elevation) {
+                const dvec3 back = h.forward * dmath::cos(elevation) - up * dmath::sin(elevation);
+                eye = pivot - back * distance;
+                look = pivot + back * 4.0;
+                pitched = true;
+            };
             eye = subject.r - h.forward * (on_foot_ ? 5.0 : 28.0) + up * (on_foot_ ? 3.0 : 8.0);
             if (on_foot_ && digs_ > 0 && length(subject.r - dig_center_) < hole_reach + dig_ahead) {
                 // Over the hole, from where the pilot dug it: anchored at the undug ground, so the camera never
@@ -1234,7 +1354,16 @@ private:
                 eye = n * (dig_ground_ + 5.0) - h.forward * 6.0;
                 look = n * (dig_ground_ - 2.0);
             } else if (on_foot_) {
-                look = subject.r + h.forward * 6.0 + up * 1.2;
+                // Third person: behind the shoulders, the mouse raising and lowering the camera around them.
+                const vs::CharacterControl cc = character_control();
+                const double distance = std::max(cc.camera_distance, 1.0);
+                const double base = dmath::asin(std::clamp((cc.camera_height - 1.5) / distance, -0.9, 0.9));
+                orbit_around(subject.r + up * 1.5, distance, std::clamp(base - look_pitch_, -0.5, 1.3));
+            } else if (coast_view) {
+                // Coasting in orbit: around the craft, behind and above it (the planet below), the mouse looking
+                // all around it.
+                orbit_around(subject.r, 35.0, std::clamp(0.95 - look_pitch_, -1.45, 1.45));
+                look = subject.r;
             } else {
                 const double altitude = std::max(length(subject.r) - home_->radius, 1.0);
                 const double r = home_->radius;
@@ -1243,7 +1372,7 @@ private:
                 look = subject.r + (h.forward * dmath::cos(pitch) - up * dmath::sin(pitch)) * 100.0;
             }
             up_hint = up;
-            if (look_pitch_ != 0.0) {
+            if (look_pitch_ != 0.0 && !pitched) {
                 // Raise the view about the camera's right: a positive pitch looks up.
                 const dvec3 v = look - eye;
                 const dvec3 k = unit(math::cross(v, up));
@@ -1254,7 +1383,9 @@ private:
             // spring arm), then lifts it to 1.5 m over the ground if it is still under it.
             // The same arm as the step before (at rest) gives the same eye: nine density searches saved a step.
             const dvec3 from = subject.r + up * 1.5;
-            if (arm_valid_ && from == arm_from_ && eye == arm_to_ && digs_ == arm_digs_) {
+            if (coast_view) {
+                // In orbit: nothing to hit.
+            } else if (arm_valid_ && from == arm_from_ && eye == arm_to_ && digs_ == arm_digs_) {
                 eye = arm_eye_;
             } else {
                 arm_from_ = from;
@@ -1322,10 +1453,23 @@ private:
         const auto down = [&](const ButtonAction& a) {
             return veach::action_down(world, a.name) ? 1.0 : 0.0;
         };
-        look_yaw_ += (down(look_right_action) - down(look_left_action)) * rate;
+        capture_mouse(world);
+        if (on_foot_) {
+            // On foot the mouse's x and J/L turn the view in the fixed step (Controls::look): the walk follows it.
+            // The right stick's y (and R/F) raise and lower the camera.
+            look_yaw_ = 0.0;
+            look_pitch_ += static_cast<double>(veach::axis_value(world, axis_actions[0].name)) * rate;
+        } else {
+            look_yaw_ += (down(look_right_action) - down(look_left_action)) * rate;
+            look_yaw_ += static_cast<double>(veach::axis_value(world, "slice_look_x"));
+        }
         look_pitch_ += (down(look_up_action) - down(look_down_action)) * rate;
-        look_yaw_ += static_cast<double>(veach::axis_value(world, "slice_look_x"));
         look_pitch_ += static_cast<double>(veach::axis_value(world, "slice_look_y"));
+        const bool view = veach::action_down(world, view_action.name);
+        if (view && !last_view_) {
+            wide_view_ = !wide_view_;
+        }
+        last_view_ = view;
         if (veach::action_down(world, look_reset_action.name)) {
             look_yaw_ = 0.0;
             look_pitch_ = 0.0;
@@ -1334,8 +1478,25 @@ private:
         look_pitch_ = std::clamp(look_pitch_, -60.0 * deg, 75.0 * deg);
     }
 
+    /// In a window, the cursor is captured for mouse look (relative mouse mode), once.
+    void capture_mouse(veach::World world) {
+        if (mouse_captured_) {
+            return;
+        }
+        mouse_captured_ = true;
+        const auto* platform = veach::services(world).find<veach::Platform>();
+        if (platform == nullptr || platform->backend() == veach::PlatformBackend::headless) {
+            return;
+        }
+        world.each([](veach::Entity e, const veach::Window&) {
+            if (e.has<veach::PrimaryWindow>()) {
+                e.set(veach::RelativeMouse{.enabled = true});
+            }
+        });
+    }
+
     double look_yaw_ = 0.0, look_pitch_ = 0.0;
-    bool look_started_ = false;
+    bool look_started_ = false, mouse_captured_ = false, wide_view_ = false, last_view_ = false;
 
     /// How open the camera's surroundings are to the sky, for the renderer's occluded aerial perspective (ADR 0082
     /// rule 5): hemisphere rays against the surface scene's static colliders (terrain with the dug hole), smoothed
@@ -1412,10 +1573,20 @@ private:
         return std::format("time x{} (x{} held: {})", r.warp, r.warp_requested, r.warp_limited_by);
     }
 
+    /// What the controls do now: on foot, coasting above the air (direct thrust), or flying the craft.
+    enum class ControlMode : std::uint8_t { on_foot, orbit, craft };
+    [[nodiscard]] ControlMode control_mode(const SliceReadout& r) const {
+        if (on_foot_) {
+            return ControlMode::on_foot;
+        }
+        return r.altitude > r.top && !r.engine ? ControlMode::orbit : ControlMode::craft;
+    }
+
     /// What to do next, from the state: one line under the controls hint.
     [[nodiscard]] std::string hud_hint(const SliceReadout& r) const {
         if (on_foot_) {
-            return within_reach() ? "Next to the craft: X to get in." : "On foot: W/S walk, Q/E turn, G dig.";
+            return within_reach() ? "Next to the craft: X to get in."
+                                  : "On foot: walk around, G digs, X by the craft gets in.";
         }
         if (r.landed) {
             return "Landed: hold Space and R to take off, X to get out, Up arrow to speed up time.";
@@ -1425,11 +1596,11 @@ private:
         }
         if (r.altitude > r.top && r.frame == "inertial" && !r.engine) {
             return r.apoapsis >= 0.0 && r.periapsis > bands_.inertial_above
-                       ? "In orbit: Up arrow speeds up time; hold Space and F to go down."
-                       : "Above the air: hold O to fly a circular orbit.";
+                       ? "In orbit: W/S burn prograde/retrograde, Up arrow speeds up time. To land: hold Space and F."
+                       : "Above the air: hold O for a circular orbit, or burn with W/S and R/F. Space and F: down.";
         }
         if (r.altitude > r.top) {
-            return "Above the air: hold O to fly a circular orbit, or keep climbing.";
+            return "Above the air: hold O to fly a circular orbit, or keep climbing. Space and F: down.";
         }
         if (!r.engine) {
             return "Engine off: hold Space to fly.";
@@ -1438,26 +1609,70 @@ private:
                                 : "Hold R and Left Shift to climb to orbit; F to go down.";
     }
 
-    static constexpr const char* controls_hint =
-        "F1 all controls   Space engine   R/F up/down   W/S/A/D move   Q/E turn   Shift boost\n"
-        "O orbit   Up/Down time   X out/in   mouse or I/J/K/L look   Esc quit";
+    [[nodiscard]] static const char* controls_hint(ControlMode m) {
+        switch (m) {
+            case ControlMode::on_foot:
+                return "F1 all controls   W/S/A/D walk   mouse look   Q/E turn   Shift run   Space jump   G dig\n"
+                       "X get in (by the craft)   Up/Down time   Esc quit";
+            case ControlMode::orbit:
+                return "F1 all controls   W/S prograde/retro   R/F radial   A/D sideways   Q/E turn   T/G pitch   "
+                       "Shift boost\n"
+                       "Space+F descend   O circular orbit   Up/Down time   mouse look   V planet view   Esc quit";
+            case ControlMode::craft: break;
+        }
+        return "F1 all controls   Space engine   R/F up/down   W/S/A/D move   Q/E turn   Shift boost\n"
+               "O orbit   Up/Down time   X out/in   mouse or I/J/K/L look   Esc quit";
+    }
 
-    static constexpr const char* controls_list =
-        "CONTROLS                       KEYBOARD        GAMEPAD\n"
-        "Engine on (hold)               Space           right trigger\n"
-        "Up / down                      R / F           right stick up / down\n"
-        "Forward / back (walk on foot)  W / S           left stick up / down\n"
-        "Slide left / right             A / D           left stick left / right\n"
-        "Turn left / right              Q / E           right stick left / right\n"
-        "Boost (hold)                   Left Shift      left shoulder\n"
-        "Orbit drive (hold, above air)  O               north button (Y / triangle)\n"
-        "Get out / back in              X               south button (A / cross)\n"
-        "Dig (on foot)                  G               west button (X / square)\n"
-        "Time faster / slower           Up / Down       d-pad up / down\n"
-        "Look around (C: reset)         mouse, I/J/K/L  right stick click resets\n"
-        "This list                      F1              view (back)\n"
-        "Readout on / off               F2\n"
-        "Quit                           Esc";
+    [[nodiscard]] static const char* controls_list(ControlMode m) {
+        switch (m) {
+            case ControlMode::on_foot:
+                return "ON FOOT                        KEYBOARD        GAMEPAD\n"
+                       "Walk forward / back            W / S           left stick up / down\n"
+                       "Step left / right              A / D           left stick left / right\n"
+                       "Look around                    mouse           right stick\n"
+                       "Turn left / right              Q / E           right stick left / right\n"
+                       "Run (hold)                     Left Shift      left shoulder\n"
+                       "Jump                           Space           east button (B / circle)\n"
+                       "Dig                            G               west button (X / square)\n"
+                       "Get in (by the craft)          X               south button (A / cross)\n"
+                       "Time faster / slower           Up / Down       d-pad up / down\n"
+                       "This list                      F1              view (back)\n"
+                       "Readout on / off               F2\n"
+                       "Quit                           Esc";
+            case ControlMode::orbit:
+                return "IN ORBIT (engine off)          KEYBOARD        GAMEPAD\n"
+                       "Burn prograde / retrograde     W / S           left stick up / down\n"
+                       "Burn radial out / in           R / F           right stick up / down\n"
+                       "Burn sideways                  A / D           left stick left / right\n"
+                       "Turn left / right              Q / E           right stick left / right\n"
+                       "Pitch nose up / down           T / G           d-pad right / left\n"
+                       "Boost the burn (hold)          Left Shift      left shoulder\n"
+                       "Circular orbit drive (hold)    O               north button (Y / triangle)\n"
+                       "Engine: stop, then descend     Space + F       right trigger + right stick down\n"
+                       "Time faster / slower           Up / Down       d-pad up / down\n"
+                       "Look around (C: reset)         mouse, I/J/K/L  right stick click resets\n"
+                       "Wide view of the planet        V               left stick click\n"
+                       "This list                      F1              view (back)\n"
+                       "Readout on / off               F2\n"
+                       "Quit                           Esc";
+            case ControlMode::craft: break;
+        }
+        return "FLYING                         KEYBOARD        GAMEPAD\n"
+               "Engine on (hold)               Space           right trigger\n"
+               "Up / down                      R / F           right stick up / down\n"
+               "Forward / back                 W / S           left stick up / down\n"
+               "Slide left / right             A / D           left stick left / right\n"
+               "Turn left / right              Q / E           right stick left / right\n"
+               "Boost (hold)                   Left Shift      left shoulder\n"
+               "Orbit drive (hold, above air)  O               north button (Y / triangle)\n"
+               "Get out / back in              X               south button (A / cross)\n"
+               "Time faster / slower           Up / Down       d-pad up / down\n"
+               "Look around (C: reset)         mouse, I/J/K/L  right stick click resets\n"
+               "This list                      F1              view (back)\n"
+               "Readout on / off               F2\n"
+               "Quit                           Esc";
+    }
 
     /// The readout, the hint and (F1) the controls list as ScreenText entities. The keys are read here, outside the
     /// fixed step: what is shown never feeds the simulation.
@@ -1478,10 +1693,11 @@ private:
             hud_help_ = world.entity("hud_help");
         }
         hud_.set(veach::ScreenText{.text = hud_text(r), .anchor = veach::TextAnchor::top_left, .visible = show_hud_});
-        hud_hint_.set(veach::ScreenText{.text = std::string(controls_hint) + "\n" + hud_hint(r),
+        const ControlMode m = control_mode(r);
+        hud_hint_.set(veach::ScreenText{.text = std::string(controls_hint(m)) + "\n" + hud_hint(r),
                                         .anchor = veach::TextAnchor::bottom_left,
                                         .visible = show_hud_ && !show_help_});
-        hud_help_.set(veach::ScreenText{.text = controls_list,
+        hud_help_.set(veach::ScreenText{.text = controls_list(m),
                                         .anchor = veach::TextAnchor::center,
                                         .offset = {0.0f, 0.0f},
                                         .background = 0.75f,
@@ -1502,7 +1718,7 @@ private:
         const vs::Orientation o = orientation();
         // The exhaust: opposite the commanded acceleration, in the craft's frame, as strong as the thrust.
         auto exhaust = exhaust_.get<veach::ParticleEmitter>();
-        const bool firing = command_.engine && !on_foot_ && length(command_.acceleration) > 0.01;
+        const bool firing = (command_.engine || command_.thrust) && !on_foot_ && length(command_.acceleration) > 0.01;
         exhaust.enabled = firing;
         if (firing) {
             dvec3 away = -unit(command_.acceleration);
@@ -1997,6 +2213,9 @@ private:
         if (landed_) {
             return "landed";
         }
+        if (command_.thrust) {
+            return "thrust";
+        }
         if (!command_.engine) {
             return "coasting";
         }
@@ -2017,6 +2236,9 @@ private:
         r.landed = landed_;
         r.digs = digs_;
         r.colliders = static_cast<std::uint32_t>(physics_->scene_info(surface_).colliders);
+        r.scatter_colliders = scatter_colliders_;
+        r.pitch = pitch_ / deg;
+        r.jumps = jumps_;
         Kin k = on_foot_ ? walker_body() : craft_body();
         const vs::Heading& h = on_foot_ ? walker_heading_ : heading_;
         const double lift = on_foot_ ? 0.0 : craft_half.y;
@@ -2064,8 +2286,22 @@ private:
         if (on_foot_) {
             r.walked = length(k.r - exit_point_);
             r.depth = digs_ > 0 ? dig_ground_ - length(k.r) : ground - length(k.r);
+            r.view_forward = math::dot(k.v, view_heading_.forward);
+            r.view_right = math::dot(k.v, view_heading_.right());
         }
+        r.px = k.r.x;
+        r.py = k.r.y;
+        r.pz = k.r.z;
+        r.heading = compass(k.r, h.forward);
+        r.view_heading = compass(k.r, on_foot_ ? view_heading_.forward : h.forward);
         return r;
+    }
+
+    /// Degrees clockwise from north of `forward` at `at` (0 north, 90 east): the readout's, never simulated.
+    [[nodiscard]] static double compass(const dvec3& at, const dvec3& forward) {
+        const vs::LocalFrame f = frame_at(unit(at));
+        const double d = dmath::atan2(math::dot(forward, f.east), math::dot(forward, f.north)) / deg;
+        return d < 0.0 ? d + 360.0 : d;
     }
 
     [[nodiscard]] static std::string clock_text(double hours) {
@@ -2115,6 +2351,11 @@ private:
                   (static_cast<std::uint64_t>(static_cast<std::uint32_t>(c.key.y)) << 32));
             h.add(static_cast<std::uint64_t>(static_cast<std::uint32_t>(c.key.z)));
             h.add(c.shape_hash);
+        }
+        if (scatter_ != nullptr) {
+            for (const std::uint64_t id : scatter_->collider_ids(fixed_)) {
+                h.add(id);  // the trees and rocks with a collider (none: the hash as before them)
+            }
         }
         return h.value;
     }
@@ -2234,6 +2475,8 @@ private:
     vs::CraftParams params_;
     double top_ = 0.0;
     double up_alpha_ = 0.0;
+    double level_alpha_ = 0.0;
+    double pitch_ = 0.0;  ///< rad, the craft's nose above its heading (coasting above the air)
 
     dvec3 site_{0.0}, site_up_{0.0, 1.0, 0.0}, site_east_{1.0, 0.0, 0.0};
     dvec3 cliff_{0.0}, cliff_downhill_{1.0, 0.0, 0.0};  ///< the cliff close-up's target (steepest_near_site)
@@ -2257,12 +2500,20 @@ private:
     std::shared_ptr<const veach::water::Ocean> ocean_;  ///< home's ocean (its mask says where the sea is)
     std::uint32_t hole_digs_ = 0;                       ///< brush ops in the current hole
     bool landed_ = false;
+    std::int64_t rest_steps_ = 0;  ///< steps the craft has been still in the surface scene, engine off
     std::int64_t landed_since_ = -1;
     std::uint64_t landing_hash_ = 0;
 
     bool on_foot_ = false;
     ph::CharacterId walker_{};
     vs::Heading walker_heading_;
+    vs::Heading view_heading_;  ///< on foot: the camera's heading, the walk's reference (canonical)
+    bool jump_edge_ = false, last_jump_ = false;
+    std::uint32_t jumps_ = 0;
+    veach::ScatterBodies* scatter_ = nullptr;
+    std::uint32_t scatter_colliders_ = 0, scatter_most_ = 0;
+    std::uint64_t scatter_cells_placed_ = 0, scatter_steps_ = 0;
+    double scatter_ms_ = 0.0, scatter_ms_max_ = 0.0;
     dvec3 exit_point_{0.0};
     std::uint32_t digs_ = 0;
     dvec3 dig_center_{0.0};
@@ -2398,6 +2649,16 @@ SliceModule::SliceModule(veach::World& world) {
         .member(&SliceReadout::depth, "depth")
         .member(&SliceReadout::digs, "digs")
         .member(&SliceReadout::colliders, "colliders")
+        .member(&SliceReadout::scatter_colliders, "scatter_colliders")
+        .member(&SliceReadout::pitch, "pitch")
+        .member(&SliceReadout::jumps, "jumps")
+        .member(&SliceReadout::heading, "heading")
+        .member(&SliceReadout::view_heading, "view_heading")
+        .member(&SliceReadout::view_forward, "view_forward")
+        .member(&SliceReadout::view_right, "view_right")
+        .member(&SliceReadout::px, "px")
+        .member(&SliceReadout::py, "py")
+        .member(&SliceReadout::pz, "pz")
         .member(&SliceReadout::hash_hi, "hash_hi")
         .member(&SliceReadout::hash_lo, "hash_lo")
         .member(&SliceReadout::landing_hi, "landing_hi")
@@ -2407,9 +2668,10 @@ SliceModule::SliceModule(veach::World& world) {
         veach::bind_axis(world, a.name,
                          {.source = a.axis, .negative = a.negative, .positive = a.positive, .dead_zone = a.dead_zone});
     }
-    for (const ButtonAction& b : {exit_action, dig_action, boost_action, orbit_action, warp_up_action, warp_down_action,
-                                  help_action, hud_action, quit_action, look_left_action, look_right_action,
-                                  look_up_action, look_down_action, look_reset_action}) {
+    for (const ButtonAction& b :
+         {exit_action, dig_action, boost_action, orbit_action, warp_up_action, warp_down_action, jump_action,
+          pitch_up_action, pitch_down_action, help_action, hud_action, quit_action, look_left_action, look_right_action,
+          look_up_action, look_down_action, look_reset_action, view_action}) {
         veach::bind_action(world, b.name, b.key, b.pad);
     }
     // The mouse turns the camera too (radians per window point; up looks up).

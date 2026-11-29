@@ -102,6 +102,10 @@ struct CraftParams {
     double touchdown_speed = 2.0;
     /// s: the last meters, the landing limit asks for no more than the height over this (an exponential approach).
     double landing_tau = 1.5;
+    /// m/s²: coasting above the atmosphere top with the engine off, the stick pushes the craft directly along its
+    /// nose, roof and right (Newtonian: prograde, radial and normal burns change the orbit); the boost multiplies it
+    /// by boost_acceleration / max_acceleration. 0: off.
+    double orbit_thrust = 10.0;
 };
 
 /// A craft's flight assist as a component (Scriptable; VCH-173's direction): the tunables of the governor and the
@@ -120,6 +124,7 @@ struct FlightAssist {
     double tau_near = 5.0;              ///< s, Governor
     double tau_cruise = 7.0;            ///< s
     double v_floor = 100.0;             ///< m/s
+    double orbit_thrust = 10.0;         ///< m/s², CraftParams: direct thrust coasting above the air
     [[nodiscard]] CraftParams params() const;
     [[nodiscard]] Governor governor() const;
 };
@@ -139,6 +144,7 @@ struct FlightState {
     double height = 0.0;    ///< above the ground
     math::dvec3 gravity{0.0};
     math::dvec3 spin{0.0};  ///< the body's angular velocity (body-fixed, rad/s): the orbit drive's frame correction
+    double pitch = 0.0;     ///< rad, the nose above the heading's horizon: the direct thrust's axes
 };
 
 struct FlightCommand {
@@ -149,6 +155,9 @@ struct FlightCommand {
     double cap = 0.0;               ///< the governor's cap this step
     bool orbit = false;             ///< cruise at a circular orbit's speed (FlightControls::orbit)
     bool boost = false;             ///< the boost's authority was used
+    /// Coasting above the atmosphere top, engine off, with the stick off center: `acceleration` is direct thrust per
+    /// unit mass (no gravity compensation, no target velocity), CraftParams::orbit_thrust.
+    bool thrust = false;
 };
 
 /// The surface-relative velocity of a circular orbit through `position` along `forward` (made horizontal), for a
@@ -168,7 +177,8 @@ struct FlightCommand {
 
 /// ADR 0059's assisted Newtonian model with the cruise drive above the atmosphere top (`top`): stick input becomes
 /// a target velocity within the cap; cruise flies at it, the thrusters close on it within their authority and
-/// counter gravity. Engine off: nothing.
+/// counter gravity. Engine off: nothing, except above the top, where the stick is direct thrust
+/// (FlightCommand::thrust).
 [[nodiscard]] FlightCommand fly(const Governor& g, const CraftParams& p, const FlightControls& c, const FlightState& s,
                                 double top);
 

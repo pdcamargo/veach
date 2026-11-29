@@ -12,6 +12,10 @@
 // go (docs/adr/0074-amendments-from-sp-08.md rule 2: the chunk is remeshed when that mask changes).
 //
 // Not canonical: the selection depends on viewer positions in floating point. What it selects is meshed canonically.
+//
+// Classes are a pure function of the key (edits aside, which invalidate them), so the cache only changes speed, never
+// a selection: prefetch() fills it from a background job ahead of a moving viewer (VCH-170), and select() returns
+// its last result without recomputing while the viewers, lambda and cache stay the same.
 
 #include <veach/voxel/density.hpp>
 #include <veach/voxel/voxel.hpp>
@@ -52,6 +56,8 @@ struct OctreeBounds {
 /// sample box.
 using ChunkClassifier = std::function<void(std::span<const ChunkKey> keys, std::span<BoxClass> out)>;
 
+using ChunkClasses = std::unordered_map<ChunkKey, BoxClass, ChunkKeyHash>;
+
 class LodSelector {
 public:
     explicit LodSelector(OctreeBounds bounds) : bounds_(bounds) {}
@@ -61,24 +67,42 @@ public:
     [[nodiscard]] std::vector<ChunkSlot> select(std::span<const std::array<double, 3>> viewers, double lambda,
                                                 double hysteresis, const ChunkClassifier& classify);
 
-    /// Forgets the cached classes of every chunk whose sample box meets `box` (after an edit there).
+    /// Classifies into `out` the boxes a selection around `viewers` would classify that the cache lacks (a superset:
+    /// every node within lambda x (1 + hysteresis) splits). Reads only the merged cache, so a job may run it while
+    /// select() runs, between hold(true) and merge(): select() keeps what it classifies apart meanwhile.
+    void prefetch(std::span<const std::array<double, 3>> viewers, double lambda, double hysteresis,
+                  const ChunkClassifier& classify, ChunkClasses& out) const;
+    /// While a prefetch reads the cache (true), select() keeps its new classes apart; false merges them.
+    void hold(bool on);
+    /// Adds a finished prefetch's classes, and select()'s since hold(true), to the cache; ends the hold.
+    void merge(ChunkClasses&& prefetched);
+
+    /// Forgets the cached classes of every chunk whose sample box meets `box` (after an edit there). Not while a
+    /// prefetch runs.
     void invalidate(const LatticeBox& box);
     /// Forgets every cached class.
-    void clear_classes() { classes_.clear(); }
-    [[nodiscard]] std::size_t cached_classes() const { return classes_.size(); }
+    void clear_classes();
+    [[nodiscard]] std::size_t cached_classes() const { return classes_.size() + fresh_.size(); }
     [[nodiscard]] const OctreeBounds& bounds() const { return bounds_; }
-    /// Chunks classified so far by the classifier (not from the cache).
+    /// Chunks classified so far by the classifier (not from the cache; a prefetch's not counted).
     [[nodiscard]] std::uint64_t classified() const { return classified_; }
 
 private:
     void classify_missing(std::span<const ChunkKey> keys, const ChunkClassifier& classify);
-    [[nodiscard]] bool touches_split_finer(const ChunkKey& k) const;
+    [[nodiscard]] const BoxClass* find_class(const ChunkKey& k) const;
 
     OctreeBounds bounds_;
-    std::unordered_map<ChunkKey, BoxClass, ChunkKeyHash> classes_;
+    ChunkClasses classes_;  ///< merged: what a prefetch may read
+    ChunkClasses fresh_;    ///< select()'s own since hold(true)
+    bool holding_ = false;
     std::unordered_set<ChunkKey, ChunkKeyHash> interior_;      ///< split nodes of this selection
     std::unordered_set<ChunkKey, ChunkKeyHash> was_interior_;  ///< and of the previous one
     std::uint64_t classified_ = 0;
+    // The last selection, returned again while its inputs stay the same and it was a fixed point of the hysteresis.
+    std::vector<std::array<double, 3>> last_viewers_;
+    double last_lambda_ = 0.0, last_hysteresis_ = 0.0;
+    std::vector<ChunkSlot> last_;
+    bool reusable_ = false;
 };
 
 /// The child `i` (0..7, bit a for axis a) of a node at level > 0.

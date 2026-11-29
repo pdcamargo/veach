@@ -13,6 +13,7 @@
 #include <veach/ecs/phases.hpp>
 #include <veach/ecs/services.hpp>
 #include <veach/ecs/transform.hpp>
+#include <veach/platform/platform.hpp>
 #include <veach/render/mesh_store.hpp>
 #include <veach/render/renderer.hpp>
 
@@ -282,72 +283,80 @@ TerrainModule::TerrainModule(World& world) {
     // terrain without its field map (the vertices' weights at every distance).
     const bool no_fade = env_is_one("VEACH_TERRAIN_NO_FADE");
     const bool no_far_weights = env_is_one("VEACH_TERRAIN_NO_FAR_WEIGHTS");
-    world.system("TerrainStream").kind<phase::PreExtract>().run([bodies, viewers, no_fade, no_far_weights](Iter& it) {
-        VEACH_ZONE("terrain: stream");
-        World w = it.world();
-        Services& registry = services(w);
-        auto& jobs = registry.get<JobSystem>();
-        auto* store = registry.find<render::MeshStore>();
-        for (auto& [frame_id, b] : bodies->bodies()) {
-            const Entity frame = frame_id != 0 ? w.entity(frame_id) : Entity{};
-            std::vector<std::array<double, 3>> positions;
-            std::unordered_map<std::uint64_t, std::optional<FramePose>> poses;
-            viewers.each([&](Entity, const FrameTransform& pose) {
-                auto found = poses.find(pose.frame);
-                if (found == poses.end()) {
-                    const Entity from = pose.frame != 0 ? w.entity(pose.frame) : Entity{};
-                    Result<FramePose> p = frame_pose(w, from, frame);
-                    found = poses.emplace(pose.frame, p ? std::optional<FramePose>(*p) : std::nullopt).first;
-                }
-                if (found->second) {
-                    const math::dvec3 p = found->second->point(pose.translation);
-                    positions.push_back({p.x, p.y, p.z});
-                }
-            });
-            b->body->set_viewers(positions);
-            b->stats = b->body->update(jobs);
-            if (store == nullptr) {
-                continue;  // no renderer (a server): nothing to upload
-            }
-            if (b->look.surface && b->look.surface->needs_field_map() && !no_far_weights) {
-                // Far terrain's climate fields (ADR 0104): baked once on jobs, then attached to the material.
-                if (!b->bake) {
-                    b->bake = std::make_unique<TerrainFieldBake>(b->look.surface, jobs);
-                } else if (b->bake->done() && !b->bake->attached) {
-                    const double seconds = b->bake->seconds();
-                    if (Result<> r = b->look.surface->attach_field_map(*store, b->bake->take()); !r) {
-                        log::error("terrain", r.error());
-                    } else {
-                        log::info("terrain", "{}: far terrain's field map ({}x{}) baked in {:.2f} s",
-                                  b->look.surface->desc().name, b->look.surface->desc().field_map_size,
-                                  b->look.surface->desc().field_map_size, seconds);
+    // A windowed run never waits on chunk jobs (they land when done: VCH-170); a headless one waits for the last
+    // update's, so what it draws after n frames does not depend on timing (goldens, recordings).
+    const Platform* platform = find_services(world) ? find_services(world)->find<Platform>() : nullptr;
+    const bool wait_for_jobs = platform == nullptr || platform->backend() == PlatformBackend::headless;
+    world.system("TerrainStream")
+        .kind<phase::PreExtract>()
+        .run([bodies, viewers, no_fade, no_far_weights, wait_for_jobs](Iter& it) {
+            VEACH_ZONE("terrain: stream");
+            World w = it.world();
+            Services& registry = services(w);
+            auto& jobs = registry.get<JobSystem>();
+            auto* store = registry.find<render::MeshStore>();
+            for (auto& [frame_id, b] : bodies->bodies()) {
+                const Entity frame = frame_id != 0 ? w.entity(frame_id) : Entity{};
+                std::vector<std::array<double, 3>> positions;
+                std::unordered_map<std::uint64_t, std::optional<FramePose>> poses;
+                viewers.each([&](Entity, const FrameTransform& pose) {
+                    auto found = poses.find(pose.frame);
+                    if (found == poses.end()) {
+                        const Entity from = pose.frame != 0 ? w.entity(pose.frame) : Entity{};
+                        Result<FramePose> p = frame_pose(w, from, frame);
+                        found = poses.emplace(pose.frame, p ? std::optional<FramePose>(*p) : std::nullopt).first;
                     }
-                    b->bake->attached = true;
+                    if (found->second) {
+                        const math::dvec3 p = found->second->point(pose.translation);
+                        positions.push_back({p.x, p.y, p.z});
+                    }
+                });
+                b->body->set_viewers(positions);
+                b->body->set_wait_for_jobs(wait_for_jobs);
+                b->stats = b->body->update(jobs);
+                if (store == nullptr) {
+                    continue;  // no renderer (a server): nothing to upload
+                }
+                if (b->look.surface && b->look.surface->needs_field_map() && !no_far_weights) {
+                    // Far terrain's climate fields (ADR 0104): baked once on jobs, then attached to the material.
+                    if (!b->bake) {
+                        b->bake = std::make_unique<TerrainFieldBake>(b->look.surface, jobs);
+                    } else if (b->bake->done() && !b->bake->attached) {
+                        const double seconds = b->bake->seconds();
+                        if (Result<> r = b->look.surface->attach_field_map(*store, b->bake->take()); !r) {
+                            log::error("terrain", r.error());
+                        } else {
+                            log::info("terrain", "{}: far terrain's field map ({}x{}) baked in {:.2f} s",
+                                      b->look.surface->desc().name, b->look.surface->desc().field_map_size,
+                                      b->look.surface->desc().field_map_size, seconds);
+                        }
+                        b->bake->attached = true;
+                    }
+                }
+                for (const vx::ChunkRef& r : b->body->ready()) {
+                    if (r->payload) {
+                        b->meshes[r->serial] =
+                            store->add(std::static_pointer_cast<const render::RuntimeMesh>(r->payload));
+                    }
+                }
+                for (const vx::ChunkRef& r : b->body->evicted()) {
+                    b->retired.insert(r->serial);
+                }
+                b->fade.follow(b->body->drawn(), no_fade ? 0.0 : b->look.lod_fade_s, it.delta_time());
+                // Evicted chunks leave the store once no cross-fade shows them.
+                for (auto r = b->retired.begin(); r != b->retired.end();) {
+                    if (b->fade.shows(*r)) {
+                        ++r;
+                        continue;
+                    }
+                    if (const auto m = b->meshes.find(*r); m != b->meshes.end()) {
+                        static_cast<void>(store->remove(m->second));
+                        b->meshes.erase(m);
+                    }
+                    r = b->retired.erase(r);
                 }
             }
-            for (const vx::ChunkRef& r : b->body->ready()) {
-                if (r->payload) {
-                    b->meshes[r->serial] = store->add(std::static_pointer_cast<const render::RuntimeMesh>(r->payload));
-                }
-            }
-            for (const vx::ChunkRef& r : b->body->evicted()) {
-                b->retired.insert(r->serial);
-            }
-            b->fade.follow(b->body->drawn(), no_fade ? 0.0 : b->look.lod_fade_s, it.delta_time());
-            // Evicted chunks leave the store once no cross-fade shows them.
-            for (auto r = b->retired.begin(); r != b->retired.end();) {
-                if (b->fade.shows(*r)) {
-                    ++r;
-                    continue;
-                }
-                if (const auto m = b->meshes.find(*r); m != b->meshes.end()) {
-                    static_cast<void>(store->remove(m->second));
-                    b->meshes.erase(m);
-                }
-                r = b->retired.erase(r);
-            }
-        }
-    });
+        });
     world.system("TerrainShutdown").kind<phase::Shutdown>().run([bodies](Iter& it) {
         services(it.world()).revoke<TerrainBodies>();
         for (auto& [frame, b] : bodies->bodies()) {

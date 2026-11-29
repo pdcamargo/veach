@@ -37,6 +37,7 @@
 #include <optional>
 #include <span>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace veach {
@@ -177,6 +178,10 @@ public:
     StreamStats update(JobSystem& jobs);
     /// Finishes the jobs in flight and collects their results (before an edit, a save or teardown).
     void wait();
+    /// True (the default): an update waits for the chunk jobs the last one launched, so what is drawn after n updates
+    /// never depends on timing (headless runs, tests). False: it takes the finished ones and leaves the rest in flight,
+    /// so a frame never waits on streaming (windowed runs, VCH-170).
+    void set_wait_for_jobs(bool wait) { wait_for_jobs_ = wait; }
 
     /// The last complete selection, by key.
     [[nodiscard]] std::span<const ChunkRef> drawn() const { return drawn_; }
@@ -215,6 +220,8 @@ public:
 
 private:
     struct Job;
+    struct Prefetch;
+    struct ColliderPrefetch;
     struct Entry {
         ChunkRef record;
         bool stale = false;  ///< an edit changed its samples: remesh, keep drawing it meanwhile
@@ -225,13 +232,19 @@ private:
         bool stale = false;
     };
 
-    void collect(StreamStats* stats);
+    void collect(StreamStats* stats, bool all);
     void launch(std::vector<ChunkSlot> slots, JobSystem& jobs);
-    void run_job(Job& job, IsoMesher& mesher) const;
+    void run_job(Job& job, IsoMesher& mesher, bool payload = true) const;
     void classify(std::span<const ChunkKey> keys, std::span<BoxClass> out, JobSystem& jobs) const;
     [[nodiscard]] BoxClass classify_key(const ChunkKey& key) const;
     void invalidate(const LatticeBox& box);
     [[nodiscard]] IsoMesher& mesher(std::size_t thread);
+    /// The classes a selection ahead of the moving viewers will need, on a background job (VCH-170).
+    void launch_prefetch(JobSystem& jobs);
+    void finish_prefetch();
+    /// The LOD0 classes and meshes colliders will need along the probes' paths, a second ahead (VCH-170).
+    void launch_collider_prefetch(std::span<const ColliderProbe> probes, JobSystem& jobs);
+    void finish_collider_prefetch();
 
     std::shared_ptr<const DensitySource> source_;
     TerrainSettings settings_;
@@ -248,14 +261,31 @@ private:
     std::uint64_t serial_ = 0;
 
     std::vector<std::unique_ptr<IsoMesher>> meshers_;  ///< one per job thread
-    std::unique_ptr<TaskGroup> group_;
-    std::vector<std::unique_ptr<Job>> in_flight_;
+    struct Batch {
+        std::vector<std::unique_ptr<Job>> jobs;  ///< null once collected
+        std::unique_ptr<TaskGroup> group;        ///< last: destroyed (waited for) before the jobs
+    };
+    std::vector<Batch> batches_;
+    std::unordered_set<ChunkSlot, ChunkSlotHash> pending_;  ///< slots in flight
+    bool wait_for_jobs_ = true;
+    bool dirty_ = true;  ///< an edit or a collected job since the last full update: no shortcut
+    std::unique_ptr<Prefetch> prefetch_;
+    /// The previous update's viewers: their motion leads the prefetch.
+    std::vector<std::array<double, 3>> led_viewers_;
+    std::vector<std::array<double, 3>> prefetched_;  ///< the viewers the last prefetch was made for
 
     std::map<ChunkKey, ColliderChunk> collider_meshes_;
     std::map<ChunkKey, BoxClass> collider_classes_;  ///< the source's class of each chunk colliders need
     std::map<ChunkKey, std::uint64_t> installed_;    ///< collider hash per installed chunk
     std::map<ChunkKey, std::uint64_t> ring_inputs_;  ///< the mesh hashes each installed ring was built from
     ColliderSink* sink_ = nullptr;
+    struct ColliderAhead {
+        BoxClass cls = BoxClass::surface;
+        ColliderChunk chunk;  ///< surface chunks only
+    };
+    std::map<ChunkKey, ColliderAhead> collider_ahead_;  ///< made by a collider prefetch, not needed yet
+    std::unique_ptr<ColliderPrefetch> collider_prefetch_;
+    std::vector<ColliderProbe> prefetched_probes_;  ///< what the last collider prefetch was launched for
 };
 
 }  // namespace veach::voxel

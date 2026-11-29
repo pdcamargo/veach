@@ -351,7 +351,7 @@ Result<> TerrainSurface::attach_field_map(render::MeshStore& store, std::span<co
 }
 
 TerrainFieldBake::TerrainFieldBake(std::shared_ptr<const TerrainSurface> surface, JobSystem& jobs)
-    : surface_(std::move(surface)), group_(std::make_unique<TaskGroup>(jobs)) {
+    : surface_(std::move(surface)), group_(std::make_unique<TaskGroup>(jobs, JobPriority::background)) {
     const std::uint32_t n = surface_->desc().field_map_size;
     raw_.resize(std::size_t{n} * n);
     constexpr std::uint32_t band = 16;

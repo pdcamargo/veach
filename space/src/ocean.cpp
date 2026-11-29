@@ -4,6 +4,7 @@
 #include <veach/space/ocean.hpp>
 
 #include <veach/core/jobs.hpp>
+#include <veach/core/log.hpp>
 #include <veach/procgen/stage.hpp>
 #include <veach/space/clock.hpp>
 
@@ -29,6 +30,22 @@ double physical_mass(const StarSystem& s, std::uint32_t index) {
     }
     const auto* b = record_of(s, index);
     return b != nullptr ? b->mass_kg : 0.0;
+}
+
+/// The generated ground's height above the radius at body-fixed points (directions times the radius): the terrain's
+/// height field is three-dimensional, so it is read at the datum, then twice again where that put the ground (the
+/// planet lab's readout does it once); one pass at the datum can be off by tens of meters on a coast.
+std::vector<float> surface_heights(const PlanetTerrain& terrain, std::span<const math::dvec3> at_radius, double radius,
+                                   JobSystem* jobs) {
+    std::vector<float> h = terrain.heights(at_radius, jobs);
+    std::vector<math::dvec3> lifted(at_radius.size());
+    for (int pass = 0; pass < 2; ++pass) {
+        for (std::size_t i = 0; i < lifted.size(); ++i) {
+            lifted[i] = at_radius[i] * ((radius + static_cast<double>(h[i])) / radius);
+        }
+        h = terrain.heights(lifted, jobs);
+    }
+    return h;
 }
 
 }  // namespace
@@ -110,6 +127,111 @@ std::shared_ptr<const water::Ocean> body_ocean(const std::shared_ptr<const StarS
     d.tide = std::make_shared<OrbitalTide>(system, body.index, settings.tide_multiplier);
     d.mask = std::make_shared<const water::OceanMask>(ocean_mask(terrain, body, *radius, settings, jobs));
     return std::make_shared<const water::Ocean>(std::move(d));
+}
+
+ShoreMaps::ShoreMaps() = default;
+
+ShoreMaps::~ShoreMaps() {
+    for (Level& level : levels_) {
+        if (level.pending && level.pending->group) {
+            level.pending->group->wait();
+        }
+    }
+}
+
+void ShoreMaps::update(const PlanetTerrain& terrain, const RealizedBody& body, double sea_radius,
+                       const math::dvec3& camera_body_fixed, JobSystem* jobs, render::OceanFrame& frame) {
+    const double distance = std::sqrt(math::dot(camera_body_fixed, camera_body_fixed));
+    if (distance <= 0.0) {
+        return;
+    }
+    if (&terrain != terrain_) {  // another body or a rebuilt terrain: start over
+        for (Level& level : levels_) {
+            if (level.pending && level.pending->group) {
+                level.pending->group->wait();
+            }
+            level.pending.reset();
+            level.shore = {};
+        }
+        terrain_ = &terrain;
+    }
+    const math::dvec3 n = camera_body_fixed / distance;
+    const double height = distance - sea_radius;
+    if (height > extents_m.back()) {
+        return;  // too high for the shore's detail to show: the levels are kept, not drawn
+    }
+    const auto above = static_cast<float>(sea_radius - body.radius);
+    const auto away = [&](const math::dvec3& center) {
+        return std::acos(std::clamp(math::dot(center, n), -1.0, 1.0)) * sea_radius;
+    };
+    for (std::size_t i = 0; i < levels_.size(); ++i) {
+        Level& level = levels_.at(i);
+        const double extent = extents_m.at(i);
+        render::OceanFrame::Shore& sh = level.shore;
+        const auto install = [&](const math::dvec3& center, std::vector<float> ground) {
+            sh.center = center;
+            render::ocean_shore_axes(sh.center, sh.e1, sh.e2);
+            sh.extent_m = extent;
+            sh.ground_m = std::make_shared<const std::vector<float>>(std::move(ground));
+            sh.key = ++serial_;
+        };
+        // A finished background bake swaps in.
+        if (level.pending && level.pending->left.load(std::memory_order_acquire) == 0) {
+            level.pending->group->wait();
+            install(level.pending->center, std::move(level.pending->ground));
+            level.pending.reset();
+        }
+        const double off = sh.ground_m ? away(sh.center) : 1e30;
+        const bool outside = off > 0.35 * extent;  // the camera has (nearly) left the square: wait for a new one
+        const bool drifted = off > 0.15 * extent;  // time to bake ahead
+        if (!drifted || (level.pending && !outside && away(level.pending->center) < 0.15 * extent)) {
+            continue;
+        }
+        if (level.pending) {
+            level.pending->group->wait();  // a stale bake: let it finish, then bake where the camera is
+            level.pending.reset();
+        }
+        std::vector<math::dvec3> positions = render::ocean_shore_directions(n, extent, sea_radius);
+        for (math::dvec3& p : positions) {
+            p *= body.radius;
+        }
+        if (outside || jobs == nullptr) {
+            // Wait: the frame needs it (and a run stays the same every time).
+            std::vector<float> ground = surface_heights(terrain, positions, body.radius, jobs);
+            for (float& g : ground) {
+                g -= above;
+            }
+            install(n, std::move(ground));
+            continue;
+        }
+        // In the background: bands of rows as jobs, each writing its own slots.
+        auto bake = std::make_unique<Bake>();
+        bake->center = n;
+        bake->ground.assign(positions.size(), 0.0f);
+        bake->group = std::make_unique<TaskGroup>(*jobs);
+        constexpr std::size_t rows_per_job = 16;
+        const std::size_t job_count = (render::ocean_shore_size + rows_per_job - 1) / rows_per_job;
+        bake->left.store(static_cast<std::uint32_t>(job_count), std::memory_order_release);
+        auto shared = std::make_shared<const std::vector<math::dvec3>>(std::move(positions));
+        Bake* target = bake.get();
+        const PlanetTerrain* t = &terrain;
+        for (std::size_t k = 0; k < job_count; ++k) {
+            target->group->run("ocean: shore map", [target, t, shared, k, above, radius = body.radius] {
+                const std::size_t first = k * rows_per_job * render::ocean_shore_size;
+                const std::size_t count = std::min(rows_per_job * render::ocean_shore_size, shared->size() - first);
+                const std::vector<float> g =
+                    surface_heights(*t, std::span<const math::dvec3>(shared->data() + first, count), radius, nullptr);
+                for (std::size_t j = 0; j < count; ++j) {
+                    target->ground[first + j] = g[j] - above;
+                }
+                target->left.fetch_sub(1, std::memory_order_acq_rel);
+            });
+        }
+        level.pending = std::move(bake);
+    }
+    for (std::size_t i = 0; i < levels_.size(); ++i) {
+        frame.shore.at(i) = levels_.at(i).shore;
+    }
 }
 
 std::shared_ptr<const water::Ocean> with_wind(const water::Ocean& ocean, std::shared_ptr<const water::WindField> wind) {

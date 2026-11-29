@@ -5,6 +5,7 @@
 
 #include <veach/asset/asset_server.hpp>
 #include <veach/core/dmath.hpp>
+#include <veach/core/jobs.hpp>
 #include <veach/physics/module.hpp>
 #include <veach/space/atmosphere.hpp>
 #include <veach/space/backdrop.hpp>
@@ -301,10 +302,11 @@ void build(World& world, Entity e, UniverseWorld& u, const Universe& settings) {
     }
     u.system_ = system;
     u.tide_multiplier_ = settings.tide;
+    // A WindStub holds home's sea steady; without one the weather's wind takes over (WeatherModule) and the sea is calm
+    // until then.
+    u.winds_.erase(home->index);
     if (const WindStub* stub = e.try_get<WindStub>()) {
         u.winds_[home->index] = std::make_shared<water::SteadyWind>(stub->speed, stub->heading * pi / 180.0);
-    } else {
-        u.winds_[home->index] = std::make_shared<water::SteadyWind>(WindStub{}.speed, WindStub{}.heading * pi / 180.0);
     }
     u.backdrop_ = system_backdrop(system->config);
     u.home_ = home->index;
@@ -447,10 +449,20 @@ void extract_reflectors(const UniverseWorld& u, const PositionOf& position_of, c
     }
 }
 
+/// What the ocean's extractor keeps between frames.
+struct OceanExtraction {
+    OceanFrames frames;
+    ShoreMaps shores;
+    const PlanetTerrain* optics_planet = nullptr;
+    math::dvec3 optics_at{0.0};
+    render::WaterOptics optics;
+};
+
 /// The sky: the body with an atmosphere nearest the camera (relative to its radius), the sun from the orbit tree.
 /// The sea of the body whose fixed frame the camera is in (ADR 0110): the OceanFrame of its canonical waves, and the
 /// camera's medium from its surface.
-void extract_ocean(const World& world, const UniverseWorld& u, OceanFrames& frames, render::RenderWorld& out) {
+void extract_ocean(const World& world, const UniverseWorld& u, OceanExtraction& x, render::RenderWorld& out) {
+    OceanFrames& frames = x.frames;
     if (!u.ready() || out.views.empty()) {
         return;
     }
@@ -465,15 +477,37 @@ void extract_ocean(const World& world, const UniverseWorld& u, OceanFrames& fram
         // The camera in the body-fixed frame, in double: the render frame's camera, moved by the inverse pose.
         const math::dvec3 camera = out.space.origin + math::dvec3(view.position);
         const math::dvec3 body_fixed = math::transpose(pose->rotation) * (camera - pose->position);
-        if (math::length(body_fixed) > 4.0 * ocean->desc().radius_m || !water_in_reach(*ocean, body_fixed)) {
+        if (math::length(body_fixed) > 64.0 * ocean->desc().radius_m || !water_in_reach(*ocean, body_fixed)) {
             continue;  // far away, or no water the rings could reach
         }
         apply_camera_medium(*ocean, body_fixed, u.tick(), fixed.id(), view.medium);
-        out.emplace<render::OceanFrame>(frames.build(*ocean, {.camera_body_fixed = body_fixed,
-                                                              .render_from_body = pose->rotation,
-                                                              .camera_render = view.position,
-                                                              .tick = u.tick(),
-                                                              .surface = fixed.id()}));
+        render::OceanFrame frame = frames.build(*ocean, {.camera_body_fixed = body_fixed,
+                                                         .render_from_body = pose->rotation,
+                                                         .camera_render = view.position,
+                                                         .tick = u.tick(),
+                                                         .surface = fixed.id()});
+        // The look a game set (OceanLook on any entity), else the defaults.
+        world.each([&](const OceanLook& look) { frame.look = look; });
+        // What only the drawn sea needs (visual tier): the ground near the camera for the shore, and the water's
+        // color from the climate where the camera is (the sea's temperature there, looked up again every 2 km).
+        const auto planet = u.planets_.find(index);
+        if (planet != u.planets_.end() && planet->second != nullptr) {
+            const RealizedBody& body = u.system().bodies.at(index);
+            if (frame.look.shore) {
+                x.shores.update(*planet->second, body, ocean->desc().radius_m, body_fixed,
+                                services(world).find<JobSystem>(), frame);
+            }
+            const math::dvec3 n = math::normalize(body_fixed);
+            if (x.optics_planet != planet->second.get() ||
+                math::length(n - x.optics_at) * ocean->desc().radius_m > 2000.0) {
+                x.optics_planet = planet->second.get();
+                x.optics_at = n;
+                x.optics =
+                    render::water_optics(static_cast<float>(planet->second->query(n * body.radius).temperature_c));
+            }
+            frame.optics = x.optics;
+        }
+        out.emplace<render::OceanFrame>(std::move(frame));
         return;
     }
 }
@@ -660,6 +694,11 @@ void UniverseWorld::set_wind(std::uint32_t body, std::shared_ptr<const water::Wi
     }
 }
 
+std::shared_ptr<const water::WindField> UniverseWorld::wind(std::uint32_t body) const {
+    const auto it = winds_.find(body);
+    return it != winds_.end() ? it->second : nullptr;
+}
+
 std::shared_ptr<const PlanetTerrain> UniverseWorld::planet(std::uint32_t body) const {
     const auto it = planets_.find(body);
     return it == planets_.end() ? nullptr : it->second;
@@ -781,7 +820,7 @@ UniverseModule::UniverseModule(World& world) {
             write_poses(w, *state, clock.tick);
         });
 
-    // The stub wind over home's sea (VCH-154 replaces it): a changed WindStub turns the waves to it.
+    // A steady wind over home's sea in place of the weather's: a changed WindStub turns the waves to it.
     world.observer<const WindStub>("WindStubSet").event(OnSet).each([state](Entity, const WindStub& stub) {
         if (state->ready()) {
             state->set_wind(state->home().index,
@@ -793,9 +832,9 @@ UniverseModule::UniverseModule(World& world) {
         renderer->add_extractor("universe_sky",
                                 [state](const World& w, render::RenderWorld& out) { extract_sky(w, *state, out); });
         // The sea under the camera (ADR 0110): its canonical waves for the OceanSurface feature, and the medium.
-        auto frames = std::make_shared<OceanFrames>();
-        renderer->add_extractor("universe_ocean", [state, frames](const World& w, render::RenderWorld& out) {
-            extract_ocean(w, *state, *frames, out);
+        auto extraction = std::make_shared<OceanExtraction>();
+        renderer->add_extractor("universe_ocean", [state, extraction](const World& w, render::RenderWorld& out) {
+            extract_ocean(w, *state, *extraction, out);
         });
         renderer->add_feature(std::make_unique<render::OceanSurface>());
     }

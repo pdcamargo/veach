@@ -1,9 +1,11 @@
-# Water: the canonical sea
+# Water: the sea
 
-How to give a body a sea, query it, and see it. Design: [ADR 0110](../adr/0110-canonical-water-foundations.md),
-[spec](../specs/water/spec.md), the owner's decisions in [ADR 0106](../adr/0106-water-and-weather-owner-decisions.md).
-Today: sea level, the ocean mask, tides, the long waves from the wind, height queries, a plain first surface. Not yet:
-the visual ocean (foam, reflections, swash), underwater, currents, wakes, buoyancy, lakes (VCH-155), flooding (VCH-164).
+How to give a body a sea, query it, and see it. Design: [ADR 0110](../adr/0110-canonical-water-foundations.md) (the
+canonical sea), [ADR 0116](../adr/0116-visual-ocean.md) (how it looks), specs [water](../specs/water/spec.md) and
+[visual-ocean](../specs/visual-ocean/spec.md), the owner's decisions in
+[ADR 0106](../adr/0106-water-and-weather-owner-decisions.md). Today: sea level, the ocean mask, tides, the long waves
+from the weather's wind, height queries, and the visual ocean (reflections, refraction, color from where it is, foam,
+surf, swash, wet sand). Not yet: underwater, currents, wakes, buoyancy, lakes (VCH-155), flooding (VCH-164).
 
 ## A sea on a planet
 
@@ -20,8 +22,8 @@ space: b1: sea level 531.3 m above the radius, ocean 37.1 % of the surface (3646
 
 The built-in temperate type covers a third to three quarters of each body (the slice's home: 55.5 % ocean, drawn 56.4 %),
 arid ones a twentieth to a sixth, and cold ones freeze theirs. `scripts/planet_lab_oceans.luau` shows the slice's
-home from 2,000 km; the planet lab's `biomes/seas.planet.json` keeps a fixed level (0.28 of the relief) for the water
-spike, and `scripts/planet_lab_water.luau` puts the camera on its coast:
+home from 2,000 km; `scripts/planet_lab_water.luau` puts the camera 20 m over the water off one of its beaches (the
+planet lab's `biomes/seas.planet.json` keeps the water spike's fixed level, 0.28 of the relief, for comparisons):
 
 ```sh
 build/release/apps/planet-lab/veach-planet-lab --script scripts/planet_lab_water.luau --window
@@ -32,11 +34,13 @@ surface under the camera.
 
 ## The wind and the tide
 
-The sea follows `water::WindField` (VCH-154's weather core will provide it). Until then a `WindStub` on the Universe
-entity sets one wind everywhere over home: `speed` (m/s) and `heading` (degrees from north, where it blows to).
+The sea follows `water::WindField`: home's sea reads the weather's wind 10 m up (`space::WeatherWind`, ADR 0112), so
+it grows and calms with the weather. A `WindStub` on the Universe entity holds one wind everywhere over home instead
+(labs, tests, a calm cutscene): `speed` (m/s) and `heading` (degrees from north, where it blows to).
 
 ```lua
 universe:set(c.WindStub, { speed = 15, heading = 200 })  -- the sea grows toward it over the next frames
+universe:remove(c.WindStub)                                 -- back to the weather's wind
 ```
 
 Tides keep their physical height in meters at every scale (ADR 0106), timed by the scaled orbits; `Universe.tide`
@@ -64,5 +68,35 @@ few microseconds. An engine-only game builds a `water::Ocean` itself from a radi
 
 `UniverseModule` registers `render::OceanSurface` and an extractor that fills a `render::OceanFrame` from the sea under
 the camera; the surface draws in the transparent stage ([rendering guide](rendering.md#the-transparent-stage-forward-surfaces)).
-A game with its own `water::Ocean` does the same with `veach::OceanFrames::build` and `apply_camera_medium`
+
+A game without the space toolbox puts a sea on a round body with a component (`OceanModule`, imported by the lab):
+
+```lua
+local sea = veach.spawn("sea")  -- its Transform is the body's center
+sea:set(c.Transform, { translation = veach.position(0, -50000, 0), rotation = veach.quat.identity(), scale = vector.one })
+sea:set(c.OceanBody, { radius = 50000, wind_speed = 11, wind_heading = 200, seed = 7, gravity = 9.81 })
+```
+
+C++ with its own `water::Ocean` does the same with `veach::OceanFrames::build` and `apply_camera_medium`
 (`veach/runtime/ocean.hpp`).
+
+### How it looks
+
+`OceanLook` on any entity tunes it (none: the defaults):
+
+```lua
+veach.spawn("look"):set(c.OceanLook, {
+    foam = 1, foam_decay = 4,   -- whitecaps and surf foam, and how many seconds foam lasts
+    surf = 1, swash = 1,        -- breaking waves over shallow ground; how far the swash runs up the beach
+    clarity = 1, sediment = 1,  -- how far one sees in; the shallows' sediment
+    tint = vector.one,          -- the water's own color, times this
+    shore = true,               -- bake the ground near the camera for surf and swash
+})
+```
+
+The water's color comes from where it is: its optics from the sea's temperature at the camera (clear blue warm seas,
+greener temperate ones, darker polar ones), the bottom seen through it and darkened by depth, sediment in the shallows,
+the sky it reflects. The shore needs the ground: the toolbox bakes it from the planet terrain around the camera (1 km
+and 16 km squares, on the job system); beaches look like beaches where the terrain has them (a biome with sand at the
+sea level, like the built-in `space:coast`). `OceanBody` seas have no shore map: the depth fade still meets the
+land without a line, but there is no surf or swash.

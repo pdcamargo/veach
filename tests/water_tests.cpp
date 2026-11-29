@@ -12,6 +12,7 @@
 #include <veach/render/scene_renderer.hpp>
 #include <veach/space/gen/address.hpp>
 #include <veach/space/ocean.hpp>
+#include <veach/space/weather_module.hpp>
 #include <veach/veach.hpp>
 #include <veach/water/ocean.hpp>
 #include <veach/water/waves.hpp>
@@ -743,4 +744,161 @@ TEST_CASE("[water.AC12] the transparent stage: a forward surface is depth-tested
     CHECK(probe.at(w / 2, h / 2 - 20) != water);  // the wall, in front of the sea's horizon
     CHECK((probe.at(w / 2, h / 2 - 20) & render::forward_surface_bit) == 0u);
     CHECK(probe.at(4, 4) == 0xFFFFFFFFu);  // the sky
+}
+
+// ---- the visual ocean (docs/specs/visual-ocean/spec.md)
+// -------------------------------------------------------------
+
+TEST_CASE(
+    "[visual_ocean.AC1] the visual band holds the short waves the "
+    "canonical band leaves out, from the same draws") {
+    const WaveSettings settings{.seed = 11};
+    const Spectrum canonical = draw_spectrum(settings, 2, 10.0, 0.4);
+    const auto visual = draw_visual_bands(settings, 2, 10.0, 0.4);
+    REQUIRE(!visual[0].waves.empty());
+    REQUIRE(!visual[1].waves.empty());
+    // No wave of the canonical band is drawn twice.
+    for (const Wave& w : visual[0].waves) {
+        CHECK((std::abs(w.ix) > canonical_bands[1].radius || std::abs(w.iy) > canonical_bands[1].radius));
+    }
+    CHECK(visual[1].layout.cascade == 2u);
+    // Together less steep than Cox and Munk's total: the rest is the roughness.
+    double drawn = 0.0;
+    for (const auto& b : canonical.bands) {
+        drawn += slope_variance(b);
+    }
+    for (const auto& b : visual) {
+        drawn += slope_variance(b);
+    }
+    std::printf(
+        "visual_ocean.AC1 slope variance drawn %.4f of %.4f (Cox and "
+        "Munk, 10 m/s)\n",
+        drawn, total_slope_variance(10.0));
+    CHECK(slope_variance(visual[1]) > 0.0);
+    CHECK(drawn < total_slope_variance(10.0));
+    // Calm: nothing.
+    const auto calm = draw_visual_bands(settings, 2, 0.0, 0.4);
+    CHECK(calm[0].waves.empty());
+    CHECK(calm[1].waves.empty());
+    CHECK(total_slope_variance(0.0) == 0.0);
+}
+
+TEST_CASE(
+    "[visual_ocean.AC2] the shore map's distance to the shoreline is "
+    "signed and within a texel") {
+    const std::uint32_t n = render::ocean_shore_size;
+    const double texel = 4.0;
+    std::vector<float> ground(std::size_t{n} * n);
+    // A straight beach (land from column 100 on), and an island around (40, 200),
+    // 12 texels across.
+    for (std::uint32_t j = 0; j < n; ++j) {
+        for (std::uint32_t i = 0; i < n; ++i) {
+            const double x = static_cast<double>(i) - 100.0;
+            const double island = 6.0 - std::hypot(static_cast<double>(i) - 40.0, static_cast<double>(j) - 200.0);
+            ground[std::size_t{j} * n + i] = static_cast<float>(std::max(x * 0.05, island));
+        }
+    }
+    const std::vector<float> d = render::ocean_shore_distance(ground, texel);
+    const auto at = [&](std::uint32_t i, std::uint32_t j) {
+        return static_cast<double>(d[std::size_t{j} * n + i]);
+    };
+    CHECK(at(100, 50) > 0.0);  // land
+    CHECK(at(99, 50) < 0.0);   // water
+    CHECK(at(130, 50) == doctest::Approx(29.5 * texel).epsilon(0.05));
+    CHECK(at(70, 120) == doctest::Approx(-29.5 * texel).epsilon(0.05));
+    CHECK(at(40, 200) > 4.0 * texel);  // the island's middle
+    CHECK(at(40, 150) < -40.0 * texel);
+}
+
+TEST_CASE(
+    "[visual_ocean.AC3] the shore map's texels are where the GPU looks "
+    "for them") {
+    const math::dvec3 center = math::normalize(math::dvec3(0.3, 0.8, -0.5));
+    const double radius = 640000.0;
+    const double extent = 1024.0;
+    const auto directions = render::ocean_shore_directions(center, extent, radius);
+    REQUIRE(directions.size() == std::size_t{render::ocean_shore_size} * render::ocean_shore_size);
+    math::dvec3 e1, e2;
+    render::ocean_shore_axes(center, e1, e2);
+    const double texel = extent / render::ocean_shore_size;
+    // ocean.slang's shore_ground: uv = ((d - center) R . e) / texel + n / 2 -
+    // 1/2.
+    for (const auto& [i, j] : {std::pair{0u, 0u}, std::pair{17u, 201u}, std::pair{255u, 128u}}) {
+        const math::dvec3 d = directions[std::size_t{j} * render::ocean_shore_size + i];
+        const math::dvec3 rel = (d - center) * radius;
+        const double half = 0.5 * render::ocean_shore_size - 0.5;
+        CHECK(math::dot(rel, e1) / texel + half == doctest::Approx(static_cast<double>(i)).epsilon(1e-3));
+        CHECK(math::dot(rel, e2) / texel + half == doctest::Approx(static_cast<double>(j)).epsilon(1e-3));
+    }
+}
+
+TEST_CASE(
+    "[visual_ocean.AC4] water's color from where it is: warm seas clear "
+    "and blue, cold ones greener") {
+    const render::WaterOptics warm = render::water_optics(28.0f);
+    const render::WaterOptics cold = render::water_optics(0.0f);
+    // What comes back up in blue against green (R = b_b / (a + b_b), Gordon).
+    const auto ratio = [](const render::WaterOptics& o) {
+        const auto r = [&](int c) {
+            return o.backscatter[c] / (o.absorption[c] + o.backscatter[c]);
+        };
+        return r(2) / r(1);
+    };
+    CHECK(ratio(warm) > 2.0f * ratio(cold));
+    CHECK(warm.absorption.z < cold.absorption.z);
+}
+
+TEST_CASE(
+    "[visual_ocean.AC5] the shore map holds the ground around the "
+    "camera, the terrain's own surface") {
+    const auto system = std::make_shared<const vs::StarSystem>(slice_system(0.1));
+    const vs::RealizedBody& home = *system->home();
+    const std::vector<vs::BiomeFile> files{
+        {"biomes/seas.planet.json",
+         R"({"veach_planet": 1, "id": "test:seas", "extends": "space:temperate", "sea_level": 0.28,
+             "when": [{"temperature_k": [0, 1]}]})"}};
+    auto catalog = vs::build_biome_catalog(files);
+    REQUIRE(catalog.has_value());
+    auto terrain = vs::planet_terrain(*system, home, *catalog, {.planet_type = "test:seas"});
+    REQUIRE(terrain.has_value());
+    const double sea = *vs::sea_level_radius(home, **terrain);
+    const math::dvec3 n = at_latlon(-24.19, -33.66);
+    vs::ShoreMaps maps;
+    render::OceanFrame frame;
+    maps.update(**terrain, home, sea, n * (sea + 20.0), nullptr, frame);
+    const std::size_t half = render::ocean_shore_size / 2;
+    const std::size_t middle = half * render::ocean_shore_size + half;
+    for (std::uint32_t level = 0; level < render::ocean_shore_levels; ++level) {
+        const render::OceanFrame::Shore& s = frame.shore.at(level);
+        REQUIRE(s.ground_m != nullptr);
+        CHECK(s.extent_m == vs::ShoreMaps::extents_m.at(level));
+        // The texel nearest the center against the voxel density's surface there.
+        const math::dvec3 d = render::ocean_shore_directions(s.center, s.extent_m, sea)[middle];
+        const double surface = vs::surface_radius(*(*terrain)->density(), d) - sea;
+        std::printf("visual_ocean.AC5 level %u: map %.2f m, the density's surface %.2f m\n", level,
+                    static_cast<double>((*s.ground_m)[middle]), surface);
+        CHECK(std::abs(static_cast<double>((*s.ground_m)[middle]) - surface) < 1.0);
+    }
+    // Too high for the shore to show: nothing is drawn from it.
+    render::OceanFrame high;
+    maps.update(**terrain, home, sea, n * (sea + 50000.0), nullptr, high);
+    CHECK(high.shore[0].ground_m == nullptr);
+}
+
+TEST_CASE("[visual_ocean.AC9] the sea reads the weather's wind 10 m up, canonical") {
+    const auto system = std::make_shared<const vs::StarSystem>(slice_system(0.1));
+    const vs::RealizedBody& home = *system->home();
+    const auto model = vs::WeatherModel::make(system, home.index, vs::closed_form_climate(*system, home));
+    const vs::WeatherWind wind(model);
+    const math::dvec3 p = at_latlon(-34.08, 43.8) * home.radius;
+    for (const std::int64_t tick : {std::int64_t{0}, std::int64_t{60}, std::int64_t{0}, std::int64_t{1} << 30}) {
+        const math::dvec3 w = wind.wind_at(p, tick);
+        const math::dvec3 expected = model->sample(model->at(tick), p, 10.0).wind_10m;
+        CHECK(w.x == expected.x);
+        CHECK(w.y == expected.y);
+        CHECK(w.z == expected.z);
+    }
+    // Tangent to the surface: the sea's spectra take it in the face's axes.
+    const math::dvec3 w = wind.wind_at(p, 600);
+    CHECK(std::abs(math::dot(w, math::normalize(p))) < 1e-6 * (math::length(w) + 1.0));
 }

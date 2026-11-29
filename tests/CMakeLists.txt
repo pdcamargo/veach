@@ -44,6 +44,7 @@ add_executable(veach-tests
     weather_tests.cpp  # VCH-154: the canonical weather
     slice_tests.cpp  # VCH-115: the first slice, end to end (links the slice app's module)
     mcp_tools_tests.cpp
+    nature_tests.cpp  # VCH-152: procedural plants, rocks and grass
     space_tests.cpp
     transform_tests.cpp
     voxel_tests.cpp
@@ -143,6 +144,17 @@ add_test(NAME "generated: apps/planet-lab/types/veach.d.luau is up to date"
     COMMAND "${CMAKE_COMMAND}" -DCOMMAND=$<TARGET_FILE:veach-planet-lab> -DOUT=${CMAKE_CURRENT_BINARY_DIR}/planet-lab.d.luau
             -DCOMMITTED=${PROJECT_SOURCE_DIR}/apps/planet-lab/types/veach.d.luau
             -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_lab_types.cmake")
+# The plant lab's (engine + nature + plant lab modules): veach-plant-lab --write-types apps/plant-lab/types/veach.d.luau.
+add_test(NAME "generated: apps/plant-lab/types/veach.d.luau is up to date"
+    COMMAND "${CMAKE_COMMAND}" -DCOMMAND=$<TARGET_FILE:veach-plant-lab> -DOUT=${CMAKE_CURRENT_BINARY_DIR}/plant-lab.d.luau
+            -DCOMMITTED=${PROJECT_SOURCE_DIR}/apps/plant-lab/types/veach.d.luau
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_lab_types.cmake")
+# nature.AC5: the plant lab starts headless on the null RHI and generates every specimen of its default file.
+add_test(NAME "plant lab: starts and generates every specimen"
+    COMMAND veach-plant-lab --frames 3 --headless)
+set_tests_properties("plant lab: starts and generates every specimen" PROPERTIES
+    PASS_REGULAR_EXPRESSION "26 specimens from specimens.json"
+    FAIL_REGULAR_EXPRESSION "\\] error ")
 # biomes.AC10: the planet lab starts headless on the null RHI, lowers the slice planet's biomes and rebuilds it when
 # a switch changes (the script turns the volcanoes off on frame 1).
 add_test(NAME "planet lab: starts, lowers the biomes and rebuilds on a switch"
@@ -374,6 +386,8 @@ if(APPLE)
     # terrain_materials.AC5: hills, cliffs, snow and a dug hole drawn with TerrainMaterial over the procedural layers (no
     # local assets: the scans never reach CI).
     veach_golden_test("golden: terrain materials" terrain_materials terrain_materials metal FRAMES 4)
+    # visual_ocean.AC6: a sea (OceanBody) over the terrain-materials hills: waves, glint, refraction, depth fade, foam.
+    veach_golden_test("golden: ocean" ocean_realtime ocean_realtime metal FRAMES 6)
     # taa.AC3: temporal AA after 24 frames of a turning helmet and a panning camera, in front of the stars.
     veach_golden_test("golden: temporal AA in motion" taa_motion taa_motion metal TAA FRAMES 24)
     # taa.AC4: the history survives the render origin's 64 m jump: the frame right after it matches the same strafe
@@ -440,7 +454,7 @@ if(APPLE)
             "runtime_mesh_realtime:runtime_mesh_realtime:3" "runtime_mesh:runtime_mesh:4"
             "thin_triangles_realtime:thin_triangles_realtime:3" "blend_modes:blend_modes:3"
             "space_backdrop_small:space_backdrop:3" "taa_motion:taa_motion:24:taa"
-            "terrain_materials:terrain_materials:4")
+            "terrain_materials:terrain_materials:4" "ocean_realtime:ocean_realtime:6")
         string(REPLACE ":" ";" _golden "${_golden}")
         list(GET _golden 0 _script)
         list(GET _golden 1 _image)
@@ -485,6 +499,11 @@ elseif(WIN32)
     add_test(NAME "lab: terrain materials render (dx12)"
         COMMAND veach-lab --rhi dx12 --headless --frames 4 --script scripts/terrain_materials.luau)
     set_tests_properties("lab: terrain materials render (dx12)" PROPERTIES
+        SKIP_REGULAR_EXPRESSION "rhi\\.backend_unavailable")
+    # visual_ocean.AC6 on DX12 (WARP): the ocean's passes compile, bind and draw without an error.
+    add_test(NAME "lab: the ocean renders (dx12)"
+        COMMAND veach-lab --rhi dx12 --headless --frames 4 --script scripts/ocean_realtime.luau)
+    set_tests_properties("lab: the ocean renders (dx12)" PROPERTIES
         SKIP_REGULAR_EXPRESSION "rhi\\.backend_unavailable")
     add_test(NAME "lab: NaN samples are errors (dx12)"
         COMMAND veach-lab --rhi dx12 --headless --frames 3 --script scripts/nonfinite_light.luau)

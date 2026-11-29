@@ -590,3 +590,19 @@ the tool, prefixed with the module's area (`physics_raycast`), or register it fr
 
 Names are 1-64 characters of `A-Z a-z 0-9 _ - .` (Veach uses snake_case), the input schema is a JSON Schema with
 `"type": "object"`, and the handler is set. Guide: [extending](../guides/extending.md#k-an-mcp-tool).
+
+## nature.unknown_generator
+
+**A procedural model names a generator no one registered.**
+
+`ProceduralModel.generator` (or a preset's) must be a registered id, `<namespace>:<name>@<version>`: the engine's are
+`veach:plant@1`, `veach:rock@1` and `veach:grass@1`; a game registers more in `NatureModels::generators()`. The message
+suggests the closest id. Guide: [procedural nature](../guides/procedural-nature.md).
+
+## nature.invalid_params
+
+**A procedural model's parameters are malformed or out of range.**
+
+The message names the parameter by its path (`leaves.size_m`), what it was and the range; unknown keys get a
+did-you-mean. `ProceduralModel.params` is a JSON object merged over the preset's. Every parameter and its range:
+[procedural nature](../guides/procedural-nature.md).

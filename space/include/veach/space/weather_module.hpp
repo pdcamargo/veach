@@ -25,6 +25,9 @@
 
 #include <veach/space/biomes.hpp>
 #include <veach/space/weather.hpp>
+#include <veach/water/ocean.hpp>
+
+#include <mutex>
 
 #include <veach/veach.hpp>
 
@@ -72,6 +75,21 @@ private:
     const UniverseWorld* universe_;
     JobSystem* jobs_;
     std::map<std::uint32_t, Entry> entries_;
+};
+
+/// The weather's wind as the sea reads it (water::WindField, ADR 0110 decision 4): the mean wind 10 m above the
+/// surface, canonical like the rest of the weather. The last tick's systems are kept, so the sea's per-tick reads share
+/// them.
+class WeatherWind final : public water::WindField {
+public:
+    explicit WeatherWind(std::shared_ptr<const WeatherModel> model) : model_(std::move(model)) {}
+    [[nodiscard]] math::dvec3 wind_at(const math::dvec3& body_fixed, std::int64_t tick) const override;
+    [[nodiscard]] const WeatherModel* model() const { return model_.get(); }
+
+private:
+    std::shared_ptr<const WeatherModel> model_;
+    mutable std::mutex mutex_;
+    mutable std::shared_ptr<const WeatherTick> last_;
 };
 
 /// A weather sample as the MCP tools and veach.call return it (degrees, hPa, the wind's local components).

@@ -72,9 +72,9 @@ struct Universe {
     double moon_ice_giant_satellites = 1e-4;  ///< an ice giant's
 };
 
-/// The spike's stand-in for the weather core's wind (VCH-154, docs/specs/water/spec.md): on the Universe entity, the
-/// same wind everywhere over home's sea, by speed and heading relative to local north. The weather core replaces it
-/// through UniverseWorld::set_wind. Scriptable.
+/// A steady wind over home's sea (docs/specs/water/spec.md): on the Universe entity, the same wind everywhere, by
+/// speed and heading relative to local north, in place of the weather's (WeatherModule sets the weather's wind when
+/// there is none): for labs and tests that want one sea state. Scriptable.
 struct WindStub {
     double speed = 8.0;     ///< m/s, 10 m above the surface
     double heading = 90.0;  ///< degrees from north toward east: where the wind blows to
@@ -117,6 +117,8 @@ public:
     [[nodiscard]] std::shared_ptr<const water::Ocean> ocean(std::uint32_t body) const;
     /// The wind the body's sea reads (the weather core's, VCH-154; until then the WindStub's). Null: calm.
     void set_wind(std::uint32_t body, std::shared_ptr<const water::WindField> wind);
+    /// The wind the body's sea reads now; null: calm (or no sea yet).
+    [[nodiscard]] std::shared_ptr<const water::WindField> wind(std::uint32_t body) const;
     /// The options its terrain was built with.
     [[nodiscard]] const TerrainOptions* terrain_options(std::uint32_t body) const;
     /// Rebuilds a body's terrain from the world's biome catalog with these options (the planet lab's switches, a

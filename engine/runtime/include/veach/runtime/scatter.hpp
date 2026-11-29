@@ -35,7 +35,10 @@ namespace veach {
 struct Scatter {
     bool enabled = true;
     float near_m = 150.0f;    ///< fine LODs and wind out to here
-    float mid_m = 1500.0f;    ///< coarse LODs out to here; nothing past it yet (impostors: VCH-180)
+    float mid_m = 1500.0f;    ///< coarse LODs out to here
+    /// Past mid_m, out to here, the far tier: each 256 m region's canopy as one merged mesh of crowns (HLOD), built on
+    /// jobs; past it the terrain's color carries the forest. 0 or below mid_m: none.
+    float far_m = 5000.0f;
     float density = 1.0f;     ///< scales every layer's density (drawn instances only: a look or budget knob)
     float lod_scale = 1.0f;   ///< scales the LOD distances
     float promote_m = 30.0f;  ///< `collides` instances this close to a viewer become entities with colliders
@@ -58,6 +61,7 @@ struct ScatterReadout {
     std::uint64_t instances = 0;  ///< in the placed cells
     std::uint32_t batches = 0;    ///< drawn this frame
     std::uint32_t promoted = 0;
+    std::uint32_t regions = 0;  ///< far-tier regions with a canopy mesh
     std::uint32_t removed = 0;  ///< edits in the journal
     std::string error;          ///< the last model or source error
 };

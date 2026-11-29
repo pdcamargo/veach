@@ -14,6 +14,7 @@
 #include <veach/ecs/transform.hpp>
 #include <veach/nature/model.hpp>
 #include <veach/physics/module.hpp>
+#include <veach/render/mesh_store.hpp>
 #include <veach/render/renderer.hpp>
 #include <veach/render/scene.hpp>
 #include <veach/runtime/nature.hpp>
@@ -63,6 +64,20 @@ struct Cell {
     bool built = false;  ///< batches match the instances, removals and promotions
 };
 
+/// The far tier (HLOD): a region's canopy as one merged mesh of crowns.
+constexpr double region_m = 256.0;
+
+struct FarRegion {
+    math::dvec3 origin{0.0};      ///< body frame: the mesh's origin (the region's center on the datum)
+    std::optional<AssetId> mesh;  ///< none: the region has no canopy
+};
+
+struct FarJob {
+    nature::ScatterCell region;
+    math::dvec3 origin{0.0};
+    std::shared_ptr<const render::RuntimeMesh> mesh;
+};
+
 struct Job {
     nature::ScatterCell cell;
     bool place = true;  ///< the canonical layers; false: the ground cover alone, for a placed cell
@@ -102,6 +117,13 @@ struct ScatterBodies::Body {
     std::unordered_set<nature::ScatterCell, nature::ScatterCellHash> queued;
     ScatterReadout readout;
     float density_used = 1.0f;
+    // The far tier.
+    nature::ScatterGrid regions;
+    std::unordered_map<nature::ScatterCell, FarRegion, nature::ScatterCellHash> far;
+    std::unique_ptr<TaskGroup> far_group;
+    std::vector<std::unique_ptr<FarJob>> far_jobs;
+    std::map<std::uint64_t, std::uint32_t> far_slots;  ///< model_key(layer, item, 0) -> material slot
+    std::vector<AssetId> far_materials;
 
     void reset(std::shared_ptr<const ScatterSource> s) {
         if (group) {
@@ -110,8 +132,17 @@ struct ScatterBodies::Body {
         group.reset();
         in_flight.clear();
         queued.clear();
+        if (far_group) {
+            far_group->wait();
+        }
+        far_group.reset();
+        far_jobs.clear();
+        far.clear();  // their meshes stay in the store until the module's next sweep (harmless)
+        far_slots.clear();
+        far_materials.clear();
         source = std::move(s);
         grid = nature::ScatterGrid(source->radius_m(), cell_m);
+        regions = nature::ScatterGrid(source->radius_m(), region_m);
         layers.clear();
         for (const ScatterLayerSpec& l : source->layers()) {
             layers.push_back(l.placement);
@@ -129,6 +160,72 @@ struct ScatterBodies::Body {
         cells[c] = std::move(cell);
     }
 };
+
+namespace {
+
+/// A region's canopy as one mesh: each crown a spinning top (a cone up, a cone down, six sides), in the region's
+/// frame, a material slot per tall item. Runs on a job.
+std::shared_ptr<const render::RuntimeMesh> canopy_mesh(std::span<const nature::CanopyBlob> blobs,
+                                                       const math::dvec3& origin,
+                                                       const std::map<std::uint64_t, std::uint32_t>& slots,
+                                                       const std::vector<AssetId>& materials) {
+    if (blobs.empty()) {
+        return nullptr;
+    }
+    render::MeshData data;
+    data.materials = materials;
+    const auto vertex = [&](const math::vec3& p, const math::vec3& n) {
+        MeshVertex v{};
+        v.position = {p.x, p.y, p.z};
+        v.normal = {n.x, n.y, n.z};
+        const math::vec3 t =
+            math::normalize(math::cross(std::abs(n.y) < 0.9f ? math::vec3(0, 1, 0) : math::vec3(1, 0, 0), n));
+        v.tangent = {t.x, t.y, t.z, 1.0f};
+        data.vertices.push_back(v);
+        return static_cast<std::uint32_t>(data.vertices.size() - 1);
+    };
+    for (const nature::CanopyBlob& b : blobs) {
+        const auto slot = slots.find(model_key(b.layer, b.item, 0));
+        if (slot == slots.end()) {
+            continue;
+        }
+        const math::vec3 up(b.up);
+        const math::vec3 e1 =
+            math::normalize(math::cross(std::abs(up.y) < 0.9f ? math::vec3(0, 1, 0) : math::vec3(1, 0, 0), up));
+        const math::vec3 e2 = math::cross(up, e1);
+        const math::vec3 base(b.base - origin);
+        const auto h = static_cast<float>(b.height_m);
+        const auto r = static_cast<float>(b.radius_m);
+        const math::vec3 top = base + up * h;
+        const math::vec3 middle = base + up * (0.55f * h);
+        const math::vec3 bottom = base + up * (0.2f * h);
+        const std::uint32_t t = vertex(top, up);
+        const std::uint32_t d = vertex(bottom, -up);
+        std::array<std::uint32_t, 6> ring{};
+        for (std::uint32_t k = 0; k < 6; ++k) {
+            const float a = static_cast<float>(k) * (6.2831853f / 6.0f);
+            const math::vec3 out = e1 * std::cos(a) + e2 * std::sin(a);
+            ring.at(k) = vertex(middle + out * r, math::normalize(out + up * 0.9f));  // lit like a crown of leaves
+        }
+        for (std::uint32_t k = 0; k < 6; ++k) {
+            const std::uint32_t a = ring.at(k);
+            const std::uint32_t c = ring.at((k + 1) % 6);
+            data.indices.insert(data.indices.end(), {t, a, c, d, c, a});
+            data.triangle_slots.insert(data.triangle_slots.end(), {slot->second, slot->second});
+        }
+    }
+    if (data.indices.empty()) {
+        return nullptr;
+    }
+    Result<render::RuntimeMesh> built = render::build_runtime_mesh(std::move(data));
+    if (!built) {
+        log::error("scatter", built.error());
+        return nullptr;
+    }
+    return std::make_shared<const render::RuntimeMesh>(std::move(*built));
+}
+
+}  // namespace
 
 ScatterBodies::ScatterBodies() = default;
 ScatterBodies::~ScatterBodies() {
@@ -433,6 +530,7 @@ ScatterModule::ScatterModule(World& world) {
         .member(&Scatter::enabled, "enabled")
         .member(&Scatter::near_m, "near_m")
         .member(&Scatter::mid_m, "mid_m")
+        .member(&Scatter::far_m, "far_m")
         .member(&Scatter::density, "density")
         .member(&Scatter::lod_scale, "lod_scale")
         .member(&Scatter::promote_m, "promote_m")
@@ -449,6 +547,7 @@ ScatterModule::ScatterModule(World& world) {
         .member(&ScatterReadout::instances, "instances")
         .member(&ScatterReadout::batches, "batches")
         .member(&ScatterReadout::promoted, "promoted")
+        .member(&ScatterReadout::regions, "regions")
         .member(&ScatterReadout::removed, "removed")
         .member(&ScatterReadout::error, "error")
         .add<Scriptable>();
@@ -540,11 +639,12 @@ ScatterModule::ScatterModule(World& world) {
                     above[i] = std::max(0.0, math::length(at[i]) - ground[i]);
                 }
             }
-            const auto ring = [&](std::size_t i, double distance) {
+            const auto ring = [&](std::size_t i, double distance, const nature::ScatterGrid* on = nullptr) {
                 if (above[i] >= distance) {
                     return std::vector<nature::ScatterCell>{};
                 }
-                return b.grid.cells_near(at[i], std::sqrt(distance * distance - above[i] * above[i]));
+                return (on != nullptr ? *on : b.grid)
+                    .cells_near(at[i], std::sqrt(distance * distance - above[i] * above[i]));
             };
             // The cells wanted: around every viewer, nearest first; the ones no viewer wants any more go.
             std::vector<nature::ScatterCell> wanted;
@@ -626,6 +726,91 @@ ScatterModule::ScatterModule(World& world) {
                 }
             }
             promote(w, frame, b, *natures, at, settings.promote_m, physics);
+            // The far tier: canopy meshes of the regions out to far_m, built on jobs, a few per frame.
+            if (auto* store = registry.find<render::MeshStore>(); store != nullptr && settings.far_m > settings.mid_m) {
+                if (b.far_group) {
+                    b.far_group->wait();
+                    b.far_group.reset();
+                    for (auto& job : b.far_jobs) {
+                        FarRegion& region = b.far[job->region];
+                        region.origin = job->origin;
+                        if (job->mesh) {
+                            region.mesh = store->add(job->mesh);
+                        }
+                    }
+                    b.far_jobs.clear();
+                }
+                if (b.far_slots.empty()) {
+                    // A material per tall item: its leaves' color, flat (a crown seen from a kilometer away).
+                    for (std::uint32_t l = 0; l < b.layers.size(); ++l) {
+                        if (b.layers[l].cover) {
+                            continue;
+                        }
+                        for (std::uint32_t i = 0; i < b.layers[l].items.size(); ++i) {
+                            if (b.layers[l].items[i].size_m[1] < 5.0) {
+                                continue;
+                            }
+                            const ScatterModel& m = model_of(b, *natures, l, i, 0);
+                            if (!m.entry) {
+                                continue;
+                            }
+                            math::vec3 color(0.05f, 0.09f, 0.03f);
+                            for (const nature::Material& mat : m.entry->model->materials) {
+                                if (mat.masked) {
+                                    color = math::vec3(mat.base_color[0], mat.base_color[1], mat.base_color[2]);
+                                    break;
+                                }
+                            }
+                            MaterialAsset asset;
+                            asset.name = std::format("far canopy {}", b.source->layers()[l].name);
+                            asset.base_color = math::vec4(color * 1.25f, 1.0f);
+                            asset.metallic = 0.0f;
+                            asset.roughness = 0.95f;
+                            b.far_slots[model_key(l, i, 0)] = static_cast<std::uint32_t>(b.far_materials.size());
+                            b.far_materials.push_back(store->add_material(std::move(asset)));
+                        }
+                    }
+                }
+                std::unordered_set<nature::ScatterCell, nature::ScatterCellHash> wanted_regions;
+                std::vector<nature::ScatterCell> missing;
+                for (std::size_t i = 0; i < at.size(); ++i) {
+                    for (const nature::ScatterCell& c : ring(i, settings.far_m, &b.regions)) {
+                        if (wanted_regions.insert(c).second && !b.far.contains(c)) {
+                            missing.push_back(c);
+                        }
+                    }
+                }
+                for (auto r = b.far.begin(); r != b.far.end();) {
+                    if (wanted_regions.contains(r->first)) {
+                        ++r;
+                        continue;
+                    }
+                    if (r->second.mesh) {
+                        static_cast<void>(store->remove(*r->second.mesh));
+                    }
+                    r = b.far.erase(r);
+                }
+                if (!missing.empty() && !b.far_slots.empty()) {
+                    b.far_group = std::make_unique<TaskGroup>(jobs);
+                    const std::size_t count = std::min<std::size_t>(missing.size(), settings.cells_per_frame);
+                    for (std::size_t k = 0; k < count; ++k) {
+                        auto job = std::make_unique<FarJob>();
+                        job->region = missing[k];
+                        job->origin = b.regions.direction(missing[k], 0.5, 0.5) * b.regions.radius_m();
+                        b.far[missing[k]] = FarRegion{job->origin, std::nullopt};  // pending: not drawn
+                        b.far_jobs.push_back(std::move(job));
+                    }
+                    for (auto& job : b.far_jobs) {
+                        FarJob* j = job.get();
+                        const ScatterBodies::Body* body = &b;
+                        b.far_group->run("scatter: far region", [j, body] {
+                            const std::vector<nature::CanopyBlob> blobs = nature::place_canopy(
+                                body->regions, j->region, body->layers, *body->source, body->source->seed());
+                            j->mesh = canopy_mesh(blobs, j->origin, body->far_slots, body->far_materials);
+                        });
+                    }
+                }
+            }
             // Batches for placed cells that changed (new, an edit, a promotion, the density knob).
             const bool density_changed = settings.density != b.density_used;
             b.density_used = settings.density;
@@ -642,6 +827,8 @@ ScatterModule::ScatterModule(World& world) {
             b.readout.pending = pending;
             b.readout.instances = instances;
             b.readout.promoted = static_cast<std::uint32_t>(b.promoted.size());
+            b.readout.regions = static_cast<std::uint32_t>(
+                std::ranges::count_if(b.far, [](const auto& r) { return r.second.mesh.has_value(); }));
             b.readout.removed = static_cast<std::uint32_t>(b.journal.size());
             frame.set(b.readout);
         }
@@ -712,6 +899,43 @@ ScatterModule::ScatterModule(World& world) {
                     }
                 }
                 b.readout.batches = drawn;
+                // The far tier's canopies, dithering in past the mid distance and out toward far_m.
+                for (const auto& [c, region] : b.far) {
+                    if (!region.mesh) {
+                        continue;
+                    }
+                    const std::optional<math::vec3> at = space.point(frame_id, region.origin);
+                    const auto mesh = out.runtime_assets ? out.runtime_assets->meshes.find(*region.mesh)
+                                                         : decltype(out.runtime_assets->meshes)::const_iterator{};
+                    if (!at || !out.runtime_assets || mesh == out.runtime_assets->meshes.end()) {
+                        continue;
+                    }
+                    // How far the region's ground is: the canopy's origin lies on the datum, under it.
+                    const math::vec3 center =
+                        math::vec3(axes *
+                                   math::vec3(0.5f * (mesh->second->mesh.bounds_min + mesh->second->mesh.bounds_max))) +
+                        *at;
+                    const float d = math::length(center);
+                    const float from = settings.mid_m * 0.92f;
+                    const float fade = static_cast<float>(region_m);
+                    if (d < from || d > settings.far_m) {
+                        continue;
+                    }
+                    float dissolve = 0.0f;
+                    if (d < from + fade) {
+                        dissolve = std::max((d - from) / fade, 1e-3f);
+                    } else if (d > settings.far_m - 2.0f * fade) {
+                        dissolve = -std::max((d - (settings.far_m - 2.0f * fade)) / (2.0f * fade), 1e-3f);
+                    }
+                    math::mat4 world(axes);
+                    world[3] = math::vec4(*at, 1.0f);
+                    out.meshes.push_back({.mesh = *region.mesh,
+                                          .materials = mesh->second->materials,
+                                          .world = world,
+                                          .entity = hash(0xFA2u, frame_id, c.face, static_cast<std::uint32_t>(c.i),
+                                                         static_cast<std::uint32_t>(c.j)),
+                                          .dissolve = dissolve});
+                }
             }
         });
     }

@@ -448,6 +448,125 @@ std::vector<ScatterInstance> place_cover(const ScatterGrid& grid, const ScatterC
     return out;
 }
 
+std::vector<CanopyBlob> place_canopy(const ScatterGrid& regions, const ScatterCell& region,
+                                     std::span<const ScatterLayer> layers, const ScatterSampler& sampler,
+                                     std::uint64_t seed, double min_size_m) {
+    const double radius = regions.radius_m();
+    constexpr std::uint32_t hn = 17;  // the ground every ~16 m of a 256 m region
+    constexpr std::uint32_t wn = 9;   // the weights every ~32 m
+    std::vector<math::dvec3> directions(hn * hn);
+    for (std::uint32_t b = 0; b < hn; ++b) {
+        for (std::uint32_t a = 0; a < hn; ++a) {
+            directions[b * hn + a] = regions.direction(region, a / double(hn - 1), b / double(hn - 1));
+        }
+    }
+    std::vector<double> radii(directions.size());
+    sampler.radii(directions, radii);
+    const auto lerp2 = [](std::span<const double> v, std::uint32_t n, std::size_t stride, std::size_t offset, double u,
+                          double w) {
+        const double x = std::clamp(u, 0.0, 1.0) * (n - 1);
+        const double y = std::clamp(w, 0.0, 1.0) * (n - 1);
+        const auto i = std::min(static_cast<std::uint32_t>(std::floor(x)), n - 2);
+        const auto j = std::min(static_cast<std::uint32_t>(std::floor(y)), n - 2);
+        const auto at = [&](std::uint32_t a, std::uint32_t b) {
+            return v[(b * n + a) * stride + offset];
+        };
+        const double fx = x - i;
+        const double fy = y - j;
+        const double r0 = at(i, j) + (at(i + 1, j) - at(i, j)) * fx;
+        const double r1 = at(i, j + 1) + (at(i + 1, j + 1) - at(i, j + 1)) * fx;
+        return r0 + (r1 - r0) * fy;
+    };
+    std::vector<ScatterPoint> points(wn * wn);
+    const std::uint32_t step = (hn - 1) / (wn - 1);
+    for (std::uint32_t b = 0; b < wn; ++b) {
+        for (std::uint32_t a = 0; a < wn; ++a) {
+            const std::uint32_t i = std::min(a * step, hn - 2);
+            const std::uint32_t j = std::min(b * step, hn - 2);
+            const math::dvec3 p0 = directions[j * hn + i] * radii[j * hn + i];
+            const math::dvec3 p1 = directions[j * hn + i + 1] * radii[j * hn + i + 1];
+            const math::dvec3 p2 = directions[(j + 1) * hn + i] * radii[(j + 1) * hn + i];
+            const math::dvec3 dir = directions[(b * step) * hn + a * step];
+            math::dvec3 normal = normalized(cross(p1 - p0, p2 - p0));
+            if (dot(normal, dir) < 0.0) {
+                normal = -normal;
+            }
+            points[b * wn + a] = {dir, radii[(b * step) * hn + a * step], normal, 1.0 - dot(normal, dir)};
+        }
+    }
+    std::vector<double> weights(points.size() * layers.size());
+    sampler.weights(region, points, layers.size(), weights);
+    std::vector<CanopyBlob> out;
+    for (std::uint32_t l = 0; l < layers.size(); ++l) {
+        const ScatterLayer& layer = layers[l];
+        if (layer.cover || layer.density <= 0.0) {
+            continue;
+        }
+        // The tall items only, by weight.
+        double total = 0.0;
+        for (const ScatterChoice& item : layer.items) {
+            total += item.size_m[1] >= min_size_m ? std::max(item.weight, 0.0) : 0.0;
+        }
+        double all = 0.0;
+        for (const ScatterChoice& item : layer.items) {
+            all += std::max(item.weight, 0.0);
+        }
+        if (total <= 0.0 || all <= 0.0) {
+            continue;
+        }
+        const double spacing = std::max(1.6 * layer.spacing_m, 7.0);
+        const auto per_edge =
+            static_cast<std::uint32_t>(std::clamp(std::floor(regions.cell_m() / spacing + 0.5), 1.0, 128.0));
+        const double slot = regions.cell_m() / per_edge;
+        // Trees one slot stands for where the weight is 1, of the tall items only.
+        const double expected = layer.density * slot * slot * (total / all);
+        const double base = std::min(1.0, expected);
+        const double widen = std::sqrt(std::max(1.0, expected));
+        const std::uint64_t region_hash =
+            hash(seed, layer.id, 0xCA17u, region.face, static_cast<std::uint32_t>(region.i),
+                 static_cast<std::uint32_t>(region.j));
+        for (std::uint32_t b = 0; b < per_edge; ++b) {
+            for (std::uint32_t a = 0; a < per_edge; ++a) {
+                const std::uint64_t h = hash(region_hash, b * per_edge + a);
+                const double accept = unit_double(h);
+                if (accept >= base) {
+                    continue;
+                }
+                const double u = (a + 0.1 + 0.8 * unit_double(mix64(h ^ 0x01u))) / per_edge;
+                const double v = (b + 0.1 + 0.8 * unit_double(mix64(h ^ 0x02u))) / per_edge;
+                const math::dvec3 dir = regions.direction(region, u, v);
+                const double chance = base * cluster_at(layer, seed, dir * radius) *
+                                      std::clamp(lerp2(weights, wn, layers.size(), l, u, v), 0.0, 1.0);
+                if (accept >= chance) {
+                    continue;
+                }
+                double pick = unit_double(mix64(h ^ 0x51u)) * total;
+                std::uint32_t item = 0;
+                for (; item + 1 < layer.items.size(); ++item) {
+                    if (layer.items[item].size_m[1] >= min_size_m) {
+                        pick -= std::max(layer.items[item].weight, 0.0);
+                        if (pick < 0.0) {
+                            break;
+                        }
+                    }
+                }
+                const ScatterChoice& choice = layer.items[item];
+                const double size =
+                    choice.size_m[0] + (choice.size_m[1] - choice.size_m[0]) * unit_double(mix64(h ^ 0x52u));
+                CanopyBlob blob;
+                blob.base = dir * lerp2(radii, hn, 1, 0, u, v);
+                blob.up = dir;
+                blob.height_m = size;
+                blob.radius_m = 0.34 * size * std::min(widen, 2.0);
+                blob.layer = l;
+                blob.item = item;
+                out.push_back(blob);
+            }
+        }
+    }
+    return out;
+}
+
 std::uint64_t instances_hash(std::span<const ScatterInstance> instances) {
     std::uint64_t h = hash(0x5CA7u, instances.size());
     for (const ScatterInstance& s : instances) {

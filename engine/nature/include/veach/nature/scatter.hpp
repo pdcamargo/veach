@@ -142,6 +142,24 @@ struct ScatterInstance {
                                                        std::span<const ScatterLayer> layers, std::uint32_t layer,
                                                        const ScatterSampler& sampler, std::uint64_t seed);
 
+/// One crown of a far region's canopy (the far tier, HLOD): where a tree of `item` stands for the trees around it.
+struct CanopyBlob {
+    math::dvec3 base{0.0};  ///< body frame, on the ground
+    math::dvec3 up{0.0, 1.0, 0.0};
+    double height_m = 1.0;
+    double radius_m = 1.0;  ///< the crown's horizontal radius
+    std::uint32_t layer = 0;
+    std::uint32_t item = 0;
+};
+
+/// The canopy of region `region` of a coarse grid (hundreds of meters a cell): the layers' tall items (`min_size_m`
+/// and up) on a slot grid about 1.6 x their spacing, each crown widened for the trees it stands for, the ground and
+/// weights from lattices over the region. Visual tier (deterministic, never read by gameplay): what the far tier draws
+/// instead of placing every tree. Pure and thread-safe.
+[[nodiscard]] std::vector<CanopyBlob> place_canopy(const ScatterGrid& regions, const ScatterCell& region,
+                                                   std::span<const ScatterLayer> layers, const ScatterSampler& sampler,
+                                                   std::uint64_t seed, double min_size_m = 5.0);
+
 /// Integer-only hash of placed instances (ids, choices and every double's bits): what the tests commit.
 [[nodiscard]] std::uint64_t instances_hash(std::span<const ScatterInstance> instances);
 

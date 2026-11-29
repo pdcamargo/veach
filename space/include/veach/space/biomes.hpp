@@ -254,6 +254,8 @@ public:
     /// TerrainPoint::height_m at many body-fixed positions (query's values, canonical), in fixed chunks on `jobs`
     /// when given (the same bits on any thread count). The ocean mask's ground (ocean.hpp).
     [[nodiscard]] std::vector<float> heights(std::span<const math::dvec3> positions, JobSystem* jobs = nullptr) const;
+    /// The same at many positions, each program evaluated once over all of them (the weather's climate bake).
+    [[nodiscard]] std::vector<TerrainPoint> query(std::span<const math::dvec3> positions) const;
     /// The body's surface (ADR 0098) from its biomes' slots: at most six roles over every biome, found in
     /// `library` (biome.invalid with a hint if more). `palette` paints the palette colors.
     [[nodiscard]] Result<TerrainSurfaceDesc> surface(const TerrainLayerLibrary& library, bool palette) const;
@@ -261,6 +263,7 @@ public:
     [[nodiscard]] bool palette_by_default() const { return type_.colors != "scanned"; }
 
     struct Impl;
+    [[nodiscard]] static TerrainPoint point_of(const Impl& m, std::map<std::string, double, std::less<>>& values);
     std::shared_ptr<const Impl> impl_;
     PlanetTypeSpec type_;
     std::vector<BiomeSpec> biomes_;

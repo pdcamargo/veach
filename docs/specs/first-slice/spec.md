@@ -135,7 +135,8 @@ Tests: `[slice.AC1]` to `[slice.AC4]` in `tests/space_realization_tests.cpp`, `[
 
 - Re-entering the craft, flying off again, other bodies than home and its moons drawn (they are frames on rails
   with no terrain), the moon as a landing target: follow-ups in the backlog.
-- Entry drag and heating (ADR 0059): the assist absorbs drag; none is modeled yet.
+- Entry heating (ADR 0059). Drag against the canonical wind is modeled since VCH-154
+  ([weather](../weather/spec.md)); the assist closes on its target against it.
 - SOI handoffs between bodies (gravity answers per body frame), rails warp with physics (the clock runs at 1).
 - universe.json (ADR 0055): the `Universe` component stands in for the genesis file.
 - Measurements on M1 and M3 Pro hardware (SP-21, VCH-097).

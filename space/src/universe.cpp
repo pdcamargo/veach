@@ -1,6 +1,7 @@
 // The universe in a world (universe.hpp): frames on rails, terrain, gravity and the sky.
 
 #include <veach/space/universe.hpp>
+#include <veach/space/weather_module.hpp>
 
 #include <veach/core/dmath.hpp>
 #include <veach/physics/module.hpp>
@@ -714,6 +715,7 @@ UniverseModule::UniverseModule(World& world) {
 
     auto state = std::make_shared<UniverseWorld>();
     services(world).provide<UniverseWorld>(*state);
+    world.import<WeatherModule>();  // the canonical weather of its bodies (VCH-154)
 
     world.observer<const Universe>("UniverseSet").event(OnSet).each([state](Entity e, const Universe& u) {
         World w = e.world();

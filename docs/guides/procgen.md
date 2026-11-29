@@ -129,7 +129,7 @@ center keeping every op's value, each noise becomes its value plus its variation
 the ranges through the rest (a window maps its range exactly, a product scales by the other factor's range, so a
 biome's mask near 0 silences its features), with a rounding bound carried the same way (a window off its ramps
 passes no error on). On the slice planet a 16 m box's local rounding bound is 0.04 m where the global one is 1,051 m.
-`pg::specialize(program, lattice, center, r)` (VCH-168, [ADR 0111](../adr/0111-canyon-systems-mountain-chains-and-chunk-programs.md))
+`pg::specialize(program, lattice, center, r)` (VCH-168, [ADR 0114](../adr/0114-canyon-systems-mountain-chains-and-chunk-programs.md))
 returns the program as the points within r of the center see it: an op whose evaluated value is provably one constant
 there (a window past its ramps, a clamp past a limit, a product with a zero, an op of constants) becomes that constant,
 an op that provably passes an input through (a sum with a zero, a product with a one, a blend by 0, a min or max of

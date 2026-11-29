@@ -13,7 +13,8 @@ build/debug/apps/planet-lab/veach-planet-lab --mcp --headless --rhi metal   # th
 ```
 
 Keys: W/S/A/D move over the ground (speed follows the altitude), Q/E turn, R/F up and down, the arrows pitch, O jumps
-to orbit, 1-9 switch the planet type's biomes (in blend order), F1-F9 its features. Edit a file in `biomes/` and the
+to orbit, 1-9 switch the planet type's biomes (in blend order), F1-F9 its features, V cycles the weather overlay and
+N/M move the weather shown 6 hours back and ahead ([weather guide](weather.md#seeing-it)). Edit a file in `biomes/` and the
 planet rebuilds within a second (the window rescans the folder; `live = false` on `PlanetLab` stops that).
 
 The same over MCP (the components are the lab's whole state):
@@ -121,7 +122,7 @@ sphere it is a heightfield ([ADR 0108](../adr/0108-landforms-on-the-sphere-and-l
 
 ### Canyons that look like canyons
 
-`space:canyons@3` ([ADR 0111](../adr/0111-canyon-systems-mountain-chains-and-chunk-programs.md)) cuts an erosion e
+`space:canyons@3` ([ADR 0114](../adr/0114-canyon-systems-mountain-chains-and-chunk-programs.md)) cuts an erosion e
 (0 on the plateau, 1 at the river) from a drainage network: the main canyon (`width` rim to rim, breathing by
 `widening`, meandering at `wavelength`), side canyons a third as wide whose floors rise from the main floor to the
 plateau `reach` half widths out (`tributaries`: how deep they join), their forks a third as wide again (`forks`),

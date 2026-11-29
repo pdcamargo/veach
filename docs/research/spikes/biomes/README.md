@@ -157,11 +157,11 @@ What it showed:
   across, sampled in 3D, came out as floating slabs in the lab. `sphere_planet` inputs make them heightfields. The
   legacy planetary band stays 3D and at s = 0.01 can leave pockets of air deep under high ground (VCH-167).
 - **A bright horizontal line** crosses many near-ground shots at the horizon's height: a renderer artifact, not the
-  terrain (noted for the render work).
+  terrain. It was aerial perspective; fixed by VCH-169 ([findings](../../aerial-horizon/README.md)).
 
 ## Phase 3: canyon systems, mountain chains, pruned chunks
 
-VCH-160 phase 3 and VCH-168, [ADR 0111](../../../adr/0111-canyon-systems-mountain-chains-and-chunk-programs.md).
+VCH-160 phase 3 and VCH-168, [ADR 0114](../../../adr/0114-canyon-systems-mountain-chains-and-chunk-programs.md).
 The dev lead's review of phase 2: canyon walls smooth and plastic with wavy bands, a narrow straight trench from the
 air, ranges a pale band from orbit and buried in snow. Same lab as above (release, Metal, headless, 300 frames at
 s = 0.1 and 400 at s = 1); the sun at 17:00 over the canyons, 15:00 over the ranges. The canyon shots are all one

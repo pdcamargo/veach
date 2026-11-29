@@ -1,6 +1,7 @@
 #include "support/test_support.hpp"
 
 #include <veach/script/luau_types.hpp>
+#include <veach/script/script_functions.hpp>
 
 #include <doctest/doctest.h>
 
@@ -206,5 +207,52 @@ TEST_CASE("[script.AC8] generated types cover every binding and every phase") {
     const auto committed = fs::read_file(test::source_dir() / "types/veach.d.luau");
     REQUIRE(committed.has_value());
     CHECK_MESSAGE(*committed == types, "types/veach.d.luau is stale: run `veach types --out types/veach.d.luau`");
+    engine.shutdown();
+}
+
+TEST_CASE("[script.AC10] veach.call reaches functions modules register, with tables in and out") {
+    test::TempProject project("script_call");
+    test::LogCapture logs;
+    Engine engine(test::headless_config(project.path(), {}, 1));
+    REQUIRE(engine.init().has_value());
+    auto& functions = engine.services().get<ScriptFunctions>();
+    REQUIRE(functions
+                .add({.name = "echo_sum",
+                      .description = "Sums 'values' and echoes the rest.",
+                      .handler = [](World&, const nlohmann::json& args) -> Result<nlohmann::json> {
+                          double sum = 0.0;
+                          for (const auto& v : args.at("values")) {
+                              sum += v.get<double>();
+                          }
+                          return nlohmann::json{{"sum", sum},
+                                                {"name", args.value("name", "")},
+                                                {"at", args.at("at")},
+                                                {"list", {1, 2, 3}},
+                                                {"none", nullptr}};
+                      }})
+                .has_value());
+    // Bad and taken names are refused.
+    const auto nothing = [](World&, const nlohmann::json&) -> Result<nlohmann::json> {
+        return nlohmann::json{};
+    };
+    CHECK(functions.add({.name = "echo_sum", .handler = nothing}).error().code == ErrorCode::script_invalid_function);
+    CHECK_FALSE(functions.add({.name = "bad name!", .handler = nothing}).has_value());
+
+    auto& scripts = engine.services().get<ScriptRuntime>();
+    auto r = scripts.evaluate(R"(--!strict
+local veach = require("@veach")
+local r = veach.call("echo_sum", { values = { 1, 2, 3.5 }, name = "x", at = vector.create(1, 2, 3) })
+return r.sum, r.name, r.at[3], #r.list, r.none == nil
+)",
+                              "call");
+    REQUIRE_MESSAGE(r.has_value(), (r ? "" : r.error().message));
+    CHECK(*r == std::vector<std::string>{"6.5", "x", "3", "3", "true"});
+    // An unknown name and a handler's bad arguments reach the script as errors that say what to fix.
+    auto missing = scripts.evaluate("return require('@veach').call('echo_sun', { values = {} })", "typo");
+    REQUIRE_FALSE(missing.has_value());
+    CHECK(missing.error().message.find("echo_sum") != std::string::npos);
+    auto bad = scripts.evaluate("return require('@veach').call('echo_sum', { name = 'no values' })", "bad");
+    REQUIRE_FALSE(bad.has_value());
+    CHECK(bad.error().message.find("bad arguments") != std::string::npos);
     engine.shutdown();
 }

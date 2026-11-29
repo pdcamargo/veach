@@ -10,7 +10,9 @@
 #include <veach/ecs/frames.hpp>
 #include <veach/ecs/phases.hpp>
 #include <veach/ecs/reflection.hpp>
+#include <veach/ecs/services.hpp>
 #include <veach/platform/input.hpp>
+#include <veach/script/script_functions.hpp>
 
 #include "marshal.hpp"
 #include "position.hpp"
@@ -33,9 +35,9 @@ namespace {
 using script::entity_tag;
 constexpr std::size_t max_query_components = 4;
 
-constexpr std::array<std::string_view, 18> api_function_names{
-    "component", "query", "system", "spawn",  "log",      "time", "components", "f32",      "f64",
-    "i32",       "u32",   "vec3",   "entity", "optional", "quat", "input",      "position", "frames",
+constexpr std::array<std::string_view, 19> api_function_names{
+    "component", "query", "system", "spawn",    "log",  "time",  "components", "f32",    "f64",  "i32",
+    "u32",       "vec3",  "entity", "optional", "quat", "input", "position",   "frames", "call",
 };
 
 /// Explicit field types: veach.f32(...) and friends return a marker the
@@ -525,6 +527,126 @@ struct ScriptRuntime::Impl {
         return 1;
     }
 
+    // ---- bindings: veach.call (functions modules register, veach/script/script_functions.hpp) ----
+
+    /// The Luau value at `index` as JSON: tables with keys 1..n are arrays, other tables objects (string keys),
+    /// vectors [x, y, z], integral numbers below 2^53 integers.
+    static nlohmann::json to_json(lua_State* S, int index, int depth) {
+        if (depth > 32) {
+            raise(S, ErrorCode::script_invalid_value, "veach.call: the arguments nest deeper than 32 tables");
+        }
+        index = lua_absindex(S, index);
+        switch (lua_type(S, index)) {
+            case LUA_TNIL: return nullptr;
+            case LUA_TBOOLEAN: return lua_toboolean(S, index) != 0;
+            case LUA_TNUMBER: {
+                const double v = lua_tonumber(S, index);
+                if (std::trunc(v) == v && std::abs(v) < 9007199254740992.0) {
+                    return static_cast<std::int64_t>(v);
+                }
+                return v;
+            }
+            case LUA_TSTRING: {
+                std::size_t n = 0;
+                const char* text = lua_tolstring(S, index, &n);
+                return std::string(text, n);
+            }
+            case LUA_TVECTOR: {
+                const float* v = lua_tovector(S, index);
+                return nlohmann::json::array({v[0], v[1], v[2]});
+            }
+            case LUA_TTABLE: {
+                const int n = lua_objlen(S, index);
+                int keys = 0;
+                lua_pushnil(S);
+                while (lua_next(S, index) != 0) {
+                    ++keys;
+                    lua_pop(S, 1);
+                }
+                if (n > 0 && keys == n) {
+                    nlohmann::json out = nlohmann::json::array();
+                    for (int i = 1; i <= n; ++i) {
+                        lua_rawgeti(S, index, i);
+                        out.push_back(to_json(S, -1, depth + 1));
+                        lua_pop(S, 1);
+                    }
+                    return out;
+                }
+                nlohmann::json out = nlohmann::json::object();
+                lua_pushnil(S);
+                while (lua_next(S, index) != 0) {
+                    if (lua_type(S, -2) != LUA_TSTRING) {
+                        raise(S, ErrorCode::script_invalid_value,
+                              "veach.call: a table key is not a string (tables are objects with string keys, or "
+                              "arrays 1..n)");
+                    }
+                    out[lua_tostring(S, -2)] = to_json(S, -1, depth + 1);
+                    lua_pop(S, 1);
+                }
+                return out;
+            }
+            default: break;
+        }
+        raise(S, ErrorCode::script_invalid_value,
+              std::format("veach.call: a {} can't cross to a function (nil, booleans, numbers, strings, vectors and "
+                          "tables can)",
+                          luaL_typename(S, index)));
+    }
+
+    static void push_json(lua_State* S, const nlohmann::json& v) {
+        lua_checkstack(S, 4);
+        switch (v.type()) {
+            case nlohmann::json::value_t::boolean: lua_pushboolean(S, v.get<bool>() ? 1 : 0); return;
+            case nlohmann::json::value_t::number_integer:
+            case nlohmann::json::value_t::number_unsigned:
+            case nlohmann::json::value_t::number_float: lua_pushnumber(S, v.get<double>()); return;
+            case nlohmann::json::value_t::string: {
+                const auto& text = v.get_ref<const std::string&>();
+                lua_pushlstring(S, text.data(), text.size());
+                return;
+            }
+            case nlohmann::json::value_t::array: {
+                lua_createtable(S, static_cast<int>(v.size()), 0);
+                int i = 1;
+                for (const nlohmann::json& item : v) {
+                    push_json(S, item);
+                    lua_rawseti(S, -2, i++);
+                }
+                return;
+            }
+            case nlohmann::json::value_t::object: {
+                lua_createtable(S, 0, static_cast<int>(v.size()));
+                for (const auto& [key, item] : v.items()) {
+                    push_json(S, item);
+                    lua_setfield(S, -2, key.c_str());
+                }
+                return;
+            }
+            default: lua_pushnil(S); return;
+        }
+    }
+
+    static int api_call(lua_State* S) {
+        Impl& rt = self(S);
+        const std::string name = luaL_checkstring(S, 1);
+        if (!lua_isnoneornil(S, 2) && !lua_istable(S, 2)) {
+            luaL_typeerror(S, 2, "table");
+        }
+        const nlohmann::json args = lua_isnoneornil(S, 2) ? nlohmann::json::object() : to_json(S, 2, 0);
+        Services* registry = find_services(rt.world);
+        auto* functions = registry != nullptr ? registry->find<ScriptFunctions>() : nullptr;
+        if (functions == nullptr) {
+            raise(S, ErrorCode::script_unknown_function, std::format("no script function '{}'", name),
+                  "This world has no ScriptFunctions registry (the engine provides one).");
+        }
+        const Result<nlohmann::json> result = functions->call(name, rt.world, args);
+        if (!result) {
+            raise(S, result.error().code, result.error().message, result.error().hint);
+        }
+        push_json(S, *result);
+        return 1;
+    }
+
     // ---- bindings: veach.input (actions bound in veach.project.json; scripts never see raw keys) ----
 
     static const InputAction& check_action(lua_State* S, int index) {
@@ -967,6 +1089,8 @@ struct ScriptRuntime::Impl {
         lua_setreadonly(L, -1, 1);
         lua_setfield(L, -2, "quat");
 
+        push_function(api_call, "call");
+        lua_setfield(L, -2, "call");
         lua_pushcfunction(L, script::api_position, "position");
         lua_setfield(L, -2, "position");
         constexpr std::array<std::pair<const char*, lua_CFunction>, 4> frame_functions{{

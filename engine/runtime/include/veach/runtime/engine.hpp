@@ -38,6 +38,7 @@ namespace veach {
 class AssetServer;
 class JobSystem;
 class McpTools;
+class ScriptFunctions;
 class Platform;
 class ScriptRuntime;
 namespace rhi {
@@ -115,6 +116,7 @@ private:
     std::unique_ptr<Platform> platform_;
     std::unique_ptr<World> world_;
     std::unique_ptr<McpTools> mcp_tools_;  ///< Module-registered MCP tools (VCH-100), a service from the ecs step on
+    std::unique_ptr<ScriptFunctions> script_functions_;  ///< Module-registered Luau functions (veach.call, VCH-154)
     PhaseRunner phases_;
     std::unique_ptr<AssetServer> assets_;
     std::unique_ptr<ScriptRuntime> scripts_;

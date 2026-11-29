@@ -93,6 +93,9 @@ only valid during the call), so it needs its own decision.
   `luau-analyze` in strict mode.
 - **script.AC8** — Generated types cover every `@veach` binding and phase, and the committed
   `types/veach.d.luau` is up to date. `luau-analyze` passes on all scripts in `apps/` (CTest).
+- **script.AC10** — `veach.call(name, args)` reaches the functions modules register in `ScriptFunctions` (VCH-154):
+  tables, arrays, vectors and nil cross both ways; bad or taken names are refused at registration
+  (`script.invalid_function`); an unknown name or bad arguments fail with a message that says what to fix.
 
 ## Out of scope
 

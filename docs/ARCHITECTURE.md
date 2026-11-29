@@ -31,9 +31,10 @@ Changing any of these needs the product owner's sign-off and a superseding ADR.
    added with `engine.import<MyModule>()`. Not a plugin/app model. ([ADR 0019](adr/0019-veach-modules-and-services.md))
 10. **Hardware target:** every Apple silicon Mac (Metal 3) and DX12 GPUs with Shader Model 6.6, resource binding
     tier 3 and enhanced barriers. **Hardware ray tracing is optional** and used only by photo mode; no real-time
-    feature may require it. **Performance target: 60 fps at 1440p with everything on, on an M3 Pro-class GPU**
-    (the owner's decision, [ADR 0066](adr/0066-owner-decisions-research-phase.md)); a base M1-class GPU at 1080p60 on
-    the low preset is the working minimum. ([ADR 0003](adr/0003-platforms-and-hardware-target.md))
+    feature may require it. **Performance target: 90 to 120 fps on the owner's M5 Max** with everything on, CPU
+    hitches counted as failures (the owner's decision, [ADR 0105](adr/0105-design-target-m5-max-120-fps.md),
+    superseding ADR 0066's M3 Pro target); other machines are served later by quality presets.
+    ([ADR 0003](adr/0003-platforms-and-hardware-target.md))
 11. **The real-time renderer is a rasterizer:** no real-time GI, no real-time path tracing.
     ([ADR 0039](adr/0039-realtime-renderer-is-raster-pbr.md)) It is a GPU-driven visibility buffer with clustered
     lights and forward transparency ([ADR 0060](adr/0060-gpu-driven-visibility-buffer.md), superseding
@@ -50,6 +51,12 @@ Changing any of these needs the product owner's sign-off and a superseding ADR.
     Quality presets never change simulation outcomes.
     ([ADR 0043](adr/0043-determinism-tiers-and-strict-floating-point.md),
     [ADR 0064](adr/0064-quality-presets.md))
+14. **Every feature is a reusable component.** A behavior or effect a game might want (floats, feels the wind,
+    walks, flies, digs, emits particles) ships as reflected, Scriptable components plus the module that runs them,
+    usable from C++, Luau and MCP alike; the C++ API underneath stays for engine and toolbox code. Apps compose
+    components and hold game-specific rules; anything another game would want moves down into `space/` or `engine/`.
+    Veach is an engine and toolbox for planet-exploration games, not a general-purpose engine, but its pieces are
+    reusable across those games. ([ADR 0113](adr/0113-features-are-reusable-components.md))
 
 ## What is abstracted, and what is not
 

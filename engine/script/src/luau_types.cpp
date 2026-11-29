@@ -237,6 +237,10 @@ export type Veach = {
 	read input: InputApi,
 	read log: LogApi,
 	read time: TimeApi,
+	--- Calls a function a module registered (veach/script/script_functions.hpp): read-only queries such as the
+	--- space toolbox's weather_at and forecast, with the same arguments and results as the MCP tool of that name.
+	--- Arguments cross as a table (strings for 64-bit values such as ticks), the result comes back as one.
+	read call: (name: string, arguments: { [string]: any }?) -> any,
 	read components: {
 )";
     for (const auto& [name, id] : components) {

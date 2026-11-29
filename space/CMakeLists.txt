@@ -21,7 +21,10 @@ add_library(veach_space STATIC
     src/sun.cpp
     src/surface.cpp       # VCH-130: terrain materials per body (biomes, climate, palettes)
     src/terrain.cpp       # VCH-115: terrain fields per body
-    src/universe.cpp)     # VCH-115: UniverseModule
+    src/universe.cpp      # VCH-115: UniverseModule
+    src/sim_cells.cpp     # VCH-154: the sim-cell grid (ADR 0057)
+    src/weather.cpp       # VCH-154: the canonical weather
+    src/weather_module.cpp) # VCH-154: the weather service, its MCP tools and Luau functions
 add_library(veach::space ALIAS veach_space)
 
 # The built-in biomes, planet types and hooks (space/biomes/), compiled in: every app has them without files.

@@ -56,6 +56,10 @@ VEACH_ERROR(script_component_conflict, "script.component_conflict",
 VEACH_ERROR(script_invalid_value, "script.invalid_value", "A Luau value does not match the component's field type")
 VEACH_ERROR(script_unsupported_field, "script.unsupported_field",
             "A component field type cannot be represented in Luau")
+VEACH_ERROR(script_unknown_function, "script.unknown_function",
+            "veach.call() named a script function no module registered")
+VEACH_ERROR(script_invalid_function, "script.invalid_function",
+            "A module registered a script function with a bad or taken name, or no handler")
 VEACH_ERROR(procgen_budget_exceeded, "procgen.budget_exceeded",
             "A generator hook ran past its safepoint, wall-clock or memory budget")
 VEACH_ERROR(procgen_graph_invalid, "procgen.graph_invalid",

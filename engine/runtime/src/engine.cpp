@@ -22,6 +22,7 @@
 #include <veach/rhi/rhi.hpp>
 #include <veach/script/luau_types.hpp>
 #include <veach/script/script_asset.hpp>
+#include <veach/script/script_functions.hpp>
 #include <veach/script/script_runtime.hpp>
 
 #include <atomic>
@@ -197,6 +198,8 @@ Result<> Engine::init() {
             attach_services(*world_, &services_);
             mcp_tools_ = std::make_unique<McpTools>();
             services_.provide<McpTools>(*mcp_tools_);  // before any module, so every module can add MCP tools
+            script_functions_ = std::make_unique<ScriptFunctions>();
+            services_.provide<ScriptFunctions>(*script_functions_);  // and functions for Luau (veach.call)
             world_->import<CoreModule>();
             register_frames_tool(*mcp_tools_);
             register_physics_tools(*mcp_tools_);
@@ -224,6 +227,8 @@ Result<> Engine::init() {
         [this] {
             services_.revoke<McpTools>();
             mcp_tools_.reset();  // handlers may hold module state that lives with the world
+            services_.revoke<ScriptFunctions>();
+            script_functions_.reset();
             world_.reset();
         });
     if (!step) {

@@ -1,6 +1,6 @@
 #pragma once
 
-// Forced weather (docs/specs/weather/spec.md, "Forcing the weather"; ADR 0127): a creator or a test picks the weather
+// Forced weather (docs/specs/weather/spec.md, "Forcing the weather"; ADR 0129): a creator or a test picks the weather
 // over a region or a whole body, blended in and out smoothly. A layer over the canonical weather (ADR 0112), visual
 // and gameplay tier: the clouds draw it, rain and snow fall from it, the readouts and `weather_at` report it (with how
 // much is forced). The canonical function, its hashes, the forecast's function and the wind and air that flight's

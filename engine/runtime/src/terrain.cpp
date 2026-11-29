@@ -1,5 +1,6 @@
 // The binding between veach::voxel terrain bodies, reference frames and the renderer (terrain.hpp).
 
+#include <veach/runtime/loading.hpp>
 #include <veach/runtime/terrain.hpp>
 #include <veach/runtime/terrain_surface.hpp>
 
@@ -40,7 +41,7 @@ struct TerrainBodies::Body {
 TerrainBodies::TerrainBodies() = default;
 TerrainBodies::~TerrainBodies() {
     for (auto& [frame, b] : bodies_) {
-        b->body->wait();
+        b->body->stop();
     }
 }
 
@@ -283,18 +284,21 @@ TerrainModule::TerrainModule(World& world) {
     // terrain without its field map (the vertices' weights at every distance).
     const bool no_fade = env_is_one("VEACH_TERRAIN_NO_FADE");
     const bool no_far_weights = env_is_one("VEACH_TERRAIN_NO_FAR_WEIGHTS");
+    // VEACH_TERRAIN_TRACE=1: each body's streaming numbers twice a second (how long a selection takes to settle).
+    const bool trace = env_is_one("VEACH_TERRAIN_TRACE");
     // A windowed run never waits on chunk jobs (they land when done: VCH-170); a headless one waits for the last
     // update's, so what it draws after n frames does not depend on timing (goldens, recordings).
     const Platform* platform = find_services(world) ? find_services(world)->find<Platform>() : nullptr;
     const bool wait_for_jobs = platform == nullptr || platform->backend() == PlatformBackend::headless;
     world.system("TerrainStream")
         .kind<phase::PreExtract>()
-        .run([bodies, viewers, no_fade, no_far_weights, wait_for_jobs](Iter& it) {
+        .run([bodies, viewers, no_fade, no_far_weights, wait_for_jobs, trace](Iter& it) {
             VEACH_ZONE("terrain: stream");
             World w = it.world();
             Services& registry = services(w);
             auto& jobs = registry.get<JobSystem>();
             auto* store = registry.find<render::MeshStore>();
+            const bool is_loading = loading(w);  // a loading screen: full detail, more jobs (loading.hpp)
             for (auto& [frame_id, b] : bodies->bodies()) {
                 const Entity frame = frame_id != 0 ? w.entity(frame_id) : Entity{};
                 std::vector<std::array<double, 3>> positions;
@@ -313,7 +317,19 @@ TerrainModule::TerrainModule(World& world) {
                 });
                 b->body->set_viewers(positions);
                 b->body->set_wait_for_jobs(wait_for_jobs);
+                b->body->set_loading(is_loading);
                 b->stats = b->body->update(jobs);
+                if (trace && (b->stats.update % 30 == 0 || b->stats.update < 4)) {
+                    const vx::StreamStats& s = b->stats;
+                    log::info("terrain",
+                              "stream {}: update {}, target {}, drawn {}, missing {}, deferred {}, sampled {:.0f} + "
+                              "meshed {:.0f} ms, prefetch {} (last "
+                              "{:.0f} ms, {} boxes), stale {}, lambda {:.2f}, launched {}, completed {}, select {:.1f} "
+                              "ms ({} boxes)",
+                              frame_id, s.update, s.target, s.drawn, s.missing, s.deferred, s.sample_ms, s.mesh_ms,
+                              s.prefetching ? "running" : "idle", s.prefetch_ms, s.prefetched, s.stale, s.lambda,
+                              s.launched, s.completed, s.select_ms, s.classified);
+                }
                 if (store == nullptr) {
                     continue;  // no renderer (a server): nothing to upload
                 }
@@ -357,10 +373,48 @@ TerrainModule::TerrainModule(World& world) {
                 }
             }
         });
+    // A loading screen waits for every body's selection to be final and drawn (no hole, full detail) and for its far
+    // field map (ADR 0127).
+    if (auto* checks = find_services(world) ? find_services(world)->find<LoadingChecks>() : nullptr) {
+        checks->add("terrain", "Ground", [bodies](World&) {
+            LoadingProgress p;
+            std::uint64_t target = 0, meshed = 0;
+            bool classifying = false, baking = false;
+            for (auto& [frame_id, b] : bodies->bodies()) {
+                const vx::StreamStats& s = b->stats;
+                if (s.update == 0) {
+                    p.ready = false;  // not streamed once yet
+                    classifying = true;
+                    continue;
+                }
+                target += s.target;
+                meshed += s.target - std::min(s.missing, s.target);
+                if (!s.settled()) {
+                    p.ready = false;
+                    classifying = classifying || s.deferred > 0 || s.prefetching;
+                }
+                if (b->look.surface && b->look.surface->needs_field_map() && (!b->bake || !b->bake->attached)) {
+                    p.ready = false;
+                    baking = true;
+                }
+            }
+            // Classifying first (the selection grows as it learns where the ground is), then meshing.
+            const double meshing = target > 0 ? static_cast<double>(meshed) / static_cast<double>(target) : 0.0;
+            p.fraction = p.ready ? 1.0 : (classifying ? 0.25 * meshing : 0.25 + 0.75 * meshing);
+            if (!p.ready) {
+                p.detail = classifying ? std::format("finding the surface, {} / {} pieces", meshed, target)
+                                       : std::format("{} / {} pieces", meshed, target);
+                if (baking) {
+                    p.detail += ", far colors";
+                }
+            }
+            return p;
+        });
+    }
     world.system("TerrainShutdown").kind<phase::Shutdown>().run([bodies](Iter& it) {
         services(it.world()).revoke<TerrainBodies>();
         for (auto& [frame, b] : bodies->bodies()) {
-            b->body->wait();
+            b->body->stop();
         }
     });
 

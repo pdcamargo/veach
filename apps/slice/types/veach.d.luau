@@ -155,6 +155,15 @@ export type CelestialFrame = {
 	body_fixed: boolean,
 	radius: number,
 }
+export type CharacterControl = {
+	walk_speed: number,
+	run_speed: number,
+	turn_rate: number,
+	face_rate: number,
+	jump_speed: number,
+	camera_distance: number,
+	camera_height: number,
+}
 export type Clouds = {
 	enabled: boolean,
 	coverage: number,
@@ -207,6 +216,7 @@ export type FlightAssist = {
 	tau_near: number,
 	tau_cruise: number,
 	v_floor: number,
+	orbit_thrust: number,
 }
 export type dquat = {
 	x: number,
@@ -218,6 +228,18 @@ export type FrameSpin = {
 	tilt: dquat,
 	rate: number,
 	phase: number,
+}
+export type LoadingScreen = {
+	title: string,
+	hold: boolean,
+	cover: boolean,
+	fade_s: number,
+	timeout_s: number,
+	ready: boolean,
+	progress: number,
+	status: string,
+	seconds: number,
+	frames: number,
 }
 export type MeshBlend = {
 	width_m: number,
@@ -379,6 +401,13 @@ export type Scatter = {
 	sway: number,
 	cells_per_frame: number,
 }
+export type ScatterCollision = {
+	enabled: boolean,
+	radius_m: number,
+	lookahead_s: number,
+	keep_m: number,
+	trunk_height: number,
+}
 export type ScatterPromoted = {
 	id: string,
 	layer: string,
@@ -395,10 +424,17 @@ export type ScatterReadout = {
 	promoted: number,
 	regions: number,
 	removed: number,
+	colliders: number,
 	error: string,
 }
 export type SceneInstance = {
 	path: string,
+}
+export type ScreenFill = {
+	color: vector,
+	opacity: number,
+	layer: number,
+	visible: boolean,
 }
 export type TextAnchor = "top_left" | "top" | "top_right" | "left" | "center" | "right" | "bottom_left" | "bottom" | "bottom_right"
 export type vec2 = {
@@ -414,6 +450,7 @@ export type ScreenText = {
 	opacity: number,
 	background: number,
 	visible: boolean,
+	layer: number,
 }
 export type SealedInterior = {
 	sealed: boolean,
@@ -495,6 +532,16 @@ export type SliceReadout = {
 	depth: number,
 	digs: number,
 	colliders: number,
+	scatter_colliders: number,
+	pitch: number,
+	jumps: number,
+	heading: number,
+	view_heading: number,
+	view_forward: number,
+	view_right: number,
+	px: number,
+	py: number,
+	pz: number,
 	hash_hi: number,
 	hash_lo: number,
 	landing_hi: number,
@@ -668,12 +715,14 @@ export type Veach = {
 		read Camera: Component<Camera>,
 		read CelestialBody: Component<CelestialBody>,
 		read CelestialFrame: Component<CelestialFrame>,
+		read CharacterControl: Component<CharacterControl>,
 		read Clouds: Component<Clouds>,
 		read ContactShadows: Component<ContactShadows>,
 		read DarkAdaptation: Component<DarkAdaptation>,
 		read DirectionalLight: Component<DirectionalLight>,
 		read FlightAssist: Component<FlightAssist>,
 		read FrameSpin: Component<FrameSpin>,
+		read LoadingScreen: Component<LoadingScreen>,
 		read MeshBlend: Component<MeshBlend>,
 		read OceanLook: Component<OceanLook>,
 		read Orrery: Component<Orrery>,
@@ -694,9 +743,11 @@ export type Veach = {
 		read RelativeMouse: Component<RelativeMouse>,
 		read RigidBody: Component<RigidBody>,
 		read Scatter: Component<Scatter>,
+		read ScatterCollision: Component<ScatterCollision>,
 		read ScatterPromoted: Component<ScatterPromoted>,
 		read ScatterReadout: Component<ScatterReadout>,
 		read SceneInstance: Component<SceneInstance>,
+		read ScreenFill: Component<ScreenFill>,
 		read ScreenText: Component<ScreenText>,
 		read SealedInterior: Component<SealedInterior>,
 		read Sky: Component<Sky>,

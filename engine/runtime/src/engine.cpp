@@ -164,6 +164,7 @@ Result<> Engine::init() {
             jobs_ = std::make_unique<JobSystem>(project.jobs);
             services_.provide<JobSystem>(*jobs_);
             services_.provide<FrameStats>(frame_stats_);
+            services_.provide<SimulationHolds>(holds_);
             const std::uint32_t threads = jobs_->thread_count();
             return threads == 1
                        ? std::string("1 thread, no workers")
@@ -355,6 +356,7 @@ Result<> Engine::init() {
     step = run_step(
         "modules",
         [&]() -> Result<std::string> {
+            world_->import<LoadingModule>();  // before the modules: they add their loading checks
             for (const auto& import_module : modules_) {
                 import_module(*world_);
             }
@@ -510,6 +512,11 @@ bool Engine::frame() {
 
     run_phase(PhaseId::input, frame_delta);
     for (std::uint32_t i = 0; i < steps; ++i) {
+        // A loading screen or a world being built holds the simulation (loading.hpp); a replay repeats its steps.
+        if (replayed == nullptr && holds_.held()) {
+            steps = i;
+            break;
+        }
         VEACH_ZONE("fixed step");
         run_phase(PhaseId::simulation, fixed_delta_seconds);
         run_phase(PhaseId::post_simulation, fixed_delta_seconds);

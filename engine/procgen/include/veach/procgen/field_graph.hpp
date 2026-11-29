@@ -265,6 +265,24 @@ struct FieldRange {
 [[nodiscard]] std::vector<FieldRange> lattice_range(const FieldProgram& program, const Lattice& lattice,
                                                     const LatticePoint& center, double radius_m);
 
+/// What lattice_range computes once per program and once per radius (the op list's global bounds and its variation
+/// within a radius), kept for many calls on one program: a box classification's recursion asks hundreds of boxes of a
+/// handful of sizes. The results are the same as without it. One per thread; it follows the last program given.
+class RangeCache {
+public:
+    RangeCache();
+    ~RangeCache();
+    RangeCache(const RangeCache&) = delete;
+    RangeCache& operator=(const RangeCache&) = delete;
+    RangeCache(RangeCache&&) noexcept;
+    RangeCache& operator=(RangeCache&&) noexcept;
+
+    struct Data;
+    std::unique_ptr<Data> data;
+};
+[[nodiscard]] std::vector<FieldRange> lattice_range(const FieldProgram& program, const Lattice& lattice,
+                                                    const LatticePoint& center, double radius_m, RangeCache& cache);
+
 /// The program specialized to the lattice points within `radius_m` of `center` (VCH-168): an op whose evaluated value
 /// is provably the same everywhere there folds to that constant (a biome's mask exactly 0 past its window's ramps, a
 /// clamp past a limit, a product with a zero factor), one that provably passes an input through unchanged (a sum with

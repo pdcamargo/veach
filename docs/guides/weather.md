@@ -55,7 +55,7 @@ then `m->sample(w, p, h)` per point (`m->cells(w)` gives all 6,144 sim cells).
 ## Forcing the weather
 
 For creators and tests: a `WeatherOverride` on any entity forces the weather over a region or a whole body, faded in
-and out over `fade` seconds of fixed steps ([ADR 0127](../adr/0127-storms-as-they-rain-forced-weather-and-the-cloud-limb.md)).
+and out over `fade` seconds of fixed steps ([ADR 0129](../adr/0129-storms-as-they-rain-forced-weather-and-the-cloud-limb.md)).
 
 ```luau
 local storm = veach.spawn("storm")

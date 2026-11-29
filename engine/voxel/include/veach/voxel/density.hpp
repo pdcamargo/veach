@@ -102,6 +102,11 @@ struct ProgramDensitySettings {
     DistanceEncoding encoding = DistanceEncoding::companded;
     /// Times a box the one-shot bound can't decide is split in eight (SP-09: 6 leaves 13 % of jobs empty).
     int classify_depth = 6;
+    /// Interval evaluations one classification may take (0: no limit). A box still undecided after them counts as
+    /// surface: a chunk job samples it and finds out. Near steep, eroded ground a proof that a box is empty can take
+    /// thousands; a chunk that samples nothing costs more on the slice's planet (ADR 0127), so 0 is the default.
+    /// Canonical: the same count on every machine.
+    int classify_budget = 0;
     /// Sample each chunk with the program specialized to its box (procgen::specialize, VCH-168): what the box
     /// provably cannot see (a biome whose mask is 0 there, a feature's ramp it is past) is not evaluated. The same
     /// samples either way; false is for measuring.
@@ -143,7 +148,8 @@ private:
     /// Class of a box given in 1/256 LOD0 units, split up to `depth` times.
     [[nodiscard]] BoxClass classify_to(const LatticeBox& box, int depth) const;
     [[nodiscard]] BoxClass classify_fine(const std::array<std::int64_t, 3>& lo, const std::array<std::int64_t, 3>& hi,
-                                         int depth) const;
+                                         int depth, const procgen::FieldProgram& program, procgen::RangeCache& cache,
+                                         std::int64_t& left) const;
     /// The cave band's carve of an uncarved distance (identity without a cave output).
     [[nodiscard]] double carve(double d, float cave) const;
 

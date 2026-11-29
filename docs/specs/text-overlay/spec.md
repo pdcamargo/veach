@@ -19,8 +19,10 @@ app code (ADR 0113). Backlog VCH-192.
 
 ## Requirements
 
-- Any entity with a `ScreenText` MUST draw its block, no Transform needed; several blocks per frame draw in
-  entity-id order (a later one over an earlier one). `visible = false`, `opacity <= 0` or an empty `text` draws
+- Any entity with a `ScreenText` MUST draw its block, no Transform needed; several blocks per frame draw by `layer`
+  (lower first, 0 by default), then in entity-id order (a later one over an earlier one). An entity with a
+  `ScreenFill` draws one color over the whole target in the same order (a loading screen's cover, a fade; added for
+  the [loading screen](../loading-screen/spec.md)). `visible = false`, `opacity <= 0` or an empty `text` draws
   nothing.
 - The block MUST draw over the finished, tone-mapped image (`FrameContext::scene_color`, display-referred
   rgba8_unorm), after every other render feature, whatever order the features were registered in.
@@ -106,6 +108,8 @@ Over MCP: `set_component { entity = "hud", component = "ScreenText", value = { t
 - **text.AC6** — On the GPU, a frame cleared to the background with two blocks (a panel at scale 3; no panel, half
   transparent, with the degree sign and a box) matches a CPU reference of panels, shadows and glyphs to within 2 of
   255 in every channel of every pixel.
+- **loading.AC8** (in the [loading screen](../loading-screen/spec.md)'s tests) — Fills and blocks are extracted by
+  layer, then entity id; hidden ones are not.
 
 ## Out of scope
 

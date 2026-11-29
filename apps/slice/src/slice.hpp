@@ -89,23 +89,35 @@ struct SliceReadout {
     double depth = 0.0;      ///< on foot: the feet below the undug ground there, m
     std::uint32_t digs = 0;  ///< brush ops applied
     std::uint32_t colliders = 0;
+    std::uint32_t scatter_colliders = 0;  ///< trees and rocks with a collider around the craft and the pilot
+    double pitch = 0.0;                   ///< degrees: the craft's nose above its heading (coasting above the air)
+    std::uint32_t jumps = 0;              ///< on foot
+    double heading = 0.0;                 ///< degrees clockwise from north: where the subject (craft or pilot) faces
+    double view_heading = 0.0;            ///< on foot: where the camera looks (the walk's reference); else the heading
+    double view_forward = 0.0, view_right = 0.0;  ///< on foot: the velocity along the view, m/s
+    double px = 0.0, py = 0.0, pz = 0.0;          ///< the subject's position, body-fixed, from the center, m
     std::int64_t hash_hi = 0, hash_lo = 0;        ///< the canonical state hash, split for JSON and Luau
     std::int64_t landing_hi = 0, landing_lo = 0;  ///< the hash 2 s after touchdown (0 before)
 };
 
-/// Controls in 1/65536 fixed point, as the input path delivers them.
+/// Controls in 1/65536 fixed point, as the input path delivers them. On foot (space::walk): forward and right walk
+/// relative to the view, yaw and look turn the view, boost runs, jump jumps. Coasting above the air with the engine
+/// off: lift, right and forward are direct thrust (FlightCommand::thrust), pitch tilts the nose.
 struct Controls {
     std::int32_t lift = 0;     ///< [-1, 1]: up, fraction of the cap
-    std::int32_t right = 0;    ///< [-1, 1]: strafe right (on foot: unused)
+    std::int32_t right = 0;    ///< [-1, 1]: strafe right (on foot: step right)
     std::int32_t forward = 0;  ///< [-1, 1]: ahead (on foot: walk)
-    std::int32_t yaw = 0;      ///< [-1, 1]: turn left
+    std::int32_t yaw = 0;      ///< [-1, 1]: turn left (on foot: the view)
     std::int32_t engine = 0;   ///< [0, 1]: thrusters on above 0.5
+    std::int32_t look = 0;     ///< radians this step, positive left: the mouse (and J/L) turning the view on foot
+    std::int32_t pitch = 0;    ///< [-1, 1]: nose up, coasting above the air
     bool exit = false;         ///< get out of the landed craft, or back in when standing next to it
     bool dig = false;          ///< dig in front of the character
-    bool boost = false;        ///< the afterburner (FlightAssist::boost_acceleration)
+    bool boost = false;        ///< the afterburner (FlightAssist::boost_acceleration); on foot: run
     bool orbit = false;        ///< above the atmosphere: fly a circular orbit along the heading
     bool warp_up = false;      ///< time warp one rung up (edge)
     bool warp_down = false;    ///< one rung down (edge)
+    bool jump = false;         ///< on foot: jump (edge)
     bool operator==(const Controls&) const = default;
 };
 
@@ -133,6 +145,9 @@ inline constexpr ButtonAction boost_action{"slice_boost", veach::Key::gamepad_le
 inline constexpr ButtonAction orbit_action{"slice_orbit", veach::Key::gamepad_north, veach::Key::o};
 inline constexpr ButtonAction warp_up_action{"slice_warp_up", veach::Key::gamepad_dpad_up, veach::Key::up};
 inline constexpr ButtonAction warp_down_action{"slice_warp_down", veach::Key::gamepad_dpad_down, veach::Key::down};
+inline constexpr ButtonAction jump_action{"slice_jump", veach::Key::gamepad_east, veach::Key::space};
+inline constexpr ButtonAction pitch_up_action{"slice_pitch_up", veach::Key::gamepad_dpad_right, veach::Key::t};
+inline constexpr ButtonAction pitch_down_action{"slice_pitch_down", veach::Key::gamepad_dpad_left, veach::Key::g};
 /// Display only (never simulated): the full controls list, and the readout on or off.
 inline constexpr ButtonAction help_action{"slice_help", veach::Key::gamepad_back, veach::Key::f1};
 inline constexpr ButtonAction hud_action{"slice_hud", veach::Key::unknown, veach::Key::f2};
@@ -146,6 +161,8 @@ inline constexpr ButtonAction look_right_action{"slice_look_right", veach::Key::
 inline constexpr ButtonAction look_up_action{"slice_look_up", veach::Key::unknown, veach::Key::i};
 inline constexpr ButtonAction look_down_action{"slice_look_down", veach::Key::unknown, veach::Key::k};
 inline constexpr ButtonAction look_reset_action{"slice_look_reset", veach::Key::gamepad_right_stick, veach::Key::c};
+/// In orbit: the camera around the craft, or the wide view of the planet.
+inline constexpr ButtonAction view_action{"slice_view", veach::Key::gamepad_left_stick, veach::Key::v};
 
 /// The controls as raw gamepad values: the inverse of each axis's dead zone, so the axis reads `c` back.
 [[nodiscard]] std::array<std::int32_t, 5> raw_axes(const Controls& c);

@@ -133,7 +133,7 @@ first; VCH-170); the whole-body map's rebuild took 25 ms on the job system on an
 
 ## Round 3: the playtest's storm, the limb and forced weather
 
-Date: 2026-11-29. Decisions: [ADR 0127](../../../adr/0127-storms-as-they-rain-forced-weather-and-the-cloud-limb.md).
+Date: 2026-11-29. Decisions: [ADR 0129](../../../adr/0129-storms-as-they-rain-forced-weather-and-the-cloud-limb.md).
 The owner's playtest of the slice: a hard, solid line along the horizon climbing through 21 km at s = 0.1 and a
 dotted pattern on the clouds below; "thunderstorm 10.2 mm/h" under bright cumulus and blue gaps at the storm bookmark;
 no way to pick the weather.
@@ -182,4 +182,4 @@ Before (the playtest's build) on the left, after on the right; 1280 × 720 halve
 Foliage sparkles under an overcast (temporal AA resolves leaves against the clear sky before the clouds are
 composited), a storm's rain haze (the weather's visibility is not drawn), an even grey storm base, snow that builds up
 over seconds, lightning, and a deck seen from above that is whiter and flatter than before (it is no longer skipped;
-its texture comes from the cover's structure alone): VCH-197 and VCH-190 round 4. GPU cost not measured (looks first; VCH-170).
+its texture comes from the cover's structure alone): VCH-200 and VCH-190 round 4. GPU cost not measured (looks first; VCH-170).

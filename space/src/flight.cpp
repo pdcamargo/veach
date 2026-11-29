@@ -92,7 +92,8 @@ CraftParams FlightAssist::params() const {
             .boost_acceleration = boost_acceleration,
             .landing_braking = landing_braking,
             .touchdown_speed = touchdown_speed,
-            .landing_tau = landing_tau};
+            .landing_tau = landing_tau,
+            .orbit_thrust = orbit_thrust};
 }
 
 Governor FlightAssist::governor() const {
@@ -124,10 +125,25 @@ FlightCommand fly(const Governor& g, const CraftParams& p, const FlightControls&
         out.velocity = circular_orbit_velocity(s.position, s.heading.forward, s.gravity, s.spin);
         return out;
     }
+    const Heading& h = s.heading;
     if (!out.engine) {
+        if (out.cruise && p.orbit_thrust > 0.0 && (c.lift != 0.0 || c.right != 0.0 || c.forward != 0.0)) {
+            // Direct thrust along the pitched nose and roof: prograde and retrograde, radial, normal burns.
+            const double cp = dmath::cos(s.pitch);
+            const double sp = dmath::sin(s.pitch);
+            const math::dvec3 nose = h.forward * cp + h.up * sp;
+            const math::dvec3 roof = h.up * cp - h.forward * sp;
+            math::dvec3 push = roof * c.lift + h.right() * c.right + nose * c.forward;
+            const double amount = length(push);
+            if (amount > 1.0) {
+                push /= amount;
+            }
+            out.boost = c.boost > 0.5 && p.boost_acceleration > p.max_acceleration;
+            out.thrust = true;
+            out.acceleration = push * (p.orbit_thrust * (out.boost ? p.boost_acceleration / p.max_acceleration : 1.0));
+        }
         return out;
     }
-    const Heading& h = s.heading;
     math::dvec3 target = (h.up * c.lift + h.right() * c.right + h.forward * c.forward) * out.cap;
     const double speed = length(target);
     if (speed > out.cap) {

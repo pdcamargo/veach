@@ -3,6 +3,7 @@ veach_add_engine_library(runtime
         src/config.cpp
         src/engine.cpp
         src/frames_tool.cpp
+        src/loading.cpp
         src/mcp_server.cpp
         src/mcp_tools.cpp
         src/nature.cpp

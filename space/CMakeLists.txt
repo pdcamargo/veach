@@ -25,10 +25,11 @@ add_library(veach_space STATIC
     src/surface.cpp       # VCH-130: terrain materials per body (biomes, climate, palettes)
     src/terrain.cpp       # VCH-115: terrain fields per body
     src/universe.cpp      # VCH-115: UniverseModule
+    src/walk.cpp          # VCH-199: a character on foot, third person
     src/sim_cells.cpp     # VCH-154: the sim-cell grid (ADR 0057)
     src/weather.cpp       # VCH-154: the canonical weather
     src/weather_module.cpp # VCH-154: the weather service, its MCP tools and Luau functions
-    src/weather_override.cpp # VCH-171: forced weather over the canonical one (ADR 0127)
+    src/weather_override.cpp # VCH-171: forced weather over the canonical one (ADR 0129)
     src/weather_particles.cpp) # VCH-174: the wind and precipitation in the particles (ADR 0119)
 add_library(veach::space ALIAS veach_space)
 

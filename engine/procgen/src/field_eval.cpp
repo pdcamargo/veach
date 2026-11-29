@@ -236,56 +236,91 @@ inline float smooth_ramp(float x, float e0, float inv) {
 /// with probability `chance` and only if its projection onto the sphere stays in c; a kept spot has radius r (a
 /// fraction of the cell, from a second hash) around that projection. r <= 0.5, so only the cells within r of s can
 /// hold a spot that reaches it: at most the 27 around s. Double, + - * / sqrt floor and integer hashing (ADR 0043).
-inline double spot_value(double sx, double sy, double sz, double radius_cells, std::uint64_t seed, double chance,
-                         double r_lo, double r_hi) {
-    const double bx = std::floor(sx);
-    const double by = std::floor(sy);
-    const double bz = std::floor(sz);
-    const double reach2 = r_hi * r_hi;
-    double best = 0.0;
-    for (int dz = -1; dz <= 1; ++dz) {
-        for (int dy = -1; dy <= 1; ++dy) {
-            for (int dx = -1; dx <= 1; ++dx) {
-                const double cx = bx + dx;
-                const double cy = by + dy;
-                const double cz = bz + dz;
-                // Distance from s to the cell's box: a spot in it lies inside the box.
-                const double ex = std::max(std::max(cx - sx, 0.0), sx - (cx + 1.0));
-                const double ey = std::max(std::max(cy - sy, 0.0), sy - (cy + 1.0));
-                const double ez = std::max(std::max(cz - sz, 0.0), sz - (cz + 1.0));
-                if (ex * ex + ey * ey + ez * ez >= reach2) {
-                    continue;
+/// Its evaluation: the spots of the 27 cells around one base cell, each hashed the first time a sample is within reach
+/// of its box and kept while consecutive samples share the base cell (nearly all of a chunk's where the cells are
+/// larger than its spacing). Every sample makes the same box tests as without it, so no cell is hashed more often.
+struct SpotCells {
+    enum State : std::uint8_t { unknown, none, spot };
+    double bx = 0.0, by = 0.0, bz = 0.0;
+    bool valid = false;
+    std::array<State, 27> state{};
+    std::array<double, 27> tx{}, ty{}, tz{}, r{};
+    double radius_cells = 0.0, chance = 0.0, r_lo = 0.0, r_hi = 0.0;
+    std::uint64_t seed = 0;
+
+    void cell(std::size_t k, double cx, double cy, double cz) {
+        state[k] = none;
+        const auto ix = static_cast<std::int64_t>(cx);
+        const auto iy = static_cast<std::int64_t>(cy);
+        const auto iz = static_cast<std::int64_t>(cz);
+        const std::uint64_t h = veach::hash(seed, static_cast<std::uint64_t>(ix), static_cast<std::uint64_t>(iy),
+                                            static_cast<std::uint64_t>(iz));
+        if (static_cast<double>(h >> 48) * (1.0 / 65536.0) >= chance) {
+            return;
+        }
+        const double px = cx + (static_cast<double>(h & 0xFFFFu) + 0.5) * (1.0 / 65536.0);
+        const double py = cy + (static_cast<double>((h >> 16) & 0xFFFFu) + 0.5) * (1.0 / 65536.0);
+        const double pz = cz + (static_cast<double>((h >> 32) & 0xFFFFu) + 0.5) * (1.0 / 65536.0);
+        const double len = std::sqrt(px * px + py * py + pz * pz);
+        const double x = px * (radius_cells / len);
+        const double y = py * (radius_cells / len);
+        const double z = pz * (radius_cells / len);
+        if (std::floor(x) != cx || std::floor(y) != cy || std::floor(z) != cz) {
+            return;  // the sphere does not pass through this cell where its candidate is
+        }
+        const std::uint64_t h2 = mix64(h ^ 0xD1B54A32D192ED03ULL);
+        state[k] = spot;
+        tx[k] = x;
+        ty[k] = y;
+        tz[k] = z;
+        r[k] = r_lo + (r_hi - r_lo) * (static_cast<double>(h2 >> 11) * (1.0 / 9007199254740992.0));
+    }
+
+    /// The largest 1 - d / r over the spots that reach s.
+    [[nodiscard]] double value(double sx, double sy, double sz) {
+        const double x0 = std::floor(sx);
+        const double y0 = std::floor(sy);
+        const double z0 = std::floor(sz);
+        if (!valid || x0 != bx || y0 != by || z0 != bz) {
+            valid = true;
+            bx = x0;
+            by = y0;
+            bz = z0;
+            state.fill(unknown);
+        }
+        const double reach2 = r_hi * r_hi;
+        double best = 0.0;
+        std::size_t k = 0;
+        for (int dz = -1; dz <= 1; ++dz) {
+            for (int dy = -1; dy <= 1; ++dy) {
+                for (int dx = -1; dx <= 1; ++dx, ++k) {
+                    const double cx = bx + dx;
+                    const double cy = by + dy;
+                    const double cz = bz + dz;
+                    // Distance from s to the cell's box: a spot in it lies inside the box.
+                    const double ex = std::max(std::max(cx - sx, 0.0), sx - (cx + 1.0));
+                    const double ey = std::max(std::max(cy - sy, 0.0), sy - (cy + 1.0));
+                    const double ez = std::max(std::max(cz - sz, 0.0), sz - (cz + 1.0));
+                    if (ex * ex + ey * ey + ez * ez >= reach2) {
+                        continue;
+                    }
+                    if (state[k] == unknown) {
+                        cell(k, cx, cy, cz);
+                    }
+                    if (state[k] != spot) {
+                        continue;
+                    }
+                    const double qx = sx - tx[k];
+                    const double qy = sy - ty[k];
+                    const double qz = sz - tz[k];
+                    const double d = std::sqrt(qx * qx + qy * qy + qz * qz);
+                    best = std::max(best, 1.0 - d / r[k]);
                 }
-                const auto ix = static_cast<std::int64_t>(cx);
-                const auto iy = static_cast<std::int64_t>(cy);
-                const auto iz = static_cast<std::int64_t>(cz);
-                const std::uint64_t h = veach::hash(seed, static_cast<std::uint64_t>(ix),
-                                                    static_cast<std::uint64_t>(iy), static_cast<std::uint64_t>(iz));
-                if (static_cast<double>(h >> 48) * (1.0 / 65536.0) >= chance) {
-                    continue;
-                }
-                const double px = cx + (static_cast<double>(h & 0xFFFFu) + 0.5) * (1.0 / 65536.0);
-                const double py = cy + (static_cast<double>((h >> 16) & 0xFFFFu) + 0.5) * (1.0 / 65536.0);
-                const double pz = cz + (static_cast<double>((h >> 32) & 0xFFFFu) + 0.5) * (1.0 / 65536.0);
-                const double len = std::sqrt(px * px + py * py + pz * pz);
-                const double tx = px * (radius_cells / len);
-                const double ty = py * (radius_cells / len);
-                const double tz = pz * (radius_cells / len);
-                if (std::floor(tx) != cx || std::floor(ty) != cy || std::floor(tz) != cz) {
-                    continue;  // the sphere does not pass through this cell where its candidate is
-                }
-                const double qx = sx - tx;
-                const double qy = sy - ty;
-                const double qz = sz - tz;
-                const double d = std::sqrt(qx * qx + qy * qy + qz * qz);
-                const std::uint64_t h2 = mix64(h ^ 0xD1B54A32D192ED03ULL);
-                const double r = r_lo + (r_hi - r_lo) * (static_cast<double>(h2 >> 11) * (1.0 / 9007199254740992.0));
-                best = std::max(best, 1.0 - d / r);
             }
         }
+        return best;
     }
-    return best;
-}
+};
 
 template <class Domain>
 void spots_kernel(const Batch& b, float* __restrict out, std::size_t n, const std::uint32_t* payload) {
@@ -294,44 +329,12 @@ void spots_kernel(const Batch& b, float* __restrict out, std::size_t n, const st
     const double chance = as_float(payload[6]);
     const double r_lo = as_float(payload[7]);
     const double r_hi = as_float(payload[8]);
+    SpotCells cells{.radius_cells = radius_cells, .chance = chance, .r_lo = r_lo, .r_hi = r_hi, .seed = seed};
     for (std::size_t i = 0; i < n; ++i) {
         double x = 0.0, y = 0.0, z = 0.0;
         out[i] = Domain::direction(b, i, x, y, z)
-                     ? static_cast<float>(spot_value(x * radius_cells, y * radius_cells, z * radius_cells, radius_cells,
-                                                     seed, chance, r_lo, r_hi))
+                     ? static_cast<float>(cells.value(x * radius_cells, y * radius_cells, z * radius_cells))
                      : 0.0f;
-    }
-}
-
-/// The nearest two of the points of the cells within `reach` cells of the sample's (squared distances).
-inline void cells_scan(double sx, double sy, double sz, std::uint64_t seed, int reach, double& d1, double& d2) {
-    const double bx = std::floor(sx);
-    const double by = std::floor(sy);
-    const double bz = std::floor(sz);
-    d1 = 1.0e30;
-    d2 = 1.0e30;
-    for (int dz = -reach; dz <= reach; ++dz) {
-        for (int dy = -reach; dy <= reach; ++dy) {
-            for (int dx = -reach; dx <= reach; ++dx) {
-                const double cx = bx + dx;
-                const double cy = by + dy;
-                const double cz = bz + dz;
-                const std::uint64_t h = veach::hash(seed, static_cast<std::uint64_t>(static_cast<std::int64_t>(cx)),
-                                                    static_cast<std::uint64_t>(static_cast<std::int64_t>(cy)),
-                                                    static_cast<std::uint64_t>(static_cast<std::int64_t>(cz)));
-                // The cell's point: anywhere in it, 16 bits of the hash per axis.
-                const double qx = cx + (static_cast<double>(h & 0xFFFFu) + 0.5) * (1.0 / 65536.0) - sx;
-                const double qy = cy + (static_cast<double>((h >> 16) & 0xFFFFu) + 0.5) * (1.0 / 65536.0) - sy;
-                const double qz = cz + (static_cast<double>((h >> 32) & 0xFFFFu) + 0.5) * (1.0 / 65536.0) - sz;
-                const double d = qx * qx + qy * qy + qz * qz;
-                if (d < d1) {
-                    d2 = d1;
-                    d1 = d;
-                } else if (d < d2) {
-                    d2 = d;
-                }
-            }
-        }
     }
 }
 
@@ -341,19 +344,108 @@ inline void cells_scan(double sx, double sy, double sz, std::uint64_t seed, int 
 /// cell's nearest face away, and where the second nearest found is farther than that, the 125 cells around s (the
 /// second nearest is within 1 + sqrt(3) / 2 < 2 of s, a point outside those at least 2). So F1 and F2 are the true
 /// distances: continuous and 1-Lipschitz. Double, + - * / sqrt floor and integer hashing (ADR 0043).
-inline double cells_value(double sx, double sy, double sz, std::uint64_t seed) {
-    double d1 = 0.0, d2 = 0.0;
-    cells_scan(sx, sy, sz, seed, 1, d1, d2);
-    const double fx = sx - std::floor(sx);
-    const double fy = sy - std::floor(sy);
-    const double fz = sz - std::floor(sz);
-    const double edge = std::min(std::min(std::min(fx, 1.0 - fx), std::min(fy, 1.0 - fy)), std::min(fz, 1.0 - fz));
-    const double out = 1.0 + edge;
-    if (d2 > out * out) {
-        cells_scan(sx, sy, sz, seed, 2, d1, d2);
+/// Its evaluation: the points of the 5 x 5 x 5 cells around one base cell (z then y then x), for the samples of a
+/// batch that share it (nearly all of a chunk's), hashed once; the inner 27 at once, the rest when a sample needs
+/// them.
+struct CellPoints {
+    bool valid = false;
+    bool outer = false;  ///< the 98 outside the inner 27 are filled too
+    double bx = 0.0, by = 0.0, bz = 0.0;
+    std::array<double, 125> px{}, py{}, pz{};
+
+    void point(std::uint64_t seed, int dx, int dy, int dz) {
+        const double cx = bx + dx;
+        const double cy = by + dy;
+        const double cz = bz + dz;
+        const std::uint64_t h = veach::hash(seed, static_cast<std::uint64_t>(static_cast<std::int64_t>(cx)),
+                                            static_cast<std::uint64_t>(static_cast<std::int64_t>(cy)),
+                                            static_cast<std::uint64_t>(static_cast<std::int64_t>(cz)));
+        const std::size_t k = static_cast<std::size_t>(((dz + 2) * 5 + (dy + 2)) * 5 + (dx + 2));
+        px[k] = cx + (static_cast<double>(h & 0xFFFFu) + 0.5) * (1.0 / 65536.0);
+        py[k] = cy + (static_cast<double>((h >> 16) & 0xFFFFu) + 0.5) * (1.0 / 65536.0);
+        pz[k] = cz + (static_cast<double>((h >> 32) & 0xFFFFu) + 0.5) * (1.0 / 65536.0);
     }
-    return std::sqrt(d2) - std::sqrt(d1);
-}
+    void fill(double x, double y, double z, std::uint64_t seed) {
+        valid = true;
+        outer = false;
+        bx = x;
+        by = y;
+        bz = z;
+        for (int dz = -1; dz <= 1; ++dz) {
+            for (int dy = -1; dy <= 1; ++dy) {
+                for (int dx = -1; dx <= 1; ++dx) {
+                    point(seed, dx, dy, dz);
+                }
+            }
+        }
+    }
+    void fill_outer(std::uint64_t seed) {
+        outer = true;
+        for (int dz = -2; dz <= 2; ++dz) {
+            for (int dy = -2; dy <= 2; ++dy) {
+                for (int dx = -2; dx <= 2; ++dx) {
+                    if (std::abs(dx) == 2 || std::abs(dy) == 2 || std::abs(dz) == 2) {
+                        point(seed, dx, dy, dz);
+                    }
+                }
+            }
+        }
+    }
+    /// The nearest two squared distances from s to the points of the cells within `reach` (1 or 2) of the base cell.
+    void scan(double sx, double sy, double sz, int reach, double& d1, double& d2) const {
+        d1 = 1.0e30;
+        d2 = 1.0e30;
+        for (int dz = -reach; dz <= reach; ++dz) {
+            for (int dy = -reach; dy <= reach; ++dy) {
+                for (int dx = -reach; dx <= reach; ++dx) {
+                    const std::size_t k = static_cast<std::size_t>(((dz + 2) * 5 + (dy + 2)) * 5 + (dx + 2));
+                    const double qx = px[k] - sx;
+                    const double qy = py[k] - sy;
+                    const double qz = pz[k] - sz;
+                    const double d = qx * qx + qy * qy + qz * qz;
+                    if (d < d1) {
+                        d2 = d1;
+                        d1 = d;
+                    } else if (d < d2) {
+                        d2 = d;
+                    }
+                }
+            }
+        }
+    }
+    /// F2 - F1 at s (its base cell this one).
+    [[nodiscard]] double value(double sx, double sy, double sz, std::uint64_t seed) {
+        double d1 = 0.0, d2 = 0.0;
+        scan(sx, sy, sz, 1, d1, d2);
+        const double fx = sx - std::floor(sx);
+        const double fy = sy - std::floor(sy);
+        const double fz = sz - std::floor(sz);
+        const double edge = std::min(std::min(std::min(fx, 1.0 - fx), std::min(fy, 1.0 - fy)), std::min(fz, 1.0 - fz));
+        const double out = 1.0 + edge;
+        if (d2 > out * out) {
+            if (!outer) {
+                fill_outer(seed);
+            }
+            scan(sx, sy, sz, 2, d1, d2);
+        }
+        return std::sqrt(d2) - std::sqrt(d1);
+    }
+};
+
+/// veach:cells@1 over many samples, reusing each base cell's points while consecutive samples share it.
+struct CellsBatch {
+    CellPoints points;
+    std::uint64_t seed = 0;
+    [[nodiscard]] double value(double sx, double sy, double sz) {
+        const double bx = std::floor(sx);
+        const double by = std::floor(sy);
+        const double bz = std::floor(sz);
+        if (!points.valid || bx != points.bx || by != points.by || bz != points.bz) {
+            points.fill(bx, by, bz, seed);
+        }
+        return points.value(sx, sy, sz, seed);
+    }
+};
 
 template <class Domain>
 void cells_kernel(const Batch& b, bool sphere, float* __restrict out, std::size_t n, const std::uint32_t* payload);
@@ -363,8 +455,9 @@ void cells_kernel<FaceDomain>(const Batch& b, bool /*sphere*/, float* __restrict
                               const std::uint32_t* payload) {
     const double f = as_float(payload[0]);
     const std::uint64_t seed = std::uint64_t{payload[1]} | (std::uint64_t{payload[2]} << 32);
+    CellsBatch cells{.seed = seed};
     for (std::size_t i = 0; i < n; ++i) {
-        out[i] = static_cast<float>(cells_value(b.x[i] * f, b.y[i] * f, b.z[i] * f, seed));
+        out[i] = static_cast<float>(cells.value(b.x[i] * f, b.y[i] * f, b.z[i] * f));
     }
 }
 
@@ -376,8 +469,9 @@ void cells_kernel<LatticeDomain>(const Batch& b, bool sphere, float* __restrict 
     const double* px = sphere ? b.sx : b.px;
     const double* py = sphere ? b.sy : b.py;
     const double* pz = sphere ? b.sz : b.pz;
+    CellsBatch cells{.seed = seed};
     for (std::size_t i = 0; i < n; ++i) {
-        out[i] = static_cast<float>(cells_value(px[i] * f, py[i] * f, pz[i] * f, seed));
+        out[i] = static_cast<float>(cells.value(px[i] * f, py[i] * f, pz[i] * f));
     }
 }
 

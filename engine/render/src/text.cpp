@@ -193,20 +193,43 @@ TextLayout layout_text(const ScreenText& text, std::uint32_t target_width, std::
 }
 
 void extract_screen_text(const World& world, RenderWorld& out) {
-    std::vector<std::pair<std::uint64_t, ScreenText>> blocks;
+    struct Found {
+        std::int32_t layer = 0;
+        std::uint64_t id = 0;
+        bool fill = false;
+        std::uint32_t index = 0;
+    };
+    std::vector<Found> found;
+    std::vector<ScreenText> blocks;
+    std::vector<ScreenFill> fills;
     world.each([&](Entity e, const ScreenText& text) {
         if (text.visible && text.opacity > 0.0f && !text.text.empty()) {
-            blocks.emplace_back(e.id(), text);
+            found.push_back({text.layer, e.id(), false, static_cast<std::uint32_t>(blocks.size())});
+            blocks.push_back(text);
         }
     });
-    if (blocks.empty()) {
+    world.each([&](Entity e, const ScreenFill& fill) {
+        if (fill.visible && fill.opacity > 0.0f) {
+            found.push_back({fill.layer, e.id(), true, static_cast<std::uint32_t>(fills.size())});
+            fills.push_back(fill);
+        }
+    });
+    if (found.empty()) {
         return;
     }
-    std::ranges::sort(blocks, {}, &std::pair<std::uint64_t, ScreenText>::first);
+    std::ranges::sort(
+        found, [](const Found& a, const Found& b) { return a.layer != b.layer ? a.layer < b.layer : a.id < b.id; });
     TextFrame& frame = out.emplace<TextFrame>();
     frame.blocks.reserve(blocks.size());
-    for (auto& [id, text] : blocks) {
-        frame.blocks.push_back(std::move(text));
+    frame.fills.reserve(fills.size());
+    for (const Found& f : found) {
+        if (f.fill) {
+            frame.order.push_back({true, static_cast<std::uint32_t>(frame.fills.size())});
+            frame.fills.push_back(fills[f.index]);
+        } else {
+            frame.order.push_back({false, static_cast<std::uint32_t>(frame.blocks.size())});
+            frame.blocks.push_back(std::move(blocks[f.index]));
+        }
     }
 }
 
@@ -241,10 +264,19 @@ struct TextRenderer::Impl {
         }
     }
 
-    /// The quads of every block, in order: each block's panel, then its glyphs' shadows, then its glyphs.
+    /// The quads of every block and fill, in order: a fill's one quad over the target; each block's panel, then its
+    /// glyphs' shadows, then its glyphs.
     void build(const TextFrame& frame, std::uint32_t width, std::uint32_t height) {
         staging.clear();
-        for (const ScreenText& block : frame.blocks) {
+        for (const TextFrame::Item& item : frame.order) {
+            if (item.fill) {
+                const ScreenFill& fill = frame.fills[item.index];
+                staging.push_back({.rect = {0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height)},
+                                   .color = {math::clamp(fill.color, math::vec3(0.0f), math::vec3(1.0f)),
+                                             std::clamp(fill.opacity, 0.0f, 1.0f)}});
+                continue;
+            }
+            const ScreenText& block = frame.blocks[item.index];
             const TextLayout layout = layout_text(block, width, height);
             if (layout.glyphs.empty()) {
                 continue;
@@ -336,7 +368,7 @@ Result<> TextRenderer::prepare(rhi::Device& device) {
 
 void TextRenderer::record(RenderGraph& graph, const FrameContext& frame) {
     const TextFrame* text = frame.world.get<TextFrame>();
-    if (text == nullptr || text->blocks.empty() || frame.width == 0 || frame.height == 0) {
+    if (text == nullptr || text->order.empty() || frame.width == 0 || frame.height == 0) {
         return;
     }
     VEACH_ZONE("text overlay: record");

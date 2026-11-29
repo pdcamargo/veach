@@ -1,6 +1,6 @@
 # Scatter: vegetation, rocks and ground cover on bodies
 
-**Status:** Implemented (first version; follow-ups in the backlog)
+**Status:** Implemented (first version; follow-ups in the backlog; canonical colliders for simulated bodies, VCH-199)
 **Area:** nature, runtime, render, space
 **Owner:** dev lead
 
@@ -25,6 +25,12 @@ agrees across machines. VCH-159, VCH-184, VCH-181, VCH-177, VCH-178, VCH-180 (fa
   cross-fade with the terrain's dither.
 - `collides` instances near a viewer MUST become entities with colliders where the frame simulates physics, and go
   back to data when the viewer leaves.
+- The bodies a game simulates MUST collide with `collides` instances canonically ([ADR 0128](../../adr/0128-scatter-colliders-follow-the-simulated-bodies.md)):
+  `ScatterBodies::update_colliders(frame, physics, scene, probes)` in the fixed step gives every such instance within
+  `ScatterCollision::radius_m` of a probe's path (its velocity over `lookahead_s`) a static collider (a trunk capsule
+  `trunk_height` of the tree's size, a sphere for a rock), placing the cells it needs on the spot, in instance-id
+  order; never from the camera or the frame rate. A frame with a `ScatterCollision` gets no colliders from the
+  viewers' promotion.
 - A removal MUST be a canonical edit in a hashed journal that every tier and every later placement respects.
 - Ground cover MUST cover the ground continuously near the camera, vary in color in patches, thin with distance and
   sit on the ground as drawn.
@@ -65,6 +71,10 @@ camera.set(veach::ContactShadows{.length_m = 0.6f});
   the journal hash is committed; a frame without scatter is `scatter.unknown_body`.
 - **scatter.AC7** — The planet lab shows the temperate planet's meadow, forest, desert and alien flora from the ground,
   200 m, 2 km and orbit (screenshots in the findings).
+- **scatter.AC8** — `update_colliders` gives exactly the trees within 30 m of a probe at rest a collider (a ray across
+  a trunk hits it), in ascending ids, and does nothing on a repeat; a probe at 100 m/s gets the trees 90 m ahead of
+  it and not those behind; a harvest drops its collider; `enabled = false` drops all; two fresh engines make the same
+  colliders; a 20 t box at 100 m/s at a trunk 150 m ahead finds it promoted 60 m out and stops at it.
 
 ## Out of scope
 

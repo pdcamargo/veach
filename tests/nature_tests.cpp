@@ -15,7 +15,11 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <algorithm>
+#include <chrono>
 #include <cstring>
+#include <format>
+#include <vector>
 #include <map>
 #include <string>
 
@@ -119,6 +123,30 @@ TEST_CASE("[nature.AC4] LODs shrink, keep their materials and are valid runtime 
             }
         }
         CHECK(model->lods.front().triangle_count() > model->lods.back().triangle_count());
+    }
+}
+
+TEST_CASE("[nature.AC4] generation time and triangles per LOD (printed with VEACH_PRINT_NATURE_STATS=1)") {
+    if (!test::env_is_one("VEACH_PRINT_NATURE_STATS")) {
+        return;
+    }
+    std::printf(
+        "| preset | generator | LOD 0 | LOD 1 | LOD 2 | LOD 3 | generate, ms (median of 5) "
+        "|\n|---|---|---|---|---|---|---|\n");
+    for (const nature::Preset& p : nature::presets()) {
+        std::vector<double> ms;
+        nature::Model model;
+        for (int run = 0; run < 5; ++run) {
+            const auto start = std::chrono::steady_clock::now();
+            model = *nature::builtin_generators().generate(p.generator, preset_params(p), 7);
+            ms.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+        }
+        std::ranges::sort(ms);
+        std::string lods;
+        for (std::size_t i = 0; i < 4; ++i) {
+            lods += i < model.lods.size() ? std::format("{} | ", model.lods[i].triangle_count()) : std::string("- | ");
+        }
+        std::printf("| %s | %s | %s%.2f |\n", p.id.c_str(), p.generator.c_str(), lods.c_str(), ms[2]);
     }
 }
 

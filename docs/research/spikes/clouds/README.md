@@ -94,6 +94,14 @@ scene, rain particles unrelated to the clouds.
 6. **The aurora was greyed by the display's mesopic shift** (alpha is the metered share); its luminance now rides in the
    distance texture's free channel and is subtracted from the metered share.
 
+6. **The first version flattened the deck from above** (the coordinator's review): bisected by turning each change
+   off. Neither the closure over rain nor the soft far tops nor the budget fill did it; the old empty skip did: its
+   long strides landed inside a cloud at a random depth, and the march then showed the light a hundred meters in
+   (darker, varied: the cells and their relief). Finding the surface exactly showed only its sunlit skin. The view's
+   extinction now saturates at the depth light diffuses out of (about 250 m at s = 0.1), which brings the cells and
+   relief back without the holes; the closure over rain became a deck under the towers, and far cumulonimbus keep
+   towers and lumpy anvils (they had read as smooth discs and rings).
+
 ### Screenshots
 
 Release build, 1280 × 720. Lab shots: the Sky's flat world (s_a = 1) with a `Clouds` component. Planet shots: the
@@ -172,6 +180,7 @@ Before (the playtest's build) on the left, after on the right; 1280 × 720 halve
 - `r3_climb_s1.png`: s = 1 at 5, 15, 40, 66 and 99 km (the top of its air).
 - `r3_storm.png`: the storm bookmark looking up (top) and as it starts (bottom).
 - `r3_forced.png`: each forced weather at the default start: clear, partly cloudy, overcast, rain, thunderstorm, snow.
+- `r3_limb.png`: the limb at 10, 21 and 31 km at s = 0.1, cropped and zoomed 2x: the hard white line, then without it.
 
 ![climb](r3_climb_s0.1.png)
 ![storm](r3_storm.png)
@@ -179,7 +188,6 @@ Before (the playtest's build) on the left, after on the right; 1280 × 720 halve
 
 ### Still
 
-Foliage sparkles under an overcast (temporal AA resolves leaves against the clear sky before the clouds are
-composited), a storm's rain haze (the weather's visibility is not drawn), an even grey storm base, snow that builds up
-over seconds, lightning, and a deck seen from above that is whiter and flatter than before (it is no longer skipped;
-its texture comes from the cover's structure alone): VCH-202 and VCH-190 round 4. GPU cost not measured (looks first; VCH-170).
+Fewer but still some sparkles in foliage under an overcast (the composite now replaces the clear sky temporal AA
+mixed into silhouettes; with temporal upsampling some leaf pixels hold sky the composite cannot tell from leaf), a storm's rain haze (the weather's visibility is not drawn), an even grey storm base, snow that builds up
+over seconds, and lightning: VCH-202 and VCH-190 round 4. GPU cost not measured (looks first; VCH-170).

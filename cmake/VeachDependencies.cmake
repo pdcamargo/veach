@@ -163,7 +163,8 @@ set_target_properties(veach_bc7enc PROPERTIES FOLDER "third_party")
 
 # enkiTS (zlib): the task scheduler behind veach::JobSystem (docs/adr/0073-job-system-enkits.md). Private to
 # veach_core: no engine header includes it. Only TaskScheduler.cpp is built (no C interface, no examples), with the
-# default three priorities set explicitly so every translation unit agrees on the size of its task types.
+# four priorities (veach::JobPriority, VCH-170) set explicitly so every translation unit agrees on the size of its
+# task types.
 CPMAddPackage(
     NAME enkits
     VERSION 1.12
@@ -173,7 +174,7 @@ CPMAddPackage(
 find_package(Threads REQUIRED)
 add_library(veach_enkits STATIC "${enkits_SOURCE_DIR}/src/TaskScheduler.cpp")
 target_include_directories(veach_enkits SYSTEM PUBLIC "${enkits_SOURCE_DIR}/src")
-target_compile_definitions(veach_enkits PUBLIC ENKITS_TASK_PRIORITIES_NUM=3)
+target_compile_definitions(veach_enkits PUBLIC ENKITS_TASK_PRIORITIES_NUM=4)
 target_link_libraries(veach_enkits PUBLIC Threads::Threads)
 set_target_properties(veach_enkits PROPERTIES FOLDER "third_party")
 

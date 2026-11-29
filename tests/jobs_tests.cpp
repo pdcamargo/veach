@@ -133,6 +133,49 @@ TEST_CASE("[jobs.AC2] chunks are fixed by count and grain, not by the thread cou
           42);
 }
 
+TEST_CASE("[jobs.AC7] the main thread's waits never run streaming or background jobs, and done() polls a group") {
+    JobSystem jobs(4);
+    const std::thread::id main_thread = std::this_thread::get_id();
+    std::atomic<bool> release{false};
+    std::atomic<int> on_main{0};
+    // Long jobs, more than there are workers: they hold until released (or two seconds, so a failure cannot hang).
+    const auto hold = [&] {
+        if (std::this_thread::get_id() == main_thread) {
+            ++on_main;
+        }
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (!release.load() && std::chrono::steady_clock::now() < until) {
+            std::this_thread::yield();
+        }
+    };
+    TaskGroup background(jobs, JobPriority::background);
+    TaskGroup streaming(jobs, JobPriority::streaming);
+    for (int i = 0; i < 6; ++i) {
+        background.run("hold", hold);
+        streaming.run("hold", hold);
+    }
+    CHECK_FALSE(background.done());
+    // The frame's work completes on the main thread while every worker holds a long job, without taking one.
+    std::vector<std::uint64_t> out(4096);
+    jobs.parallel_for("frame", out.size(), 16, [&](std::size_t begin, std::size_t end) {
+        for (std::size_t i = begin; i < end; ++i) {
+            out[i] = veach::hash(seed, i);
+        }
+    });
+    CHECK(out[4095] == veach::hash(seed, std::size_t{4095}));
+    TaskGroup frame(jobs);
+    std::atomic<int> quick{0};
+    frame.run("quick", [&] { ++quick; });
+    frame.wait();
+    CHECK(quick.load() == 1);
+    CHECK(on_main.load() == 0);
+    release = true;
+    streaming.wait();
+    background.wait();
+    CHECK(background.done());
+    CHECK(streaming.done());
+}
+
 TEST_CASE("[jobs.AC3] jobs run nested parallel_for and task groups, and waits return when all are done") {
     JobSystem jobs(4);
     // A parallel_for whose chunks each run a parallel_for.

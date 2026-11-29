@@ -21,7 +21,12 @@
 //   parallel_for or TaskGroup (the waiting thread runs other jobs meanwhile).
 // - Jobs must not throw: an exception escaping a job terminates the process.
 // - With one thread (--jobs 1) there are no workers: parallel_for runs the chunks in order on the caller, and
-//   TaskGroup jobs run when the group is waited on.
+//   TaskGroup jobs run when the group is waited on (or asked whether it is done).
+// - Priorities (JobPriority): workers run higher ones first, and a thread waiting (on a parallel_for or a group)
+//   runs only jobs at the priority it waits at or above. A parallel_for runs at its caller's: from the main
+//   thread, normal; inside a streaming or background job, that job's. Jobs of several milliseconds collected next
+//   frame (chunk meshing, scatter cells) are `streaming`; work that may span frames (a weather map) is `background`,
+//   polled with done(). So the frame's own parallel loops never wait behind any of them.
 
 #include <cstddef>
 #include <cstdint>
@@ -34,6 +39,11 @@
 #include <vector>
 
 namespace veach {
+
+/// A TaskGroup's priority, highest first. Normal: the frame's work, waited on within the frame (physics). Soon: work
+/// the next frames need, polled (a streaming prefetch). Streaming: jobs of several milliseconds collected an update
+/// later (chunk meshing, scatter cells). Background: work that may span frames (a weather map, a bake).
+enum class JobPriority : std::uint8_t { normal, soon, streaming, background };
 
 /// The most threads a job system may have.
 inline constexpr std::uint32_t max_job_threads = 256;
@@ -132,7 +142,7 @@ private:
 /// destructor waits.
 class TaskGroup {
 public:
-    explicit TaskGroup(JobSystem& jobs);
+    explicit TaskGroup(JobSystem& jobs, JobPriority priority = JobPriority::normal);
     ~TaskGroup();
     TaskGroup(const TaskGroup&) = delete;
     TaskGroup& operator=(const TaskGroup&) = delete;
@@ -143,9 +153,13 @@ public:
     void run(std::string_view label, std::function<void()> job);
     /// Returns once every job queued so far, and every job those jobs queued, has finished.
     void wait();
+    /// True once every job queued so far has finished; never blocks on a running job (with one thread, it runs the
+    /// queued jobs). The thread that created the group polls it.
+    [[nodiscard]] bool done();
 
 private:
     JobSystem& jobs_;
+    JobPriority priority_;
     std::mutex mutex_;
     std::vector<std::unique_ptr<detail::GroupJob>> jobs_queued_;
 };

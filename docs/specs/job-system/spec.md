@@ -25,6 +25,10 @@ Backlog: VCH-015.
   and combine reduction results in chunk order on the calling thread.
 - MUST let jobs run nested `parallel_for` calls and task groups, and let jobs add jobs to a group being waited on.
 - MUST finish every job before the engine tears down the world, and join the workers after every other subsystem.
+- MUST run task groups at a priority (`JobPriority`: normal, soon, streaming, background; VCH-170), higher first;
+  a `parallel_for` runs at its caller's (the main thread's: normal). A thread waiting runs only jobs at its own
+  priority or above, so the main thread's waits never pick up a long streaming or background job; `done()` polls a
+  group without blocking.
 - MUST NOT let anything under `engine/`, `space/`, `apps/` or `tools/` start threads other than through the job
   system, except the MCP server's stdin reader (`check_repo.py`).
 - MUST name each worker and zone each job in Tracy builds.
@@ -70,6 +74,9 @@ veach-lab --jobs 1 ...      # single-threaded: every job on the main thread, in 
 - **jobs.AC5**: The engine provides the job system from the `jobs` init step (second), finishes running jobs
   before `shutdown ecs`, and shuts the job system down second to last.
 - **jobs.AC6**: Canonical floating point (dmath, subnormals) gives the same bits on workers as on the main thread.
+- **jobs.AC7**: With every worker busy on long streaming and background jobs, the main thread's `parallel_for` and a
+  normal group's wait complete without running one of them; `done()` is false while a group's jobs run and true
+  after.
 
 `veach-bench-jobs` (release) prints ms and speedup per thread count for the canonical workload at 10⁷ items and
 exits 1 if any result differs.

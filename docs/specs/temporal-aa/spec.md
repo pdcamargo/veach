@@ -87,7 +87,7 @@ VEACH_DISABLE_TAA=1 veach-lab ...   # every camera without TAA (the goldens)
 
 ## Out of scope
 
-- Upscaling of any kind (ADR 0061). A spatial render scale for the M1 tier waits on ADR 0064.
+- Upscaling: the [render scale](../render-scale/spec.md) spec ([ADR 0128](../../adr/0128-render-scale-and-dynamic-resolution.md)) builds temporal upsampling on this resolve.
 - Folding the sharpening into the display pass (0.08 ms at 1080p), packing the history ids smaller, and a per-material
   "reactive" mask for transparency and particles when those exist: VCH-145.
 - GTAO's temporal filter and cloud reprojection reuse the same motion vectors and blackboard; they come with those

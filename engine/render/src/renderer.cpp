@@ -248,9 +248,96 @@ float halton(std::uint32_t index, std::uint32_t base) {
 
 }  // namespace
 
-math::vec2 taa_jitter(std::uint64_t frame) {
-    const auto index = static_cast<std::uint32_t>(frame % 8) + 1;
+math::vec2 taa_jitter(std::uint64_t frame, std::uint32_t period) {
+    const auto index = static_cast<std::uint32_t>(frame % std::max(period, 1u)) + 1;
     return {halton(index, 2) - 0.5f, halton(index, 3) - 0.5f};
+}
+
+std::uint32_t taa_jitter_period(float render_scale) {
+    return render_scale >= 1.0f ? 8u : 16u;
+}
+
+std::pair<std::uint32_t, std::uint32_t> scaled_size(std::uint32_t width, std::uint32_t height, float scale) {
+    const auto side = [&](std::uint32_t n) {
+        const auto scaled = static_cast<std::uint32_t>(std::lround(static_cast<double>(n) * scale));
+        return std::clamp(scaled, 1u, std::max(n, 1u));
+    };
+    return {side(width), side(height)};
+}
+
+namespace {
+
+constexpr float lowest_render_scale = 0.25f;
+
+/// The lowest scale the settings allow: dynamic's min_scale, or the engine's floor.
+float lowest_scale(const RenderScale& settings) {
+    const float lowest = settings.mode == RenderScaleMode::dynamic ? settings.min_scale : lowest_render_scale;
+    return std::clamp(std::isfinite(lowest) ? lowest : 1.0f, lowest_render_scale, 1.0f);
+}
+
+/// `scale` on the 2.5% grid (rounded down: a quantized scale never exceeds what was asked).
+float quantized(float scale) {
+    return std::floor(scale / render_scale_step + 1e-3f) * render_scale_step;
+}
+
+}  // namespace
+
+float render_scale_cap(const RenderScale& settings, float pixels_per_point) {
+    float cap = settings.mode == RenderScaleMode::dynamic ? settings.max_scale : 1.0f;
+    cap = std::isfinite(cap) ? std::min(cap, 1.0f) : 1.0f;
+    if (settings.max_pixels_per_point > 0.0f && pixels_per_point > settings.max_pixels_per_point) {
+        cap = std::min(cap, settings.max_pixels_per_point / pixels_per_point);
+    }
+    return std::max(cap, lowest_scale(settings));
+}
+
+float next_dynamic_scale(DynamicScale& state, const RenderScale& settings, float cap, double gpu_ms) {
+    const float lowest = std::min(lowest_scale(settings), cap);
+    if (state.scale <= 0.0f) {
+        const float start = std::isfinite(settings.scale) ? settings.scale : 1.0f;
+        state.scale = std::clamp(quantized(start), lowest, cap);
+        state.skip = dynamic_scale_latency;
+        state.samples.clear();
+        return state.scale;
+    }
+    // The bounds moved (a setting changed, the window went to another display): follow at once.
+    const float bounded = std::clamp(state.scale, lowest, cap);
+    if (bounded != state.scale) {
+        state.scale = bounded;
+        state.skip = dynamic_scale_latency;
+        state.samples.clear();
+        return state.scale;
+    }
+    if (!(gpu_ms > 0.0) || !std::isfinite(gpu_ms)) {
+        return state.scale;
+    }
+    if (state.skip > 0) {
+        --state.skip;  // a frame rendered before the last change, or still in flight
+        return state.scale;
+    }
+    state.samples.push_back(gpu_ms);
+    if (state.samples.size() < dynamic_scale_window) {
+        return state.scale;
+    }
+    std::ranges::nth_element(state.samples, state.samples.begin() + dynamic_scale_window / 2);
+    const double median = state.samples[dynamic_scale_window / 2];
+    state.samples.clear();
+    const double target = std::max(static_cast<double>(settings.target_ms), 1.0);
+    if (median <= target && median >= dynamic_scale_raise_below * target) {
+        return state.scale;  // the dead band: hold
+    }
+    // The GPU time taken as proportional to the pixels shaded: the scale that would cost the aim.
+    const auto ideal = static_cast<float>(state.scale * std::sqrt(dynamic_scale_aim * target / median));
+    float next = median > target ? std::max(ideal, state.scale - 0.1f) : std::min(ideal, state.scale + 0.05f);
+    next = std::clamp(median > target ? quantized(next) : quantized(next + 1e-4f), lowest, cap);
+    if (median > target && next >= state.scale) {
+        next = std::max(state.scale - render_scale_step, lowest);  // over budget: at least a step down
+    }
+    if (next != state.scale) {
+        state.scale = next;
+        state.skip = dynamic_scale_latency;
+    }
+    return state.scale;
 }
 
 math::mat4 jittered_view_projection(const math::mat4& view_projection, math::vec2 jitter, std::uint32_t width,
@@ -296,10 +383,15 @@ Renderer::Renderer(rhi::Device& device) : device_(device), pool_(device), readba
             const NativeWindowHandle handle = native_window_handle(world, e);
             out.target_width = handle.width != 0 ? handle.width : window.width;
             out.target_height = handle.height != 0 ? handle.height : window.height;
+            out.pixels_per_point = handle.width != 0 && window.width != 0
+                                       ? static_cast<float>(handle.width) / static_cast<float>(window.width)
+                                       : 1.0f;
         });
     });
-    add_extractor("views", [no_taa = env_is_one("VEACH_DISABLE_TAA"), no_bloom = env_is_one("VEACH_DISABLE_BLOOM")](
-                               const World& world, RenderWorld& out) {
+    const float forced_scale =
+        static_cast<float>(std::strtod(env("VEACH_RENDER_SCALE").value_or("0").c_str(), nullptr));
+    add_extractor("views", [no_taa = env_is_one("VEACH_DISABLE_TAA"), no_bloom = env_is_one("VEACH_DISABLE_BLOOM"),
+                            forced_scale](const World& world, RenderWorld& out) {
         const auto [width, height] = target_size(out);
         const float aspect = static_cast<float>(width) / static_cast<float>(height);
         std::vector<std::pair<std::uint64_t, const Camera*>> cameras;
@@ -374,6 +466,12 @@ Renderer::Renderer(rhi::Device& device) : device_(device), pool_(device), readba
             }
             if (no_bloom || view.photo_mode) {
                 view.bloom.intensity = 0.0f;
+            }
+            if (const RenderScale* scale = world.entity(id).try_get<RenderScale>()) {
+                view.render_scale_settings = *scale;
+            }
+            if (forced_scale > 0.0f) {  // VEACH_RENDER_SCALE=s: every camera at s, fixed, uncapped (comparisons)
+                view.render_scale_settings = {.scale = forced_scale, .max_pixels_per_point = 0.0f};
             }
             const AntiAliasing* aa = world.entity(id).try_get<AntiAliasing>();
             view.temporal_aa = !no_taa && !view.photo_mode && (aa == nullptr || aa->temporal);
@@ -604,6 +702,8 @@ void Renderer::render() {
     last_wait_ms_ = ms_since(waited);
     readbacks_.deliver();  // frame N - frames_in_flight's readbacks: begin_frame has waited for that frame
 
+    resolve_render_scale();
+
     RenderGraph graph(device_, &pool_);
     const GraphResource color = graph.import(scene_color_, "scene_color", scene_color_state_);
     graph.add_graphics_pass(
@@ -720,6 +820,56 @@ void Renderer::render() {
     if (capture) {
         device_.wait(submission);
         finish_capture(width, height);
+    }
+}
+
+void Renderer::resolve_render_scale() {
+    // Dynamic resolution adapts only while frames reach a window (headless runs stay reproducible), unless asked.
+    static const bool adapt_headless = env_is_one("VEACH_RENDER_SCALE_ADAPT");
+    const bool presenting = surface_.is_valid() || adapt_headless;
+    const double gpu_ms = device_.last_frame_gpu_ms();
+    for (std::size_t i = 0; i < render_world_.views.size(); ++i) {
+        RenderView& view = render_world_.views[i];
+        const RenderScale& settings = view.render_scale_settings;
+        const float cap = render_scale_cap(settings, render_world_.pixels_per_point);
+        float scale = 1.0f;
+        const bool upsampled = view.temporal_aa && !view.photo_mode;
+        const bool dynamic = upsampled && settings.mode == RenderScaleMode::dynamic;
+        if (dynamic && i == 0) {
+            if (dynamic_scale_.camera != view.camera) {
+                dynamic_scale_ = DynamicScale{.camera = view.camera};
+            }
+            const float before = dynamic_scale_.scale;
+            scale = next_dynamic_scale(dynamic_scale_, settings, cap,
+                                       presenting ? gpu_ms : 0.0);  // headless: no samples, so it holds
+            if (before > 0.0f && scale != before) {
+                log::debug("render", "render scale {:.3f} -> {:.3f} (gpu {:.2f} ms, target {:.2f})", before, scale,
+                           gpu_ms, settings.target_ms);
+            }
+        } else if (upsampled) {
+            scale =
+                std::clamp(quantized(std::isfinite(settings.scale) ? settings.scale : 1.0f), lowest_render_scale, cap);
+        }
+        const auto [w, h] = scaled_size(view.width, view.height, scale);
+        view.render_scale = (w == view.width && h == view.height) ? 1.0f : scale;
+        view.render_width = w;
+        view.render_height = h;
+        if (view.temporal_aa) {
+            view.jitter = taa_jitter(render_world_.frame, taa_jitter_period(view.render_scale));
+        }
+        if (i == 0) {
+            render_scale_status_ = {.mode = dynamic ? RenderScaleMode::dynamic : RenderScaleMode::fixed,
+                                    .scale = view.render_scale,
+                                    .width = w,
+                                    .height = h,
+                                    .output_width = view.width,
+                                    .output_height = view.height,
+                                    .adapting = dynamic && presenting};
+        }
+    }
+    if (render_world_.views.empty() ||
+        render_world_.views.front().render_scale_settings.mode != RenderScaleMode::dynamic) {
+        dynamic_scale_ = {};
     }
 }
 
@@ -849,6 +999,15 @@ RenderModule::RenderModule(World& world) {
         .member(&PhotoMode::max_bounces, "max_bounces")
         .add<Scriptable>();
     world.component<AntiAliasing>().member(&AntiAliasing::temporal, "temporal").add<Scriptable>();
+    world.component<RenderScaleMode>();
+    world.component<RenderScale>()
+        .member(&RenderScale::mode, "mode")
+        .member(&RenderScale::scale, "scale")
+        .member(&RenderScale::min_scale, "min_scale")
+        .member(&RenderScale::max_scale, "max_scale")
+        .member(&RenderScale::target_ms, "target_ms")
+        .member(&RenderScale::max_pixels_per_point, "max_pixels_per_point")
+        .add<Scriptable>();
     world.component<SkyVisibility>()
         .member(&SkyVisibility::visibility, "visibility")
         .member(&SkyVisibility::reach, "reach")

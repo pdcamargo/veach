@@ -2,16 +2,21 @@
 # the scene at the origin, bit for bit). Renders each like golden_test.cmake (shader validation off), then compares the
 # files. Skips like a golden test when the GPU cannot run it, unless VEACH_REQUIRE_GPU=1. With MAX_MEAN (and IMGDIFF,
 # veach-cli) the images need only agree within that mean FLIP: scenes that differ in float rounding (taa.AC4).
+# ENV_B (VAR=value) sets one variable for the second run only: the same script rendered another way (rscale.AC5).
 #   cmake -DLAB=... -DRHI=metal -DSCRIPT_A=... -DSCRIPT_B=... -DOUT=<prefix> [-DFRAMES=3] [-DIMGDIFF=... -DMAX_MEAN=x]
-#         -P same_image_test.cmake
+#         [-DMAX_P999=x] [-DMAX_OUTLIERS=n] [-DENV_B=VAR=value] -P same_image_test.cmake
 
 if(NOT DEFINED FRAMES)
     set(FRAMES 3)
 endif()
 set(ENV{MTL_SHADER_VALIDATION} 0)
 foreach(which A B)
+    set(env_prefix "")
+    if(which STREQUAL "B" AND DEFINED ENV_B)
+        set(env_prefix "${CMAKE_COMMAND}" -E env "${ENV_B}")
+    endif()
     execute_process(
-        COMMAND "${LAB}" --rhi ${RHI} --headless --frames ${FRAMES} --script "${SCRIPT_${which}}"
+        COMMAND ${env_prefix} "${LAB}" --rhi ${RHI} --headless --frames ${FRAMES} --script "${SCRIPT_${which}}"
                 --screenshot "${OUT}.${which}.png"
         TIMEOUT 100
         RESULT_VARIABLE render_result
@@ -29,7 +34,14 @@ foreach(which A B)
     endif()
 endforeach()
 if(DEFINED MAX_MEAN)
-    execute_process(COMMAND "${IMGDIFF}" imgdiff "${OUT}.A.png" "${OUT}.B.png" --max-mean ${MAX_MEAN}
+    set(limits --max-mean ${MAX_MEAN})
+    if(DEFINED MAX_P999)
+        list(APPEND limits --max-p999 ${MAX_P999})
+    endif()
+    if(DEFINED MAX_OUTLIERS)
+        list(APPEND limits --max-outliers ${MAX_OUTLIERS})
+    endif()
+    execute_process(COMMAND "${IMGDIFF}" imgdiff "${OUT}.A.png" "${OUT}.B.png" ${limits}
                     RESULT_VARIABLE close OUTPUT_VARIABLE diff_output ERROR_VARIABLE diff_output)
     if(NOT close EQUAL 0)
         message(FATAL_ERROR "${SCRIPT_A} and ${SCRIPT_B} rendered different images (${OUT}.A.png, ${OUT}.B.png):\n"

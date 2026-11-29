@@ -71,7 +71,7 @@ An ADR records one decision: the context, what we chose, what it costs, and what
 | 0058 | [Physics: Jolt in double precision, one scene per frame, per-body gravity, deterministic collider installs](0058-physics-jolt.md) | Accepted |
 | 0059 | [Gravity, flight and travel: sphere-of-influence gravity, flight-model plug-ins, the travel governor](0059-gravity-flight-travel.md) | Accepted |
 | 0060 | [The real-time renderer: a GPU-driven visibility buffer with clustered lights and forward transparency](0060-gpu-driven-visibility-buffer.md) | Accepted |
-| 0061 | [Temporal accumulation at native resolution; no upscaling](0061-temporal-accumulation-no-upscaling.md) | Accepted |
+| 0061 | [Temporal accumulation at native resolution; no upscaling](0061-temporal-accumulation-no-upscaling.md) | Accepted; native resolution superseded by 0128 |
 | 0062 | [Shadows, ambient light and reflections without ray tracing](0062-shadows-ambient-reflections.md) | Accepted |
 | 0063 | [Astronomical rendering: per-body atmospheres, N suns, distant bodies, starfield, depth and exposure](0063-astronomical-rendering.md) | Accepted |
 | 0064 | [Quality presets never change simulation outcomes](0064-quality-presets.md) | Accepted |
@@ -138,3 +138,4 @@ An ADR records one decision: the context, what we chose, what it costs, and what
 | 0125 | [Rails warp in play: a TimeWarp component, real time for the player's bodies, coasting craft on their ellipse](0125-rails-warp-in-play.md) | Accepted |
 | 0126 | [Frames never wait on streaming: job priorities, background builds, windowed runs take what is done](0126-frames-never-wait-on-streaming.md) | Accepted |
 | 0127 | [Stable foliage: the shadow texel grid anchored near the camera, TAA history kept for still and thin surfaces](0127-stable-foliage-shadow-grid-and-taa-history.md) | Accepted |
+| 0128 | [Render scale with temporal upsampling, and dynamic resolution](0128-render-scale-and-dynamic-resolution.md) | Accepted |

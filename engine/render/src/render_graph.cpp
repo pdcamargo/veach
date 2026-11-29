@@ -108,6 +108,7 @@ Result<rhi::TextureHandle> TransientPool::acquire(const rhi::TextureDesc& desc) 
             e.desc.layers == desc.layers && std::max(1u, e.desc.mip_levels) == std::max(1u, desc.mip_levels) &&
             e.desc.sample_count == desc.sample_count) {
             e.in_use = true;
+            e.last_used = frame_;
             return e.texture;
         }
     }
@@ -115,7 +116,7 @@ Result<rhi::TextureHandle> TransientPool::acquire(const rhi::TextureDesc& desc) 
     if (!texture) {
         return texture;
     }
-    entries_.push_back({desc, *texture, true});
+    entries_.push_back({.desc = desc, .texture = *texture, .in_use = true, .last_used = frame_});
     return *texture;
 }
 
@@ -140,6 +141,14 @@ void TransientPool::release_all() {
     for (Entry& e : entries_) {
         e.in_use = false;
     }
+    std::erase_if(entries_, [&](const Entry& e) {
+        if (frame_ - e.last_used <= keep_frames) {
+            return false;
+        }
+        device_.destroy(e.texture);  // deferred until the frames in flight are done with it
+        return true;
+    });
+    ++frame_;
 }
 
 // ---- RenderGraph -------------------------------------------------------------------------

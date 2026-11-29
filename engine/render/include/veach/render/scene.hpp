@@ -113,6 +113,30 @@ struct AntiAliasing {
     bool temporal = true;  ///< false: no jitter and no history, each frame's image alone (a debug and test view)
 };
 
+/// How a camera's RenderScale picks the internal resolution.
+enum class RenderScaleMode : std::uint8_t {
+    fixed,    ///< always `scale`
+    dynamic,  ///< starts at `scale`, then moves between `min_scale` and `max_scale` to hold `target_ms` of GPU time
+};
+
+/// On a camera entity: the real-time renderer shades the scene at a share of the output resolution and temporal AA
+/// upsamples it to the output with its jittered history (ADR 0128, docs/specs/render-scale/spec.md); everything after
+/// the resolve (the space backdrop, the clouds' composite, bloom, the display transform) and the overlays (the HUD's
+/// text) stay at the output's resolution. `scale` is per axis: 0.75 shades 56% of the pixels. Dynamic mode adjusts it
+/// to the GPU's frame time, in steps of 2.5%, with a dead band and a settling time so it does not pump; it adapts only
+/// while the frame is presented to a window (headless runs keep `scale`, so they stay reproducible). On a high-DPI
+/// window the scale never exceeds `max_pixels_per_point` rendered pixels per window point (a 2x Retina window: 0.75);
+/// it never exceeds 1 (no supersampling). Without temporal AA (or in photo mode) the scale is 1. Without the component
+/// a camera has these defaults: native resolution, capped on high-DPI windows. Visual only. Scriptable.
+struct RenderScale {
+    RenderScaleMode mode = RenderScaleMode::fixed;
+    float scale = 1.0f;                 ///< fixed: the scale; dynamic: where it starts. 0.25 to 1 per axis
+    float min_scale = 0.5f;             ///< dynamic: the lowest it goes
+    float max_scale = 1.0f;             ///< dynamic: the highest it goes
+    float target_ms = 16.6f;            ///< dynamic: the GPU frame time to hold (16.6 for 60 fps, 11.1 for 90)
+    float max_pixels_per_point = 1.5f;  ///< the cap on high-DPI windows; 0: none
+};
+
 /// On a camera entity: how open its surroundings are to the sky (ADR 0082 rule 5, ADR 0091). Air and surfaces nearer
 /// than `reach` receive the sky's light times `visibility`, rising to all of it at twice the reach: caves and
 /// interiors get no aerial-perspective haze and less of the sky's ambient light, and both return through openings.

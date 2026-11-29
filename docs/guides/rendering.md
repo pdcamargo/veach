@@ -361,6 +361,14 @@ renders the goldens with it on WARP, so non-portable Slang fails CI either way.
      little where it moves. A camera turns it off with `AntiAliasing { temporal = false }`, every camera with
      `VEACH_DISABLE_TAA=1`. A feature that reconstructs positions from `depth` uses
      `render::jittered_view_projection(view.view_projection, view.jitter, width, height)`.
+     **Render scale** ([spec](../specs/render-scale/spec.md), [ADR 0128](../adr/0128-render-scale-and-dynamic-resolution.md)):
+     a camera's `RenderScale { mode, scale, min_scale, max_scale, target_ms, max_pixels_per_point }` shades
+     everything before the resolve at `RenderView::render_width` x `render_height` (the jitter is in those pixels) and
+     the resolve upsamples to the output with its history; the passes after it and the overlays run at the output's
+     size. `dynamic` holds `target_ms` of GPU time between the bounds (only while presenting to a window); a high-DPI
+     window is capped at 1.5 rendered pixels per point (75% at 2x); without TAA the scale is 1. The blackboard's
+     `visibility`, `depth` and `motion` are at the internal size. `VEACH_RENDER_SCALE=0.75` forces a fixed scale on
+     every camera (comparisons); MCP `gpu_timings` reports `render_scale`.
   8. `space backdrop` (when there is one); `bloom: down 0..n`, `bloom: up n..0` ([spec](../specs/bloom/spec.md),
      [ADR 0099](../adr/0099-bloom.md)): the glare of a lens, threshold-free and energy-conserving, a 13-tap downsample
      chain from half resolution (Karis's average into level 0) and a tent upsample, its levels weighted by their size

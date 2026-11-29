@@ -102,17 +102,31 @@ struct alignas(16) ShadeParams {
     rhi::DescriptorHandle ambient_occlusion;  ///< with shade_ambient_occlusion (ambient_occlusion.hpp)
     rhi::DescriptorHandle sky_occlusion;      ///< SkyOcclusionFrame, with shade_sky_occlusion (sky_occlusion.hpp)
     rhi::DescriptorHandle contact_shadows;    ///< with shade_contact_shadows (contact_shadows.slang)
+    float gradient_scale = 1.0f;              ///< the render scale: texture gradients for the output's pixels
+    float pad0 = 0.0f;
 };
-static_assert(rhi::parameters_match<ShadeParams>(
-    veach_render_shaders::layout::realtime_shade_bins,
-    {VEACH_PARAM(ShadeParams, inverse_view_projection), VEACH_PARAM(ShadeParams, camera_position),
-     VEACH_PARAM(ShadeParams, visibility), VEACH_PARAM(ShadeParams, radiance), VEACH_PARAM(ShadeParams, instances),
-     VEACH_PARAM(ShadeParams, materials), VEACH_PARAM(ShadeParams, lights), VEACH_PARAM(ShadeParams, sky),
-     VEACH_PARAM(ShadeParams, exposure_state), VEACH_PARAM(ShadeParams, bin_tiles), VEACH_PARAM(ShadeParams, size),
-     VEACH_PARAM(ShadeParams, light_count), VEACH_PARAM(ShadeParams, flags), VEACH_PARAM(ShadeParams, tile_capacity),
-     VEACH_PARAM(ShadeParams, contact_light), VEACH_PARAM(ShadeParams, shadows),
-     VEACH_PARAM(ShadeParams, ambient_occlusion), VEACH_PARAM(ShadeParams, sky_occlusion),
-     VEACH_PARAM(ShadeParams, contact_shadows)}));
+static_assert(rhi::parameters_match<ShadeParams>(veach_render_shaders::layout::realtime_shade_bins,
+                                                 {VEACH_PARAM(ShadeParams, inverse_view_projection),
+                                                  VEACH_PARAM(ShadeParams, camera_position),
+                                                  VEACH_PARAM(ShadeParams, visibility),
+                                                  VEACH_PARAM(ShadeParams, radiance),
+                                                  VEACH_PARAM(ShadeParams, instances),
+                                                  VEACH_PARAM(ShadeParams, materials),
+                                                  VEACH_PARAM(ShadeParams, lights),
+                                                  VEACH_PARAM(ShadeParams, sky),
+                                                  VEACH_PARAM(ShadeParams, exposure_state),
+                                                  VEACH_PARAM(ShadeParams, bin_tiles),
+                                                  VEACH_PARAM(ShadeParams, size),
+                                                  VEACH_PARAM(ShadeParams, light_count),
+                                                  VEACH_PARAM(ShadeParams, flags),
+                                                  VEACH_PARAM(ShadeParams, tile_capacity),
+                                                  VEACH_PARAM(ShadeParams, contact_light),
+                                                  VEACH_PARAM(ShadeParams, shadows),
+                                                  VEACH_PARAM(ShadeParams, ambient_occlusion),
+                                                  VEACH_PARAM(ShadeParams, sky_occlusion),
+                                                  VEACH_PARAM(ShadeParams, contact_shadows),
+                                                  VEACH_PARAM(ShadeParams, gradient_scale),
+                                                  VEACH_PARAM(ShadeParams, pad0)}));
 
 /// Mirrors ContactParams in shaders/contact_shadows.slang (VCH-178).
 struct alignas(16) ContactParams {
@@ -261,29 +275,46 @@ struct alignas(16) TaaParams {
     float clip_gamma = 1.0f;
     float edge_weight = 0.5f;
     float sharpness = 0.0f;
-    float front_pixels = 0.0f;
-    float still_pixels = 0.0f;
-    float still_gamma = 1.0f;
-    float pad1 = 0.0f;
     float pad2 = 0.0f;
+    std::array<std::uint32_t, 2> input_size{};  ///< the internal resolution (size when not upsampling)
+    math::vec2 jitter{0.0f};                    ///< this frame's, in internal pixels
+    rhi::DescriptorHandle depth_out;            ///< with taa_upsample: the depth at the output's size
+    std::uint32_t pad0 = 0;
+    std::uint32_t pad1 = 0;
 };
-static_assert(rhi::parameters_match<TaaParams>(
-    veach_render_shaders::layout::taa, {VEACH_PARAM(TaaParams, reprojection),   VEACH_PARAM(TaaParams, radiance),
-                                        VEACH_PARAM(TaaParams, motion),         VEACH_PARAM(TaaParams, depth),
-                                        VEACH_PARAM(TaaParams, visibility),     VEACH_PARAM(TaaParams, instances),
-                                        VEACH_PARAM(TaaParams, history),        VEACH_PARAM(TaaParams, history_meta),
-                                        VEACH_PARAM(TaaParams, linear_clamp),   VEACH_PARAM(TaaParams, history_out),
-                                        VEACH_PARAM(TaaParams, meta_out),       VEACH_PARAM(TaaParams, resolved),
-                                        VEACH_PARAM(TaaParams, exposure_state), VEACH_PARAM(TaaParams, size),
-                                        VEACH_PARAM(TaaParams, near_plane),     VEACH_PARAM(TaaParams, exposure_ratio),
-                                        VEACH_PARAM(TaaParams, flags),          VEACH_PARAM(TaaParams, min_weight),
-                                        VEACH_PARAM(TaaParams, moving_weight),  VEACH_PARAM(TaaParams, moving_pixels),
-                                        VEACH_PARAM(TaaParams, clip_gamma),     VEACH_PARAM(TaaParams, edge_weight),
-                                        VEACH_PARAM(TaaParams, sharpness),      VEACH_PARAM(TaaParams, front_pixels),
-                                        VEACH_PARAM(TaaParams, still_pixels),   VEACH_PARAM(TaaParams, still_gamma),
-                                        VEACH_PARAM(TaaParams, pad1),           VEACH_PARAM(TaaParams, pad2)}));
+static_assert(rhi::parameters_match<TaaParams>(veach_render_shaders::layout::taa,
+                                               {VEACH_PARAM(TaaParams, reprojection),
+                                                VEACH_PARAM(TaaParams, radiance),
+                                                VEACH_PARAM(TaaParams, motion),
+                                                VEACH_PARAM(TaaParams, depth),
+                                                VEACH_PARAM(TaaParams, visibility),
+                                                VEACH_PARAM(TaaParams, instances),
+                                                VEACH_PARAM(TaaParams, history),
+                                                VEACH_PARAM(TaaParams, history_meta),
+                                                VEACH_PARAM(TaaParams, linear_clamp),
+                                                VEACH_PARAM(TaaParams, history_out),
+                                                VEACH_PARAM(TaaParams, meta_out),
+                                                VEACH_PARAM(TaaParams, resolved),
+                                                VEACH_PARAM(TaaParams, exposure_state),
+                                                VEACH_PARAM(TaaParams, size),
+                                                VEACH_PARAM(TaaParams, near_plane),
+                                                VEACH_PARAM(TaaParams, exposure_ratio),
+                                                VEACH_PARAM(TaaParams, flags),
+                                                VEACH_PARAM(TaaParams, min_weight),
+                                                VEACH_PARAM(TaaParams, moving_weight),
+                                                VEACH_PARAM(TaaParams, moving_pixels),
+                                                VEACH_PARAM(TaaParams, clip_gamma),
+                                                VEACH_PARAM(TaaParams, edge_weight),
+                                                VEACH_PARAM(TaaParams, sharpness),
+                                                VEACH_PARAM(TaaParams, pad2),
+                                                VEACH_PARAM(TaaParams, input_size),
+                                                VEACH_PARAM(TaaParams, jitter),
+                                                VEACH_PARAM(TaaParams, depth_out),
+                                                VEACH_PARAM(TaaParams, pad0),
+                                                VEACH_PARAM(TaaParams, pad1)}));
 constexpr std::uint32_t taa_history_valid = 1u;
 constexpr std::uint32_t taa_auto_exposure = 2u;
+constexpr std::uint32_t taa_upsample = 4u;  ///< the input is smaller than the output (RenderScale, ADR 0128)
 // The blend (taa.slang), tuned on SP-16's field by eye and by FLIP against 16-sample references, still and moving
 // (VCH-144, docs/research/spikes/vch-144-taa.md): this frame weighs at least taa_min_weight in a still pixel, rising
 // to taa_moving_weight for one that moves taa_moving_pixels a frame or more, and taa_edge_weight where its surface is
@@ -295,9 +326,6 @@ constexpr float taa_moving_pixels = 1.0f;
 constexpr float taa_edge_weight = 1.0f;
 constexpr float taa_clip_gamma = 1.0f;
 constexpr float taa_sharpness = 1.0f;
-constexpr float taa_front_pixels = 8.0f;
-constexpr float taa_still_pixels = 0.5f;
-constexpr float taa_still_gamma = 3.0f;
 
 constexpr std::uint32_t exposure_histogram_size = 132;  ///< 128 bins and the counters (exposure.slang)
 constexpr std::uint32_t exposure_state_size = 5;        ///< float4s
@@ -783,15 +811,21 @@ void RealtimeRenderer::record(RenderGraph& graph, const FrameContext& frame, con
                               const RealtimeScene& scene) {
     VEACH_ZONE("RealtimeRenderer::record");
     Impl& s = *impl_;
-    const std::uint32_t width = frame.width;
-    const std::uint32_t height = frame.height;
+    // The output, and the internal resolution everything before temporal AA shades at (RenderScale, ADR 0128): the
+    // resolve upsamples to the output; the passes after it run at the output's size.
+    const std::uint32_t out_width = frame.width;
+    const std::uint32_t out_height = frame.height;
+    const std::uint32_t width = view.render_width != 0 && view.temporal_aa ? view.render_width : out_width;
+    const std::uint32_t height = view.render_height != 0 && view.temporal_aa ? view.render_height : out_height;
+    const bool upsampled = width != out_width || height != out_height;
     const auto bins = static_cast<std::uint32_t>(s.shade.size());
 
-    // ---- continuity with the frame before: the same camera in the same render frame and target size.
+    // ---- continuity with the frame before: the same camera in the same render frame and target size. A new internal
+    // resolution keeps it (the HiZ pyramid starts over by itself; the history is at the output's size).
     const RenderSpace& space = frame.world.space;
     const bool continuous = s.previous.valid && s.previous.camera == view.camera &&
-                            s.previous.space_frame == space.frame && s.previous.width == width &&
-                            s.previous.height == height;
+                            s.previous.space_frame == space.frame && s.previous.width == out_width &&
+                            s.previous.height == out_height;
     // This frame's jitter (ADR 0061): culling, the visibility pass and shading see the jittered projection; motion
     // vectors, the history and the backdrop the unjittered one.
     const math::mat4 jittered = jittered_view_projection(view.view_projection, view.jitter, width, height);
@@ -803,7 +837,7 @@ void RealtimeRenderer::record(RenderGraph& graph, const FrameContext& frame, con
     const math::mat4 previous_jittered = continuous ? s.previous.jittered_view_projection * shift : jittered;
     // From this frame's jittered clip space to last frame's unjittered one (taa.slang), composed in double.
     const math::mat4 reprojection(math::dmat4(previous_view_projection) * math::inverse(math::dmat4(jittered)));
-    s.previous = {view.view_projection, jittered, space.origin, space.frame, view.camera, width, height, true};
+    s.previous = {view.view_projection, jittered, space.origin, space.frame, view.camera, out_width, out_height, true};
 
     // ---- persistent resources, sized for this frame.
     std::uint32_t meshlets = 0;
@@ -1198,7 +1232,8 @@ void RealtimeRenderer::record(RenderGraph& graph, const FrameContext& frame, con
                       .camera_position = math::vec4(view.position, view.exposure),
                       .size = {width, height},
                       .light_count = scene.light_count,
-                      .tile_capacity = tiles};
+                      .tile_capacity = tiles,
+                      .gradient_scale = static_cast<float>(width) / static_cast<float>(out_width)};
     if (exposure_state) {
         shade.flags = shade_auto_exposure | (auto_exposure->clamp_fp16 ? 0u : shade_no_fp16_clamp);
     }
@@ -1388,10 +1423,11 @@ void RealtimeRenderer::record(RenderGraph& graph, const FrameContext& frame, con
 
     // ---- temporal AA (ADR 0061): this frame blended with its reprojected history, in pre-exposed radiance, before
     // the backdrop, metering and the display transform.
-    GraphResource image = radiance;  ///< what the passes below read: the resolved image with TAA
+    GraphResource image = radiance;             ///< what the passes below read: the resolved image with TAA
+    std::optional<GraphResource> output_depth;  ///< the depth at the output's size, when upsampling
     const std::uint64_t device_frame = s.device->current_frame().index;
     if (view.temporal_aa) {
-        if (auto ready = s.ensure_history(width, height); !ready) {
+        if (auto ready = s.ensure_history(out_width, out_height); !ready) {
             log::error("render", ready.error());
         } else {
             Impl::History& h = s.history;
@@ -1414,22 +1450,29 @@ void RealtimeRenderer::record(RenderGraph& graph, const FrameContext& frame, con
                 graph.import(h.meta.at(write), "TAA history ids (next)", rhi::ResourceState::undefined,
                              rhi::ResourceState::shader_read);
             const GraphResource resolved =
-                graph.create_texture({width, height, rhi::Format::rgba16_float,
+                graph.create_texture({out_width, out_height, rhi::Format::rgba16_float,
                                       rhi::TextureUsage::storage | rhi::TextureUsage::sampled, "TAA resolved"});
+            // Upsampling: the depth of the sample nearest each output pixel, for what composites over the output
+            // (the clouds).
+            if (upsampled) {
+                output_depth =
+                    graph.create_texture({out_width, out_height, rhi::Format::r32_float,
+                                          rhi::TextureUsage::storage | rhi::TextureUsage::sampled, "TAA output depth"});
+            }
             TaaParams taa{.reprojection = reprojection,
-                          .size = {width, height},
+                          .size = {out_width, out_height},
                           .near_plane = view.near_plane,
                           .exposure_ratio = valid && h.exposure > 0.0f ? view.exposure / h.exposure : 1.0f,
-                          .flags = (valid ? taa_history_valid : 0u) | (auto_exposed ? taa_auto_exposure : 0u),
+                          .flags = (valid ? taa_history_valid : 0u) | (auto_exposed ? taa_auto_exposure : 0u) |
+                                   (upsampled ? taa_upsample : 0u),
                           .min_weight = taa_min_weight,
                           .moving_weight = taa_moving_weight,
                           .moving_pixels = taa_moving_pixels,
                           .clip_gamma = taa_clip_gamma,
                           .edge_weight = taa_edge_weight,
                           .sharpness = taa_sharpness,
-                          .front_pixels = taa_front_pixels,
-                          .still_pixels = taa_still_pixels,
-                          .still_gamma = taa_still_gamma};
+                          .input_size = {width, height},
+                          .jitter = view.jitter};
             graph.add_compute_pass(
                 "taa",
                 [&](PassBuilder& b) {
@@ -1446,10 +1489,13 @@ void RealtimeRenderer::record(RenderGraph& graph, const FrameContext& frame, con
                     b.write(next_color, rhi::ResourceState::shader_write);
                     b.write(next_meta, rhi::ResourceState::shader_write);
                     b.write(resolved, rhi::ResourceState::shader_write);
+                    if (output_depth) {
+                        b.write(*output_depth, rhi::ResourceState::shader_write);
+                    }
                 },
                 [taa, pipeline = s.taa_pipeline, sampler = s.linear_clamp, radiance, motion, depth, visibility,
                  instances = scene.instances, history_color, history_meta, next_color, next_meta, resolved,
-                 exposure = exposure_state](PassContext& ctx) mutable {
+                 exposure = exposure_state, output_depth](PassContext& ctx) mutable {
                     const auto storage = [&](GraphResource r) {
                         return ctx.device.descriptor(ctx.texture(r), rhi::View::storage);
                     };
@@ -1464,6 +1510,9 @@ void RealtimeRenderer::record(RenderGraph& graph, const FrameContext& frame, con
                     taa.history_out = storage(next_color);
                     taa.meta_out = storage(next_meta);
                     taa.resolved = storage(resolved);
+                    if (output_depth) {
+                        taa.depth_out = storage(*output_depth);
+                    }
                     if (exposure) {
                         taa.exposure_state = ctx.device.descriptor(ctx.buffer(*exposure));
                     }
@@ -1479,7 +1528,7 @@ void RealtimeRenderer::record(RenderGraph& graph, const FrameContext& frame, con
             image = resolved;
             if (taa.sharpness > 0.0f) {
                 const GraphResource sharpened =
-                    graph.create_texture({width, height, rhi::Format::rgba16_float,
+                    graph.create_texture({out_width, out_height, rhi::Format::rgba16_float,
                                           rhi::TextureUsage::storage | rhi::TextureUsage::sampled, "TAA sharpened"});
                 graph.add_compute_pass(
                     "taa sharpen",
@@ -1510,7 +1559,7 @@ void RealtimeRenderer::record(RenderGraph& graph, const FrameContext& frame, con
     // by TAA), along unjittered rays, before metering.
     if (frame.world.sky.backdrop && frame.world.sky.backdrop_settings.visible) {
         BackdropCompositeParams composite{.inverse_view_projection = view.inverse_view_projection,
-                                          .size = {width, height},
+                                          .size = {out_width, out_height},
                                           .exposure = view.exposure,
                                           .flags = exposure_state ? composite_auto_exposure : 0u};
         graph.add_compute_pass(
@@ -1538,19 +1587,19 @@ void RealtimeRenderer::record(RenderGraph& graph, const FrameContext& frame, con
     // ---- the clouds (docs/specs/clouds/spec.md): over the backdrop and the sky, after temporal AA (they keep their
     // own history), before bloom and metering.
     if (scene.composite_sky) {
-        scene.composite_sky(graph, image, depth, exposure_state);
+        scene.composite_sky(graph, image, output_depth.value_or(depth), exposure_state);
     }
 
     // ---- bloom (docs/specs/bloom/spec.md): the glow of the image as shown, the backdrop included, before the display
     // transform blends it in. Metering below reads the image without it.
-    const std::optional<BloomResult> bloom = s.bloom.record(graph, image, view, width, height);
+    const std::optional<BloomResult> bloom = s.bloom.record(graph, image, view, out_width, out_height);
 
     // ---- spike SP-14 (VCH-090): meter the pre-exposed radiance, adapt, and keep the result on the GPU.
     if (exposure_state) {
         const AutoExposureSettings& a = *auto_exposure;
         const DarkAdaptation& dark = view.dark_adaptation;
         const bool limited = dark.mode == DarkAdaptationMode::limited;
-        ExposureParams exposure{.size = {width, height},
+        ExposureParams exposure{.size = {out_width, out_height},
                                 .histogram_min_ev = a.histogram_min_ev,
                                 .histogram_max_ev = a.histogram_max_ev,
                                 .min_ev100 = a.min_ev100,
@@ -1606,15 +1655,16 @@ void RealtimeRenderer::record(RenderGraph& graph, const FrameContext& frame, con
 
     // ---- display: AgX on the already exposed radiance (ADR 0037).
     DisplayParams display;
-    display.size = {width, height};
-    display.input_size = {width, height};
+    display.size = {out_width, out_height};
+    display.input_size = {out_width, out_height};
     display.exposure = 1.0f;
     display.tonemap = (exposure_state ? 3u : 1u) | (bloom ? display_bloom : 0u);
     if (exposure_state && view.dark_adaptation.mode == DarkAdaptationMode::limited) {
         display.mesopic = std::clamp(view.dark_adaptation.mesopic, 0.0f, 1.0f);
     }
     if (bloom) {
-        display.bloom_texel = {1.0f / static_cast<float>((width + 1) / 2), 1.0f / static_cast<float>((height + 1) / 2)};
+        display.bloom_texel = {1.0f / static_cast<float>((out_width + 1) / 2),
+                               1.0f / static_cast<float>((out_height + 1) / 2)};
         display.bloom_intensity = std::min(view.bloom.intensity, 1.0f) * bloom->coverage;
     }
     graph.add_compute_pass(

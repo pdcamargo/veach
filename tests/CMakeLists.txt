@@ -42,6 +42,7 @@ add_executable(veach-tests
     space_realization_tests.cpp  # VCH-115: the realization layer
     biome_tests.cpp  # VCH-158: biomes and terrain features
     weather_tests.cpp  # VCH-154: the canonical weather
+    clouds_tests.cpp  # VCH-186: volumetric clouds
     slice_tests.cpp  # VCH-115: the first slice, end to end (links the slice app's module)
     mcp_tools_tests.cpp
     nature_tests.cpp  # VCH-152: procedural plants, rocks and grass
@@ -388,6 +389,8 @@ if(APPLE)
     veach_golden_test("golden: terrain materials" terrain_materials terrain_materials metal FRAMES 4)
     # visual_ocean.AC6: a sea (OceanBody) over the terrain-materials hills: waves, glint, refraction, depth fade, foam.
     veach_golden_test("golden: ocean" ocean_realtime ocean_realtime metal FRAMES 6)
+    # clouds.AC7: scattered cumulus over the Sky's flat world toward a late sun, their shadows, cirrus (Clouds alone).
+    veach_golden_test("golden: clouds" clouds_realtime clouds_realtime metal FRAMES 8)
     # taa.AC3: temporal AA after 24 frames of a turning helmet and a panning camera, in front of the stars.
     veach_golden_test("golden: temporal AA in motion" taa_motion taa_motion metal TAA FRAMES 24)
     # taa.AC4: the history survives the render origin's 64 m jump: the frame right after it matches the same strafe
@@ -454,7 +457,8 @@ if(APPLE)
             "runtime_mesh_realtime:runtime_mesh_realtime:3" "runtime_mesh:runtime_mesh:4"
             "thin_triangles_realtime:thin_triangles_realtime:3" "blend_modes:blend_modes:3"
             "space_backdrop_small:space_backdrop:3" "taa_motion:taa_motion:24:taa"
-            "terrain_materials:terrain_materials:4" "ocean_realtime:ocean_realtime:6")
+            "terrain_materials:terrain_materials:4" "ocean_realtime:ocean_realtime:6"
+            "clouds_realtime:clouds_realtime:8")
         string(REPLACE ":" ";" _golden "${_golden}")
         list(GET _golden 0 _script)
         list(GET _golden 1 _image)
@@ -504,6 +508,11 @@ elseif(WIN32)
     add_test(NAME "lab: the ocean renders (dx12)"
         COMMAND veach-lab --rhi dx12 --headless --frames 4 --script scripts/ocean_realtime.luau)
     set_tests_properties("lab: the ocean renders (dx12)" PROPERTIES
+        SKIP_REGULAR_EXPRESSION "rhi\\.backend_unavailable")
+    # clouds.AC7 on DX12 (WARP): the clouds' passes compile, bind and run without an error.
+    add_test(NAME "lab: the clouds render (dx12)"
+        COMMAND veach-lab --rhi dx12 --headless --frames 4 --script scripts/clouds_realtime.luau)
+    set_tests_properties("lab: the clouds render (dx12)" PROPERTIES
         SKIP_REGULAR_EXPRESSION "rhi\\.backend_unavailable")
     add_test(NAME "lab: NaN samples are errors (dx12)"
         COMMAND veach-lab --rhi dx12 --headless --frames 3 --script scripts/nonfinite_light.luau)

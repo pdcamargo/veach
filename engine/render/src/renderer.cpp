@@ -383,7 +383,9 @@ Renderer::Renderer(rhi::Device& device) : device_(device), pool_(device), readba
             const NativeWindowHandle handle = native_window_handle(world, e);
             out.target_width = handle.width != 0 ? handle.width : window.width;
             out.target_height = handle.height != 0 ? handle.height : window.height;
-            out.pixels_per_point = handle.width != 0 && window.width != 0
+            // The display's density (a window clamped to the screen keeps its requested point size in Window).
+            out.pixels_per_point = handle.pixels_per_point > 0.0f ? handle.pixels_per_point
+                                   : handle.width != 0 && window.width != 0
                                        ? static_cast<float>(handle.width) / static_cast<float>(window.width)
                                        : 1.0f;
         });

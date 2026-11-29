@@ -739,7 +739,7 @@ private:
             }
         }
         const double local_time = timed ? o.local_time : (what == "aurora" ? 0.0 : -1.0);
-        if (what == "canyon") {
+        if (what == "canyon" || what == "place") {
             // A fixed place: the clock skips ahead to the local time asked (10:00 by default) instead.
             skip_to_local_time(vs::local_frame(lat, lon).up, timed ? o.local_time : 10.0);
         } else if (o.sun_elevation >= -90.0 && o.sun_elevation <= 90.0) {

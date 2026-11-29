@@ -85,7 +85,8 @@ picked when it starts, from the planet and the weather at that moment, so it is 
 | `slice.luau` | Landed on flat land at 40°N, morning | pines, rocks and hills; take off from here |
 | `slice_orbit.luau` | Coasting in orbit, one planet radius up | the planet, its clouds and seas from space, the galaxy; F with Space to go down |
 | `slice_s1_ground.luau` | Landed at s = 1 | the real-size planet: a flatter horizon, a longer climb |
-| `slice_coast.luau` | 50 m inland of the nearest shore, facing the sea | grass, palms, the beach, waves and glint; fly out over the sea |
+| `slice_meadow.luau` | In the equatorial grassland at a forest's edge, 10:00 local (the clock skips ahead) | dense grass under oaks and pines; hop up a few meters to see the meadows and forests |
+| `slice_coast.luau` | 50 m inland of the nearest shore, facing the sea | palms, the beach, waves and glint; fly out over the sea |
 | `slice_storm.luau` | Where rain falls hardest on land now, in daylight | grey decks, rain falling around you, wind |
 | `slice_snow.luau` | Where snow or sleet falls on land, in daylight (the clock skips ahead a day and a half to find it) | snow-covered ground in the far north |
 | `slice_canyon.luau` | In the eroded canyon country, 10:00 local (the clock skips ahead) | banded cliffs and mesas; fly low along the canyons |
@@ -101,7 +102,8 @@ picked when it starts, from the planet and the weather at that moment, so it is 
 ## What to look at
 
 - **Terrain:** hills and mountains; the canyon region's cliffs with their colored beds. Fly low over them.
-- **Scatter:** pine and broadleaf forests, undergrowth, rocks and boulders, grass meadows near the coast, desert scrub.
+- **Scatter:** pine and broadleaf forests, undergrowth, rocks and boulders, dense grass in the equatorial grassland
+  (`slice_meadow.luau`; the default start's highlands have pines and scree, no grass), desert scrub.
 - **Ocean:** from the coast bookmark, then fly out over the sea; waves follow the wind.
 - **Clouds:** from below, flying up through them, and from orbit (fronts and storms over the seas).
 - **Weather:** the readout's WEATHER line; rain or snow falls around you where the drawn clouds rain.

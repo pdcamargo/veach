@@ -33,9 +33,11 @@ struct Slice {
     std::string start = "orbit";
     /// Where the site is. "auto": the flattest daylit land at 20° to 40° north; "near": the flattest land near
     /// `latitude`, `longitude`; "coast": land by the sea, facing it; "rain" or "snow": on land under that falling
-    /// now; "canyon": in the eroded canyon country; "aurora": near the pole that is in night now, at local midnight.
+    /// now; "canyon": in the eroded canyon country; "aurora": near the pole that is in night now, at local midnight;
+    /// "place": the flattest land near `latitude`, `longitude` kept where it is, the clock skipping ahead to
+    /// `local_time` there (10:00 when unset).
     std::string site = "auto";
-    double latitude = 0.0;     ///< degrees north: where "near" and "coast" look
+    double latitude = 0.0;     ///< degrees north: where "near", "place" and "coast" look
     double longitude = 0.0;    ///< degrees east
     double local_time = -1.0;  ///< hours: when 0 to 24, the site's longitude moves to where this is the solar time
     bool hud = true;           ///< the on-screen readout (ScreenText)

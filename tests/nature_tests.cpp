@@ -13,15 +13,15 @@
 
 #include <nlohmann/json.hpp>
 
-#include <cstdint>
-#include <cstdio>
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <format>
-#include <vector>
 #include <map>
 #include <string>
+#include <vector>
 
 using namespace veach;
 

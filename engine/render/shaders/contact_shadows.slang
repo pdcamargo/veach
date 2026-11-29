@@ -1,9 +1,10 @@
 // Screen-space contact shadows (VCH-178, ContactShadows on the camera): for every pixel, a short march toward the main
-// sun through the depth buffer, finding what the cascades are too coarse to show: grass blades on the ground, a
-// pebble's foot, a boot, crevices, and far terrain whose cascade texels are meters wide. The march grows with the
-// distance (a constant share of the screen), its start is jittered per frame (temporal AA averages it), and an occluder
-// counts only within `thickness` behind it, so a thin blade does not cast an endless shadow. The result multiplies the
-// sun's shadow in shading (realtime_shade.slang). Layout matches render::ContactParams (realtime_renderer.cpp).
+// sun through the depth buffer, finding what the cascades are too coarse to show near the camera: grass blades on the
+// ground, a pebble's foot, a boot, crevices. The march grows with the distance (a near-constant share of the screen) and
+// fades out by contact_far_m (grazing far ground would shadow itself), its start is jittered per frame under temporal
+// AA, and an occluder counts only within `thickness` behind it, so a thin blade does not cast an endless shadow. The
+// result multiplies the sun's shadow in shading (realtime_shade.slang). Layout matches render::ContactParams
+// (realtime_renderer.cpp).
 
 import veach.bindless;
 
@@ -22,6 +23,7 @@ struct ContactParams {
 [[vk::push_constant]] ConstantBuffer<ContactParams> params;
 
 static const uint contact_steps = 14;
+static const float contact_far_m = 400.0;  ///< contact shadows fade out toward this distance
 
 float noise_at(float2 pixel, uint frame) {
     const float2 p = pixel + float(frame % 64u) * float2(5.588238, 5.588238);
@@ -45,7 +47,7 @@ void contact_trace(uint3 id: SV_DispatchThreadID) {
     const float4 h = mul(params.inverse_view_projection, float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, d, 1.0));
     const float3 p = h.xyz / h.w;
     const float distance = length(p - params.camera.xyz);
-    const float grow = 1.0 + params.settings.w * distance;
+    const float grow = 1.0 + params.settings.w * min(distance, 0.5 * contact_far_m);
     const float reach = params.light.w * grow;
     const float thickness = params.settings.x * grow;
     const float near_plane = params.settings.z;
@@ -71,10 +73,12 @@ void contact_trace(uint3 id: SV_DispatchThreadID) {
         }
         // Reverse-Z with an infinite far plane: view distance is near / depth.
         const float behind = near_plane / ndc.z - near_plane / scene;
-        if (behind > 0.004 * grow && behind < thickness) {
+        if (behind > max(0.004 * grow, 0.004 * distance) && behind < thickness) {  // grazing far ground: a larger bias
             occluded = 1.0 - t * 0.5;  // a nearer occluder shadows harder
             break;
         }
     }
-    params.target[pixel] = 1.0 - params.settings.y * occluded;
+    // Past a few hundred meters the cascades are fine enough and grazing far ground would shadow itself: fade out.
+    const float fade = saturate((contact_far_m - distance) / (0.5 * contact_far_m));
+    params.target[pixel] = 1.0 - params.settings.y * occluded * fade;
 }

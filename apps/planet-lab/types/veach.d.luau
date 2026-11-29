@@ -169,6 +169,12 @@ export type Clouds = {
 	evolution: number,
 	quality: number,
 }
+export type ContactShadows = {
+	enabled: boolean,
+	length_m: number,
+	thickness_m: number,
+	intensity: number,
+}
 export type DarkAdaptationMode = "limited" | "full"
 export type DarkAdaptation = {
 	mode: DarkAdaptationMode,
@@ -194,6 +200,9 @@ export type FrameSpin = {
 	tilt: dquat,
 	rate: number,
 	phase: number,
+}
+export type MeshBlend = {
+	width_m: number,
 }
 export type OceanLook = {
 	foam: number,
@@ -330,6 +339,22 @@ export type PointLight = {
 	intensity: number,
 	radius: number,
 }
+export type ProceduralModel = {
+	preset: string,
+	generator: string,
+	params: string,
+	seed: string,
+	lod: number,
+}
+export type ProceduralModelInfo = {
+	key: string,
+	lods: number,
+	triangles: number,
+	vertices: number,
+	height_m: number,
+	width_m: number,
+	error: string,
+}
 export type FrameKind = "inertial" | "rotating"
 export type FrameUp = "axis_y" | "radial"
 export type ReferenceFrame = {
@@ -356,6 +381,37 @@ export type RigidBody = {
 	restitution: number,
 	allow_sleeping: boolean,
 	lock_rotation: boolean,
+}
+export type Scatter = {
+	enabled: boolean,
+	near_m: number,
+	mid_m: number,
+	far_m: number,
+	density: number,
+	lod_scale: number,
+	promote_m: number,
+	cover_m: number,
+	wind: vector,
+	sway: number,
+	cells_per_frame: number,
+}
+export type ScatterPromoted = {
+	id: string,
+	layer: string,
+	item: number,
+	harvestable: boolean,
+}
+export type ScatterReadout = {
+	layers: number,
+	models: number,
+	cells: number,
+	pending: number,
+	instances: number,
+	batches: number,
+	promoted: number,
+	regions: number,
+	removed: number,
+	error: string,
 }
 export type SceneInstance = {
 	path: string,
@@ -414,6 +470,9 @@ export type SunShadows = {
 	distance: number,
 	cascades: number,
 	resolution: number,
+}
+export type Sway = {
+	response: number,
 }
 export type quat = {
 	x: number,
@@ -519,9 +578,11 @@ export type Veach = {
 		read CelestialBody: Component<CelestialBody>,
 		read CelestialFrame: Component<CelestialFrame>,
 		read Clouds: Component<Clouds>,
+		read ContactShadows: Component<ContactShadows>,
 		read DarkAdaptation: Component<DarkAdaptation>,
 		read DirectionalLight: Component<DirectionalLight>,
 		read FrameSpin: Component<FrameSpin>,
+		read MeshBlend: Component<MeshBlend>,
 		read OceanLook: Component<OceanLook>,
 		read Orrery: Component<Orrery>,
 		read ParticleBurst: Component<ParticleBurst>,
@@ -538,9 +599,14 @@ export type Veach = {
 		read PlanetLab: Component<PlanetLab>,
 		read PlanetLabReadout: Component<PlanetLabReadout>,
 		read PointLight: Component<PointLight>,
+		read ProceduralModel: Component<ProceduralModel>,
+		read ProceduralModelInfo: Component<ProceduralModelInfo>,
 		read ReferenceFrame: Component<ReferenceFrame>,
 		read RelativeMouse: Component<RelativeMouse>,
 		read RigidBody: Component<RigidBody>,
+		read Scatter: Component<Scatter>,
+		read ScatterPromoted: Component<ScatterPromoted>,
+		read ScatterReadout: Component<ScatterReadout>,
 		read SceneInstance: Component<SceneInstance>,
 		read SealedInterior: Component<SealedInterior>,
 		read Sky: Component<Sky>,
@@ -549,6 +615,7 @@ export type Veach = {
 		read SpotLight: Component<SpotLight>,
 		read SunObserver: Component<SunObserver>,
 		read SunShadows: Component<SunShadows>,
+		read Sway: Component<Sway>,
 		read Transform: Component<Transform>,
 		read Universe: Component<Universe>,
 		read UniverseClock: Component<UniverseClock>,

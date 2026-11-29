@@ -484,6 +484,8 @@ export type SliceReadout = {
 	warp_limited_by: string,
 	boost: boolean,
 	weather: string,
+	weather_forced: string,
+	forecast: string,
 	temperature: number,
 	precipitation: number,
 	wind_heading: number,
@@ -577,6 +579,30 @@ export type Universe = {
 export type UniverseClock = {
 	tick: number,
 	rate: number,
+}
+export type WeatherOverride = {
+	enabled: boolean,
+	condition: string,
+	coverage: number,
+	precipitation: number,
+	body: string,
+	latitude: number,
+	longitude: number,
+	radius: number,
+	edge: number,
+	fade: number,
+	weight: number,
+}
+export type WeatherOverrideState = {
+	cover: number,
+	type: number,
+	precipitation: number,
+	base_m: number,
+	top_m: number,
+	storm: number,
+	snow: number,
+	visibility_m: number,
+	started: boolean,
 }
 export type WeatherParticles = {
 	rain_rate: number,
@@ -686,6 +712,8 @@ export type Veach = {
 		read Transform: Component<Transform>,
 		read Universe: Component<Universe>,
 		read UniverseClock: Component<UniverseClock>,
+		read WeatherOverride: Component<WeatherOverride>,
+		read WeatherOverrideState: Component<WeatherOverrideState>,
 		read WeatherParticles: Component<WeatherParticles>,
 		read WindStub: Component<WindStub>,
 		read Window: Component<Window>,

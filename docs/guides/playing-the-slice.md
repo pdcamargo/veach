@@ -46,6 +46,7 @@ next. **F1** shows the full list on screen.
 | Look straight again | C | right stick click |
 | Controls list | F1 | view (back) |
 | Readout on / off | F2 | |
+| Force the weather: clear, partly cloudy, overcast, rain, thunderstorm, snow, then natural again | F3 | |
 | Quit | Esc | |
 
 How the craft flies: with the engine on, the assist holds the craft still; the keys ask for a speed up, forward or
@@ -87,7 +88,7 @@ picked when it starts, from the planet and the weather at that moment, so it is 
 | `slice_s1_ground.luau` | Landed at s = 1 | the real-size planet: a flatter horizon, a longer climb |
 | `slice_meadow.luau` | In the equatorial grassland at a forest's edge, 10:00 local (the clock skips ahead) | dense grass under oaks and pines; hop up a few meters to see the meadows and forests |
 | `slice_coast.luau` | 50 m inland of the nearest shore, facing the sea | palms, the beach, waves and glint; fly out over the sea |
-| `slice_storm.luau` | Where rain falls hardest on land now, in daylight | grey decks, rain falling around you, wind |
+| `slice_storm.luau` | Where rain falls hardest on land now, in daylight (a thunderstorm) | a dark storm base overhead, heavy rain around you, brighter clouds past the storm's edge |
 | `slice_snow.luau` | Where snow or sleet falls on land, in daylight (the clock skips ahead a day and a half to find it) | snow-covered ground in the far north |
 | `slice_canyon.luau` | In the eroded canyon country, 10:00 local (the clock skips ahead) | banded cliffs and mesas; fly low along the canyons |
 | `slice_aurora.luau` | 70° on the dark pole at midnight, looking up | the aurora's green and red curtains, the stars |
@@ -106,7 +107,9 @@ picked when it starts, from the planet and the weather at that moment, so it is 
   (`slice_meadow.luau`; the default start's highlands have pines and scree, no grass), desert scrub.
 - **Ocean:** from the coast bookmark, then fly out over the sea; waves follow the wind.
 - **Clouds:** from below, flying up through them, and from orbit (fronts and storms over the seas).
-- **Weather:** the readout's WEATHER line; rain or snow falls around you where the drawn clouds rain.
+- **Weather:** the readout's WEATHER line, and under it NEXT, the next nine hours where you are; rain or snow falls
+  around you where the drawn clouds rain, and the sky over hard rain is a dark, closed base. F3 forces the weather
+  (it turns over a few seconds; "(forced, F3)" on the WEATHER line), F3 past snow brings the natural weather back.
 - **Day and night:** speed up time on the ground: sunset, twilight, the night sky, the aurora near the poles.
 - **Moons and space:** from orbit and at night; the stars and the galaxy behind them.
 - **Particles:** the engine's exhaust, speed streaks low and fast in the air, dust at touchdown, the dig's debris.

@@ -27,6 +27,7 @@
 #include <veach/space/surface.hpp>
 #include <veach/space/universe.hpp>
 #include <veach/space/weather_module.hpp>
+#include <veach/space/weather_override.hpp>
 #include <veach/space/weather_particles.hpp>
 
 #include <algorithm>
@@ -321,6 +322,7 @@ public:
             get_out(world);
         }
         time_warp(c);
+        force_weather(world);
         if (dig_edge && on_foot_ && digs_ < 16) {
             dig(world);
         }
@@ -337,8 +339,8 @@ public:
         look(world);
         write_entities(world);
         effects(world);
-        if (steps_ % 15 == 1 || conditions_.weather.empty()) {
-            sample_weather();
+        if (steps_ % 15 == 1 || conditions_.weather.empty() || conditions_.forecast_tick < 0) {
+            sample_weather(world);
         }
         SliceReadout r = readout();
         if (landed_ && landed_since_ >= 0 && steps_ - landed_since_ == 120 && landing_hash_ == 0) {
@@ -1366,9 +1368,14 @@ private:
         } else if (r.altitude > r.top) {
             t += "WEATHER none: above the air\n";
         } else {
-            t += std::format("WEATHER {}   {:.0f} °C   wind {:.0f} m/s from {:.0f}°{}\n", r.weather, r.temperature,
-                             r.wind, r.wind_heading,
+            std::string weather = r.weather;
+            std::ranges::replace(weather, '_', ' ');
+            t += std::format("WEATHER {}{}   {:.0f} °C   wind {:.0f} m/s from {:.0f}°{}\n", weather,
+                             r.weather_forced.empty() ? "" : " (forced, F3)", r.temperature, r.wind, r.wind_heading,
                              r.precipitation >= 0.05 ? std::format("   {:.1f} mm/h", r.precipitation) : "");
+            if (!r.forecast.empty()) {
+                t += std::format("NEXT  {}\n", r.forecast);
+            }
         }
         t += std::format("SCALE s = {}   {:.0f} fps   {:.1f} ms (gpu {:.1f} ms)", r.scale,
                          frame_ms_ > 0.0 ? 1000.0 / frame_ms_ : 0.0, frame_ms_, gpu_ms_);
@@ -1430,6 +1437,9 @@ private:
         "Look around (C: reset)         mouse, I/J/K/L  right stick click resets\n"
         "This list                      F1              view (back)\n"
         "Readout on / off               F2\n"
+        "Weather: clear, partly cloudy, F3\n"
+        "  overcast, rain, thunderstorm,\n"
+        "  snow, then natural\n"
         "Quit                           Esc";
 
     /// The readout, the hint and (F1) the controls list as ScreenText entities. The keys are read here, outside the
@@ -1945,17 +1955,83 @@ private:
 
     /// The weather at the subject for the readout (display only: never hashed).
     struct WeatherReadout {
-        std::string weather;
+        std::string weather, forecast, forced;
         double temperature = 0.0, precipitation = 0.0, wind_heading = 0.0;
+        std::int64_t forecast_tick = -1;
+        std::string forecast_key;  ///< the forced weather the forecast was made under (it follows a change)
     } conditions_;
 
-    void sample_weather() {
+    /// F3: the next condition forced over the planet (a WeatherOverride on the "weather_override" entity, faded in and
+    /// out over a few seconds), after the last one the natural weather again.
+    void force_weather(veach::World world) {
+        const bool down = veach::action_down(world, weather_action.name);
+        const bool edge = down && !last_weather_;
+        last_weather_ = down;
+        if (!edge) {
+            return;
+        }
+        static constexpr std::array<std::string_view, 6> cycle{"clear", "partly_cloudy", "overcast",
+                                                               "rain",  "thunderstorm",  "snow"};
+        veach::Entity e = world.lookup("weather_override");
+        if (!e.is_valid()) {
+            e = world.entity("weather_override");
+        }
+        vs::WeatherOverride o = e.has<vs::WeatherOverride>() ? e.get<vs::WeatherOverride>() : vs::WeatherOverride{};
+        const auto at = std::ranges::find(cycle, std::string_view(o.condition));
+        const bool natural = !o.enabled || at == cycle.end();
+        if (natural) {
+            o.condition = std::string(cycle.front());
+            o.enabled = true;
+        } else if (at + 1 == cycle.end()) {
+            o.enabled = false;  // the natural weather comes back over the fade
+        } else {
+            o.condition = std::string(*(at + 1));
+        }
+        e.set(o);
+        conditions_.forecast_tick = -1;  // the forecast follows
+        veach::log::info("slice", "weather: {}", o.enabled ? o.condition : std::string("natural"));
+    }
+
+    [[nodiscard]] static std::string forced_condition(veach::World world) {
+        const veach::Entity e = world.lookup("weather_override");
+        const vs::WeatherOverride* o = e.is_valid() ? e.try_get<vs::WeatherOverride>() : nullptr;
+        return o != nullptr && o->enabled ? o->condition : std::string();
+    }
+
+    void sample_weather(veach::World world) {
         const Kin k = on_foot_ ? walker_body() : craft_body();
         const double height = std::max(length(k.r) - ground_radius(k.r), 0.0);
-        const vs::WeatherSample w = weather_->sample(home_->index, k.r, std::max(height, 2.0), universe_->tick());
+        const std::int64_t tick = universe_->tick();
+        const vs::WeatherSample w =
+            vs::weather_effective(world, *weather_, home_->index, k.r, std::max(height, 2.0), tick);
         conditions_.weather = w.atmosphere ? std::string(vs::condition(w)) : "vacuum";
+        conditions_.forced = forced_condition(world);
         conditions_.temperature = w.temperature_c;
         conditions_.precipitation = w.precipitation;
+        // The next nine hours, every 3 h of the clock: refreshed each 10 minutes of it, and as forced weather fades
+        // in or out (it holds in the forecast).
+        constexpr std::int64_t hour = std::int64_t{3600} * 60;
+        const std::vector<vs::ActiveWeatherOverride> overrides = vs::weather_overrides(world, *universe_, home_->index);
+        std::string key;
+        for (const vs::ActiveWeatherOverride& o : overrides) {
+            key += std::format("{:.1f}/{:.1f}/{:.1f};", o.weight, o.weather.cover, o.weather.precipitation);
+        }
+        if (w.atmosphere && (conditions_.forecast_tick < 0 || tick - conditions_.forecast_tick >= hour / 6 ||
+                             tick < conditions_.forecast_tick || key != conditions_.forecast_key)) {
+            conditions_.forecast_tick = tick;
+            conditions_.forecast_key = key;
+            const auto model = weather_->model(home_->index);
+            const dvec3 ground = unit(k.r) * ground_radius(k.r);
+            std::string text;
+            for (int i = 1; i <= 3; ++i) {
+                vs::WeatherSample f = model->sample(model->at(tick + 3 * i * hour), ground, 2.0);
+                vs::apply_weather_overrides(overrides, ground, home_->radius, universe_->system().scale.s_a, f);
+                std::string c(vs::condition(f));
+                std::ranges::replace(c, '_', ' ');
+                text += std::format("{}{} h {}", i > 1 ? "   " : "", 3 * i, c);
+            }
+            conditions_.forecast = text;
+        }
         // Where the wind comes from, clockwise from north.
         const vs::LocalFrame f = frame_at(unit(k.r));
         const dvec3 from = -w.wind_mean;
@@ -2031,6 +2107,8 @@ private:
             r.warp_limited_by = w->limited_by;
         }
         r.weather = conditions_.weather;
+        r.weather_forced = conditions_.forced;
+        r.forecast = conditions_.forecast;
         r.temperature = conditions_.temperature;
         r.precipitation = conditions_.precipitation;
         r.wind_heading = conditions_.wind_heading;
@@ -2223,7 +2301,7 @@ private:
     vs::FlightCommand command_;
     vs::WeatherModel::Air air_;  ///< the air at the craft this step (canonical weather)
     Controls controls_;
-    bool last_exit_ = false, last_dig_ = false, last_warp_up_ = false, last_warp_down_ = false;
+    bool last_exit_ = false, last_dig_ = false, last_warp_up_ = false, last_warp_down_ = false, last_weather_ = false;
     Slice options_;
     veach::Entity universe_entity_;
     std::optional<double> sea_radius_;                  ///< the sea's still level from the center, if home has a sea
@@ -2361,6 +2439,8 @@ SliceModule::SliceModule(veach::World& world) {
         .member(&SliceReadout::warp_limited_by, "warp_limited_by")
         .member(&SliceReadout::boost, "boost")
         .member(&SliceReadout::weather, "weather")
+        .member(&SliceReadout::weather_forced, "weather_forced")
+        .member(&SliceReadout::forecast, "forecast")
         .member(&SliceReadout::temperature, "temperature")
         .member(&SliceReadout::precipitation, "precipitation")
         .member(&SliceReadout::wind_heading, "wind_heading")
@@ -2380,8 +2460,8 @@ SliceModule::SliceModule(veach::World& world) {
                          {.source = a.axis, .negative = a.negative, .positive = a.positive, .dead_zone = a.dead_zone});
     }
     for (const ButtonAction& b : {exit_action, dig_action, boost_action, orbit_action, warp_up_action, warp_down_action,
-                                  help_action, hud_action, quit_action, look_left_action, look_right_action,
-                                  look_up_action, look_down_action, look_reset_action}) {
+                                  help_action, hud_action, quit_action, weather_action, look_left_action,
+                                  look_right_action, look_up_action, look_down_action, look_reset_action}) {
         veach::bind_action(world, b.name, b.key, b.pad);
     }
     // The mouse turns the camera too (radians per window point; up looks up).

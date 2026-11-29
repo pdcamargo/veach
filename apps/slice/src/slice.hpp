@@ -77,7 +77,9 @@ struct SliceReadout {
     std::int64_t warp_requested = 1;
     std::string warp_limited_by;  ///< why the warp is held back, if it is
     bool boost = false;           ///< the afterburner is on
-    std::string weather;          ///< the condition at the subject ("clear", "rain"...)
+    std::string weather;          ///< the condition at the subject ("clear", "rain"...), forced weather included
+    std::string weather_forced;   ///< the condition F3 forces (WeatherOverride), "" for the natural weather
+    std::string forecast;         ///< the next hours at the subject: "3 h rain, 6 h overcast, 9 h clear"
     double temperature = 0.0;     ///< °C at the subject
     double precipitation = 0.0;   ///< mm/h at the subject
     double wind_heading = 0.0;    ///< degrees, where the wind blows from (0 north, 90 east)
@@ -135,6 +137,10 @@ inline constexpr ButtonAction warp_down_action{"slice_warp_down", veach::Key::ga
 inline constexpr ButtonAction help_action{"slice_help", veach::Key::gamepad_back, veach::Key::f1};
 inline constexpr ButtonAction hud_action{"slice_hud", veach::Key::unknown, veach::Key::f2};
 inline constexpr ButtonAction quit_action{"slice_quit", veach::Key::unknown, veach::Key::escape};
+/// Creators and testing: cycles the weather forced over the planet (WeatherOverride): clear, partly cloudy, overcast,
+/// rain, thunderstorm, snow, then the natural weather again. Read in the fixed step (a recording replays it); it never
+/// touches the canonical state (the craft's air stays the canonical weather's).
+inline constexpr ButtonAction weather_action{"slice_weather", veach::Key::unknown, veach::Key::f3};
 inline constexpr ButtonAction look_left_action{"slice_look_left", veach::Key::unknown, veach::Key::j};
 inline constexpr ButtonAction look_right_action{"slice_look_right", veach::Key::unknown, veach::Key::l};
 inline constexpr ButtonAction look_up_action{"slice_look_up", veach::Key::unknown, veach::Key::i};

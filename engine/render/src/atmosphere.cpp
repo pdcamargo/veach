@@ -542,7 +542,7 @@ void fill_planet(SkyFrame& f, const PlanetSky& p) {
 }  // namespace
 
 SkyResources AtmosphereRenderer::record(RenderGraph& graph, const ResolvedSky& sky, const RenderView& view,
-                                        const CloudShadowInfo* clouds) {
+                                        const CloudShadowInfo* clouds, std::optional<GraphResource> cloud_shadow) {
     VEACH_ZONE("AtmosphereRenderer::record");
     Impl& s = *impl_;
     s.release_frame_buffers();  // last frame's: their submission is made, so destroy() waits for the GPU
@@ -588,7 +588,7 @@ SkyResources AtmosphereRenderer::record(RenderGraph& graph, const ResolvedSky& s
         f.cloud_center = math::vec4(clouds->center, clouds->extent_m);
         f.cloud_u = math::vec4(clouds->u, std::clamp(clouds->strength, 0.0f, 1.0f));
         f.cloud_v = math::vec4(clouds->v, clouds->far_extent_m);
-        f.cloud_up = math::vec4(clouds->up, 0.0f);
+        f.cloud_up = math::vec4(clouds->up, clouds->top_m);
         f.cloud_shadow = clouds->map;
     }
 
@@ -707,6 +707,9 @@ SkyResources AtmosphereRenderer::record(RenderGraph& graph, const ResolvedSky& s
                 b.read(frame);
                 b.read(transmittance);
                 b.read(multiscattering);
+                if (cloud_shadow) {
+                    b.read(*cloud_shadow);  // the air under the clouds is in their shade
+                }
                 b.write(aerial, rhi::ResourceState::shader_write);
             },
             [params, pipeline = s.aerial_pipeline](PassContext& ctx) {

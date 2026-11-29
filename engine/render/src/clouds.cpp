@@ -57,8 +57,12 @@ struct alignas(16) CloudGpu {
     math::vec4 evolve{0.0f};
     math::vec4 far_layer{0.0f};
     math::vec4 structure{0.0f};
+    /// The forced regions (CloudFrame::forced): per region, (cover, kind, rain, weight), (base, top above the ground,
+    /// radius, edge; m), (center body-fixed, 0).
+    std::array<math::vec4, 3 * max_cloud_forcings> forced{};
     std::array<std::uint32_t, 4> size{};
-    std::array<std::uint32_t, 4> info{};
+    std::array<std::uint32_t, 4> info{};    ///< x: frame, y: history valid, z: flags, w: downscale
+    std::array<std::uint32_t, 4> counts{};  ///< x: forced regions
 };
 static_assert(offsetof(CloudGpu, body_x) == 128);
 static_assert(offsetof(CloudGpu, center) == 224);
@@ -66,8 +70,9 @@ static_assert(offsetof(CloudGpu, light_dir) == 352);
 static_assert(offsetof(CloudGpu, aurora_pole) == 464);
 static_assert(offsetof(CloudGpu, far_layer) == 592);
 static_assert(offsetof(CloudGpu, structure) == 608);
-static_assert(offsetof(CloudGpu, size) == 624);
-static_assert(sizeof(CloudGpu) == 656);
+static_assert(offsetof(CloudGpu, forced) == 624);
+static_assert(offsetof(CloudGpu, size) == 816);
+static_assert(sizeof(CloudGpu) == 864);
 
 /// Mirrors CloudParams in shaders/clouds.slang.
 struct alignas(16) CloudParams {
@@ -205,10 +210,19 @@ math::dvec3 cloud_cube_direction(std::uint32_t face, double s, double t) {
     return math::normalize(d);
 }
 
+double cloud_square_warp(double x, double focus) {
+    return x * (1.0 + focus) / (1.0 + focus * std::abs(x));
+}
+
+double cloud_square_unwarp(double u, double focus) {
+    return u / ((1.0 + focus) - focus * std::abs(u));
+}
+
 math::dvec3 cloud_square_direction(const CloudWeatherMap& map, double radius_m, std::uint32_t i, std::uint32_t j) {
     const double n = static_cast<double>(std::max<std::uint32_t>(map.size, 1));
-    const double u = ((static_cast<double>(i) + 0.5) / n - 0.5) * map.extent_m / radius_m;
-    const double v = ((static_cast<double>(j) + 0.5) / n - 0.5) * map.extent_m / radius_m;
+    const double half = 0.5 * map.extent_m / radius_m;
+    const double u = cloud_square_unwarp(((static_cast<double>(i) + 0.5) / n) * 2.0 - 1.0, map.focus) * half;
+    const double v = cloud_square_unwarp(((static_cast<double>(j) + 0.5) / n) * 2.0 - 1.0, map.focus) * half;
     return math::normalize(map.center + map.e1 * u + map.e2 * v);
 }
 
@@ -572,8 +586,8 @@ Result<> CloudRenderer::prepare(rhi::Device& device) {
 
 namespace {
 
-/// The layer's lowest base and highest top over a map's covered columns.
-void extend_layer(const CloudWeatherMap& map, float& lowest, float& highest) {
+/// The layer's lowest base and highest top over a map's covered columns, and the range of its ground.
+void extend_layer(const CloudWeatherMap& map, float& lowest, float& highest, float& ground_low, float& ground_high) {
     if (map.size == 0 || !map.columns) {
         return;
     }
@@ -582,10 +596,12 @@ void extend_layer(const CloudWeatherMap& map, float& lowest, float& highest) {
             lowest = std::min(lowest, c.base_m);
             highest = std::max(highest, c.top_m);
         }
+        ground_low = std::min(ground_low, c.ground_m);
+        ground_high = std::max(ground_high, c.ground_m);
     }
 }
 
-/// The map's two textures' texels, half floats: (cover, kind, rain, storm) and (base, top, 0, 0).
+/// The map's two textures' texels, half floats: (cover, kind, rain, ground) and (base, top, flow east, flow north).
 std::array<std::vector<std::uint16_t>, 2> pack(const CloudWeatherMap& map) {
     const std::size_t n = map.columns->size();
     std::array<std::vector<std::uint16_t>, 2> out;
@@ -596,7 +612,7 @@ std::array<std::vector<std::uint16_t>, 2> pack(const CloudWeatherMap& map) {
         out[0][i * 4 + 0] = to_half(c.cover);
         out[0][i * 4 + 1] = to_half(c.kind);
         out[0][i * 4 + 2] = to_half(c.rain);
-        out[0][i * 4 + 3] = to_half(c.storm);
+        out[0][i * 4 + 3] = to_half(c.ground_m);
         out[1][i * 4 + 0] = to_half(c.base_m);
         out[1][i * 4 + 1] = to_half(c.top_m);
         out[1][i * 4 + 2] = to_half(c.flow_east);
@@ -645,8 +661,19 @@ CloudShadowInfo CloudRenderer::record_shadow(RenderGraph& graph, const FrameCont
     // ---- the layer's heights over every map.
     float lowest = cf->uniform.base_m;
     float highest = cf->uniform.top_m;
-    extend_layer(cf->cube, lowest, highest);
-    extend_layer(cf->local, lowest, highest);
+    float ground_low = cf->uniform.ground_m;
+    float ground_high = cf->uniform.ground_m;
+    extend_layer(cf->cube, lowest, highest, ground_low, ground_high);
+    extend_layer(cf->local, lowest, highest, ground_low, ground_high);
+    // Forced regions: their decks over the ground the maps hold.
+    const std::size_t forced_count = std::min(cf->forced.size(), max_cloud_forcings);
+    for (std::size_t k = 0; k < forced_count; ++k) {
+        const CloudForcing& f = cf->forced[k];
+        if (f.weight > 0.0f && f.column.cover > 0.02f) {
+            lowest = std::min(lowest, ground_low + f.column.base_m);
+            highest = std::max(highest, ground_high + f.column.top_m);
+        }
+    }
     if (look.base >= 0.0f) {
         lowest = look.base;
         highest = look.base + (look.thickness >= 0.0f ? look.thickness : highest - lowest);
@@ -730,7 +757,7 @@ CloudShadowInfo CloudRenderer::record_shadow(RenderGraph& graph, const FrameCont
     const float cirrus_height = std::max(highest + static_cast<float>(800.0 * hs), static_cast<float>(9000.0 * hs));
     g.layer = math::vec4(lowest, highest, cirrus_height, static_cast<float>(hs));
     const CloudColumn& u = cf->uniform;
-    g.uniform_column = math::vec4(u.cover, u.kind, u.rain, u.storm);
+    g.uniform_column = math::vec4(u.cover, u.kind, u.rain, u.ground_m);
     const bool has_cube = cf->cube.size > 0 && cf->cube.faces == 6 && cf->cube.columns &&
                           cf->cube.columns->size() == std::size_t{6} * cf->cube.size * cf->cube.size;
     const bool has_local = cf->local.size > 0 && cf->local.faces == 1 && cf->local.columns &&
@@ -751,9 +778,17 @@ CloudShadowInfo CloudRenderer::record_shadow(RenderGraph& graph, const FrameCont
     }
     if (has_local) {
         g.local_center = math::vec4(math::vec3(cf->local.center), static_cast<float>(cf->local.extent_m));
-        g.local_e1 = math::vec4(math::vec3(cf->local.e1), 0.0f);
+        g.local_e1 = math::vec4(math::vec3(cf->local.e1), static_cast<float>(cf->local.focus));
         g.local_e2 = math::vec4(math::vec3(cf->local.e2), 0.0f);
     }
+    for (std::size_t k = 0; k < forced_count; ++k) {
+        const CloudForcing& f = cf->forced[k];
+        g.forced.at(3 * k) = math::vec4(f.column.cover, f.column.kind, f.column.rain, std::clamp(f.weight, 0.0f, 1.0f));
+        g.forced.at(3 * k + 1) =
+            math::vec4(f.column.base_m, f.column.top_m, static_cast<float>(f.radius_m), static_cast<float>(f.edge_m));
+        g.forced.at(3 * k + 2) = math::vec4(math::vec3(math::normalize(f.center)), 0.0f);
+    }
+    g.counts[0] = static_cast<std::uint32_t>(forced_count);
     if (cf->aurora.enabled && cf->aurora_intensity > 0.0f) {
         g.aurora_pole = math::vec4(math::vec3(math::normalize(cf->magnetic_pole)), cf->aurora_intensity);
         g.aurora = math::vec4(std::clamp(cf->aurora_activity, 0.0f, 1.0f), cf->aurora.oval_latitude * 0.0174533f,
@@ -965,6 +1000,7 @@ CloudShadowInfo CloudRenderer::record_shadow(RenderGraph& graph, const FrameCont
     info.extent_m = static_cast<float>(near_extent);
     info.far_extent_m = static_cast<float>(extent);
     info.strength = look.shadows ? std::clamp(look.shadow_strength, 0.0f, 1.0f) : 0.0f;
+    info.top_m = highest;
     info.map = device.descriptor(s.shadow);
     s.shadow_info = info;
     s.shadow_space = space.frame;

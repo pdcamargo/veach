@@ -21,6 +21,10 @@ sagging bases), `base` and `thickness` (m). The look: `density`, `shape_scale`, 
 `wind_heading` (degrees from north toward east, where it blows to), `shadows` and `shadow_strength`, `evolution` (how
 fast shapes form and boil), `quality` (march steps). `enabled = false` removes them, on a planet too.
 
+To force the weather the clouds show (and the rain, the readouts and `weather_at` with it), use the toolbox's
+`WeatherOverride` ([weather guide](weather.md#forcing-the-weather)): it is blended over the maps per frame, over its
+region and its fade.
+
 `Aurora` sets the aurora: `intensity` (a bright display is 1), `activity` (0 quiet to 1 a storm: brighter, ovals
 reaching lower latitudes), `oval_latitude` (degrees), `speed`, `green` and `red`. On a planet the toolbox fills
 intensity and activity from the star and the body; the component's values win where they are 0 or more.
@@ -35,7 +39,9 @@ intensity and activity from the star and the body; the component's values win wh
   columns. The weather's moving systems wind what the clouds show into spirals (a low's shield into a comma, a
   tropical cyclone's bands into arms): `space::cloud_weather_place`. Rain and snow particles read the same place
   through `space::weather_under_clouds`, so they fall only under clouds drawn raining and never above their tops;
-  gameplay reads the weather where it is.
+  gameplay reads the weather where it is. Where it rains the drawn sky closes (overcast from 3 mm/h, a storm a
+  cumulonimbus overhead: `space::cloud_drawn_cover`), and the map around the camera crowds its texels toward the
+  camera (370 m there on the ground at s = 0.1) so a storm a few km wide is drawn where it rains.
 - **The wind** at the clouds' height over the camera carries the shapes, tick by tick (a recording replays it).
 - **Scale.** Heights and widths follow s_a, so a s = 0.01 planet's cumulus are as round as Earth's.
 
@@ -44,7 +50,9 @@ intensity and activity from the star and the body; the component's values win wh
 The march runs at a quarter of the pixels with its own temporal history and is composited after temporal AA and the
 space backdrop, so clouds hide the stars and the aurora and auto-exposure meters them. A two-level shadow map on the
 ground under the camera shadows the sun and moons on everything the real-time renderer shades and dims the sky's
-light under the clouds (`cloud_light` in `veach/atmosphere.slang`). Far pixels read the formations' mips, so clouds
+light under the clouds (`cloud_light` in `veach/atmosphere.slang`); the aerial-perspective volume reads it too, so the
+air under an overcast is grey and dim. From above, the layer along the limb fades into the haze (a soft silhouette,
+the air in front marched per pixel), and the march never strides past a thin deck. Far pixels read the formations' mips, so clouds
 never alias into speckle. From 6 to 12 times the cloud tops up the layer is 2D: the cover's structure thresholded into
 crisp masses, their relief shaded toward the light, their thickness textured. Rain shafts hang under raining columns.
 Multiple scattering is a sum of octaves: bases and far sides are lit by the sky, thin edges toward the light glow. The

@@ -7,8 +7,10 @@
 #include <veach/render/clouds.hpp>
 #include <veach/render/renderer.hpp>
 #include <veach/space/clouds.hpp>
+#include <veach/space/sun.hpp>
 #include <veach/space/universe.hpp>
 #include <veach/space/weather_module.hpp>
+#include <veach/space/weather_override.hpp>
 
 #include <doctest/doctest.h>
 
@@ -54,6 +56,19 @@ TEST_CASE("[clouds.AC2] the weather maps' texels: the cube's faces in the RHI's 
     const math::dvec3 b = vr::cloud_square_direction(map, 1.0e6, 2, 2);
     CHECK(near(math::normalize(a + b), map.center));  // symmetric about the center
     CHECK(math::length(a - b) * 1.0e6 == doctest::Approx(std::sqrt(2.0) * 1000.0).epsilon(1e-3));
+    // A focused square: the warp and its inverse agree, the edges stay put, and the texels at the center are
+    // 1 + focus times finer than even ones, those at the rim as much coarser.
+    for (const double x : {-1.0, -0.6, -0.05, 0.0, 0.2, 0.9, 1.0}) {
+        CHECK(vr::cloud_square_unwarp(vr::cloud_square_warp(x, 5.0), 5.0) == doctest::Approx(x).epsilon(1e-12));
+    }
+    CHECK(vr::cloud_square_warp(1.0, 5.0) == doctest::Approx(1.0));
+    CHECK((vr::cloud_square_warp(1e-6, 5.0) / 1e-6) == doctest::Approx(6.0).epsilon(1e-4));
+    CHECK(((1.0 - vr::cloud_square_warp(1.0 - 1e-6, 5.0)) / 1e-6) == doctest::Approx(1.0 / 6.0).epsilon(1e-3));
+    vr::CloudWeatherMap focused{.size = 128, .faces = 1, .extent_m = 128000.0, .focus = 5.0};
+    const double center_texel = math::length(vr::cloud_square_direction(focused, 1.0e6, 64, 64) -
+                                             vr::cloud_square_direction(focused, 1.0e6, 63, 64)) *
+                                1.0e6;
+    CHECK(center_texel == doctest::Approx(1000.0 / 6.0).epsilon(0.02));
 }
 
 TEST_CASE("[clouds.AC3] the wind carries the shapes deterministically, tick by tick") {
@@ -163,32 +178,44 @@ TEST_CASE("[clouds.AC6] the toolbox's clouds are its canonical weather's: cover,
     REQUIRE(f->local.size > 0);
     REQUIRE(f->local.columns->size() == std::size_t{f->local.size} * f->local.size);
     // Every local texel is the canonical weather where the systems wind it from (cloud_weather_place): the mean of
-    // 3 x 3 samples over the texel, smoothed with its neighbors (1 2 1 binomial), at the universe's tick (the map was
-    // built a frame or two earlier: the weather moved by a tick).
+    // 2 x 2 to 6 x 6 samples (more where texels are wider) spread evenly over the texel of the focused square (its
+    // texels crowd toward the camera), the cover closed where it rains (cloud_drawn_cover), smoothed with its neighbors
+    // (1 2 1 binomial), at the universe's tick (the map was built a frame or two earlier: the weather moved by a tick).
+    REQUIRE(f->local.focus > 0.0);
     const auto model = weather.model(home.index);
     const vs::WeatherTick tick = model->at(universe.tick());
     const auto n = static_cast<std::int64_t>(f->local.size);
+    const double half = 0.5 * f->local.extent_m / home.radius;
+    const vs::CloudLocalSamples samples =
+        vs::cloud_local_samples(f->local.center, f->local.e1, f->local.e2, f->local.extent_m, home.radius);
+    REQUIRE(samples.starts.size() == std::size_t{f->local.size} * f->local.size + 1);
+    CHECK(vs::cloud_local_samples_across(f->local.size / 2) == 2);  // fine texels over the camera
+    CHECK(vs::cloud_local_samples_across(0) == 6);                  // wide ones at the rim
     const auto mean_at = [&](std::int64_t i, std::int64_t j) {
         i = std::clamp<std::int64_t>(i, 0, n - 1);
         j = std::clamp<std::int64_t>(j, 0, n - 1);
+        const std::size_t texel = static_cast<std::size_t>(j * n + i);
+        const std::uint32_t first = samples.starts[texel];
+        const std::uint32_t count = samples.starts[texel + 1] - first;
         double cover = 0.0;
         double rain = 0.0;
-        for (int k = 0; k < 9; ++k) {
-            const double su = ((static_cast<double>(i) + (k % 3 + 0.5) / 3.0) / static_cast<double>(n) - 0.5) *
-                              f->local.extent_m / home.radius;
-            const double sv = ((static_cast<double>(j) + (k / 3 + 0.5) / 3.0) / static_cast<double>(n) - 0.5) *
-                              f->local.extent_m / home.radius;
-            const math::dvec3 d = math::normalize(f->local.center + f->local.e1 * su + f->local.e2 * sv);
+        for (std::uint32_t k = 0; k < count; ++k) {
+            const math::dvec3 d = samples.directions[first + k];
+            // On the focused square: the sample lies inside its texel.
+            const double x = math::dot(d, f->local.e1) / math::dot(d, f->local.center) / half;
+            const double u = (vr::cloud_square_warp(x, f->local.focus) + 1.0) * 0.5 * static_cast<double>(n);
+            CHECK(u >= static_cast<double>(i) - 1e-6);
+            CHECK(u <= static_cast<double>(i + 1) + 1e-6);
             const vs::WeatherSample w = model->sample(tick, vs::cloud_weather_place(tick, d) * home.radius, 10.0);
-            cover += w.cloud_cover / 9.0;
-            rain += vr::cloud_rain(static_cast<float>(w.precipitation)) / 9.0;
+            cover += vs::cloud_drawn_cover(w) / static_cast<double>(count);
+            rain += vr::cloud_rain(static_cast<float>(w.precipitation)) / static_cast<double>(count);
         }
         return std::pair{cover, rain};
     };
     std::size_t raining = 0;
     std::size_t clear = 0;
-    for (std::int64_t j = 0; j < n; j += 13) {
-        for (std::int64_t i = 0; i < n; i += 13) {
+    for (std::int64_t j = 0; j < n; j += 21) {
+        for (std::int64_t i = 0; i < n; i += 21) {
             double cover = 0.0;
             double rain = 0.0;
             for (std::int64_t dj = -1; dj <= 1; ++dj) {
@@ -206,7 +233,8 @@ TEST_CASE("[clouds.AC6] the toolbox's clouds are its canonical weather's: cover,
             // Where it rains there is cloud; where the weather is clear there is none to draw.
             if (c.rain > 0.1f) {
                 ++raining;
-                CHECK(c.cover > 0.2f);  // showers fall from scattered convective cells too
+                // Showers fall from scattered convective cells too: a wide texel holds them among clear sky.
+                CHECK(c.cover > 0.5f * c.rain);
             }
             clear += c.cover == 0.0f ? 1 : 0;
         }
@@ -305,4 +333,103 @@ TEST_CASE("[clouds.AC9] rain and snow fall only under the clouds drawn raining")
         vs::weather_under_clouds(world, weather, home.index, wet.front() * home.radius, 10.0, tick, s_a);
     CHECK(off.precipitation_kind == vs::Precipitation::none);
     CHECK(off.precipitation == 0.0);
+}
+
+TEST_CASE("[clouds.AC10] where it rains the sky drawn over it is closed: a storm overhead, not towers in a blue sky") {
+    vs::WeatherSample w;
+    w.cloud_cover = 0.68;  // a thunderstorm cell of the canonical weather: 0.8 of its convection
+    w.cloud_type = 0.85;
+    w.precipitation = 10.0;
+    CHECK(vs::cloud_drawn_cover(w) == doctest::Approx(1.0));
+    w.precipitation = 0.1;  // a trace: the weather's own cover
+    CHECK(vs::cloud_drawn_cover(w) == doctest::Approx(0.68));
+    w.precipitation = 1.5;  // closing
+    CHECK(vs::cloud_drawn_cover(w) > 0.75);
+    CHECK(vs::cloud_drawn_cover(w) < 1.0);
+    w.cloud_cover = 0.0;
+    w.precipitation = 0.0;
+    CHECK(vs::cloud_drawn_cover(w) == 0.0);  // clear stays clear
+
+    // The slice's storm bookmark: the local map's texel over the camera holds the storm (overcast, raining,
+    // cumulonimbus), as the weather at the camera does.
+    const std::vector<std::string> args{"--project", std::string(VEACH_SOURCE_DIR) + "/apps/slice", "--headless",
+                                        "--script", "scripts/slice_storm.luau"};
+    const std::vector<std::string_view> views(args.begin(), args.end());
+    auto config = resolve_config({.name = "t", .default_project = {}}, views);
+    REQUIRE(config.has_value());
+    config->log_to_console = false;
+    test::LogCapture logs;
+    Engine engine(std::move(*config));
+    slice::import_modules(engine);
+    REQUIRE(engine.init().has_value());
+    REQUIRE(engine.start().has_value());
+    for (int k = 0; k < 3; ++k) {
+        REQUIRE(engine.frame());
+    }
+    auto* renderer = engine.services().find<vr::Renderer>();
+    if (renderer == nullptr) {
+        MESSAGE("no renderer on this configuration");
+        return;
+    }
+    const vr::CloudFrame* f = renderer->render_world().get<vr::CloudFrame>();
+    REQUIRE(f != nullptr);
+    REQUIRE(f->local.size > 0);
+    const auto& universe = engine.services().get<vs::UniverseWorld>();
+    auto& weather = engine.services().get<vs::Weather>();
+    const math::dvec3 up = math::normalize(f->camera_body);
+    const vs::WeatherSample here =
+        vs::weather_under_clouds(engine.world(), weather, universe.home().index, up * universe.home().radius, 2.0,
+                                 universe.tick(), universe.system().scale.s_a);
+    REQUIRE(here.precipitation > 4.0);
+    // The texel nearest the camera's footpoint (the map's center).
+    const std::size_t mid = f->local.size / 2;
+    const vr::CloudColumn& c = (*f->local.columns)[mid * f->local.size + mid];
+    MESSAGE(std::format("over the storm: cover {:.2f} kind {:.2f} rain {:.2f}; at the camera {:.1f} mm/h", c.cover,
+                        c.kind, c.rain, here.precipitation));
+    CHECK(c.cover > 0.95f);
+    CHECK(c.rain > 0.6f);
+    engine.shutdown();
+}
+
+TEST_CASE("[clouds.AC11] forced weather draws over the maps: a WeatherOverride becomes a CloudForcing region") {
+    CloudRun run;
+    auto* renderer = run.engine->services().find<vr::Renderer>();
+    if (renderer == nullptr) {
+        MESSAGE("no renderer on this configuration");
+        return;
+    }
+    World& world = run.engine->world();
+    const vr::CloudFrame* before = renderer->render_world().get<vr::CloudFrame>();
+    REQUIRE(before != nullptr);
+    CHECK(before->forced.empty());
+    world.entity("overcast")
+        .set(vs::WeatherOverride{
+            .condition = "overcast", .latitude = 30.0, .longitude = 10.0, .radius = 50000.0, .fade = 0.05f});
+    for (int k = 0; k < 6; ++k) {
+        REQUIRE(run.engine->frame());
+    }
+    const vr::CloudFrame* f = renderer->render_world().get<vr::CloudFrame>();
+    REQUIRE(f != nullptr);
+    REQUIRE(f->forced.size() == 1);
+    const vr::CloudForcing& r = f->forced.front();
+    CHECK(r.weight == 1.0f);
+    CHECK(r.column.cover == doctest::Approx(1.0f));
+    CHECK(r.column.kind < 0.3f);  // a closed deck: stratus
+    CHECK(r.column.top_m > r.column.base_m);
+    CHECK(r.radius_m == 50000.0);
+    CHECK(r.edge_m == doctest::Approx(12500.0));
+    CHECK(math::length(r.center - vs::local_frame(30.0 * 0.017453292519943295, 10.0 * 0.017453292519943295).up) <
+          1e-12);
+    // Rain and snow under it follow: a forced storm rains where the canonical weather is dry.
+    world.entity("overcast").set(vs::WeatherOverride{.condition = "thunderstorm", .fade = 0.05f});
+    for (int k = 0; k < 6; ++k) {
+        REQUIRE(run.engine->frame());
+    }
+    const auto& universe = run.engine->services().get<vs::UniverseWorld>();
+    auto& weather = run.engine->services().get<vs::Weather>();
+    const vs::WeatherSample s = vs::weather_under_clouds(world, weather, universe.home().index,
+                                                         vs::local_frame(0.3, 2.0).up * universe.home().radius, 2.0,
+                                                         universe.tick(), universe.system().scale.s_a);
+    CHECK(s.precipitation_kind != vs::Precipitation::none);
+    CHECK(s.precipitation > 10.0);
 }

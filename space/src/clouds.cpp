@@ -14,6 +14,7 @@
 #include <veach/space/surface.hpp>
 #include <veach/space/universe.hpp>
 #include <veach/space/weather_module.hpp>
+#include <veach/space/weather_override.hpp>
 #include <veach/water/ocean.hpp>
 
 #include <algorithm>
@@ -32,8 +33,18 @@ constexpr double pi = 3.14159265358979323846;
 /// would alias them into blocks).
 constexpr std::uint32_t cube_size = 64;
 constexpr std::uint32_t cube_sub = 2;
-constexpr std::uint32_t local_size = 64;
-constexpr std::uint32_t local_sub = 3;
+constexpr std::uint32_t local_size = 128;
+constexpr std::uint32_t local_sub = 2;
+/// The map around the camera reaches three times the clouds' horizon (hundreds of km on the ground at s = 0.1) but
+/// its texels crowd toward the camera, five times finer there than even (render::cloud_square_warp): a thunderstorm
+/// cell of the canonical weather, a few km wide at s = 0.1, is resolved overhead instead of averaged into the
+/// broken cumulus around it (texels of about 440 m there at the ground at s = 0.1, 11 km at the rim). The wider
+/// texels toward the rim average more samples (cloud_local_samples_across), or the weather's convective lattice
+/// aliased into rings around the camera.
+constexpr double local_focus = 4.0;
+/// The map is rebuilt around the camera once it is this share of the map's side away from its center: within it,
+/// the texels over the camera stay at least three times finer than even.
+constexpr double local_recenter = 0.03;
 /// How often the maps follow the weather: every 10 minutes of the universe's clock (the whole body), 2 (near the
 /// camera). The weather's systems drift over hours; its convection cells change within an hour.
 constexpr std::int64_t cube_every_ticks = 10 * 60 * 60;
@@ -48,27 +59,40 @@ math::dvec3 turn(const math::dvec3& v, const math::dvec3& axis, double angle) {
 
 render::CloudColumn column_of(const WeatherSample& w) {
     render::CloudColumn c;
-    c.cover = static_cast<float>(w.cloud_cover);
+    c.cover = static_cast<float>(cloud_drawn_cover(w));
     c.kind = render::cloud_kind(c.cover, static_cast<float>(w.cloud_type));
     c.rain = render::cloud_rain(static_cast<float>(w.precipitation));
     c.storm = static_cast<float>(w.storm);
     return c;
 }
 
+/// Uniform runs of `per` samples: the starts sample() and average() take.
+std::vector<std::uint32_t> uniform_runs(std::size_t count, std::uint32_t per) {
+    std::vector<std::uint32_t> starts(count / per + 1);
+    for (std::size_t g = 0; g < starts.size(); ++g) {
+        starts[g] = static_cast<std::uint32_t>(g * per);
+    }
+    return starts;
+}
+
 /// The columns at body-fixed unit `directions`, at the weather's `tick`, on the job system. Where a column has no
-/// cloud, its heights are the defaults' (the shell must still have a shape there). Directions come in runs of `group`
-/// (a texel's samples): the ground is queried once per run, at its first.
+/// cloud, its heights are the defaults' (the shell must still have a shape there). Directions come in runs (a texel's
+/// samples, run g from starts[g] to starts[g + 1]): the ground is queried once per run, at its first.
 std::vector<render::CloudColumn> sample(const WeatherModel& model, const WeatherTick& tick,
                                         const std::vector<math::dvec3>& directions, double radius,
                                         const render::CloudColumn& defaults, const PlanetTerrain* planet, double sea_m,
-                                        double s_a, JobSystem* jobs, std::uint32_t group) {
+                                        double s_a, JobSystem* jobs, const std::vector<std::uint32_t>& starts) {
     std::vector<render::CloudColumn> out(directions.size());
-    std::vector<double> grounds(directions.size() / group);
+    std::vector<double> grounds(starts.size() - 1);
+    std::vector<std::uint32_t> run_of(directions.size());
+    for (std::size_t g = 0; g + 1 < starts.size(); ++g) {
+        std::fill(run_of.begin() + starts[g], run_of.begin() + starts[g + 1], static_cast<std::uint32_t>(g));
+    }
     auto heights = [&](std::size_t begin, std::size_t end) {
         for (std::size_t g = begin; g < end; ++g) {
             double ground = sea_m;
             if (planet != nullptr) {
-                ground = std::max(ground, planet->query(directions[g * group] * radius).height_m);
+                ground = std::max(ground, planet->query(directions[starts[g]] * radius).height_m);
             } else {
                 ground = std::max(ground, 0.0);
             }
@@ -87,7 +111,8 @@ std::vector<render::CloudColumn> sample(const WeatherModel& model, const Weather
             c.flow_east = static_cast<float>(math::dot(source - directions[i], east));
             c.flow_north = static_cast<float>(math::dot(source - directions[i], north));
             // The weather's heights are above the ground (or the sea over it); the renderer's are above the radius.
-            const double ground = grounds[i / group];
+            const double ground = grounds[run_of[i]];
+            c.ground_m = static_cast<float>(ground);
             if (w.cloud_cover > 0.02 && w.cloud_top > w.cloud_base) {
                 c.base_m = static_cast<float>(ground + w.cloud_base);
                 c.top_m = static_cast<float>(ground + cloud_drawn_top(w, s_a));
@@ -108,14 +133,16 @@ std::vector<render::CloudColumn> sample(const WeatherModel& model, const Weather
     return out;
 }
 
-/// Each run of `per` columns averaged into one texel: cover, kind, rain, storm, base and flow their means, the top
-/// their highest.
-std::vector<render::CloudColumn> average(const std::vector<render::CloudColumn>& fine, std::uint32_t per) {
-    std::vector<render::CloudColumn> mean(fine.size() / per);
+/// Each run of columns (starts as sample()'s) averaged into one texel: cover, kind, rain, storm, base, flow and ground
+/// their means, the top their highest.
+std::vector<render::CloudColumn> average(const std::vector<render::CloudColumn>& fine,
+                                         const std::vector<std::uint32_t>& starts) {
+    std::vector<render::CloudColumn> mean(starts.size() - 1);
     for (std::size_t n = 0; n < mean.size(); ++n) {
         render::CloudColumn m{0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+        const std::uint32_t per = starts[n + 1] - starts[n];
         for (std::uint32_t k = 0; k < per; ++k) {
-            const render::CloudColumn& c = fine[n * per + k];
+            const render::CloudColumn& c = fine[starts[n] + k];
             m.cover += c.cover;
             m.kind += c.kind;
             m.rain += c.rain;
@@ -124,6 +151,7 @@ std::vector<render::CloudColumn> average(const std::vector<render::CloudColumn>&
             m.top_m = std::max(m.top_m, c.top_m);
             m.flow_east += c.flow_east;
             m.flow_north += c.flow_north;
+            m.ground_m += c.ground_m;
         }
         const float inv = 1.0f / static_cast<float>(per);
         m.cover *= inv;
@@ -133,6 +161,7 @@ std::vector<render::CloudColumn> average(const std::vector<render::CloudColumn>&
         m.base_m *= inv;
         m.flow_east *= inv;
         m.flow_north *= inv;
+        m.ground_m *= inv;
         mean[n] = m;
     }
     return mean;
@@ -214,36 +243,62 @@ std::vector<render::CloudColumn> cube_columns(const MapInputs& in, JobSystem* jo
             }
         }
     }
-    const std::vector<render::CloudColumn> fine = sample(*in.model, in.weather, directions, in.radius, in.uniform,
-                                                         in.planet.get(), in.sea_m, in.s_a, jobs, sub * sub);
-    std::vector<render::CloudColumn> mean = average(fine, sub * sub);
+    const std::vector<std::uint32_t> runs = uniform_runs(directions.size(), sub * sub);
+    const std::vector<render::CloudColumn> fine =
+        sample(*in.model, in.weather, directions, in.radius, in.uniform, in.planet.get(), in.sea_m, in.s_a, jobs, runs);
+    std::vector<render::CloudColumn> mean = average(fine, runs);
     smooth_faces(mean, cube_size);
     return mean;
 }
 
-/// The map around `center` (axes e1, e2), `extent_m` a side: local_size² texels of local_sub² samples, smoothed.
-std::vector<render::CloudColumn> local_columns(const MapInputs& in, const math::dvec3& center, const math::dvec3& e1,
-                                               const math::dvec3& e2, double extent_m, JobSystem* jobs) {
-    std::vector<math::dvec3> directions;
-    directions.reserve(std::size_t{local_size} * local_size * local_sub * local_sub);
+}  // namespace
+
+std::uint32_t cloud_local_samples_across(std::uint32_t texel) {
+    // The texel's width over the map's center texels' (1 + focus over the warp's slope there), times two.
+    const double u = (static_cast<double>(texel) + 0.5) / local_size * 2.0 - 1.0;
+    const double x = std::abs(render::cloud_square_unwarp(u, local_focus));
+    const double slope = (1.0 + local_focus) / ((1.0 + local_focus * x) * (1.0 + local_focus * x));
+    const double wide = (1.0 + local_focus) / slope;
+    return static_cast<std::uint32_t>(std::clamp(std::ceil(local_sub * wide / (1.0 + local_focus) * 1.25), 2.0, 6.0));
+}
+
+CloudLocalSamples cloud_local_samples(const math::dvec3& center, const math::dvec3& e1, const math::dvec3& e2,
+                                      double extent_m, double radius_m) {
+    CloudLocalSamples out;
+    out.starts.reserve(std::size_t{local_size} * local_size + 1);
     const double n = static_cast<double>(local_size);
+    const double half = 0.5 * extent_m / radius_m;
+    // Evenly over each texel in the map's own (warped) coordinates, then where those are on the body.
+    const auto at = [&](std::uint32_t texel, std::uint32_t k, std::uint32_t across) {
+        const double u = (static_cast<double>(texel) + (static_cast<double>(k) + 0.5) / across) / n * 2.0 - 1.0;
+        return render::cloud_square_unwarp(u, local_focus) * half;
+    };
     for (std::uint32_t j = 0; j < local_size; ++j) {
+        const std::uint32_t nj = cloud_local_samples_across(j);
         for (std::uint32_t i = 0; i < local_size; ++i) {
-            for (std::uint32_t k = 0; k < local_sub * local_sub; ++k) {
-                const double su =
-                    ((static_cast<double>(i) + (static_cast<double>(k % local_sub) + 0.5) / local_sub) / n - 0.5) *
-                    extent_m / in.radius;
-                const double sv =
-                    ((static_cast<double>(j) + (static_cast<double>(k / local_sub) + 0.5) / local_sub) / n - 0.5) *
-                    extent_m / in.radius;
-                directions.push_back(math::normalize(center + e1 * su + e2 * sv));
+            const std::uint32_t ni = cloud_local_samples_across(i);
+            out.starts.push_back(static_cast<std::uint32_t>(out.directions.size()));
+            for (std::uint32_t b = 0; b < nj; ++b) {
+                for (std::uint32_t a = 0; a < ni; ++a) {
+                    out.directions.push_back(math::normalize(center + e1 * at(i, a, ni) + e2 * at(j, b, nj)));
+                }
             }
         }
     }
+    out.starts.push_back(static_cast<std::uint32_t>(out.directions.size()));
+    return out;
+}
+
+namespace {
+
+/// The map around `center` (axes e1, e2), `extent_m` a side: local_size² texels of local_sub² samples, smoothed.
+std::vector<render::CloudColumn> local_columns(const MapInputs& in, const math::dvec3& center, const math::dvec3& e1,
+                                               const math::dvec3& e2, double extent_m, JobSystem* jobs) {
+    const CloudLocalSamples samples = cloud_local_samples(center, e1, e2, extent_m, in.radius);
     const std::vector<render::CloudColumn> fine =
-        sample(*in.model, in.weather, directions, in.radius, in.uniform, in.planet.get(), in.sea_m, in.s_a, jobs,
-               local_sub * local_sub);
-    std::vector<render::CloudColumn> mean = average(fine, local_sub * local_sub);
+        sample(*in.model, in.weather, samples.directions, in.radius, in.uniform, in.planet.get(), in.sea_m, in.s_a,
+               jobs, samples.starts);
+    std::vector<render::CloudColumn> mean = average(fine, samples.starts);
     smooth_faces(mean, local_size);
     return mean;
 }
@@ -300,6 +355,14 @@ AuroraData aurora_data(const StarSystem& system, const RealizedBody& body, doubl
 
 }  // namespace
 
+double cloud_drawn_cover(const WeatherSample& w) {
+    // Rain falls from a closed sky: from 0.3 mm/h the cover closes, overcast from 3 mm/h (a thunderstorm's cell is a
+    // cumulonimbus overhead with its anvil, not towers in a blue sky).
+    const double t = std::clamp((w.precipitation - 0.3) / 2.7, 0.0, 1.0);
+    const double wet = t * t * (3.0 - 2.0 * t);
+    return w.cloud_cover + (1.0 - w.cloud_cover) * wet;
+}
+
 double cloud_drawn_top(const WeatherSample& w, double s_a) {
     if (!(w.cloud_cover > 0.02 && w.cloud_top > w.cloud_base)) {
         return 0.0;
@@ -307,7 +370,7 @@ double cloud_drawn_top(const WeatherSample& w, double s_a) {
     // Cumulus need room to dome: at least 2 km (times s_a) where the clouds are cumuliform, or the formations' cells, a
     // km or two wide, flatten into pancakes (visual tier: the weather's top is where the air stops convecting, a
     // deck's).
-    const double kind = render::cloud_kind(static_cast<float>(w.cloud_cover), static_cast<float>(w.cloud_type));
+    const double kind = render::cloud_kind(static_cast<float>(cloud_drawn_cover(w)), static_cast<float>(w.cloud_type));
     const double cumuliform = std::clamp((kind - 0.3) / 0.2, 0.0, 1.0);
     return w.cloud_base + std::max(w.cloud_top - w.cloud_base, 2000.0 * s_a * cumuliform);
 }
@@ -317,6 +380,13 @@ WeatherSample weather_under_clouds(const World& world, Weather& weather, std::ui
     const double r = math::length(position);
     const math::dvec3 up = r > 0.0 ? position / r : math::dvec3(0.0, 1.0, 0.0);
     WeatherSample s = weather.sample(body, cloud_weather_place(weather.at(body, tick), up) * r, height, tick);
+    // Forced weather, here (the clouds blend it over the swirled weather where it is drawn).
+    if (const auto* universe = services(world).find<UniverseWorld>(); universe != nullptr && universe->ready()) {
+        const std::vector<ActiveWeatherOverride> overrides = weather_overrides(world, *universe, body);
+        if (!overrides.empty()) {
+            apply_weather_overrides(overrides, position, universe->system().bodies.at(body).radius, s_a, s);
+        }
+    }
     const bool falls = s.precipitation_kind != Precipitation::none;
     if (falls && height > cloud_drawn_top(s, s_a)) {
         // Above the clouds nothing falls from them.
@@ -510,8 +580,8 @@ void extract_clouds(const World& world, const UniverseWorld& u, CloudExtraction&
     }
     const double away = x.local ? std::acos(std::clamp(math::dot(up, x.local_center), -1.0, 1.0)) * radius : 1e30;
     if (!x.local_build &&
-        (!x.local || tick - x.local_tick >= local_every_ticks || tick < x.local_tick || away > 0.2 * x.local_extent ||
-         extent > 1.5 * x.local_extent || extent < 0.5 * x.local_extent)) {
+        (!x.local || tick - x.local_tick >= local_every_ticks || tick < x.local_tick ||
+         away > local_recenter * x.local_extent || extent > 1.5 * x.local_extent || extent < 0.5 * x.local_extent)) {
         math::dvec3 e1;
         math::dvec3 e2;
         render::ocean_shore_axes(up, e1, e2);
@@ -543,7 +613,8 @@ void extract_clouds(const World& world, const UniverseWorld& u, CloudExtraction&
                                       .center = x.local_center,
                                       .e1 = x.local_e1,
                                       .e2 = x.local_e2,
-                                      .extent_m = x.local_extent};
+                                      .extent_m = x.local_extent,
+                                      .focus = local_focus};
 
     // ---- the wind at the clouds' height over the camera carries their shapes (the Clouds component's, if it sets
     // one, in the local north-east frame).
@@ -582,6 +653,29 @@ void extract_clouds(const World& world, const UniverseWorld& u, CloudExtraction&
     if (!look) {
         // Without a Clouds component the toolbox's bodies still have their weather's clouds.
         f.look = Clouds{};
+    }
+    // ---- forced weather (WeatherOverride): blended over the maps by the renderer, every frame, so a fade is smooth.
+    for (const ActiveWeatherOverride& o : weather_overrides(world, u, body.index)) {
+        if (f.forced.size() >= render::max_cloud_forcings) {
+            break;
+        }
+        WeatherSample forced;
+        forced.cloud_cover = o.weather.cover;
+        forced.cloud_type = o.weather.type;
+        forced.precipitation = o.weather.precipitation;
+        forced.cloud_base = o.weather.base_m * s_a;
+        forced.cloud_top = o.weather.top_m * s_a;
+        render::CloudColumn c = column_of(forced);
+        c.base_m = static_cast<float>(forced.cloud_base);
+        c.top_m = static_cast<float>(cloud_drawn_top(forced, s_a));
+        if (!(c.top_m > c.base_m)) {
+            c.top_m = static_cast<float>(forced.cloud_top);
+        }
+        f.forced.push_back(render::CloudForcing{.column = c,
+                                                .center = o.center,
+                                                .radius_m = o.radius,
+                                                .edge_m = o.edge,
+                                                .weight = static_cast<float>(o.weight)});
     }
     out.emplace<render::CloudFrame>(std::move(f));
 }

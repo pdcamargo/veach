@@ -41,6 +41,8 @@ struct CloudColumn {
     /// sets it so the shapes swirl with the cover; 0 elsewhere.
     float flow_east = 0.0f;
     float flow_north = 0.0f;
+    float ground_m = 0.0f;  ///< the ground (or the sea over it) under the column, above the radius: what a forcing's
+                            ///< heights are above
 };
 
 /// The axes a map column's flow is along at body-fixed unit `up`: east = (0, 1, 0) × up normalized ((1, 0, 0) at the
@@ -55,7 +57,8 @@ void cloud_map_axes(const math::dvec3& up, math::dvec3& east, math::dvec3& north
 [[nodiscard]] float cloud_rain(float precipitation_mm_h);
 
 /// A map of the weather the clouds read: the whole body (a cube map, `faces` = 6) or a square around the camera in
-/// the tangent plane at `center` (`faces` = 1). Texel (i, j) of a face is at (i + 0.5) / size, (j + 0.5) / size.
+/// the tangent plane at `center` (`faces` = 1). Texel (i, j) of a face is at (i + 0.5) / size, (j + 0.5) / size; a
+/// square's texels crowd toward its center by `focus` (cloud_square_warp).
 struct CloudWeatherMap {
     std::uint32_t size = 0;   ///< texels a side; 0: none
     std::uint32_t faces = 0;  ///< 6: a cube map (the RHI's face order: +X, -X, +Y, -Y, +Z, -Z); 1: a square
@@ -67,7 +70,28 @@ struct CloudWeatherMap {
     math::dvec3 e1{1.0, 0.0, 0.0};
     math::dvec3 e2{0.0, 0.0, 1.0};
     double extent_m = 0.0;
+    /// faces = 1: how much finer than even the texels are at the center (1 + focus times), coarser toward the rim
+    /// (1 + focus times): the weather's storms, a few km wide, resolved around the camera on a map that still reaches
+    /// the clouds' horizon. 0: even.
+    double focus = 0.0;
 };
+
+/// A focused square map's texture coordinate (-1..1 across it) of a place at `x` (-1..1: its distance from the
+/// center along an axis over half the side), and the inverse: x (1 + focus) / (1 + focus |x|), so texels near the
+/// center are (1 + focus) times finer than even ones. clouds.slang's twin reads the map.
+[[nodiscard]] double cloud_square_warp(double x, double focus);
+[[nodiscard]] double cloud_square_unwarp(double u, double focus);
+
+/// A region where the weather the clouds show is replaced (a creator's or a test's choice, such as the space toolbox's
+/// WeatherOverride), blended over the maps' weather by `weight` and toward the region's rim. Visual tier.
+struct CloudForcing {
+    CloudColumn column;  ///< cover, kind, rain; base_m and top_m above the ground there (flow and ground unused)
+    math::dvec3 center{0.0, 1.0, 0.0};  ///< body-fixed unit direction of the region's center
+    double radius_m = 0.0;              ///< 0: the whole body
+    double edge_m = 0.0;                ///< the blend's width inside the rim
+    float weight = 1.0f;                ///< 0 to 1
+};
+inline constexpr std::size_t max_cloud_forcings = 4;
 
 /// The body-fixed unit direction of a cube map texel (face in the RHI's order, s and t in -1..1 across it): what the
 /// map's columns are sampled at.
@@ -97,6 +121,9 @@ struct CloudFrame {
     math::dvec3 drift_m{0.0};
     math::vec3 wind{0.0f};  ///< the wind at the clouds' height near the camera, body-fixed m/s (shear, reprojection)
     double time_s = 0.0;    ///< simulated seconds: the shapes evolve and boil with it
+    /// Regions of forced weather, applied in order over the maps' (at most max_cloud_forcings), before the Clouds
+    /// component's own overrides.
+    std::vector<CloudForcing> forced;
 };
 
 /// Accumulates the wind's displacement of the cloud shapes tick by tick (deterministic: the same ticks and winds give
@@ -132,6 +159,7 @@ struct CloudShadowInfo {
     float extent_m = 0.0f;      ///< the near level's side
     float far_extent_m = 0.0f;  ///< the far level's side
     float strength = 1.0f;
+    float top_m = 0.0f;  ///< the cloud layer's highest top above the radius: air above it is in sunlight
     rhi::DescriptorHandle
         map;  ///< rg16_float: x = transmittance toward the main light, y = the sky's light let through
 };

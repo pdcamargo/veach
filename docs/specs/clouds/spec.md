@@ -1,6 +1,6 @@
 # Volumetric clouds and the aurora
 
-**Status:** Implemented (VCH-186; look round 2 VCH-190, [ADR 0123](../../adr/0123-clouds-look-round-2.md); performance in VCH-170)
+**Status:** Implemented (VCH-186; look round 2 VCH-190, [ADR 0123](../../adr/0123-clouds-look-round-2.md); performance in VCH-170; storms, the limb and forced weather [ADR 0127](../../adr/0127-storms-as-they-rain-forced-weather-and-the-cloud-limb.md))
 **Area:** render, space
 **Owner:** dev lead
 
@@ -34,6 +34,12 @@ against the stars, cloud shadows on the ground (opt-out), an aurora; Ultra Dynam
   see the formations' mean over their footprint; from orbit, crisp cloud masses with the weather's systems winding
   them (cyclones, commas).
 - Rain and snow particles MUST fall only under clouds drawn raining, never above their tops (clouds.AC9).
+- Where the weather rains, the sky drawn over it MUST be closed: overcast from 3 mm/h, a storm's cell a cumulonimbus
+  overhead, resolved around the camera (clouds.AC10).
+- The air under the clouds MUST be in their shade (grey, dim haze under an overcast); seen from above, the cloud layer
+  along the limb MUST fade into the haze with no hard edge, and thin decks MUST never be skipped (no holes).
+- Forced weather (`space::WeatherOverride`, [weather](../weather/spec.md)) MUST draw over the maps, blended per frame
+  over its region and its fade (clouds.AC11).
 - The aurora MUST glow in ovals around the magnetic poles, from data (star and body) or the `Aurora` component, and
   keep its colors: it is not metered nor shifted toward rod vision.
 - Without a weather module the `Clouds` component alone MUST give clouds (the Sky's flat world included) (clouds.AC5).
@@ -61,18 +67,25 @@ out.emplace<render::CloudFrame>(frame);  // cube and local maps of CloudColumn, 
 - **clouds.AC4** The shadow map covers 50 km × s_a near the camera and the visible disk from altitude.
 - **clouds.AC5** A Clouds component alone gives a CloudFrame with its weather everywhere; turned off, none.
 - **clouds.AC6** The toolbox's local map is the canonical weather at the places the systems wind each texel's
-  samples from (`space::cloud_weather_place`), 3 × 3 samples a texel averaged and smoothed 1-2-1 (cover, rain, heights
-  above the base); where it rains there is cloud.
+  samples from (`space::cloud_weather_place`), 2 × 2 to 6 × 6 samples a texel of its focused square (more toward its wide rim) averaged and smoothed 1-2-1
+  (cover closed where it rains, rain, heights above the base); where it rains there is cloud. AC2 also checks the
+  focus: the warp and its inverse agree, texels at the center six times finer than even.
 - **clouds.AC7** Golden `clouds_realtime.png`: scattered cumulus over the Sky's flat world toward a late sun, shadows,
   cirrus; the passes run on DX12 (WARP) without an error.
 - **clouds.AC8** The weather's systems wind the clouds' weather: nothing outside a system, a turn about its center that
   is largest at the center and zero at the rim, cyclonic for its hemisphere, tighter for a tropical cyclone.
 - **clouds.AC9** What falls under the clouds (`space::weather_under_clouds`) is the weather at the clouds' place,
   nothing above the drawn tops, the `Clouds` component's precipitation when it sets one, nothing when it is off.
+- **clouds.AC10** Rain closes the drawn cover (`space::cloud_drawn_cover`: unchanged under a trace, overcast from
+  3 mm/h, clear stays clear); at the slice's storm bookmark the local map's texel over the camera is overcast, raining
+  and cumulonimbus where the camera's weather rains 10 mm/h.
+- **clouds.AC11** A `WeatherOverride` becomes a `render::CloudForcing` region in the CloudFrame (its condition's
+  column, center, radius, edge and faded weight), and rain falls under a forced storm where the canonical weather is
+  dry.
 
 ## Out of scope
 
-Lightning, clouds reflected in the sea, god rays,
+Lightning, clouds reflected in the sea, god rays beyond the shaded aerial-perspective volume,
 weather-reactive surfaces (VCH-187), performance tuning (VCH-170).
 
 ## Open questions

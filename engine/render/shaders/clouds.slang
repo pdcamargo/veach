@@ -33,7 +33,7 @@ struct CloudGpu {
     float4 camera_body;      ///< xyz: camera body-fixed without drift (m); w: its altitude above the ground (m)
     float4 center;           ///< xyz: the planet's center from the camera (render, m); w: its radius (m)
     float4 layer;            ///< x: lowest base, y: highest top (m), z: cirrus height (m), w: s_a
-    float4 uniform_column;   ///< cover, kind, rain, storm where no map reaches
+    float4 uniform_column;   ///< cover, kind, rain, ground (m above the radius) where no map reaches
     float4 uniform_heights;  ///< base, top (m); z: 1 = a cube map; w: 1 = a local map
     float4 overrides;        ///< cover, kind, rain (< 0: the weather's); w: coverage bias
     float4 overrides2;       ///< base, thickness (< 0: the weather's); z: evolution; w: quality
@@ -44,7 +44,7 @@ struct CloudGpu {
     float4 light2_dir;       ///< a second light (the moon by day, the sun at dusk), w: 1 = there is one
     float4 light2_color;
     float4 local_center;     ///< xyz: body-fixed direction of the local map's center; w: its side (m)
-    float4 local_e1;
+    float4 local_e1;         ///< w: the local map's focus (render::cloud_square_warp)
     float4 local_e2;
     float4 aurora_pole;      ///< xyz: body-fixed north magnetic pole; w: intensity
     float4 aurora;           ///< x: activity, y: oval latitude (rad), z: speed, w: unused
@@ -56,8 +56,12 @@ struct CloudGpu {
     float4 evolve;           ///< x: the formations' crossfade (0..1), y: boil (m, wrapped), z: exposure, w: 1 = auto
     float4 far_layer;        ///< x: camera height where the 2D layer starts, y: where it is all, z: pixel angle
     float4 structure;        ///< the cover's octaves: x: the finest's period (m), y: the ratio, z: how many; w: radius
+    /// Forced regions (render::CloudForcing), three each: (cover, kind, rain, weight), (base, top above the ground,
+    /// radius, edge; m), (center body-fixed, 0).
+    float4 forced[12];
     uint4 size;              ///< march width, height; full width, height
     uint4 info;              ///< x: frame, y: 1 = history valid, z: flags, w: downscale
+    uint4 counts;            ///< x: forced regions
 };
 
 struct CloudParams {
@@ -163,7 +167,7 @@ struct Column {
     float cover;
     float kind;
     float rain;
-    float storm;
+    float ground;  ///< the ground under the column, above the radius (m)
     float base;
     float top;
     float3 flow;  ///< body-fixed, unit-sphere lengths: where the column's texture comes from (the systems' swirl)
@@ -191,7 +195,10 @@ Column column_at(CloudGpu c, float3 dir) {
         const float along = dot(dir, n);
         if (along > 0.5) {
             const float2 g = float2(dot(dir, c.local_e1.xyz), dot(dir, c.local_e2.xyz)) / along;
-            const float2 uv = g * (c.center.w / c.local_center.w) + 0.5;
+            // The texels crowd toward the center (render::cloud_square_warp).
+            const float2 x = g * (2.0 * c.center.w / c.local_center.w);
+            const float focus = c.local_e1.w;
+            const float2 uv = 0.5 + 0.5 * x * (1.0 + focus) / (1.0 + focus * abs(x));
             const float edge = max(abs(uv.x - 0.5), abs(uv.y - 0.5));
             if (edge < 0.5) {
                 const float k = 1.0 - smoothstep(0.38, 0.5, edge);
@@ -200,11 +207,28 @@ Column column_at(CloudGpu c, float3 dir) {
             }
         }
     }
+    // Forced regions over the maps' weather, toward their rims and by their weights.
+    [loop]
+    for (uint k = 0; k < c.counts.x; ++k) {
+        const float4 f = c.forced[3 * k];
+        const float4 fh = c.forced[3 * k + 1];
+        float weight = f.w;
+        if (fh.z > 0.0) {
+            const float away = acos(clamp(dot(dir, c.forced[3 * k + 2].xyz), -1.0, 1.0)) * c.center.w;
+            weight *= 1.0 - smoothstep(fh.z - max(fh.w, 1.0), fh.z, away);
+        }
+        if (weight > 0.0) {
+            // A clear forced sky keeps the natural heights (nothing to draw there, the shell stays put).
+            const float keep = f.x > 0.02 ? 0.0 : 1.0;
+            w.xyz = lerp(w.xyz, f.xyz, weight);
+            h.xy = lerp(h.xy, lerp(w.w + fh.xy, h.xy, keep), weight);
+        }
+    }
     Column col;
     col.cover = c.overrides.x >= 0.0 ? c.overrides.x : saturate(w.x + c.overrides.w);
     col.kind = c.overrides.y >= 0.0 ? c.overrides.y : w.y;
     col.rain = c.overrides.z >= 0.0 ? c.overrides.z : w.z;
-    col.storm = w.w;
+    col.ground = w.w;
     col.base = c.overrides2.x >= 0.0 ? c.overrides2.x : h.x;
     col.top = c.overrides2.y >= 0.0 ? col.base + c.overrides2.y : max(h.y, col.base + 200.0 * c.layer.w);
     float3 east;
@@ -424,7 +448,10 @@ float2 cloud_density(CloudGpu c, Point pt, Column col, float detail, float footp
         return float2(anvil, hf);
     }
     const float h = saturate(above_base / max(top, 1.0));
-    float d = smoothstep(lift, lift + 30.0 * hs, above_base) * smoothstep(0.0, max(top * 0.2, 40.0 * hs), top - above_base) *
+    // A field of clouds too far to resolve has tops at many heights: its slab thins toward the top rather than
+    // ending at one (seen edge-on at the horizon, one height drew a hard line along the limb).
+    const float soft_top = lerp(0.2, 0.8, unresolved);
+    float d = smoothstep(lift, lift + 30.0 * hs, above_base) * smoothstep(0.0, max(top * soft_top, 40.0 * hs), top - above_base) *
               smoothstep(-0.5 * edge * saturate(lod), edge, strength);
     d *= lerp(1.0, cover, unresolved);
     if (detail > 0.0) {
@@ -585,6 +612,57 @@ float3 aurora_emission(CloudGpu c, float3 up, float alt) {
     return color * curtains * rays * (1.0e-5 / hs) * c.aurora_pole.w * (0.6 + 0.8 * activity);
 }
 
+/// How much of the cloud layer a ray along `d` passing over it meets along the limb (0..1): real tops stand at many
+/// heights, so a ray whose lowest point (its closest approach to the planet's center) is at altitude h meets cloud the
+/// more often the lower h is, from the highest tops down to the layer's middle. Where the layer is resolved its
+/// shapes say this themselves; seen edge-on far away it is a slab, and a single top height drew a hard line where the
+/// planet meets the sky.
+float limb_silhouette(CloudGpu c, float3 d) {
+    const float3 o = -c.center.xyz;
+    const float R = c.center.w;
+    const float h0 = c.camera_body.w;
+    const float b = dot(o, d);
+    if (b >= 0.0) {
+        return h0 <= c.layer.y ? 1.0 : 0.0;
+    }
+    const float miss = max(dot(o, o) - b * b, 0.0);
+    const float lowest = (h0 * (2.0 * R + h0) - b * b) / (sqrt(miss) + R);
+    const float mid = c.layer.x + 0.35 * (c.layer.y - c.layer.x);
+    return 1.0 - smoothstep(lerp(c.layer.x, mid, 0.5), lerp(mid, c.layer.y, 0.6), lowest);
+}
+
+/// How far toward the clouds' horizon (the farthest a top is seen) `distance_m` is, for a camera above the clouds (0
+/// near or from among them, 1 from 60 % of the way): where the limb's treatment (limb_silhouette, the air marched per
+/// pixel) takes over.
+float toward_horizon(CloudGpu c, float distance_m) {
+    const float h0 = max(c.camera_body.w, 0.0);
+    const float R = c.center.w;
+    const float top = c.layer.y;
+    const float horizon = sqrt(h0 * (2.0 * R + h0)) + sqrt(top * (2.0 * R + top));
+    return smoothstep(0.3, 0.6, distance_m / max(horizon, 1.0)) * smoothstep(top, 2.0 * top, h0);
+}
+
+/// Clouds' light `radiance` (premultiplied by `opacity`) seen through the air between the eye and `distance_m` along
+/// `d`: the aerial-perspective volume nearby; toward the horizon, the air marched per pixel. There a ray runs hundreds
+/// of km through the densest air at a grazing angle, and the volume's cells, each a screen cell wide, mix rays that
+/// meet the ground with rays that pass over it: clouds along the limb came out nearly unveiled, a hard bright line
+/// where the planet meets the sky. Marched, they redden and dim into the haze as the sky above them does.
+float3 through_air(SkyFrame s, CloudGpu c, float3 d, float2 uv, float distance_m, float3 radiance, float opacity) {
+    const float4 air = aerial_perspective(s, d, uv, distance_m);
+    float3 seen = radiance * air.a + air.rgb * opacity;
+    if (s.planet == 0 || s.mode != sky_physical || s.aerial_on == 0) {
+        return seen;
+    }
+    const float w = toward_horizon(c, distance_m);
+    if (w <= 0.0) {
+        return seen;
+    }
+    float3 light;
+    float3 transmittance;
+    planet_march(s, s.origin.xyz, max(s.origin.w, 0.0), d, distance_m * 0.001, 32, false, light, transmittance);
+    return lerp(seen, radiance * transmittance + light * s.sun.w * opacity, w);
+}
+
 // ---- the march -------------------------------------------------------------------------------------------------------
 
 struct Marched {
@@ -643,26 +721,36 @@ Marched far_layer(SkyFrame s, CloudGpu c, float3 d, float2 uv, float pixel_angle
     const float mid = c.layer.x + 0.35 * (c.layer.y - c.layer.x);
     const float2 hit = shell(o, d, R, h0, mid);
     const float2 ground = shell(o, d, R, h0, 0.0);
-    if (hit.x <= 0.0 || (ground.x > 0.0 && ground.x < hit.x)) {
+    if (ground.x > 0.0 && (hit.x <= 0.0 || ground.x < hit.x)) {
         return out;
     }
-    // The layer a third of the way up the column there (its base is above its own ground: mountains stay under it).
-    float t = hit.x;
-    Column col = column_at(c, point_at(c, d * t).up);
-    const float own = col.base + 0.35 * (col.top - col.base);
-    const float2 again = shell(o, d, R, h0, own);
-    if (again.x > 0.0 && !(ground.x > 0.0 && ground.x < again.x)) {
-        t = again.x;
+    // Along the limb the layer's silhouette is soft (limb_silhouette); past the middle's horizon the ray meets the
+    // higher tops where it passes lowest.
+    const float silhouette = limb_silhouette(c, d);
+    if (silhouette <= 0.0) {
+        return out;
+    }
+    float t = -dot(o, d);
+    if (hit.x > 0.0) {
+        // The layer a third of the way up the column there (its base is above its own ground: mountains stay
+        // under it).
+        t = hit.x;
+        Column first = column_at(c, point_at(c, d * t).up);
+        const float own = first.base + 0.35 * (first.top - first.base);
+        const float2 again = shell(o, d, R, h0, own);
+        if (again.x > 0.0 && !(ground.x > 0.0 && ground.x < again.x)) {
+            t = again.x;
+        }
     }
     const float3 p = d * t;
     const Point pt = point_at(c, p);
-    col = column_at(c, pt.up);
+    const Column col = column_at(c, pt.up);
     const float3 up_render = from_body(c, pt.up);
     const float mu_view = max(abs(dot(d, up_render)), 0.05);
     // The pixel's footprint on the layer, stretched toward the limb.
     const float footprint = t * pixel_angle / sqrt(mu_view);
     const float3 cloud = layer_cloud(c, pt, col, footprint);
-    const float opacity = cloud.x * (1.0 - exp(-cloud.y / mu_view));
+    const float opacity = cloud.x * (1.0 - exp(-cloud.y / mu_view)) * silhouette;
     if (opacity < 1e-3) {
         return out;
     }
@@ -700,8 +788,7 @@ Marched far_layer(SkyFrame s, CloudGpu c, float3 d, float2 uv, float pixel_angle
     radiance += above * 0.9;
     radiance *= opacity;
     out.distance = t;
-    const float4 air = aerial_perspective(s, d, uv, t);
-    out.color = float4(radiance * air.a + air.rgb * opacity, opacity);
+    out.color = float4(through_air(s, c, d, uv, t, radiance, opacity), opacity);
     return out;
 }
 
@@ -839,6 +926,8 @@ Marched march_clouds(SkyFrame s, CloudGpu c, float3 d, float limit, float offset
         float t = start + offset * first * 2.5;
         int fine = 0;
         const uint budget = uint(96.0 * clamp(c.overrides2.w, 0.25, 4.0));
+        float3 last_source = float3(0.0, 0.0, 0.0);
+        float last_t = -1.0;
         [loop]
         for (uint i = 0; i < budget; ++i) {
             if (t >= end) {
@@ -850,10 +939,22 @@ Marched march_clouds(SkyFrame s, CloudGpu c, float3 d, float limit, float offset
             }
             // Steps grow with the distance from the eye and with the distance marched in the layer, never with the
             // whole ray's length.
-            const float stride = clamp(max(t * 0.008, (t - start) * 0.03), min_step, max_step);
             const float3 p = d * t;
             const Point pt = point_at(c, p);
             const Column col = column_at(c, pt.up);
+            // Never past a whole cloud: a thin deck seen from above (a stratus a hundred meters deep) is shorter along
+            // the ray than the long strides far from the eye, which skipped it in some pixels (a dotted pattern of
+            // holes) and sampled it once or twice in the others (a dithered one). Flat clouds are 30 % of up to 700 m
+            // (times s_a) deep at their column's base: there the strides stay under a third of that along the
+            // vertical, and a quarter inside the cloud.
+            const float depth_m = max(col.top - col.base, 60.0 * hs);
+            const float flat_band = min(depth_m, 700.0 * hs);
+            const float above_base = pt.alt - col.base;
+            const bool near_base = above_base > -500.0 * hs && above_base < flat_band + 100.0 * hs;
+            const float thinnest = near_base ? max(0.3 * flat_band, 40.0 * hs) : depth_m;
+            const float vertical = max(abs(dot(d, from_body(c, pt.up))), 0.12);
+            const float far_stride = clamp(max(t * 0.008, (t - start) * 0.03), min_step, max_step);
+            const float stride = max(min(far_stride, 0.25 * thinnest / vertical), min_step);
             const float footprint = t * pixel_angle;
             const float cheap = cloud_density(c, pt, col, 0.0, footprint).x;
             if (fine == 0) {
@@ -861,7 +962,8 @@ Marched march_clouds(SkyFrame s, CloudGpu c, float3 d, float limit, float offset
                     fine = 4;
                     t = max(start, t - stride * 2.0);
                 } else {
-                    t += stride * (footprint > c.wrapped.w / 64.0 ? 1.5 : 2.5);
+                    const float skip = far_stride * (footprint > c.wrapped.w / 64.0 ? 1.5 : 2.5);
+                    t += max(min(skip, 0.35 * thinnest / vertical), min_step);
                 }
                 continue;
             }
@@ -920,19 +1022,38 @@ Marched march_clouds(SkyFrame s, CloudGpu c, float3 d, float limit, float offset
                     radiance += source * taken;
                     met += t * taken;
                     transmittance *= segment;
+                    last_source = source;
+                    last_t = t;
                 }
             } else {
                 fine -= 1;
             }
             t += stride;
         }
+        if (t < end && transmittance >= 0.01) {
+            // The steps ran out on the way (a long ray under a deck toward the horizon): the rest of it holds the
+            // column's share of cloud, lit as the last cloud met or, before any, as a base in its own shade (the sky
+            // around it, little from above); without it the clear sky showed through as a bright band between the
+            // hills and an overcast.
+            const Point pe = point_at(c, d * t);
+            const float cover = saturate(column_at(c, pe.up).cover);
+            const float3 base = (sky_side * 0.35 + sky_below * 0.12) * (1.0 - 0.8 * cover) + sky_above * 0.05;
+            const float rest = cover * transmittance;
+            radiance += (last_t > 0.0 ? last_source : base) * rest;
+            met += t * rest;
+            transmittance -= rest;
+        }
     }
 
     float opacity = 1.0 - transmittance;
     if (opacity > 0.001) {
         out.distance = met / opacity;
-        const float4 air = aerial_perspective(s, d, uv, out.distance);
-        radiance = radiance * air.a + air.rgb * opacity;
+        // A slab seen edge-on far away: its silhouette softened as the far layer's.
+        const float edge = lerp(1.0, limb_silhouette(c, d), toward_horizon(c, out.distance));
+        radiance *= edge;
+        opacity *= edge;
+        transmittance = 1.0 - opacity;
+        radiance = through_air(s, c, d, uv, out.distance, radiance, opacity);
     }
     if (rain.a < 0.9999) {
         const float rain_opacity = 1.0 - rain.a;
@@ -1072,8 +1193,15 @@ void cloud_march(uint3 id: SV_DispatchThreadID) {
     const float offset = frac(ign + 0.618034 * frame);
     const float2 uv = low / float2(c.size.xy);
     const float3 d = pixel_ray(c, uv);
-    const uint2 full = min(uint2(uv * float2(c.size.zw)), c.size.zw - 1u);
-    const float limit = scene_distance(c, (float2(full) + 0.5) / float2(c.size.zw), params.depth[full]);
+    // The march stops at the farthest of the full-resolution pixels this texel covers: one that took a tree's or a
+    // ridge's depth would leave no cloud for the sky pixels beside it, and the upsampled clouds let the clear sky
+    // through along every silhouette (the composite hides the clouds behind the geometry itself).
+    float limit = 0.0;
+    const uint2 first = id.xy * c.info.w;
+    for (uint k = 0; k < c.info.w * c.info.w; ++k) {
+        const uint2 full = min(first + uint2(k % c.info.w, k / c.info.w), c.size.zw - 1u);
+        limit = max(limit, scene_distance(c, (float2(full) + 0.5) / float2(c.size.zw), params.depth[full]));
+    }
     const float pixel_angle = c.far_layer.z * float(c.info.w);
 
     Marched m;
@@ -1287,12 +1415,21 @@ void cloud_shadow(uint3 id: SV_DispatchThreadID) {
         }
     }
     if (c.look.w > 0.5 && c.light_dir.w > 0.0 && coarse < 1.0) {
-        // Toward the light through the layer.
+        // Toward the light through the clouds there: from below the lowest base (with its sag) to the highest top of
+        // the columns where the path starts and where it leaves the layer. Over the whole layer's span (the
+        // highest top of the visible region, kilometers above a deck) the steps were longer than a deck before rain
+        // is deep, and skipped it: the sun shone on the ground under a raining sky.
         const float mu = max(dot(l, up), 0.05);
         const float floor_alt = max(c.layer.x - 500.0 * c.layer.w, 0.0);
-        const float t0 = floor_alt / mu;
-        const float t1 = c.layer.y / mu;
-        const uint steps = 20;
+        const Column below = column_at(c, up);
+        const Point leaving = point_at(c, ground + l * (c.layer.y / mu));
+        const Column above = column_at(c, leaving.up);
+        const float sag = 500.0 * c.layer.w;
+        const float lo = max(min(below.base, above.base) - sag, floor_alt);
+        const float hi = min(max(below.top, above.top), c.layer.y);
+        const float t0 = lo / mu;
+        const float t1 = max(hi, lo + 1.0) / mu;
+        const uint steps = 32;
         const float dt = (t1 - t0) / float(steps);
         float tau = 0.0;
         for (uint i = 0; i < steps; ++i) {
@@ -1307,10 +1444,10 @@ void cloud_shadow(uint3 id: SV_DispatchThreadID) {
         diffuse = lerp(max(1.0 / (1.0 + 0.11 * tau) - marched_direct, 0.0), diffuse, coarse);
         direct = lerp(marched_direct, direct, coarse);
         // The sky's light through the cloud overhead.
-        const float v0 = floor_alt;
-        const float vdt = (c.layer.y - v0) / 10.0;
+        const float v0 = max(below.base - sag, floor_alt);
+        const float vdt = max(below.top - v0, 1.0) / 16.0;
         float tau_v = 0.0;
-        for (uint j = 0; j < 10; ++j) {
+        for (uint j = 0; j < 16; ++j) {
             const float3 p = ground + up * (v0 + (float(j) + 0.5) * vdt);
             const Point pt = point_at(c, p);
             tau_v += cloud_density(c, pt, column_at(c, pt.up), 0.0, texel_m).x * vdt;

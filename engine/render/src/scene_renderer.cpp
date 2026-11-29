@@ -1219,7 +1219,8 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
     std::optional<GraphResource> cloud_shadow;
     const CloudShadowInfo clouds =
         photo ? CloudShadowInfo{} : s.clouds.record_shadow(graph, frame, *view, cloud_shadow);
-    SkyResources sky = s.atmosphere.record(graph, resolved_sky, *view, clouds.active ? &clouds : nullptr);
+    SkyResources sky = s.atmosphere.record(graph, resolved_sky, *view, clouds.active ? &clouds : nullptr,
+                                           clouds.active ? cloud_shadow : std::nullopt);
     if (!sky.read) {
         return;
     }

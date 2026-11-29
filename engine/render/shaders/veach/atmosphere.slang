@@ -92,7 +92,7 @@ struct SkyFrame {
                           ///< (m); 0: no clouds
     float4 cloud_u;       ///< xyz = its first axis, w = the shadows' strength (0 to 1)
     float4 cloud_v;       ///< xyz = its second axis, w = the far level's side (m)
-    float4 cloud_up;      ///< xyz = up at its center
+    float4 cloud_up;      ///< xyz = up at its center, w = the layer's highest top above the radius (m)
     DescriptorHandle<Texture2D<float4>> cloud_shadow;  ///< x = direct, y = diffused (toward the main light), z = sky
     uint2 cloud_pad;
 };

@@ -3,7 +3,9 @@
 // transmittance in a. Slices follow the ray's own span through the atmosphere (aerial_ray, aerial_x in
 // veach/atmosphere.slang), so the volume covers whatever the body's air is from where the camera is. Every sun with
 // its eclipses, and the sky visibility of the camera's surroundings (air within their reach scatters only the sky's
-// open fraction: no haze in caves). Mirrors render::AerialVolumeParams (atmosphere.cpp).
+// open fraction: no haze in caves), and the clouds' shade (docs/specs/clouds/spec.md): air under them scatters what
+// they let through of the main light, so the haze under an overcast or a storm is grey and dim, and shafts of light
+// slant through the gaps. Mirrors render::AerialVolumeParams (atmosphere.cpp).
 
 import veach.atmosphere;
 import veach.bindless;
@@ -55,8 +57,15 @@ void aerial_volume(uint3 id: SV_DispatchThreadID) {
             const Medium m = medium_at(s.atmosphere, height);
             const float3 step_transmittance = exp(-m.extinction * dt);
             const float t0 = ray.t_in + previous + float(j) * dt;
-            const float3 in_scatter =
+            float3 in_scatter =
                 planet_in_scatter(s, s.origin.xyz, direction, t0, t0 + dt, m, ph, sh) * sky_visibility_at(s, t);
+            if (s.cloud_center.w > 0.0) {
+                // Under the cloud layer: the main light's direct share the clouds let through, plus what they diffuse
+                // and the sky they let through for the rest; above the tops, sunlight.
+                const float3 c = cloud_light(s, direction * (t * 1000.0), float3(0.0, 0.0, 0.0), s.sun_directions[0].xyz);
+                const float under = 1.0 - smoothstep(0.6 * s.cloud_up.w, s.cloud_up.w, height * 1000.0);
+                in_scatter *= lerp(1.0, c.x + (1.0 - c.x) * saturate(0.6 * c.y + 0.4 * c.z), under);
+            }
             luminance += transmittance * (in_scatter - in_scatter * step_transmittance) / max(m.extinction, 1e-9);
             transmittance *= step_transmittance;
         }

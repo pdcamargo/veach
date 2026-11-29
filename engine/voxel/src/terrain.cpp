@@ -124,12 +124,14 @@ struct TerrainBody::Job {
 struct TerrainBody::ColliderPrefetch {
     std::vector<ChunkKey> keys;
     std::vector<BoxClass> classes;
-    std::vector<Job> meshed;  ///< per key; meshed only where the class is surface
-    std::unique_ptr<TaskGroup> group;
+    std::vector<Job> meshed;  ///< per key; meshed only where the class is surface; done once its class is known
+    std::vector<bool> taken;  ///< moved to collider_ahead_ already
+    std::unique_ptr<TaskGroup> group;  ///< last: destroyed (waited for) first
 };
 
 struct TerrainBody::Prefetch {
     std::vector<std::array<double, 3>> viewers;
+    std::vector<ChunkKey> deferred;  ///< what the selection waited for, classified first
     double lambda = 0.0;
     ChunkClasses classes;
     std::unique_ptr<TaskGroup> group;
@@ -268,15 +270,34 @@ void TerrainBody::wait() {
 }
 
 void TerrainBody::finish_collider_prefetch() {
+    collider_prefetch_->group->wait();
+    absorb_collider_prefetch();
+}
+
+void TerrainBody::absorb_collider_prefetch() {
+    if (!collider_prefetch_) {
+        return;
+    }
     ColliderPrefetch& p = *collider_prefetch_;
+    bool all = true;
     for (std::size_t i = 0; i < p.keys.size(); ++i) {
+        if (p.taken[i]) {
+            continue;
+        }
+        if (!p.meshed[i].done.load(std::memory_order_acquire)) {
+            all = false;
+            continue;
+        }
         ColliderAhead a{.cls = p.classes[i]};
         if (a.cls == BoxClass::surface) {
             a.chunk = {std::move(p.meshed[i].record.mesh), p.meshed[i].record.mesh_hash, false};
         }
         collider_ahead_.insert_or_assign(p.keys[i], std::move(a));
+        p.taken[i] = true;
     }
-    collider_prefetch_.reset();
+    if (all) {
+        collider_prefetch_.reset();  // every job has finished: the group's wait returns at once
+    }
 }
 
 void TerrainBody::finish_prefetch() {
@@ -302,18 +323,20 @@ void TerrainBody::launch_prefetch(JobSystem& jobs) {
         }
     }
     led_viewers_ = viewers_;
-    if (at == prefetched_) {
+    std::vector<ChunkKey> deferred = selector_.take_deferred();
+    if (at == prefetched_ && deferred.empty()) {
         return;  // a still viewer: everything it needs is classified
     }
     prefetched_ = at;
-    prefetch_ = std::make_unique<Prefetch>(Prefetch{.viewers = std::move(at), .lambda = lambda_});
+    prefetch_ = std::make_unique<Prefetch>(
+        Prefetch{.viewers = std::move(at), .deferred = std::move(deferred), .lambda = lambda_});
     // Soon: the classes are needed within frames, ahead of the chunk jobs; but never run by a frame waiting on its own.
     prefetch_->group = std::make_unique<TaskGroup>(jobs, JobPriority::soon);
     selector_.hold(true);
     Prefetch* p = prefetch_.get();
     p->group->run("voxel: prefetch", [this, p, &jobs] {
         selector_.prefetch(
-            p->viewers, p->lambda, settings_.hysteresis,
+            p->viewers, p->deferred, p->lambda, settings_.hysteresis,
             [&](std::span<const ChunkKey> keys, std::span<BoxClass> out) { classify(keys, out, jobs); }, p->classes);
     });
 }
@@ -359,9 +382,10 @@ StreamStats TerrainBody::update(JobSystem& jobs) {
 
     const std::uint64_t classified_before = selector_.classified();
     const double ts = now_ms();
-    std::vector<ChunkSlot> target =
-        selector_.select(viewers_, lambda_, settings_.hysteresis,
-                         [&](std::span<const ChunkKey> keys, std::span<BoxClass> out) { classify(keys, out, jobs); });
+    std::vector<ChunkSlot> target = selector_.select(
+        viewers_, lambda_, settings_.hysteresis,
+        [&](std::span<const ChunkKey> keys, std::span<BoxClass> out) { classify(keys, out, jobs); },
+        !wait_for_jobs_ && settings_.asynchronous);
     stats.select_ms = now_ms() - ts;
     stats.classified = static_cast<std::uint32_t>(selector_.classified() - classified_before);
     stats.target = static_cast<std::uint32_t>(target.size());
@@ -587,6 +611,13 @@ double segment_distance(const ChunkKey& k, const std::array<double, 3>& a, const
 
 }  // namespace
 
+void TerrainBody::prefetch_colliders(std::span<const ColliderProbe> probes, JobSystem& jobs) {
+    absorb_collider_prefetch();
+    if (settings_.asynchronous && !collider_prefetch_ && !probes.empty()) {
+        launch_collider_prefetch(probes, jobs);
+    }
+}
+
 void TerrainBody::launch_collider_prefetch(std::span<const ColliderProbe> probes, JobSystem& jobs) {
     // Probes within a meter (and a meter a second) of the last prefetch's: it already covers them.
     const auto near = [](const std::array<double, 3>& a, const std::array<double, 3>& b) {
@@ -643,25 +674,50 @@ void TerrainBody::launch_collider_prefetch(std::span<const ColliderProbe> probes
     if (p->keys.empty()) {
         return;
     }
+    // Nearest the first probe first, and a few dozen at a time: a step that needs one still in flight waits for the
+    // batch, which stays short.
+    {
+        const ColliderProbe& first = probes.front();
+        const auto d2 = [&](const ChunkKey& k) {
+            const auto o = chunk_origin(k);
+            double s = 0.0;
+            for (std::size_t a = 0; a < 3; ++a) {
+                const double c =
+                    (static_cast<double>(o[a]) + 0.5 * chunk_cells) * lod0_cell_meters - first.position_m[a];
+                s += c * c;
+            }
+            return s;
+        };
+        std::ranges::sort(p->keys, [&](const ChunkKey& x, const ChunkKey& y) {
+            const double dx = d2(x), dy = d2(y);
+            return dx != dy ? dx < dy : x < y;
+        });
+        constexpr std::size_t batch = 48;
+        if (p->keys.size() > batch) {
+            p->keys.resize(batch);
+        }
+    }
     while (meshers_.size() < jobs.thread_count()) {
         meshers_.push_back(make_transvoxel_mesher(settings_.mesher));
     }
     p->classes.assign(p->keys.size(), BoxClass::surface);
     p->meshed = std::vector<Job>(p->keys.size());
-    p->group = std::make_unique<TaskGroup>(jobs, JobPriority::soon);
+    p->taken.assign(p->keys.size(), false);
+    // Normal priority: a step waits for whatever this has not meshed yet, so it goes before the streaming and the
+    // selection prefetch (the main thread may run its chunks while waiting on its own: work it would do anyway).
+    p->group = std::make_unique<TaskGroup>(jobs, JobPriority::normal);
     ColliderPrefetch* raw = p.get();
-    raw->group->run("voxel: collider prefetch", [this, raw, &jobs] {
-        jobs.parallel_for("voxel: collider prefetch", raw->keys.size(), 1, [&](std::size_t begin, std::size_t end) {
-            for (std::size_t i = begin; i < end; ++i) {
-                raw->classes[i] = source_->classify_shallow(sample_box(raw->keys[i]));
-                if (raw->classes[i] == BoxClass::surface || edits_.touches(sample_box(raw->keys[i]))) {
-                    raw->meshed[i].slot = {raw->keys[i], 0};
-                    run_job(raw->meshed[i], mesher(jobs.thread_index()), false);
-                    raw->classes[i] = BoxClass::surface;  // only the mesh is used where edits decide
-                }
+    for (std::size_t i = 0; i < raw->keys.size(); ++i) {
+        raw->group->run("voxel: collider prefetch", [this, raw, i, &jobs] {
+            raw->classes[i] = source_->classify_shallow(sample_box(raw->keys[i]));
+            if (raw->classes[i] == BoxClass::surface || edits_.touches(sample_box(raw->keys[i]))) {
+                raw->meshed[i].slot = {raw->keys[i], 0};
+                run_job(raw->meshed[i], mesher(jobs.thread_index()), false);
+                raw->classes[i] = BoxClass::surface;  // only the mesh is used where edits decide
             }
+            raw->meshed[i].done.store(true, std::memory_order_release);
         });
-    });
+    }
     collider_prefetch_ = std::move(p);
 }
 
@@ -714,8 +770,15 @@ ColliderStats TerrainBody::update_colliders(std::span<const ColliderProbe> probe
     // surface chunk's bound recurses classify_depth levels, far more work than a step has). Edits still decide live.
     // What a collider prefetch made ahead of the probes: a chunk's source class and LOD0 mesh are pure functions of its
     // key and the edits, so taking them changes nothing but how long this step takes.
-    if (collider_prefetch_ && collider_prefetch_->group->done()) {
-        finish_collider_prefetch();
+    absorb_collider_prefetch();
+    // A key this step needs that the prefetch in flight holds: let it finish (a few dozen chunks, run here too).
+    if (collider_prefetch_) {
+        const std::vector<ChunkKey>& held = collider_prefetch_->keys;
+        if (std::ranges::any_of(keys, [&](const ChunkKey& k) {
+                return !collider_classes_.contains(k) && std::ranges::find(held, k) != held.end();
+            })) {
+            finish_collider_prefetch();
+        }
     }
     std::vector<ChunkKey> unknown;
     for (const ChunkKey& k : keys) {

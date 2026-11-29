@@ -64,14 +64,18 @@ public:
 
     /// The restricted octree around `viewers` (body-local meters), sorted by key. `lambda` is the effective ratio;
     /// `hysteresis` the merge margin (0.1: merge beyond 1.1 lambda). Classes are cached per key.
+    /// `defer`: a node whose children are not classified yet stays a leaf instead of waiting for them
+    /// (take_deferred() hands them to a prefetch); the selection then depends on timing (windowed runs, VCH-170).
     [[nodiscard]] std::vector<ChunkSlot> select(std::span<const std::array<double, 3>> viewers, double lambda,
-                                                double hysteresis, const ChunkClassifier& classify);
+                                                double hysteresis, const ChunkClassifier& classify, bool defer = false);
+    /// The keys selections deferred since the last call.
+    [[nodiscard]] std::vector<ChunkKey> take_deferred();
 
     /// Classifies into `out` the boxes a selection around `viewers` would classify that the cache lacks (a superset:
     /// every node within lambda x (1 + hysteresis) splits). Reads only the merged cache, so a job may run it while
     /// select() runs, between hold(true) and merge(): select() keeps what it classifies apart meanwhile.
-    void prefetch(std::span<const std::array<double, 3>> viewers, double lambda, double hysteresis,
-                  const ChunkClassifier& classify, ChunkClasses& out) const;
+    void prefetch(std::span<const std::array<double, 3>> viewers, std::span<const ChunkKey> deferred, double lambda,
+                  double hysteresis, const ChunkClassifier& classify, ChunkClasses& out) const;
     /// While a prefetch reads the cache (true), select() keeps its new classes apart; false merges them.
     void hold(bool on);
     /// Adds a finished prefetch's classes, and select()'s since hold(true), to the cache; ends the hold.
@@ -103,6 +107,8 @@ private:
     double last_lambda_ = 0.0, last_hysteresis_ = 0.0;
     std::vector<ChunkSlot> last_;
     bool reusable_ = false;
+    std::vector<ChunkKey> deferred_;  ///< children whose classes selections waited for
+    std::unordered_set<ChunkKey, ChunkKeyHash> deferred_set_;
 };
 
 /// The child `i` (0..7, bit a for axis a) of a node at level > 0.

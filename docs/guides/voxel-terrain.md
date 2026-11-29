@@ -76,9 +76,14 @@ const vx::StreamStats stats = body->update(jobs);  // once per frame
 
 Each `update`:
 
-1. collects the chunk jobs the previous update launched (they ran across the frame on `veach::JobSystem`);
+1. collects the chunk jobs the previous update launched (they ran across the frame on `veach::JobSystem`, at
+   `streaming` priority). `set_wait_for_jobs(false)` (what `TerrainModule` does in a windowed run) takes only the
+   finished ones and leaves the rest in flight, at most twice `jobs_per_frame`, so a frame never waits on streaming;
+   the default waits for all of them, so a headless run draws the same after n frames every time (ADR 0126);
 2. selects the restricted octree: a node splits when a viewer is within λ child-chunk edges of it, stays split until
-   every viewer is beyond λ·(1 + hysteresis), and boxes proven empty or solid are pruned;
+   every viewer is beyond λ·(1 + hysteresis), and boxes proven empty or solid are pruned. Classes are cached per key
+   and, for a moving viewer, classified ahead on a `soon` job (0.17 and 0.4 s along its motion); an unchanged
+   selection is returned without recomputing (VCH-170);
 3. launches up to `budget.jobs_per_frame` chunk jobs for what the selection lacks, coarse levels first: sample,
    overlay edits, mesh with Transvoxel, hash, run the payload hook;
 4. swaps the drawn set to the selection only when every chunk of it is meshed (never a hole; the renderer's binding
@@ -142,7 +147,9 @@ positions exactly. Swapping a chunk's shape must wake the bodies over it (ADR 00
 updates to a physics scene ([physics guide](physics.md#terrain-colliders)).
 
 Collider chunks are classified once while they stay needed, with at most one split (`classify_shallow`): LOD0 chunks
-sit within meters of the surface, where a bound proves little and the full 6-level split costs more than sampling.
+sit within meters of the surface, where a bound proves little and the full 6-level split costs more than sampling. A
+normal-priority job classifies and meshes the chunks a second along each probe's path ahead of time (a chunk's class and mesh are
+functions of its key and the edits, so taking them changes no result, only the step's time; VCH-170).
 A chunk's ring is welded again only when its own mesh or a neighbor's changed. Calling `update_colliders` every
 fixed step is cheap when nothing moved (ADR 0088).
 

@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace veach::voxel {
 
@@ -50,8 +51,9 @@ double split_reach(double edges, const ChunkKey& k) {
 /// The refinement select() and prefetch() share: split by distance, then restrict. `split` decides a node; `ensure`
 /// classifies the keys the cache lacks; `class_of` reads one. Fills `interior` with the split nodes and returns the
 /// leaves (unsorted).
-template <typename Split, typename Ensure, typename ClassOf>
-std::vector<ChunkKey> refine(const OctreeBounds& bounds, const Split& split, const Ensure& ensure,
+/// `wait(k)`: true keeps a node that should split a leaf this time (its children are not classified yet).
+template <typename Split, typename Wait, typename Ensure, typename ClassOf>
+std::vector<ChunkKey> refine(const OctreeBounds& bounds, const Split& split, const Wait& wait, const Ensure& ensure,
                              const ClassOf& class_of, std::unordered_set<ChunkKey, ChunkKeyHash>& interior) {
     const auto surface = [&](const ChunkKey& k) {
         return class_of(k) == BoxClass::surface;
@@ -72,7 +74,7 @@ std::vector<ChunkKey> refine(const OctreeBounds& bounds, const Split& split, con
     while (!frontier.empty()) {
         std::vector<ChunkKey> children;
         for (const ChunkKey& k : frontier) {
-            if (split(k)) {
+            if (split(k) && !wait(k)) {
                 interior.insert(k);
                 for (int i = 0; i < 8; ++i) {
                     children.push_back(child_of(k, i));
@@ -193,7 +195,7 @@ void LodSelector::classify_missing(std::span<const ChunkKey> keys, const ChunkCl
 }
 
 std::vector<ChunkSlot> LodSelector::select(std::span<const std::array<double, 3>> viewers, double lambda,
-                                           double hysteresis, const ChunkClassifier& classify) {
+                                           double hysteresis, const ChunkClassifier& classify, bool defer) {
     VEACH_ZONE("voxel: select");
     if (reusable_ && lambda == last_lambda_ && hysteresis == last_hysteresis_ &&
         std::ranges::equal(viewers, last_viewers_)) {
@@ -216,9 +218,29 @@ std::vector<ChunkSlot> LodSelector::select(std::span<const std::array<double, 3>
         }
         return false;
     };
+    // Deferring: a node whose children are not classified yet stays a leaf this time, and they go to the next
+    // prefetch; the selection reaches the same one a few updates later, without the caller waiting on classification.
+    bool waited = false;
+    const auto wait = [&](const ChunkKey& k) {
+        if (!defer) {
+            return false;
+        }
+        bool unknown = false;
+        for (int i = 0; i < 8; ++i) {
+            const ChunkKey c = child_of(k, i);
+            if (find_class(c) == nullptr) {
+                unknown = true;
+                if (deferred_set_.insert(c).second) {
+                    deferred_.push_back(c);
+                }
+            }
+        }
+        waited = waited || unknown;
+        return unknown;
+    };
     interior_.clear();
     const std::vector<ChunkKey> leaves = refine(
-        bounds_, split, [&](std::span<const ChunkKey> keys) { classify_missing(keys, classify); },
+        bounds_, split, wait, [&](std::span<const ChunkKey> keys) { classify_missing(keys, classify); },
         [&](const ChunkKey& k) { return *find_class(k); }, interior_);
 
     std::vector<ChunkSlot> out;
@@ -239,7 +261,7 @@ std::vector<ChunkSlot> LodSelector::select(std::span<const std::array<double, 3>
     }
     std::ranges::sort(out);
     // Hysteresis makes a selection depend on the one before: only a fixed point may be returned again.
-    reusable_ = interior_ == was_interior_;
+    reusable_ = !waited && interior_ == was_interior_;
     was_interior_ = interior_;
     last_viewers_.assign(viewers.begin(), viewers.end());
     last_lambda_ = lambda;
@@ -248,8 +270,8 @@ std::vector<ChunkSlot> LodSelector::select(std::span<const std::array<double, 3>
     return out;
 }
 
-void LodSelector::prefetch(std::span<const std::array<double, 3>> viewers, double lambda, double hysteresis,
-                           const ChunkClassifier& classify, ChunkClasses& out) const {
+void LodSelector::prefetch(std::span<const std::array<double, 3>> viewers, std::span<const ChunkKey> deferred,
+                           double lambda, double hysteresis, const ChunkClassifier& classify, ChunkClasses& out) const {
     VEACH_ZONE("voxel: prefetch");
     std::vector<std::array<double, 3>> focus;
     focus.reserve(viewers.size());
@@ -284,8 +306,14 @@ void LodSelector::prefetch(std::span<const std::array<double, 3>> viewers, doubl
             out.emplace(missing[i], got[i]);
         }
     };
+    ensure(deferred);  // what selections deferred first: they are wanted now
     std::unordered_set<ChunkKey, ChunkKeyHash> interior;
-    static_cast<void>(refine(bounds_, split, ensure, class_of, interior));
+    static_cast<void>(refine(bounds_, split, [](const ChunkKey&) { return false; }, ensure, class_of, interior));
+}
+
+std::vector<ChunkKey> LodSelector::take_deferred() {
+    deferred_set_.clear();
+    return std::exchange(deferred_, {});
 }
 
 void LodSelector::hold(bool on) {

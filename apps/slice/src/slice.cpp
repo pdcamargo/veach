@@ -1123,13 +1123,19 @@ private:
             probes.push_back({.position_m = {k.r.x, k.r.y, k.r.z}, .velocity_m_s = {k.v.x, k.v.y, k.v.z}});
         };
         const Kin kb = craft_body();
-        if (craft_frame_ == vs::FlightFrame::body_fixed && length(kb.r) - craft_ground_ - craft_half.y < probe_height) {
+        const double height = length(kb.r) - craft_ground_ - craft_half.y;
+        auto& jobs = veach::services(world).get<veach::JobSystem>();
+        if (craft_frame_ == vs::FlightFrame::body_fixed && height < probe_height) {
             probe(kb);
+        } else if (craft_frame_ == vs::FlightFrame::body_fixed && height < 3.0 * probe_height && !on_foot_) {
+            // Not probing yet but about to: its first colliders meshed ahead (a cache: no result changes).
+            const std::array<vx::ColliderProbe, 1> ahead{
+                {{.position_m = {kb.r.x, kb.r.y, kb.r.z}, .velocity_m_s = {kb.v.x, kb.v.y, kb.v.z}}}};
+            terrain_->prefetch_colliders(ahead, jobs);
         }
         if (on_foot_) {
             probe(walker_body());
         }
-        auto& jobs = veach::services(world).get<veach::JobSystem>();
         const vx::ColliderStats s =
             terrain_->update_colliders(probes, static_cast<std::uint64_t>(physics_->tick()), jobs);
         collider_installs_ += s.installed;

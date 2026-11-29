@@ -206,6 +206,10 @@ public:
     /// Colliders for the probes at `tick` (ADR 0053): meshes the LOD0 chunks they need and their neighbors on `jobs`,
     /// builds each chunk's ring, and submits what changed, to be installed before tick + collider_delay_ticks.
     ColliderStats update_colliders(std::span<const ColliderProbe> probes, std::uint64_t tick, JobSystem& jobs);
+    /// Meshes ahead, in the background, the LOD0 chunks colliders would need along these probes' paths (a body not
+    /// probing yet, about to: a craft descending toward the probe height). Changes no result, only how long a later
+    /// update_colliders takes (VCH-170, VCH-122). Does nothing while a prefetch runs or when not asynchronous.
+    void prefetch_colliders(std::span<const ColliderProbe> probes, JobSystem& jobs);
     /// The colliders installed so far (key order), for tests and tools.
     [[nodiscard]] const std::map<ChunkKey, std::uint64_t>& installed_colliders() const { return installed_; }
 
@@ -245,6 +249,7 @@ private:
     /// The LOD0 classes and meshes colliders will need along the probes' paths, a second ahead (VCH-170).
     void launch_collider_prefetch(std::span<const ColliderProbe> probes, JobSystem& jobs);
     void finish_collider_prefetch();
+    void absorb_collider_prefetch();  ///< takes the prefetch's finished chunks; drops it once all are
 
     std::shared_ptr<const DensitySource> source_;
     TerrainSettings settings_;

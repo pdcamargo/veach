@@ -1,7 +1,7 @@
 # Scatter: forests, meadows, rocks and flora on a body
 
 How a body grows its vegetation and rocks from biome data, how they are drawn from eye height to orbit, and how to
-steer them. Decision: [ADR 0123](../adr/0123-scatter-as-data-in-tiers.md); spec: [scatter](../specs/scatter/spec.md);
+steer them. Decision: [ADR 0124](../adr/0124-scatter-as-data-in-tiers.md); spec: [scatter](../specs/scatter/spec.md);
 the models themselves: [procedural nature](procedural-nature.md); screenshots: [findings](../research/spikes/scatter/README.md).
 
 ## In an app

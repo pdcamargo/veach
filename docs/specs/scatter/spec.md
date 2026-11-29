@@ -8,7 +8,7 @@
 
 Trees, bushes, rocks, flora and grass carpets placed on a body by its biomes' scatter sets, canonically where gameplay
 depends on it, and drawn in tiers from eye height to orbit without an entity per instance. Decision:
-[ADR 0123](../../adr/0123-scatter-as-data-in-tiers.md). Guide: [scatter](../../guides/scatter.md).
+[ADR 0124](../../adr/0124-scatter-as-data-in-tiers.md). Guide: [scatter](../../guides/scatter.md).
 
 ## Motivation
 
@@ -78,7 +78,7 @@ None.
 
 ## Links
 
-- ADRs: [0123](../../adr/0123-scatter-as-data-in-tiers.md), [0117](../../adr/0117-procedural-nature-parametric-skeletons.md),
+- ADRs: [0124](../../adr/0124-scatter-as-data-in-tiers.md), [0117](../../adr/0117-procedural-nature-parametric-skeletons.md),
   [0103](../../adr/0103-biomes-and-terrain-features.md), [0093](../../adr/0093-gpu-driven-core.md)
 - Backlog: VCH-159, VCH-184, VCH-181, VCH-177, VCH-178, VCH-180, VCH-153
 - Guides: [scatter](../../guides/scatter.md), [procedural nature](../../guides/procedural-nature.md),

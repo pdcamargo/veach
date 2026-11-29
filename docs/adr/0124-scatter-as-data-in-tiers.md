@@ -1,4 +1,4 @@
-# 0123: The scatter is data placed canonically per cell and drawn in tiers; entities only on demand
+# 0124: The scatter is data placed canonically per cell and drawn in tiers; entities only on demand
 
 Date: 2026-11-29
 

@@ -1,4 +1,4 @@
-// The scatter's ECS and renderer binding (veach/runtime/scatter.hpp, ADR 0123).
+// The scatter's ECS and renderer binding (veach/runtime/scatter.hpp, ADR 0124).
 
 #include <veach/runtime/scatter.hpp>
 

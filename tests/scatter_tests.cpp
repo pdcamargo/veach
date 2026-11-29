@@ -1,4 +1,4 @@
-// The scatter (docs/specs/scatter/spec.md, ADR 0123): canonical placement per cell, cover and canopy placement, the
+// The scatter (docs/specs/scatter/spec.md, ADR 0124): canonical placement per cell, cover and canopy placement, the
 // grid, edits and the journal. The committed hashes run on the macOS gate and on Windows CI: the same seed, layers and
 // ground must place the same instances, bit for bit, on both.
 

@@ -1,6 +1,6 @@
 # Scatter: findings and screenshots (VCH-159, VCH-184, VCH-177, VCH-178, VCH-181)
 
-The first version of the scatter ([ADR 0123](../../../adr/0123-scatter-as-data-in-tiers.md),
+The first version of the scatter ([ADR 0124](../../../adr/0124-scatter-as-data-in-tiers.md),
 [guide](../../../guides/scatter.md)) on the slice's planet at s = 0.1 (seed 42, `S:1000400100008000`), in the planet
 lab: `apps/planet-lab/scripts/planet_lab_scatter.luau` and `planet_lab_scatter_alien.luau`, mid-morning, debug build,
 the owner's Quixel leaves and bark (`VEACH_LOCAL_ASSETS`, never committed) except shot 10. Each shot stepped 160 frames

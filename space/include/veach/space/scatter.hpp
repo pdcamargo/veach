@@ -1,6 +1,6 @@
 #pragma once
 
-// A planet's scatter from its biomes (VCH-159, ADR 0123; guide: docs/guides/scatter.md): every biome's scatter sets
+// A planet's scatter from its biomes (VCH-159, ADR 0124; guide: docs/guides/scatter.md): every biome's scatter sets
 // become the engine's scatter layers (veach/runtime/scatter.hpp), and the planet's canonical terrain (PlanetTerrain:
 // the same programs as the voxel terrain) answers where the ground is and how much each set grows at a point: its
 // rules (slope, altitude, temperature, moisture, as surface slots read them) times its biome's weight there.

@@ -85,7 +85,7 @@ over the built-ins).
   palette color (vegetation, rock, sand, soil, snow, ice, salt, lava, regolith) for palette planets. A role used by
   several biomes is one slot; a planet type's biomes may use at most six roles (VCH-146).
 - **Scatter sets** grow trees, bushes, rocks, flora and grass carpets on the ground by the same rules (VCH-159,
-  [ADR 0123](../adr/0123-scatter-as-data-in-tiers.md)): procedural models (a nature `preset` and/or `generator` with
+  [ADR 0124](../adr/0124-scatter-as-data-in-tiers.md)): procedural models (a nature `preset` and/or `generator` with
   `params`) or handmade ones, with clusters (forests and clearings), `colors` (alien flora on palette bodies) and
   `cover` (grass carpets). Every key: [scatter](scatter.md).
 

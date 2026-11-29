@@ -1,5 +1,5 @@
 // veach: canonical
-// A planet's scatter from its biomes (veach/space/scatter.hpp, ADR 0123).
+// A planet's scatter from its biomes (veach/space/scatter.hpp, ADR 0124).
 
 #include <veach/space/scatter.hpp>
 

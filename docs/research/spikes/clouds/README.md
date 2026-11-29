@@ -95,12 +95,12 @@ scene, rain particles unrelated to the clouds.
    distance texture's free channel and is subtracted from the metered share.
 
 6. **The first version flattened the deck from above** (the coordinator's review): bisected by turning each change
-   off. Neither the closure over rain nor the soft far tops nor the budget fill did it; the old empty skip did: its
-   long strides landed inside a cloud at a random depth, and the march then showed the light a hundred meters in
-   (darker, varied: the cells and their relief). Finding the surface exactly showed only its sunlit skin. The view's
-   extinction now saturates at the depth light diffuses out of (about 250 m at s = 0.1), which brings the cells and
-   relief back without the holes; the closure over rain became a deck under the towers, and far cumulonimbus keep
-   towers and lumpy anvils (they had read as smooth discs and rings).
+   off. Neither the closure over rain nor the soft far tops nor the out-of-steps fill did it; the bounded steps did.
+   Main's long empty steps land inside a cloud at a random depth, and the march then shows the light from a hundred
+   meters in: the cells and their relief, and, where a step crossed a whole thin deck, a hole. Bounding every step
+   found each surface exactly and showed only its sunlit skin (a flat sheet); a view extinction saturating at the
+   diffusion depth gave some relief back but greyed the deck. Kept in the end: main's steps, plus one landing in the
+   middle of any thin deck a step would cross (three look rounds, compared by eye with main at 5, 10, 21 and 30 km).
 
 ### Screenshots
 

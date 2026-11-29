@@ -55,7 +55,10 @@ Set on the body's frame entity (`Scatter`, Scriptable; the toolbox writes its `w
 | `density`, `lod_scale`, `sway`, `cells_per_frame` | 1, 1, 1, 32 | look and budget knobs |
 
 `ScatterReadout` on the same entity reports cells, pending cells, instances, models, batches, far regions, promoted
-entities and edits. Over MCP: `get_component universe::system::b1::fixed ScatterReadout`.
+entities and edits. Cells are placed and built one by one, but drawn merged: one `InstanceBatch` per model and
+thinning tier over each 256 m square of cells (about 2,000 batches around the ground start instead of 20,000), remade
+when one of its cells changes (VCH-170). A windowed run takes placements and canopies when their jobs finish; a
+headless one waits for them, frame-exact. Over MCP: `get_component universe::system::b1::fixed ScatterReadout`.
 
 ## Harvesting
 

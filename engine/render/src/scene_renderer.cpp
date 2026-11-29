@@ -2,6 +2,7 @@
 
 #include <veach/asset/asset_server.hpp>
 #include <veach/asset/scene.hpp>
+#include <veach/core/hash.hpp>
 #include <veach/core/log.hpp>
 #include <veach/core/profile.hpp>
 #include <veach/core/suggest.hpp>
@@ -881,7 +882,72 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
         const bool same_space = s.has_batch_space && s.batch_space.frame == frame.world.space.frame;
         const math::vec3 shift =
             same_space ? math::vec3(s.batch_space.origin - frame.world.space.origin) : math::vec3(0.0f);
-        std::map<std::pair<std::array<AssetId, batch_max_lods>, std::vector<AssetId>>, std::uint32_t> template_of;
+        // Per model (its LODs and materials) this frame: its meshes and its first template. Thousands of batches
+        // share a few dozen models, so meshes are looked up and templates made once per model (VCH-170).
+        struct BatchModel {
+            const InstanceBatch* first = nullptr;  ///< the batch it was made for (to tell hash collisions apart)
+            std::array<Impl::GpuMesh*, batch_max_lods> lods{};
+            bool ready = false;
+            std::uint32_t lod_template = 0;
+            /// Per LOD: its meshlets in the opaque and alpha-tested lists per bucket, and its culling tasks.
+            std::array<std::array<std::uint32_t, draw_bucket_count>, batch_max_lods> opaque{}, masked{};
+            std::array<std::uint32_t, batch_max_lods> tasks{};
+        };
+        std::unordered_map<std::uint64_t, std::vector<BatchModel>> models;
+        const auto model_of = [&](const InstanceBatch& batch, std::uint32_t n) -> BatchModel& {
+            std::uint64_t key = hash(std::uint64_t{n}, batch.materials.size());
+            for (std::uint32_t k = 0; k < n; ++k) {
+                key = hash(key, batch.lods.at(k).hi, batch.lods.at(k).lo);
+            }
+            for (const AssetId& m : batch.materials) {
+                key = hash(key, m.hi, m.lo);
+            }
+            std::vector<BatchModel>& bucket = models[key];
+            for (BatchModel& m : bucket) {
+                if (m.first->lods == batch.lods && m.first->lod_count == batch.lod_count &&
+                    m.first->materials == batch.materials) {
+                    return m;
+                }
+            }
+            BatchModel& m = bucket.emplace_back();
+            m.first = &batch;
+            m.ready = true;
+            for (std::uint32_t k = 0; k < n; ++k) {
+                m.lods.at(k) = s.mesh(batch.lods.at(k));
+                m.ready = m.ready && m.lods.at(k) != nullptr;
+            }
+            if (!m.ready) {
+                return m;
+            }
+            m.lod_template = static_cast<std::uint32_t>(templates.size());
+            for (std::uint32_t k = 0; k < n; ++k) {
+                Impl::GpuMesh& mesh = *m.lods.at(k);
+                if (used.insert(batch.lods.at(k)).second) {
+                    used_meshes.push_back(batch.lods.at(k));
+                }
+                InstanceRecord t = mesh.base;
+                const std::vector<AssetId> own =
+                    !batch.materials.empty() ? batch.materials
+                                             : (mesh.runtime ? mesh.runtime->materials : std::vector<AssetId>{});
+                t.material_base = material_run(mesh.source->slot_count, own);
+                for (std::uint32_t slot = 0; slot < mesh.source->slot_count; ++slot) {
+                    if ((materials[t.material_base + slot].flags & (alpha_mask | alpha_blend)) != 0) {
+                        t.flags |= instance_has_alpha;
+                    }
+                }
+                t.sway_height = mesh.sway_height;
+                templates.push_back(t);
+                for (std::uint32_t slot = 0; slot < mesh.source->slot_count; ++slot) {
+                    const bool is_masked = (materials[t.material_base + slot].flags & (alpha_mask | alpha_blend)) != 0;
+                    for (std::uint32_t b = 0; b < draw_bucket_count; ++b) {
+                        (is_masked ? m.masked : m.opaque).at(k).at(b) += mesh.slot_buckets[slot].at(b);
+                    }
+                }
+                m.tasks.at(k) = mesh.meshlet_count > 1 ? (mesh.meshlet_count + 63) / 64 : 0u;
+            }
+            return m;
+        };
+        batch_worlds.reserve(frame.world.batches.size());
         const auto base_record = static_cast<std::uint32_t>(instances.size());
         for (const InstanceBatch& batch : frame.world.batches) {
             const std::uint32_t n = std::min(batch.lod_count, batch_max_lods);
@@ -895,13 +961,8 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
             if (nearest >= batch.visible_to_m || farthest < batch.visible_from_m) {
                 continue;  // wholly outside its window: no records at all
             }
-            std::array<Impl::GpuMesh*, batch_max_lods> lods{};
-            bool ready = true;
-            for (std::uint32_t k = 0; k < n; ++k) {
-                lods.at(k) = s.mesh(batch.lods.at(k));
-                ready = ready && lods.at(k) != nullptr;
-            }
-            if (!ready) {
+            const BatchModel& model = model_of(batch, n);
+            if (!model.ready) {
                 continue;
             }
             const auto lod_at = [&](float distance) {
@@ -913,29 +974,7 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
             };
             const std::uint32_t first = lod_at(nearest / std::max(batch.data->max_scale, 1e-3f));
             const std::uint32_t last = std::min(lod_at(farthest / std::max(batch.data->min_scale, 1e-3f)) + 1, n - 1);
-            const auto [found, added] =
-                template_of.try_emplace({batch.lods, batch.materials}, static_cast<std::uint32_t>(templates.size()));
-            if (added) {
-                for (std::uint32_t k = 0; k < n; ++k) {
-                    Impl::GpuMesh& mesh = *lods.at(k);
-                    if (used.insert(batch.lods.at(k)).second) {
-                        used_meshes.push_back(batch.lods.at(k));
-                    }
-                    InstanceRecord t = mesh.base;
-                    const std::vector<AssetId> own =
-                        !batch.materials.empty() ? batch.materials
-                                                 : (mesh.runtime ? mesh.runtime->materials : std::vector<AssetId>{});
-                    t.material_base = material_run(mesh.source->slot_count, own);
-                    for (std::uint32_t slot = 0; slot < mesh.source->slot_count; ++slot) {
-                        if ((materials[t.material_base + slot].flags & (alpha_mask | alpha_blend)) != 0) {
-                            t.flags |= instance_has_alpha;
-                        }
-                    }
-                    t.sway_height = mesh.sway_height;
-                    templates.push_back(t);
-                }
-            }
-            const std::uint32_t lod_template = found->second;
+            const std::uint32_t lod_template = model.lod_template;
             // Each instance writes two records (an LOD and, while it crosses over, the
             // next): the lists must hold twice the largest of its LODs, in the opaque
             // lists and (dithering) the alpha-tested ones.
@@ -943,21 +982,11 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
             std::array<std::uint32_t, draw_bucket_count> masked{};
             std::uint32_t tasks = 0;
             for (std::uint32_t k = first; k <= last; ++k) {
-                const Impl::GpuMesh& mesh = *lods.at(k);
-                const InstanceRecord& t = templates.at(lod_template + k);
-                std::array<std::uint32_t, draw_bucket_count> o{};
-                std::array<std::uint32_t, draw_bucket_count> m{};
-                for (std::uint32_t slot = 0; slot < mesh.source->slot_count; ++slot) {
-                    const bool is_masked = (materials[t.material_base + slot].flags & (alpha_mask | alpha_blend)) != 0;
-                    for (std::uint32_t b = 0; b < draw_bucket_count; ++b) {
-                        (is_masked ? m : o).at(b) += mesh.slot_buckets[slot].at(b);
-                    }
-                }
                 for (std::uint32_t b = 0; b < draw_bucket_count; ++b) {
-                    opaque.at(b) = std::max(opaque.at(b), o.at(b));
-                    masked.at(b) = std::max(masked.at(b), m.at(b));
+                    opaque.at(b) = std::max(opaque.at(b), model.opaque.at(k).at(b));
+                    masked.at(b) = std::max(masked.at(b), model.masked.at(k).at(b));
                 }
-                tasks = std::max(tasks, mesh.meshlet_count > 1 ? (mesh.meshlet_count + 63) / 64 : 0u);
+                tasks = std::max(tasks, model.tasks.at(k));
             }
             const auto count = static_cast<std::uint32_t>(batch.data->instances.size());
             for (std::uint32_t b = 0; b < draw_bucket_count; ++b) {

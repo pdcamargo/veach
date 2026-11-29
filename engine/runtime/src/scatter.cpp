@@ -14,6 +14,7 @@
 #include <veach/ecs/transform.hpp>
 #include <veach/nature/model.hpp>
 #include <veach/physics/module.hpp>
+#include <veach/platform/platform.hpp>
 #include <veach/render/mesh_store.hpp>
 #include <veach/render/renderer.hpp>
 #include <veach/render/scene.hpp>
@@ -61,7 +62,19 @@ struct Cell {
     bool has_cover = false;
     math::dvec3 origin{0.0};  ///< body frame: the batches' origin (the cell's center on the datum)
     std::vector<CellBatch> batches;
-    bool built = false;  ///< batches match the instances, removals and promotions
+    bool built = false;         ///< batches match the instances, removals and promotions
+    std::uint64_t version = 0;  ///< bumped when its batches are rebuilt
+};
+
+/// The cells' batches are drawn merged per model over 256 m squares (VCH-170): a cell holds a few instances of each
+/// of dozens of models, and 20,000 batches of four instances cost the renderer 6 to 9 ms a frame on the CPU. A
+/// square's batches are remade when one of its cells changes.
+constexpr double merge_m = 256.0;
+
+struct MergedCells {
+    math::dvec3 origin{0.0};  ///< body frame: the square's center on the datum
+    std::vector<CellBatch> batches;
+    std::vector<std::pair<nature::ScatterCell, std::uint64_t>> members;  ///< the cells and versions it was made of
 };
 
 /// The far tier (HLOD): a region's canopy as one merged mesh of crowns.
@@ -124,6 +137,9 @@ struct ScatterBodies::Body {
     std::vector<std::unique_ptr<FarJob>> far_jobs;
     std::map<std::uint64_t, std::uint32_t> far_slots;  ///< model_key(layer, item, 0) -> material slot
     std::vector<AssetId> far_materials;
+    // The drawn batches, merged per square.
+    nature::ScatterGrid merges;
+    std::unordered_map<nature::ScatterCell, MergedCells, nature::ScatterCellHash> merged;
 
     void reset(std::shared_ptr<const ScatterSource> s) {
         if (group) {
@@ -143,6 +159,8 @@ struct ScatterBodies::Body {
         source = std::move(s);
         grid = nature::ScatterGrid(source->radius_m(), cell_m);
         regions = nature::ScatterGrid(source->radius_m(), region_m);
+        merges = nature::ScatterGrid(source->radius_m(), merge_m);
+        merged.clear();
         layers.clear();
         for (const ScatterLayerSpec& l : source->layers()) {
             layers.push_back(l.placement);
@@ -419,6 +437,78 @@ void build_cell(ScatterBodies::Body& b, NatureModels& natures, const nature::Sca
         cell.batches.push_back({reach_of.at(key), layer, item, variant, std::move(data), hash(cell_key(c), key)});
     }
     cell.built = true;
+    ++cell.version;
+}
+
+/// Remakes the merged batches of every square whose cells changed (merged per model and thinning tier, positions
+/// moved from each cell's origin to the square's); drops the squares with no cells left.
+void merge_cells(ScatterBodies::Body& b) {
+    std::unordered_map<nature::ScatterCell, std::vector<std::pair<nature::ScatterCell, const Cell*>>,
+                       nature::ScatterCellHash>
+        squares;
+    for (const auto& [c, cell] : b.cells) {
+        if (!cell.batches.empty()) {
+            squares[b.merges.cell_of(b.grid.direction(c, 0.5, 0.5))].emplace_back(c, &cell);
+        }
+    }
+    std::erase_if(b.merged, [&](const auto& e) { return !squares.contains(e.first); });
+    for (auto& [sc, members] : squares) {
+        std::ranges::sort(members, [](const auto& x, const auto& y) { return x.first < y.first; });
+        std::vector<std::pair<nature::ScatterCell, std::uint64_t>> made;
+        made.reserve(members.size());
+        for (const auto& [c, cell] : members) {
+            made.emplace_back(c, cell->version);
+        }
+        MergedCells& m = b.merged[sc];
+        if (m.members == made && !m.batches.empty()) {
+            continue;
+        }
+        m.members = std::move(made);
+        m.origin = b.merges.direction(sc, 0.5, 0.5) * b.merges.radius_m();
+        m.batches.clear();
+        std::map<std::uint64_t, std::size_t> slot;  // model and tier -> batch
+        std::vector<std::shared_ptr<render::BatchData>> datas;
+        for (const auto& [c, cell] : members) {
+            const math::vec3 offset(cell->origin - m.origin);
+            for (const CellBatch& cb : cell->batches) {
+                const std::uint64_t key =
+                    hash(model_key(cb.layer, cb.item, cb.variant), std::bit_cast<std::uint32_t>(cb.reach));
+                auto [it, added] = slot.try_emplace(key, m.batches.size());
+                if (added) {
+                    datas.push_back(std::make_shared<render::BatchData>());
+                    datas.back()->min_scale = 1e30f;
+                    datas.back()->max_scale = 0.0f;
+                    m.batches.push_back(
+                        {cb.reach, cb.layer, cb.item, cb.variant, nullptr, hash(cell_key(sc), key, 0x3E6u)});
+                }
+                render::BatchData& data = *datas[it->second];
+                for (render::BatchInstance inst : cb.data->instances) {
+                    inst.position += offset;
+                    data.instances.push_back(inst);
+                }
+                data.min_scale = std::min(data.min_scale, cb.data->min_scale);
+                data.max_scale = std::max(data.max_scale, cb.data->max_scale);
+            }
+        }
+        for (std::size_t n = 0; n < m.batches.size(); ++n) {
+            CellBatch& mb = m.batches[n];
+            render::BatchData& data = *datas[n];
+            math::vec3 lo(1e30f);
+            math::vec3 hi(-1e30f);
+            for (const render::BatchInstance& i : data.instances) {
+                lo = math::min(lo, i.position);
+                hi = math::max(hi, i.position);
+            }
+            const math::vec3 center = 0.5f * (lo + hi);
+            float reach = 0.0f;
+            for (const render::BatchInstance& i : data.instances) {
+                reach = std::max(reach, math::length(i.position - center));
+            }
+            const ScatterModel& model = b.models.at(model_key(mb.layer, mb.item, mb.variant));
+            data.bounds = math::vec4(center, reach + model.extent * data.max_scale);
+            mb.data = std::move(datas[n]);
+        }
+    }
 }
 
 /// Promotes the `collides` instances within `promote_m` of a viewer to entities (a static collider with the model as
@@ -577,7 +667,11 @@ ScatterModule::ScatterModule(World& world) {
             e.remove<ScatterHarvest>();
         });
 
-    world.system("ScatterStream").kind<phase::PreExtract>().immediate().run([bodies, viewers](Iter& it) {
+    // A windowed run takes placements and canopies when their jobs are done (VCH-170: a frame never waits on them);
+    // a headless one waits for the last frame's, so what it places after n frames does not depend on timing.
+    const Platform* platform = find_services(world) ? find_services(world)->find<Platform>() : nullptr;
+    const bool wait_for_jobs = platform == nullptr || platform->backend() == PlatformBackend::headless;
+    world.system("ScatterStream").kind<phase::PreExtract>().immediate().run([bodies, viewers, wait_for_jobs](Iter& it) {
         VEACH_ZONE("scatter: stream");
         World w = it.world();
         Services& registry = services(w);
@@ -592,7 +686,7 @@ ScatterModule::ScatterModule(World& world) {
             const Entity frame = w.entity(frame_id);
             const Scatter settings = frame.try_get<Scatter>() ? *frame.try_get<Scatter>() : Scatter{};
             // Last frame's placements first (the jobs ran while the frame was drawn).
-            if (b.group) {
+            if (b.group && (wait_for_jobs || b.group->done())) {
                 b.group->wait();
                 b.group.reset();
                 for (auto& job : b.in_flight) {
@@ -699,8 +793,8 @@ ScatterModule::ScatterModule(World& world) {
                     launch.push_back(Job{.cell = c, .place = place, .cover = cover});
                 }
             }
-            if (!launch.empty()) {
-                b.group = std::make_unique<TaskGroup>(jobs);
+            if (!launch.empty() && !b.group) {
+                b.group = std::make_unique<TaskGroup>(jobs, JobPriority::streaming);
                 for (Job& job : launch) {
                     b.queued.insert(job.cell);
                     b.in_flight.push_back(std::make_unique<Job>(std::move(job)));
@@ -728,7 +822,7 @@ ScatterModule::ScatterModule(World& world) {
             promote(w, frame, b, *natures, at, settings.promote_m, physics);
             // The far tier: canopy meshes of the regions out to far_m, built on jobs, a few per frame.
             if (auto* store = registry.find<render::MeshStore>(); store != nullptr && settings.far_m > settings.mid_m) {
-                if (b.far_group) {
+                if (b.far_group && (wait_for_jobs || b.far_group->done())) {
                     b.far_group->wait();
                     b.far_group.reset();
                     for (auto& job : b.far_jobs) {
@@ -790,8 +884,8 @@ ScatterModule::ScatterModule(World& world) {
                     }
                     r = b.far.erase(r);
                 }
-                if (!missing.empty() && !b.far_slots.empty()) {
-                    b.far_group = std::make_unique<TaskGroup>(jobs);
+                if (!missing.empty() && !b.far_slots.empty() && !b.far_group) {
+                    b.far_group = std::make_unique<TaskGroup>(jobs, JobPriority::streaming);
                     const std::size_t count = std::min<std::size_t>(missing.size(), settings.cells_per_frame);
                     for (std::size_t k = 0; k < count; ++k) {
                         auto job = std::make_unique<FarJob>();
@@ -821,6 +915,7 @@ ScatterModule::ScatterModule(World& world) {
                 }
                 instances += cell.instances.size();
             }
+            merge_cells(b);
             b.readout.layers = static_cast<std::uint32_t>(b.layers.size());
             b.readout.models = static_cast<std::uint32_t>(b.models.size());
             b.readout.cells = static_cast<std::uint32_t>(b.cells.size());
@@ -863,18 +958,19 @@ ScatterModule::ScatterModule(World& world) {
                 const math::vec3 dir =
                     math::length(settings.wind) > 1e-4f ? math::normalize(settings.wind) : math::vec3(0.0f);
                 std::uint32_t drawn = 0;
-                for (auto& [c, cell] : b.cells) {
-                    const std::optional<math::vec3> at = space.point(frame_id, cell.origin);
+                for (auto& [c, square] : b.merged) {
+                    const std::optional<math::vec3> at = space.point(frame_id, square.origin);
                     if (!at) {
                         continue;
                     }
                     math::mat4 world(axes);
                     world[3] = math::vec4(*at, 1.0f);
-                    // Gusts roll downwind: the cell's offset in the sway's phase, wrapped (render::wind_period_s).
-                    const double along = math::dot(cell.origin, math::dvec3(dir)) / 7.0;
+                    // Gusts roll downwind: the square's offset in the sway's phase, wrapped (render::wind_period_s);
+                    // the batch expander adds each instance's own along the wind.
+                    const double along = math::dot(square.origin, math::dvec3(dir)) / 7.0;
                     const auto phase =
                         static_cast<float>(along - render::wind_period_s * std::floor(along / render::wind_period_s));
-                    for (const CellBatch& batch : cell.batches) {
+                    for (const CellBatch& batch : square.batches) {
                         const ScatterModel& m = b.models.at(model_key(batch.layer, batch.item, batch.variant));
                         const ScatterItemSpec& spec = b.source->layers()[batch.layer].items[batch.item];
                         render::InstanceBatch ib;

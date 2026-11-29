@@ -150,20 +150,14 @@ class Game {
 public:
     [[nodiscard]] bool started() const { return started_; }
 
-    /// A loading check: the LoadingScreen waits until the colliders under the craft (and the pilot) are meshed.
+    /// A loading check: the LoadingScreen waits until the colliders the last step asked for (under the craft and the
+    /// pilot) are meshed. None asked (in orbit, in flight): ready.
     [[nodiscard]] veach::LoadingProgress collider_progress() const {
         veach::LoadingProgress p;
-        if (!started_ || terrain_ == nullptr || craft_frame_ != vs::FlightFrame::body_fixed) {
+        if (!started_ || terrain_ == nullptr || last_probes_.empty()) {
             return p;
         }
-        std::vector<vx::ColliderProbe> probes;
-        const Kin kb = craft_body();
-        probes.push_back({.position_m = {kb.r.x, kb.r.y, kb.r.z}, .velocity_m_s = {kb.v.x, kb.v.y, kb.v.z}});
-        if (on_foot_) {
-            const Kin kw = walker_body();
-            probes.push_back({.position_m = {kw.r.x, kw.r.y, kw.r.z}, .velocity_m_s = {kw.v.x, kw.v.y, kw.v.z}});
-        }
-        const auto [needed, ready] = terrain_->colliders_ready(probes);
+        const auto [needed, ready] = terrain_->colliders_ready(last_probes_);
         p.ready = ready >= needed;
         p.fraction = needed > 0 ? static_cast<double>(ready) / static_cast<double>(needed) : 1.0;
         if (!p.ready) {
@@ -1171,6 +1165,7 @@ private:
         const vx::ColliderStats s =
             terrain_->update_colliders(probes, static_cast<std::uint64_t>(physics_->tick()), jobs);
         collider_installs_ += s.installed;
+        last_probes_ = std::move(probes);
     }
 
     // ---- Input -----------------------------------------------------------------------------------------------
@@ -2276,6 +2271,7 @@ private:
     std::int64_t steps_ = 0;
     std::int64_t start_tick_ = 0;
     std::uint32_t handoffs_ = 0, recenters_ = 0, collider_installs_ = 0;
+    std::vector<vx::ColliderProbe> last_probes_;  ///< what the last step's colliders were asked for (a loading check)
     std::string last_mode_;
 
     veach::Entity craft_entity_, pilot_entity_, camera_;

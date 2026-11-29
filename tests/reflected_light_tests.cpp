@@ -232,12 +232,17 @@ TEST_CASE("[reflected.AC5] the slice on the null RHI gives the renderer every bo
     // Every body but the star, the home planet (whose air the sky is) marked.
     REQUIRE(w.sky.reflectors.size() == u.system().bodies.size() - 1);
     CHECK(std::ranges::count_if(w.sky.reflectors, [](const auto& b) { return b.sky_planet; }) == 1);
+    std::size_t dark = 0;
     for (const render::ReflectedBody& b : w.sky.reflectors) {
         CHECK(b.radius > 0.0f);
         CHECK(luminance(b.albedo) > 0.0f);
-        CHECK(luminance(b.sun_illuminance) > 0.0f);
+        CHECK(luminance(b.sun_illuminance) >= 0.0f);
+        dark += luminance(b.sun_illuminance) > 0.0f ? 0u : 1u;
         CHECK(std::abs(math::length(b.sun_direction) - 1.0f) < 1e-4f);
     }
+    // A moon in its planet's shadow is dark (the ice giant's inner moons, close and in its orbital plane, often are:
+    // S1 v2, ADR 0111); every other body is lit.
+    CHECK(dark <= 1);
     REQUIRE(w.sky.reflected.size() == render::max_reflected_lights);
     CHECK(w.sky.reflected.front().sky_planet);
     // The sun is the sky's sun 0, lit per receiver; one light per reflected body.

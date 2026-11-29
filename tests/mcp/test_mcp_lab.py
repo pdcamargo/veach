@@ -163,8 +163,8 @@ def module_tools(client: McpClient, tools: dict, info: dict) -> None:
           "[mcp.AC13] a module tool's errors carry the code and a did-you-mean hint")
 
     system = client.call_json("generate_system", seed="42", address="S:3f2a91c07e5b0000")
-    check(system["stages"]["space:system"]["hash"] == "2733265849347982535" and
-          system["stages"]["space:body.physics"]["hash"] == "9754287468050259825",
+    check(system["stages"]["space:system"]["hash"] == "16014658915652256463" and
+          system["stages"]["space:body.physics"]["hash"] == "7891734030446058139",
           "[mcp.AC14] generate_system: SP-05's stage hashes for seed 42, S:3f2a91c07e5b0000 (64-bit as strings)")
     check(system["planet_count"] == 4 and system["bodies"][0]["address"] == "S:3f2a91c07e5b0000/B:1" and
           system["violations"] == [], "[mcp.AC14] generate_system: the records, valid")

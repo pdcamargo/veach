@@ -33,11 +33,12 @@ std::string hex(std::uint64_t v) {
     return std::format("0x{:016x}", v);
 }
 
-// Regenerate only on purpose: a stage, dmath or the hash changed. INFO lines print the new values.
+// Regenerate only on purpose: a stage, dmath or the hash changed. INFO lines print the new values. Changed on purpose:
+// S1 v2 (its moons, ADR 0111).
 constexpr vs::StageHashes expected_stages{.universe = 0x14b9ee7757e680f6ULL,
-                                          .system = 0xde0d92a50f020abfULL,
-                                          .body_physics = 0x1e1f3aa3566bb95eULL,
-                                          .atmosphere = 0x0614c8b54778c448ULL};
+                                          .system = 0xdade998e2e5627a1ULL,
+                                          .body_physics = 0x9404ec64b610e50cULL,
+                                          .atmosphere = 0x1e6aa9d7627b5e3fULL};
 
 }  // namespace
 
@@ -52,9 +53,9 @@ TEST_CASE("[slice.AC1] the generation stages hash the same at s = 1, 0.1 and 0.0
     CHECK(s001.hashes == s1.hashes);
     // The geometry differs by scale, and by exactly the scale rules. Its hashes are canonical too.
     INFO("realized " << hex(s1.realized_hash()) << " " << hex(s01.realized_hash()) << " " << hex(s001.realized_hash()));
-    CHECK(s1.realized_hash() == 0xb29395ad55c79549ULL);
-    CHECK(s01.realized_hash() == 0x0ec9412eb98f3674ULL);
-    CHECK(s001.realized_hash() == 0x2d9fc74583c7539bULL);
+    CHECK(s1.realized_hash() == 0x731c0d10c0f2cd10ULL);
+    CHECK(s01.realized_hash() == 0x2c26639dd84caf81ULL);
+    CHECK(s001.realized_hash() == 0x8228deda973ecd3eULL);
     for (const vs::StarSystem* s : {&s01, &s001}) {
         const double k = s->scale.s_p;
         INFO("s = " << k);

@@ -271,8 +271,8 @@ TEST_CASE("[mcp.AC14] generate_system returns SP-05's records with their stage h
     const auto physics = ::space::gen::derive_all_body_physics(ctx, record);
     CHECK(r["stages"]["space:system"]["hash"] == std::to_string(::space::gen::stage_hash(record)));
     CHECK(r["stages"]["space:body.physics"]["hash"] == std::to_string(::space::gen::stage_hash(physics)));
-    CHECK(r["stages"]["space:system"]["hash"] == "2733265849347982535");
-    CHECK(r["stages"]["space:body.physics"]["hash"] == "9754287468050259825");
+    CHECK(r["stages"]["space:system"]["hash"] == "16014658915652256463");
+    CHECK(r["stages"]["space:body.physics"]["hash"] == "7891734030446058139");
 
     CHECK(r["planet_count"] == record.planet_count);
     REQUIRE(r["bodies"].size() == record.bodies.size());

@@ -16,7 +16,8 @@
 namespace space::gen {
 
 inline constexpr std::string_view system_stage_id = "space:system";
-inline constexpr std::uint32_t system_stage_version = 1;
+/// 2: moons by how they form, tides like real ones (ADR 0111). 1 stays runnable: generate_system(ctx, 1).
+inline constexpr std::uint32_t system_stage_version = 2;
 inline constexpr std::string_view body_physics_stage_id = "space:body.physics";
 inline constexpr std::uint32_t body_physics_stage_version = 1;
 
@@ -97,6 +98,7 @@ struct BodyRecord {
 /// S1 `space:system`.
 struct SystemRecord {
     SystemAddress address;
+    std::uint32_t version = system_stage_version;  ///< the S1 version that made it (its hash starts from it)
     StarRecord star;
     double disk_inner_m = 0;
     double disk_outer_m = 0;
@@ -123,7 +125,8 @@ struct BodyPhysics {
     std::string_view temperature_class;  ///< SpaceEngine's: "frigid" "cold" "cool" "temperate" "warm" "hot" "torrid"
 };
 
-SystemRecord generate_system(const StageContext& ctx);
+/// `version` 1 or 2 (ADR 0055: released versions stay runnable side by side); records carry it.
+SystemRecord generate_system(const StageContext& ctx, std::uint32_t version = system_stage_version);
 BodyPhysics derive_body_physics(const StageContext& ctx, const SystemRecord& system, std::uint32_t body);
 std::vector<BodyPhysics> derive_all_body_physics(const StageContext& ctx, const SystemRecord& system);
 

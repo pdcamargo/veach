@@ -606,3 +606,11 @@ suggests the closest id. Guide: [procedural nature](../guides/procedural-nature.
 The message names the parameter by its path (`leaves.size_m`), what it was and the range; unknown keys get a
 did-you-mean. `ProceduralModel.params` is a JSON object merged over the preset's. Every parameter and its range:
 [procedural nature](../guides/procedural-nature.md).
+
+## scatter.unknown_body
+
+**A scatter call names a body that has no scatter.**
+
+`ScatterBodies::remove_instance` (a harvest) was given a frame entity no `ScatterSource` was added for. The space
+toolbox adds one for every terrain body it builds from biomes; a game adds its own with `ScatterBodies::add`. Guide:
+[scatter](../guides/scatter.md).

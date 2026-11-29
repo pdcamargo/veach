@@ -10,6 +10,7 @@ veach_add_engine_library(nature
         src/plant.cpp
         src/presets.cpp
         src/rock.cpp
+        src/scatter.cpp
     PUBLIC_DEPS veach::core nlohmann_json::nlohmann_json)
 # Generation is noise and trigonometry per vertex: optimized in Debug as procgen is (results are unchanged, the strict
 # floating-point flags still apply). Clang only: MSVC's /O2 conflicts with /RTC1.

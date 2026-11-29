@@ -1,0 +1,341 @@
+#include <veach/nature/scatter.hpp>
+
+#include <veach/core/dmath.hpp>
+#include <veach/core/hash.hpp>
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <set>
+
+// Canonical (ADR 0043): only + - * /, sqrt, floor, veach::dmath and veach::hash below; no std::sin, no fused
+// multiply-add (the build turns contraction off), no unordered iteration feeding the output.
+
+namespace veach::nature {
+
+namespace {
+
+constexpr double pi = 3.14159265358979323846;
+
+struct Face {
+    math::dvec3 n;
+    math::dvec3 s;
+    math::dvec3 t;
+};
+
+constexpr std::array<Face, 6> faces{{
+    {{1.0, 0.0, 0.0}, {0.0, 0.0, -1.0}, {0.0, 1.0, 0.0}},
+    {{-1.0, 0.0, 0.0}, {0.0, 0.0, 1.0}, {0.0, 1.0, 0.0}},
+    {{0.0, 1.0, 0.0}, {1.0, 0.0, 0.0}, {0.0, 0.0, -1.0}},
+    {{0.0, -1.0, 0.0}, {1.0, 0.0, 0.0}, {0.0, 0.0, 1.0}},
+    {{0.0, 0.0, 1.0}, {1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}},
+    {{0.0, 0.0, -1.0}, {-1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}},
+}};
+
+double dot(const math::dvec3& a, const math::dvec3& b) {
+    return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+
+math::dvec3 cross(const math::dvec3& a, const math::dvec3& b) {
+    return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+}
+
+math::dvec3 normalized(const math::dvec3& v) {
+    const double l = std::sqrt(dot(v, v));
+    return l > 0.0 ? math::dvec3(v.x / l, v.y / l, v.z / l) : math::dvec3(0.0, 1.0, 0.0);
+}
+
+double smooth(double x) {
+    const double c = std::clamp(x, 0.0, 1.0);
+    return c * c * (3.0 - 2.0 * c);
+}
+
+std::uint64_t bits(double v) {
+    return std::bit_cast<std::uint64_t>(v);
+}
+
+std::uint64_t word(std::int64_t v) {
+    return static_cast<std::uint64_t>(v);
+}
+
+/// Value noise on the integer lattice, trilinear with smoothstep weights, 0 to 1.
+double value_noise(const math::dvec3& p, std::uint64_t seed) {
+    const double fx = std::floor(p.x);
+    const double fy = std::floor(p.y);
+    const double fz = std::floor(p.z);
+    const auto ix = static_cast<std::int64_t>(fx);
+    const auto iy = static_cast<std::int64_t>(fy);
+    const auto iz = static_cast<std::int64_t>(fz);
+    const double tx = smooth(p.x - fx);
+    const double ty = smooth(p.y - fy);
+    const double tz = smooth(p.z - fz);
+    const auto corner = [&](std::int64_t dx, std::int64_t dy, std::int64_t dz) {
+        return unit_double(hash(seed, word(ix + dx), word(iy + dy), word(iz + dz)));
+    };
+    const auto lerp = [](double a, double b, double t) {
+        return a + (b - a) * t;
+    };
+    const double x00 = lerp(corner(0, 0, 0), corner(1, 0, 0), tx);
+    const double x10 = lerp(corner(0, 1, 0), corner(1, 1, 0), tx);
+    const double x01 = lerp(corner(0, 0, 1), corner(1, 0, 1), tx);
+    const double x11 = lerp(corner(0, 1, 1), corner(1, 1, 1), tx);
+    return lerp(lerp(x00, x10, ty), lerp(x01, x11, ty), tz);
+}
+
+/// A quaternion (x y z w) taking +Y to `up` by the shortest arc, then turned `yaw` radians about it.
+std::array<double, 4> orientation(const math::dvec3& up, double yaw) {
+    // Shortest arc from (0, 1, 0) to up: (cross, 1 + dot), normalized.
+    const double d = up.y;
+    std::array<double, 4> a{up.z, 0.0, -up.x, 1.0 + d};  // cross((0,1,0), up) = (up.z, 0, -up.x)
+    if (d < -0.999999) {
+        a = {1.0, 0.0, 0.0, 0.0};  // upside down: half a turn about X
+    }
+    const double la = std::sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2] + a[3] * a[3]);
+    for (double& c : a) {
+        c /= la;
+    }
+    // Yaw about the model's own +Y first: q = a * (0, sin(yaw/2), 0, cos(yaw/2)).
+    const double s = dmath::sin(0.5 * yaw);
+    const double c = dmath::cos(0.5 * yaw);
+    return {a[0] * c - a[2] * s, a[1] * c + a[3] * s, a[2] * c + a[0] * s, a[3] * c - a[1] * s};
+}
+
+struct Candidate {
+    std::uint32_t layer = 0;
+    std::uint64_t hash = 0;
+    math::dvec3 direction;
+    double chance = 0.0;  ///< density x slot area x clusters: the acceptance before the weight
+};
+
+}  // namespace
+
+std::size_t ScatterCellHash::operator()(const ScatterCell& c) const noexcept {
+    return static_cast<std::size_t>(hash(c.face, static_cast<std::uint32_t>(c.i), static_cast<std::uint32_t>(c.j)));
+}
+
+ScatterGrid::ScatterGrid(double radius_m, double cell_m) : radius_(radius_m) {
+    const double edge = 0.5 * pi * radius_m;  // a face edge's arc, roughly
+    n_ = static_cast<std::int32_t>(std::max(1.0, std::floor(edge / std::max(cell_m, 1e-3) + 0.5)));
+    cell_m_ = edge / static_cast<double>(n_);
+}
+
+math::dvec3 ScatterGrid::direction(std::uint8_t face, double u, double v) const {
+    const Face& f = faces.at(face % 6);
+    const double a = dmath::tan(u * (0.25 * pi));
+    const double b = dmath::tan(v * (0.25 * pi));
+    return normalized(f.n + f.s * a + f.t * b);
+}
+
+math::dvec3 ScatterGrid::direction(const ScatterCell& c, double a, double b) const {
+    const double n = static_cast<double>(n_);
+    return direction(c.face, -1.0 + 2.0 * (static_cast<double>(c.i) + a) / n,
+                     -1.0 + 2.0 * (static_cast<double>(c.j) + b) / n);
+}
+
+ScatterCell ScatterGrid::cell_of(const math::dvec3& direction) const {
+    const math::dvec3 a(std::abs(direction.x), std::abs(direction.y), std::abs(direction.z));
+    std::uint8_t face = 0;
+    if (a.x >= a.y && a.x >= a.z) {
+        face = direction.x >= 0.0 ? 0 : 1;
+    } else if (a.y >= a.z) {
+        face = direction.y >= 0.0 ? 2 : 3;
+    } else {
+        face = direction.z >= 0.0 ? 4 : 5;
+    }
+    const Face& f = faces.at(face);
+    const double along = dot(direction, f.n);
+    const double u = dmath::atan(dot(direction, f.s) / along) / (0.25 * pi);
+    const double v = dmath::atan(dot(direction, f.t) / along) / (0.25 * pi);
+    const double n = static_cast<double>(n_);
+    const auto index = [&](double x) {
+        return std::clamp(static_cast<std::int32_t>(std::floor((x + 1.0) * 0.5 * n)), 0, n_ - 1);
+    };
+    return {face, index(u), index(v)};
+}
+
+std::vector<ScatterCell> ScatterGrid::cells_near(const math::dvec3& point, double distance_m) const {
+    const math::dvec3 here = normalized(point);
+    const ScatterCell origin = cell_of(here);
+    const auto reach = static_cast<std::int32_t>(std::ceil(distance_m / cell_m_)) + 1;
+    const double n = static_cast<double>(n_);
+    std::set<ScatterCell> seen;
+    std::vector<std::pair<double, ScatterCell>> found;
+    const double limit = distance_m + 0.75 * cell_m_;
+    for (std::int32_t dj = -reach; dj <= reach; ++dj) {
+        for (std::int32_t di = -reach; di <= reach; ++di) {
+            // Past a face's edge the face's grid continues on its plane; the cell found there is the neighbor face's.
+            const double u = std::clamp(-1.0 + 2.0 * (static_cast<double>(origin.i + di) + 0.5) / n, -1.9, 1.9);
+            const double v = std::clamp(-1.0 + 2.0 * (static_cast<double>(origin.j + dj) + 0.5) / n, -1.9, 1.9);
+            const ScatterCell c = cell_of(direction(origin.face, u, v));
+            if (!seen.insert(c).second) {
+                continue;
+            }
+            const math::dvec3 center = direction(c, 0.5, 0.5) * radius_;
+            const math::dvec3 d = center - point;
+            const double distance = std::sqrt(dot(d, d));
+            if (distance <= limit) {
+                found.emplace_back(distance, c);
+            }
+        }
+    }
+    std::sort(found.begin(), found.end());
+    std::vector<ScatterCell> out;
+    out.reserve(found.size());
+    for (const auto& [distance, c] : found) {
+        out.push_back(c);
+    }
+    return out;
+}
+
+double cluster_at(const ScatterLayer& layer, std::uint64_t seed, const math::dvec3& point) {
+    if (layer.cluster_m <= 0.0) {
+        return 1.0;
+    }
+    const std::uint64_t s = hash(seed, layer.id, 0xC1u);
+    const math::dvec3 q = point / layer.cluster_m;
+    const double n = 0.62 * value_noise(q, s) + 0.38 * value_noise(q * 2.37 + math::dvec3(17.3, 5.1, 11.7), s + 1);
+    // Value noise of two octaves sits near 0.5; the threshold puts about `cover` of the land above it.
+    const double threshold = 0.5 + 0.32 * (0.5 - std::clamp(layer.cluster_cover, 0.0, 1.0));
+    const double edge = std::max(layer.cluster_edge, 1e-3);
+    const double inside = smooth((n - (threshold - edge)) / (2.0 * edge));
+    return layer.cluster_floor + (1.0 - layer.cluster_floor) * inside;
+}
+
+std::vector<ScatterInstance> place(const ScatterGrid& grid, const ScatterCell& cell,
+                                   std::span<const ScatterLayer> layers, const ScatterSampler& sampler,
+                                   std::uint64_t seed) {
+    const double radius = grid.radius_m();
+    // The cell's area on the datum sphere, from its corners (two triangles).
+    const math::dvec3 c00 = grid.direction(cell, 0.0, 0.0) * radius;
+    const math::dvec3 c10 = grid.direction(cell, 1.0, 0.0) * radius;
+    const math::dvec3 c01 = grid.direction(cell, 0.0, 1.0) * radius;
+    const math::dvec3 c11 = grid.direction(cell, 1.0, 1.0) * radius;
+    const auto area = [](const math::dvec3& a, const math::dvec3& b, const math::dvec3& c) {
+        const math::dvec3 x = cross(b - a, c - a);
+        return 0.5 * std::sqrt(dot(x, x));
+    };
+    const double cell_area = area(c00, c10, c11) + area(c00, c11, c01);
+    const auto cell_words = [&] {
+        return std::array<std::uint64_t, 3>{cell.face, static_cast<std::uint32_t>(cell.i),
+                                            static_cast<std::uint32_t>(cell.j)};
+    }();
+
+    // 1. Candidates: one per slot, kept with the chance before the weight.
+    std::vector<Candidate> candidates;
+    for (std::uint32_t l = 0; l < layers.size(); ++l) {
+        const ScatterLayer& layer = layers[l];
+        if (layer.density <= 0.0 || layer.items.empty()) {
+            continue;
+        }
+        const auto per_edge = static_cast<std::uint32_t>(
+            std::clamp(std::floor(grid.cell_m() / std::max(layer.spacing_m, 0.05) + 0.5), 1.0, 128.0));
+        const double slot_area = cell_area / static_cast<double>(per_edge * per_edge);
+        const double base = std::min(1.0, layer.density * slot_area);
+        const std::uint64_t cell_hash = hash(seed, layer.id, cell_words[0], cell_words[1], cell_words[2]);
+        for (std::uint32_t b = 0; b < per_edge; ++b) {
+            for (std::uint32_t a = 0; a < per_edge; ++a) {
+                const std::uint64_t h = hash(cell_hash, b * per_edge + a);
+                const double accept = unit_double(h);
+                if (accept >= base) {
+                    continue;
+                }
+                const double ju = 0.15 + 0.7 * unit_double(mix64(h ^ 0x01u));
+                const double jv = 0.15 + 0.7 * unit_double(mix64(h ^ 0x02u));
+                const math::dvec3 dir = grid.direction(cell, (static_cast<double>(a) + ju) / per_edge,
+                                                       (static_cast<double>(b) + jv) / per_edge);
+                const double chance = base * cluster_at(layer, seed, dir * radius);
+                if (accept >= chance) {
+                    continue;
+                }
+                candidates.push_back({l, h, dir, chance});
+            }
+        }
+    }
+    if (candidates.empty()) {
+        return {};
+    }
+
+    // 2. The ground under each candidate and its slope: three radii each (here, and 1.5 m along two tangents).
+    std::vector<math::dvec3> directions;
+    directions.reserve(candidates.size() * 3);
+    const double step = 1.5 / radius;
+    for (const Candidate& c : candidates) {
+        const math::dvec3 ref = std::abs(c.direction.y) < 0.9 ? math::dvec3(0.0, 1.0, 0.0) : math::dvec3(1.0, 0.0, 0.0);
+        const math::dvec3 e1 = normalized(cross(c.direction, ref));
+        const math::dvec3 e2 = cross(c.direction, e1);
+        directions.push_back(c.direction);
+        directions.push_back(normalized(c.direction + e1 * step));
+        directions.push_back(normalized(c.direction + e2 * step));
+    }
+    std::vector<double> radii(directions.size());
+    sampler.radii(directions, radii);
+    std::vector<ScatterPoint> points(candidates.size());
+    for (std::size_t i = 0; i < candidates.size(); ++i) {
+        const math::dvec3 p0 = directions[3 * i] * radii[3 * i];
+        const math::dvec3 p1 = directions[3 * i + 1] * radii[3 * i + 1];
+        const math::dvec3 p2 = directions[3 * i + 2] * radii[3 * i + 2];
+        math::dvec3 normal = normalized(cross(p1 - p0, p2 - p0));
+        if (dot(normal, candidates[i].direction) < 0.0) {
+            normal = -normal;
+        }
+        points[i] = {candidates[i].direction, radii[3 * i], normal, 1.0 - dot(normal, candidates[i].direction)};
+    }
+
+    // 3. The weights, then the survivors' choices.
+    std::vector<double> weights(points.size() * layers.size());
+    sampler.weights(cell, points, layers.size(), weights);
+    std::vector<ScatterInstance> out;
+    for (std::size_t i = 0; i < candidates.size(); ++i) {
+        const Candidate& c = candidates[i];
+        const double weight = std::clamp(weights[i * layers.size() + c.layer], 0.0, 1.0);
+        if (unit_double(c.hash) >= c.chance * weight) {
+            continue;
+        }
+        const ScatterLayer& layer = layers[c.layer];
+        double total = 0.0;
+        for (const ScatterChoice& item : layer.items) {
+            total += std::max(item.weight, 0.0);
+        }
+        if (total <= 0.0) {
+            continue;
+        }
+        double pick = unit_double(mix64(c.hash ^ 0x51u)) * total;
+        std::uint32_t item = 0;
+        for (; item + 1 < layer.items.size(); ++item) {
+            pick -= std::max(layer.items[item].weight, 0.0);
+            if (pick < 0.0) {
+                break;
+            }
+        }
+        const ScatterChoice& choice = layer.items[item];
+        const ScatterPoint& p = points[i];
+        const double align = std::clamp(choice.align, 0.0, 1.0);
+        const math::dvec3 up = normalized(p.direction * (1.0 - align) + p.normal * align);
+        const double yaw = 2.0 * pi * unit_double(mix64(c.hash ^ 0x54u));
+        ScatterInstance s;
+        s.id = mix64(c.hash ^ 0x1D5u);
+        s.layer = c.layer;
+        s.item = item;
+        s.variant = choice.variants > 1
+                        ? static_cast<std::uint32_t>(mix64(c.hash ^ 0x53u) % std::uint64_t{choice.variants})
+                        : 0u;
+        s.size_m = choice.size_m[0] + (choice.size_m[1] - choice.size_m[0]) * unit_double(mix64(c.hash ^ 0x52u));
+        s.position = p.direction * (p.radius_m - choice.sink_m);
+        s.rotation = orientation(up, yaw);
+        s.up = p.direction;
+        out.push_back(s);
+    }
+    return out;
+}
+
+std::uint64_t instances_hash(std::span<const ScatterInstance> instances) {
+    std::uint64_t h = hash(0x5CA7u, instances.size());
+    for (const ScatterInstance& s : instances) {
+        h = hash(h, s.id, s.layer, s.item, s.variant, bits(s.size_m));
+        h = hash(h, bits(s.position.x), bits(s.position.y), bits(s.position.z));
+        h = hash(h, bits(s.rotation[0]), bits(s.rotation[1]), bits(s.rotation[2]), bits(s.rotation[3]));
+    }
+    return h;
+}
+
+}  // namespace veach::nature

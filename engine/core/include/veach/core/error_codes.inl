@@ -121,3 +121,4 @@ VEACH_ERROR(rhi_invalid_pipeline, "rhi.invalid_pipeline", "A pipeline descriptio
 VEACH_ERROR(rhi_invalid_sampler, "rhi.invalid_sampler", "A sampler description is out of range or inconsistent")
 VEACH_ERROR(nature_unknown_generator, "nature.unknown_generator", "A procedural model names a generator no one registered")
 VEACH_ERROR(nature_invalid_params, "nature.invalid_params", "A procedural model's parameters are malformed or out of range")
+VEACH_ERROR(scatter_unknown_body, "scatter.unknown_body", "A scatter call names a body that has no scatter")

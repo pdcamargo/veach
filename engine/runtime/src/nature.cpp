@@ -33,6 +33,54 @@ namespace veach {
 
 namespace {
 
+/// The wind data of a LOD's vertices (VCH-181, render::MeshData::deform): each vertex's branch chain from the first
+/// level down (at most three: the first level, the second, and the vertex's own), so a child bends with every
+/// ancestor it is evaluated against and stays attached. The trunk (level 0) is the whole plant's lean. Leaves
+/// (branches without a radius) flutter. Empty for models without a hierarchy (rocks).
+std::vector<math::vec4> wind_data(const nature::Model& model, const nature::Lod& lod) {
+    if (lod.vertex_branch.size() != lod.vertices.size() || model.branches.empty()) {
+        return {};
+    }
+    std::vector<math::vec4> out(lod.vertices.size() * render::deform_per_vertex, math::vec4(0.0f));
+    const auto entry = [&](std::size_t b) {
+        const nature::Branch& br = model.branches[b];
+        const bool leaf = br.radius <= 0.0f && br.level > 0;
+        const float phase = static_cast<float>(mix64(b * 0x9E37u + 17u) & 0xFFFFu) / 65536.0f;
+        return render::deform_branch(math::vec3(br.origin[0], br.origin[1], br.origin[2]), br.length, phase,
+                                     leaf ? 4u : std::min<std::uint32_t>(br.level, 3u));
+    };
+    for (std::size_t v = 0; v < lod.vertices.size(); ++v) {
+        // The chain from the vertex's own branch up to (not including) the trunk.
+        std::array<std::size_t, 8> chain{};
+        std::size_t depth = 0;
+        std::int64_t b = lod.vertex_branch[v];
+        while (b >= 0 && static_cast<std::size_t>(b) < model.branches.size() && depth < chain.size()) {
+            const nature::Branch& br = model.branches[static_cast<std::size_t>(b)];
+            if (br.level == 0) {
+                break;
+            }
+            chain.at(depth++) = static_cast<std::size_t>(b);
+            b = br.parent;
+        }
+        // Keep the first level, the second, and the vertex's own.
+        std::array<std::size_t, render::deform_per_vertex> picked{};
+        std::size_t count = 0;
+        if (depth > 0) {
+            picked.at(count++) = chain.at(depth - 1);
+        }
+        if (depth > 2) {
+            picked.at(count++) = chain.at(depth - 2);
+        }
+        if (depth > 1) {
+            picked.at(count++) = chain.at(0);
+        }
+        for (std::size_t k = 0; k < count; ++k) {
+            out[v * render::deform_per_vertex + k] = entry(picked.at(k));
+        }
+    }
+    return out;
+}
+
 namespace stdfs = std::filesystem;
 
 /// Bump when the cooked bytes change for the same sources.
@@ -330,6 +378,7 @@ Result<std::shared_ptr<const NatureEntry>> NatureModels::get(const ProceduralMod
             data.indices = lod.indices;
             data.triangle_slots = lod.triangle_slots;
             data.materials = entry->materials;
+            data.deform = wind_data(*entry->model, lod);
             auto id = store_->add(std::move(data));
             if (!id) {
                 return std::unexpected(id.error());

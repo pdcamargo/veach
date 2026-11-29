@@ -1,0 +1,620 @@
+// The scatter's ECS and renderer binding (veach/runtime/scatter.hpp, ADR 0119).
+
+#include <veach/runtime/scatter.hpp>
+
+#include <veach/core/hash.hpp>
+#include <veach/core/jobs.hpp>
+#include <veach/core/log.hpp>
+#include <veach/core/profile.hpp>
+#include <veach/ecs/components.hpp>
+#include <veach/ecs/frames.hpp>
+#include <veach/ecs/phases.hpp>
+#include <veach/ecs/reflection.hpp>
+#include <veach/ecs/services.hpp>
+#include <veach/ecs/transform.hpp>
+#include <veach/nature/model.hpp>
+#include <veach/physics/module.hpp>
+#include <veach/render/renderer.hpp>
+#include <veach/render/scene.hpp>
+#include <veach/runtime/nature.hpp>
+#include <veach/runtime/terrain.hpp>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <format>
+#include <unordered_map>
+#include <unordered_set>
+
+namespace veach {
+
+namespace {
+
+constexpr double cell_m = 64.0;  ///< the scatter grid's cell edge
+
+/// A model an item draws (item x variant), generated once.
+struct ScatterModel {
+    std::shared_ptr<const NatureEntry> entry;
+    float extent = 1.0f;  ///< its largest bound, model units: an instance of size s has scale s / extent
+    std::array<float, render::batch_max_lods> lod_end{};
+    std::uint32_t lods = 0;
+    float trunk_radius = 0.0f;  ///< model units (plants), for a promoted collider
+    bool failed = false;
+};
+
+/// One drawn group of a cell: the instances of one model.
+struct CellBatch {
+    std::uint32_t layer = 0;
+    std::uint32_t item = 0;
+    std::uint32_t variant = 0;
+    std::shared_ptr<const render::BatchData> data;
+    std::uint64_t key = 0;
+};
+
+struct Cell {
+    std::vector<nature::ScatterInstance> instances;
+    math::dvec3 origin{0.0};  ///< body frame: the batches' origin (the cell's center on the datum)
+    std::vector<CellBatch> batches;
+    bool built = false;  ///< batches match the instances, removals and promotions
+};
+
+struct Job {
+    nature::ScatterCell cell;
+    std::vector<nature::ScatterInstance> instances;
+};
+
+std::uint64_t model_key(std::uint32_t layer, std::uint32_t item, std::uint32_t variant) {
+    return (std::uint64_t{layer} << 40) | (std::uint64_t{item} << 20) | variant;
+}
+
+std::uint64_t cell_key(const nature::ScatterCell& c) {
+    return hash(0x5CE11u, c.face, static_cast<std::uint32_t>(c.i), static_cast<std::uint32_t>(c.j));
+}
+
+}  // namespace
+
+struct ScatterBodies::Body {
+    std::shared_ptr<const ScatterSource> source;
+    nature::ScatterGrid grid;
+    std::vector<nature::ScatterLayer> layers;
+    std::unordered_map<nature::ScatterCell, Cell, nature::ScatterCellHash> cells;
+    std::unordered_set<std::uint64_t> removed;
+    std::vector<ScatterEdit> journal;
+    std::unordered_map<std::uint64_t, ScatterModel> models;
+    std::unordered_map<std::uint64_t, Entity> promoted;  ///< instance id -> its collider entity
+    std::unique_ptr<TaskGroup> group;
+    std::vector<std::unique_ptr<Job>> in_flight;
+    std::unordered_set<nature::ScatterCell, nature::ScatterCellHash> queued;
+    ScatterReadout readout;
+    float density_used = 1.0f;
+
+    void reset(std::shared_ptr<const ScatterSource> s) {
+        if (group) {
+            group->wait();
+        }
+        group.reset();
+        in_flight.clear();
+        queued.clear();
+        source = std::move(s);
+        grid = nature::ScatterGrid(source->radius_m(), cell_m);
+        layers.clear();
+        for (const ScatterLayerSpec& l : source->layers()) {
+            layers.push_back(l.placement);
+        }
+        cells.clear();
+        models.clear();
+    }
+
+    /// The cell's instances without the removed ones.
+    void place_cell(const nature::ScatterCell& c, std::vector<nature::ScatterInstance> instances) {
+        Cell cell;
+        cell.origin = grid.direction(c, 0.5, 0.5) * grid.radius_m();
+        std::erase_if(instances, [&](const nature::ScatterInstance& s) { return removed.contains(s.id); });
+        cell.instances = std::move(instances);
+        cells[c] = std::move(cell);
+    }
+};
+
+ScatterBodies::ScatterBodies() = default;
+ScatterBodies::~ScatterBodies() {
+    for (auto& [frame, b] : bodies_) {
+        if (b->group) {
+            b->group->wait();
+        }
+    }
+}
+
+void ScatterBodies::add(Entity frame, std::shared_ptr<const ScatterSource> source) {
+    auto& b = bodies_[frame.id()];
+    if (!b) {
+        b = std::make_unique<Body>();
+    }
+    b->reset(std::move(source));
+}
+
+void ScatterBodies::remove(Entity frame) {
+    const auto it = bodies_.find(frame.id());
+    if (it == bodies_.end()) {
+        return;
+    }
+    if (it->second->group) {
+        it->second->group->wait();
+    }
+    bodies_.erase(it);
+}
+
+Result<> ScatterBodies::remove_instance(Entity frame, std::uint64_t id, std::uint64_t tick) {
+    const auto it = bodies_.find(frame.id());
+    if (it == bodies_.end()) {
+        return make_error(ErrorCode::scatter_unknown_body, std::format("frame {} has no scatter", frame.id()),
+                          "Add the body's ScatterSource first (ScatterBodies::add); the space toolbox does it for "
+                          "every terrain body it builds.");
+    }
+    Body& b = *it->second;
+    if (!b.removed.insert(id).second) {
+        return {};
+    }
+    b.journal.push_back({.version = 1, .instance = id, .tick = tick, .seq = b.journal.size() + 1});
+    for (auto& [c, cell] : b.cells) {
+        const auto before = cell.instances.size();
+        std::erase_if(cell.instances, [id](const nature::ScatterInstance& s) { return s.id == id; });
+        if (cell.instances.size() != before) {
+            cell.built = false;
+        }
+    }
+    return {};
+}
+
+std::span<const ScatterEdit> ScatterBodies::journal(Entity frame) const {
+    const auto it = bodies_.find(frame.id());
+    return it == bodies_.end() ? std::span<const ScatterEdit>{} : std::span<const ScatterEdit>(it->second->journal);
+}
+
+std::uint64_t ScatterBodies::journal_hash(Entity frame) const {
+    std::uint64_t h = hash(0x5CA7'ED17u, 1u);
+    for (const ScatterEdit& e : journal(frame)) {
+        h = hash(h, e.version, e.instance, e.tick, e.seq);
+    }
+    return h;
+}
+
+std::vector<nature::ScatterInstance> ScatterBodies::near(Entity frame, const math::dvec3& point,
+                                                         double radius_m) const {
+    std::vector<nature::ScatterInstance> out;
+    const auto it = bodies_.find(frame.id());
+    if (it == bodies_.end()) {
+        return out;
+    }
+    const Body& b = *it->second;
+    for (const nature::ScatterCell& c : b.grid.cells_near(point, radius_m)) {
+        const auto found = b.cells.find(c);
+        if (found == b.cells.end()) {
+            continue;
+        }
+        for (const nature::ScatterInstance& s : found->second.instances) {
+            if (math::length(s.position - point) <= radius_m) {
+                out.push_back(s);
+            }
+        }
+    }
+    return out;
+}
+
+void ScatterBodies::place_now(Entity frame, const math::dvec3& point, double radius_m) {
+    const auto it = bodies_.find(frame.id());
+    if (it == bodies_.end()) {
+        return;
+    }
+    Body& b = *it->second;
+    for (const nature::ScatterCell& c : b.grid.cells_near(point, radius_m)) {
+        if (!b.cells.contains(c)) {
+            b.place_cell(c, nature::place(b.grid, c, b.layers, *b.source, b.source->seed()));
+        }
+    }
+}
+
+namespace {
+
+/// The model of an item's variant, generated on first use (main thread: NatureModels uploads to the MeshStore).
+ScatterModel& model_of(ScatterBodies::Body& b, NatureModels& natures, std::uint32_t layer, std::uint32_t item,
+                       std::uint32_t variant) {
+    ScatterModel& m = b.models[model_key(layer, item, variant)];
+    if (m.entry || m.failed) {
+        return m;
+    }
+    const ScatterItemSpec& spec = b.source->layers()[layer].items[item];
+    auto entry = natures.get(ProceduralModel{.preset = spec.preset,
+                                             .generator = spec.generator,
+                                             .params = spec.params,
+                                             .seed = std::to_string(spec.seed + variant)});
+    if (!entry) {
+        m.failed = true;
+        b.readout.error =
+            std::format("{} item {}: {}", b.source->layers()[layer].name, item, entry.error().to_string());
+        log::error("scatter", entry.error());
+        return m;
+    }
+    m.entry = *entry;
+    const nature::Model& model = *m.entry->model;
+    m.extent = std::max({model.bounds_max[0] - model.bounds_min[0], model.bounds_max[1] - model.bounds_min[1],
+                         model.bounds_max[2] - model.bounds_min[2], 1e-3f});
+    m.lods = static_cast<std::uint32_t>(std::min<std::size_t>(m.entry->meshes.size(), render::batch_max_lods));
+    // A LOD hands over where the model fills its min_screen of a 60-degree view's height.
+    for (std::uint32_t k = 0; k < m.lods; ++k) {
+        const float screen = std::max(model.lods[k].min_screen, 1e-3f);
+        m.lod_end.at(k) = m.extent / (1.1547f * screen);
+    }
+    m.trunk_radius = model.branches.empty() ? 0.0f : model.branches.front().radius;
+    return m;
+}
+
+/// The batches of a cell: its instances grouped by model, in batch space (the cell's origin, the body's axes).
+void build_cell(ScatterBodies::Body& b, NatureModels& natures, const nature::ScatterCell& c, Cell& cell,
+                float density) {
+    cell.batches.clear();
+    std::map<std::uint64_t, std::shared_ptr<render::BatchData>> groups;
+    std::map<std::uint64_t, std::array<std::uint32_t, 3>> what;
+    for (const nature::ScatterInstance& s : cell.instances) {
+        if (b.promoted.contains(s.id)) {
+            continue;  // drawn by its entity
+        }
+        // The density knob thins drawn instances by their id: the same ones go at every distance and frame.
+        if (density < 1.0f && unit_float(mix64(s.id ^ 0xD15Cu)) >= density) {
+            continue;
+        }
+        ScatterModel& m = model_of(b, natures, s.layer, s.item, s.variant);
+        if (!m.entry) {
+            continue;
+        }
+        const std::uint64_t key = model_key(s.layer, s.item, s.variant);
+        auto& data = groups[key];
+        if (!data) {
+            data = std::make_shared<render::BatchData>();
+            data->min_scale = 1e30f;
+            data->max_scale = 0.0f;
+            what[key] = {s.layer, s.item, s.variant};
+        }
+        render::BatchInstance inst;
+        inst.position = math::vec3(s.position - cell.origin);
+        inst.scale = static_cast<float>(s.size_m) / m.extent;
+        inst.rotation = math::vec4(static_cast<float>(s.rotation[0]), static_cast<float>(s.rotation[1]),
+                                   static_cast<float>(s.rotation[2]), static_cast<float>(s.rotation[3]));
+        inst.id = static_cast<std::uint32_t>(s.id & 0xFFFFFFFFu);
+        data->instances.push_back(inst);
+        data->min_scale = std::min(data->min_scale, inst.scale);
+        data->max_scale = std::max(data->max_scale, inst.scale);
+    }
+    for (auto& [key, data] : groups) {
+        // A sphere around every instance: the cell's extent plus the largest model's reach.
+        float reach = 0.0f;
+        for (const render::BatchInstance& i : data->instances) {
+            reach = std::max(reach, math::length(i.position));
+        }
+        const ScatterModel& m = b.models.at(key);
+        data->bounds = math::vec4(0.0f, 0.0f, 0.0f, reach + m.extent * data->max_scale);
+        const auto& [layer, item, variant] = what.at(key);
+        cell.batches.push_back({layer, item, variant, std::move(data), hash(cell_key(c), key)});
+    }
+    cell.built = true;
+}
+
+/// Promotes the `collides` instances within `promote_m` of a viewer to entities (a static collider with the model as
+/// a child) and demotes the ones no viewer is near any more. Returns whether the set changed (cells to rebuild).
+void promote(World& w, Entity frame, ScatterBodies::Body& b, NatureModels& natures,
+             std::span<const math::dvec3> viewers, float promote_m, bool physics) {
+    std::unordered_set<std::uint64_t> wanted;
+    std::vector<std::pair<const nature::ScatterInstance*, nature::ScatterCell>> fresh;
+    for (const math::dvec3& v : viewers) {
+        for (const nature::ScatterCell& c : b.grid.cells_near(v, promote_m)) {
+            auto found = b.cells.find(c);
+            if (found == b.cells.end()) {
+                continue;
+            }
+            for (const nature::ScatterInstance& s : found->second.instances) {
+                const ScatterItemSpec& spec = b.source->layers()[s.layer].items[s.item];
+                if (!spec.collides || math::length(s.position - v) > promote_m) {
+                    continue;
+                }
+                if (wanted.insert(s.id).second && !b.promoted.contains(s.id)) {
+                    fresh.emplace_back(&s, c);
+                }
+            }
+        }
+    }
+    // Demote (with a margin, so standing on the edge does not flicker).
+    for (auto it = b.promoted.begin(); it != b.promoted.end();) {
+        if (wanted.contains(it->first)) {
+            ++it;
+            continue;
+        }
+        bool still_near = false;
+        if (it->second.is_alive()) {
+            if (const Transform* t = it->second.try_get<Transform>()) {
+                for (const math::dvec3& v : viewers) {
+                    still_near = still_near || math::length(t->translation - v) < promote_m * 1.25f;
+                }
+            }
+        }
+        if (still_near && !b.removed.contains(it->first)) {
+            ++it;
+            continue;
+        }
+        if (it->second.is_alive()) {
+            it->second.destruct();
+        }
+        for (auto& [c, cell] : b.cells) {
+            for (const nature::ScatterInstance& s : cell.instances) {
+                if (s.id == it->first) {
+                    cell.built = false;
+                }
+            }
+        }
+        it = b.promoted.erase(it);
+    }
+    for (const auto& [s, c] : fresh) {
+        ScatterModel& m = model_of(b, natures, s->layer, s->item, s->variant);
+        if (!m.entry) {
+            continue;
+        }
+        const ScatterLayerSpec& layer = b.source->layers()[s->layer];
+        const ScatterItemSpec& spec = layer.items[s->item];
+        const float scale = static_cast<float>(s->size_m) / m.extent;
+        const math::quat rotation(static_cast<float>(s->rotation[3]), static_cast<float>(s->rotation[0]),
+                                  static_cast<float>(s->rotation[1]), static_cast<float>(s->rotation[2]));
+        // The collider: a trunk's capsule (a plant) or a sphere (a rock), standing on the instance's origin.
+        const bool plant = m.trunk_radius > 0.0f;
+        const float radius =
+            plant ? std::max(m.trunk_radius * scale * 0.9f, 0.08f) : 0.42f * static_cast<float>(s->size_m);
+        const float half_height = plant ? std::min(0.25f * static_cast<float>(s->size_m), 2.0f) : 0.0f;
+        const math::dvec3 axis = math::dvec3(rotation * math::vec3(0.0f, 1.0f, 0.0f));
+        const math::dvec3 center =
+            s->position + axis * static_cast<double>(half_height + radius * (plant ? 1.0f : 0.6f));
+        Entity collider = w.entity().child_of(frame).set(Transform{.translation = center, .rotation = rotation});
+        collider.set(ScatterPromoted{.id = std::format("{:016x}", s->id),
+                                     .layer = layer.name,
+                                     .item = s->item,
+                                     .harvestable = spec.harvestable});
+        if (physics) {
+            collider.set(RigidBody{.motion = physics::MotionType::static_body,
+                                   .shape = plant ? BodyShape::capsule : BodyShape::sphere,
+                                   .radius = radius,
+                                   .half_height = half_height,
+                                   .friction = 0.6f});
+        }
+        const math::vec3 down = math::inverse(rotation) * math::vec3(s->position - center);
+        Entity model =
+            w.entity().child_of(collider).set(Transform{.translation = math::dvec3(down), .scale = math::vec3(scale)});
+        model.set(ProceduralModel{.preset = spec.preset,
+                                  .generator = spec.generator,
+                                  .params = spec.params,
+                                  .seed = std::to_string(spec.seed + s->variant)});
+        if (spec.wind > 0.0f) {
+            model.set(Sway{.response = spec.wind});
+        }
+        if (spec.blend_m > 0.0f) {
+            model.set(MeshBlend{.width_m = spec.blend_m});
+        }
+        b.promoted[s->id] = collider;
+        b.cells[c].built = false;
+    }
+}
+
+}  // namespace
+
+ScatterModule::ScatterModule(World& world) {
+    world.module<ScatterModule>();
+    world.component<Scatter>()
+        .member(&Scatter::enabled, "enabled")
+        .member(&Scatter::near_m, "near_m")
+        .member(&Scatter::mid_m, "mid_m")
+        .member(&Scatter::density, "density")
+        .member(&Scatter::lod_scale, "lod_scale")
+        .member(&Scatter::promote_m, "promote_m")
+        .member(&Scatter::wind, "wind")
+        .member(&Scatter::sway, "sway")
+        .member(&Scatter::cells_per_frame, "cells_per_frame")
+        .add<Scriptable>();
+    world.component<ScatterReadout>()
+        .member(&ScatterReadout::layers, "layers")
+        .member(&ScatterReadout::models, "models")
+        .member(&ScatterReadout::cells, "cells")
+        .member(&ScatterReadout::pending, "pending")
+        .member(&ScatterReadout::instances, "instances")
+        .member(&ScatterReadout::batches, "batches")
+        .member(&ScatterReadout::promoted, "promoted")
+        .member(&ScatterReadout::removed, "removed")
+        .member(&ScatterReadout::error, "error")
+        .add<Scriptable>();
+    world.component<ScatterPromoted>()
+        .member(&ScatterPromoted::id, "id")
+        .member(&ScatterPromoted::layer, "layer")
+        .member(&ScatterPromoted::item, "item")
+        .member(&ScatterPromoted::harvestable, "harvestable")
+        .add<Scriptable>();
+    world.component<ScatterHarvest>().add<Scriptable>();
+
+    auto bodies = std::make_shared<ScatterBodies>();
+    services(world).provide<ScatterBodies>(*bodies);
+    auto viewers = world.query_builder<const FrameTransform>().with<TerrainViewer>().build();
+
+    // Harvest: a ScatterHarvest on a promoted entity is a canonical removal, then the entity goes.
+    world.system<const ScatterPromoted>("ScatterHarvest")
+        .with<ScatterHarvest>()
+        .kind<phase::PostSimulation>()
+        .each([bodies](Entity e, const ScatterPromoted& p) {
+            const Entity frame = e.parent();
+            const std::uint64_t id = std::strtoull(p.id.c_str(), nullptr, 16);
+            const Time* time = e.world().try_get<Time>();
+            if (Result<> r = bodies->remove_instance(frame, id, time != nullptr ? time->fixed_step : 0); !r) {
+                log::error("scatter", r.error());
+            }
+            e.remove<ScatterHarvest>();
+        });
+
+    world.system("ScatterStream").kind<phase::PreExtract>().immediate().run([bodies, viewers](Iter& it) {
+        VEACH_ZONE("scatter: stream");
+        World w = it.world();
+        Services& registry = services(w);
+        auto* natures = registry.find<NatureModels>();
+        auto& jobs = registry.get<JobSystem>();
+        if (natures == nullptr) {
+            return;
+        }
+        const bool physics = find_physics_world(w) != nullptr;
+        for (auto& [frame_id, bp] : bodies->bodies()) {
+            ScatterBodies::Body& b = *bp;
+            const Entity frame = w.entity(frame_id);
+            const Scatter settings = frame.try_get<Scatter>() ? *frame.try_get<Scatter>() : Scatter{};
+            // Last frame's placements first (the jobs ran while the frame was drawn).
+            if (b.group) {
+                b.group->wait();
+                b.group.reset();
+                for (auto& job : b.in_flight) {
+                    b.queued.erase(job->cell);
+                    b.place_cell(job->cell, std::move(job->instances));
+                }
+                b.in_flight.clear();
+            }
+            if (!settings.enabled || !b.source) {
+                continue;
+            }
+            // The viewers in the body's frame.
+            std::vector<math::dvec3> at;
+            viewers.each([&](Entity, const FrameTransform& pose) {
+                const Entity from = pose.frame != 0 ? w.entity(pose.frame) : Entity{};
+                if (Result<FramePose> p = frame_pose(w, from, frame)) {
+                    at.push_back(p->point(pose.translation));
+                }
+            });
+            if (at.empty()) {
+                continue;
+            }
+            const float reach = std::max({settings.mid_m, settings.near_m, settings.promote_m});
+            // The cells wanted: around every viewer, nearest first; the ones no viewer wants any more go.
+            std::vector<nature::ScatterCell> wanted;
+            std::unordered_set<nature::ScatterCell, nature::ScatterCellHash> keep;
+            for (const math::dvec3& v : at) {
+                for (const nature::ScatterCell& c : b.grid.cells_near(v, reach)) {
+                    if (keep.insert(c).second) {
+                        wanted.push_back(c);
+                    }
+                }
+            }
+            std::erase_if(b.cells, [&](const auto& entry) { return !keep.contains(entry.first); });
+            std::uint32_t pending = 0;
+            std::vector<nature::ScatterCell> launch;
+            for (const nature::ScatterCell& c : wanted) {
+                if (b.cells.contains(c) || b.queued.contains(c)) {
+                    continue;
+                }
+                ++pending;
+                if (launch.size() < settings.cells_per_frame) {
+                    launch.push_back(c);
+                }
+            }
+            if (!launch.empty()) {
+                b.group = std::make_unique<TaskGroup>(jobs);
+                for (const nature::ScatterCell& c : launch) {
+                    b.queued.insert(c);
+                    b.in_flight.push_back(std::make_unique<Job>(Job{.cell = c}));
+                }
+                for (auto& job : b.in_flight) {
+                    Job* j = job.get();
+                    const ScatterBodies::Body* body = &b;
+                    b.group->run("scatter: cell", [j, body] {
+                        j->instances =
+                            nature::place(body->grid, j->cell, body->layers, *body->source, body->source->seed());
+                    });
+                }
+            }
+            promote(w, frame, b, *natures, at, settings.promote_m, physics);
+            // Batches for placed cells that changed (new, an edit, a promotion, the density knob).
+            const bool density_changed = settings.density != b.density_used;
+            b.density_used = settings.density;
+            std::uint64_t instances = 0;
+            for (auto& [c, cell] : b.cells) {
+                if (!cell.built || density_changed) {
+                    build_cell(b, *natures, c, cell, std::clamp(settings.density, 0.0f, 1.0f));
+                }
+                instances += cell.instances.size();
+            }
+            b.readout.layers = static_cast<std::uint32_t>(b.layers.size());
+            b.readout.models = static_cast<std::uint32_t>(b.models.size());
+            b.readout.cells = static_cast<std::uint32_t>(b.cells.size());
+            b.readout.pending = pending;
+            b.readout.instances = instances;
+            b.readout.promoted = static_cast<std::uint32_t>(b.promoted.size());
+            b.readout.removed = static_cast<std::uint32_t>(b.journal.size());
+            frame.set(b.readout);
+        }
+    });
+    world.system("ScatterShutdown").kind<phase::Shutdown>().run([bodies](Iter& it) {
+        for (auto& [frame, b] : bodies->bodies()) {
+            if (b->group) {
+                b->group->wait();
+            }
+        }
+        services(it.world()).revoke<ScatterBodies>();
+    });
+
+    if (auto* renderer = find_services(world) ? find_services(world)->find<render::Renderer>() : nullptr) {
+        renderer->add_extractor("scatter", [bodies](const World& w, render::RenderWorld& out) {
+            render::RenderSpaceMap space(w, out.space);
+            for (auto& [frame_id, bp] : bodies->bodies()) {
+                ScatterBodies::Body& b = *bp;
+                const Entity frame = w.entity(frame_id);
+                const Scatter settings = frame.try_get<Scatter>() ? *frame.try_get<Scatter>() : Scatter{};
+                const std::optional<math::dmat3> rotation = space.rotation(frame_id);
+                if (!settings.enabled || !rotation || !b.source) {
+                    continue;
+                }
+                const math::mat3 axes(*rotation);
+                // The wind near the viewer, into render space; its time from the simulation's clock.
+                const math::vec3 wind = axes * settings.wind;
+                if (const Time* time = w.try_get<Time>(); time != nullptr && math::length(wind) > 0.0f) {
+                    out.wind.velocity = wind;
+                    out.wind.time_s = time->elapsed;
+                }
+                const math::vec3 dir =
+                    math::length(settings.wind) > 1e-4f ? math::normalize(settings.wind) : math::vec3(0.0f);
+                std::uint32_t drawn = 0;
+                for (auto& [c, cell] : b.cells) {
+                    const std::optional<math::vec3> at = space.point(frame_id, cell.origin);
+                    if (!at) {
+                        continue;
+                    }
+                    math::mat4 world(axes);
+                    world[3] = math::vec4(*at, 1.0f);
+                    // Gusts roll downwind: the cell's offset in the sway's phase, wrapped (render::wind_period_s).
+                    const double along = math::dot(cell.origin, math::dvec3(dir)) / 7.0;
+                    const auto phase =
+                        static_cast<float>(along - render::wind_period_s * std::floor(along / render::wind_period_s));
+                    for (const CellBatch& batch : cell.batches) {
+                        const ScatterModel& m = b.models.at(model_key(batch.layer, batch.item, batch.variant));
+                        const ScatterItemSpec& spec = b.source->layers()[batch.layer].items[batch.item];
+                        render::InstanceBatch ib;
+                        ib.data = batch.data;
+                        ib.lod_count = m.lods;
+                        for (std::uint32_t k = 0; k < m.lods; ++k) {
+                            ib.lods.at(k) = m.entry->meshes[k];
+                            ib.lod_end_m.at(k) = m.lod_end.at(k) * settings.lod_scale;
+                        }
+                        ib.visible_to_m = spec.draw_m > 0.0f ? std::min(spec.draw_m, settings.mid_m) : settings.mid_m;
+                        ib.world = world;
+                        ib.key = batch.key;
+                        ib.wind_response = spec.wind * settings.sway;
+                        ib.wind_reach_m = settings.near_m;
+                        ib.wind_phase_s = phase;
+                        ib.blend_m = spec.blend_m;
+                        out.batches.push_back(std::move(ib));
+                        ++drawn;
+                    }
+                }
+                b.readout.batches = drawn;
+            }
+        });
+    }
+}
+
+}  // namespace veach

@@ -73,6 +73,12 @@
                 "description": "<owner id>/<feature id>: centered where it changes the ground most",
                 "type": "string"
               },
+              "avoid": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
               "blend": {
                 "exclusiveMinimum": 0,
                 "maximum": 0.4,
@@ -182,6 +188,18 @@
               },
               "input": {
                 "additionalProperties": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "type": "string"
+                    },
+                    "params": {
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "params"
+                  ],
                   "type": "object"
                 },
                 "type": "object"

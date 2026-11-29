@@ -7,6 +7,7 @@
 //                                                  [--res N] [--out PATH] [--heading D]
 //
 //   build/release/tests/veach-bench-planet mouths  [--scale S] (--find F | --lat D --lon D) [--size-km K] [--res N]
+//   build/release/tests/veach-bench-planet views   [--scale S] (--find F | --lat D --lon D) [--size-km K]
 //
 // All take [--cache DIR] (the erosion cache, ADR 0116) and [--erosion-out PREFIX] (each region generated this run as
 // PNGs: input and eroded ground, sediment, drainage, and a profile).
@@ -708,6 +709,93 @@ void stream(const Args& a) {
 
 /// Cave mouths and chambers near a place: on a grid of columns, where the ground opens into a passage within a few
 /// meters of the surface (a mouth), and where a column crosses a room taller than 10 m underground (a chamber).
+/// Camera places over a landform for the planet lab (PlanetCamera: latitude, longitude, altitude above the ground,
+/// heading, pitch), from the ground's heights on a grid around the place: `inside`, over the lowest ground looking
+/// along the lowest way out; `rim`, on the highest ground within 1.5 km of it looking at it; `air`, 3 km up and 7 km
+/// away looking down at it.
+void views(const Args& a) {
+    const Planet p = make_planet(a);
+    const auto [lat0, lon0] = place_of(p, a);
+    const double radius = p.home->radius;
+    const double size = a.size_km * 1000.0;
+    const int n = 160;
+    const double step = size / n;
+    const dvec3 up = direction(lat0, lon0);
+    const dvec3 north{-dmath::sin(lat0 * deg) * dmath::cos(lon0 * deg), dmath::cos(lat0 * deg),
+                      dmath::sin(lat0 * deg) * dmath::sin(lon0 * deg)};
+    const dvec3 east = math::cross(north, up);
+    const auto dir_at = [&](double x, double y) {
+        return math::normalize(up * radius + east * x + north * y);
+    };
+    std::vector<dvec3> dirs;
+    for (int j = 0; j < n; ++j) {
+        for (int i = 0; i < n; ++i) {
+            dirs.push_back(dir_at((i + 0.5 - 0.5 * n) * step, (j + 0.5 - 0.5 * n) * step));
+        }
+    }
+    const std::vector<float> h = heights(p, dirs);
+    const std::optional<double> sea = p.terrain ? p.terrain->sea_level_m() : std::optional<double>{};
+    // The lowest dry ground in the middle half of the square.
+    int best = -1;
+    for (int j = n / 4; j < 3 * n / 4; ++j) {
+        for (int i = n / 4; i < 3 * n / 4; ++i) {
+            const int k = j * n + i;
+            if ((!sea || h[static_cast<std::size_t>(k)] > *sea + 5.0) &&
+                (best < 0 || h[static_cast<std::size_t>(k)] < h[static_cast<std::size_t>(best)])) {
+                best = k;
+            }
+        }
+    }
+    if (best < 0) {
+        fail("no dry ground near the place");
+    }
+    const double bx = (best % n + 0.5 - 0.5 * n) * step, by = (best / n + 0.5 - 0.5 * n) * step;
+    const auto latlon = [&](double x, double y) {
+        const dvec3 d = dir_at(x, y);
+        return std::pair{dmath::asin(d.y) / deg, dmath::atan2(-d.z, d.x) / deg};
+    };
+    const auto heading = [](double dx, double dy) {
+        return std::fmod(std::atan2(dx, dy) / deg + 360.0, 360.0);
+    };
+    // Along the lowest way out: the direction, of 16, whose ground 1 km out is lowest.
+    double low = 1e30, out_dx = 0.0, out_dy = 1.0;
+    for (int k = 0; k < 16; ++k) {
+        const double t = k * 2.0 * pi / 16.0;
+        const int i = static_cast<int>((bx + 1000.0 * std::sin(t)) / step + 0.5 * n);
+        const int j = static_cast<int>((by + 1000.0 * std::cos(t)) / step + 0.5 * n);
+        if (i >= 0 && j >= 0 && i < n && j < n && h[static_cast<std::size_t>(j * n + i)] < low) {
+            low = h[static_cast<std::size_t>(j * n + i)];
+            out_dx = std::sin(t);
+            out_dy = std::cos(t);
+        }
+    }
+    // The highest ground within 1.5 km.
+    int rim = best;
+    const int reach = static_cast<int>(1500.0 / step);
+    for (int j = std::max(0, best / n - reach); j < std::min(n, best / n + reach + 1); ++j) {
+        for (int i = std::max(0, best % n - reach); i < std::min(n, best % n + reach + 1); ++i) {
+            const double dx = (i - best % n) * step, dy = (j - best / n) * step;
+            if (dx * dx + dy * dy <= 1500.0 * 1500.0 &&
+                h[static_cast<std::size_t>(j * n + i)] > h[static_cast<std::size_t>(rim)]) {
+                rim = j * n + i;
+            }
+        }
+    }
+    const double rx = (rim % n + 0.5 - 0.5 * n) * step, ry = (rim / n + 0.5 - 0.5 * n) * step;
+    const auto [ilat, ilon] = latlon(bx, by);
+    const auto [rlat, rlon] = latlon(rx, ry);
+    const double depth = h[static_cast<std::size_t>(rim)] - h[static_cast<std::size_t>(best)];
+    const double rim_dist = std::hypot(bx - rx, by - ry);
+    std::printf("inside %.5f %.5f 60 %.0f 2   (ground %.0f m)\n", ilat, ilon, heading(out_dx, out_dy),
+                static_cast<double>(h[static_cast<std::size_t>(best)]));
+    std::printf("rim %.5f %.5f 150 %.0f %.0f   (ground %.0f m, %.0f m above the floor %.0f m away)\n", rlat, rlon,
+                heading(bx - rx, by - ry), -std::atan2(depth + 150.0, std::max(rim_dist, 1.0)) / deg * 0.6,
+                static_cast<double>(h[static_cast<std::size_t>(rim)]), depth, rim_dist);
+    const double ax = bx - 7000.0 * out_dy, ay = by + 7000.0 * out_dx;  // beside the way out, looking across it
+    const auto [alat, alon] = latlon(ax, ay);
+    std::printf("air %.5f %.5f 3000 %.0f -22\n", alat, alon, heading(bx - ax, by - ay));
+}
+
 void mouths(const Args& a) {
     const Planet p = make_planet(a);
     if (!p.terrain) {
@@ -812,6 +900,8 @@ int main(int argc, char** argv) {
         preview(a);
     } else if (a.mode == "mouths") {
         mouths(a);
+    } else if (a.mode == "views") {
+        views(a);
     } else if (a.mode == "stream") {
         stream(a);
     } else {

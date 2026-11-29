@@ -230,8 +230,8 @@ namespace {
 
 /// Where `feature` changes the input ground most: the largest |meters| on a latitude-longitude grid, then two finer
 /// grids around the best. Ties keep the first found (canonical: the queries are).
-Result<dvec3> place_of(const RegionError& err, const PlanetTerrain& input, const RealizedBody& body,
-                       const std::string& feature) {
+Result<std::optional<dvec3>> place_of(const RegionError& err, const PlanetTerrain& input, const RealizedBody& body,
+                                      const std::string& feature, const std::vector<std::string>& avoid) {
     const auto names = input.features();
     if (std::find(names.begin(), names.end(), feature) == names.end()) {
         std::string list;
@@ -244,6 +244,8 @@ Result<dvec3> place_of(const RegionError& err, const PlanetTerrain& input, const
     const auto direction = [](double lat, double lon) {
         return dvec3{dmath::cos(lat) * dmath::cos(lon), dmath::sin(lat), -dmath::cos(lat) * dmath::sin(lon)};
     };
+    const std::optional<double> sea = input.sea_level_m();
+    const double relief = std::max(body.relief, 1.0);
     const auto best_of = [&](const std::vector<std::pair<double, double>>& places) {
         std::vector<dvec3> positions;
         positions.reserve(places.size());
@@ -254,11 +256,22 @@ Result<dvec3> place_of(const RegionError& err, const PlanetTerrain& input, const
         std::size_t best = 0;
         double score = -1.0;
         for (std::size_t i = 0; i < points.size(); ++i) {
+            // The feature's change, less what the features to avoid change there (a canyon on a plateau, not
+            // through a range).
+            double here = -1.0;
+            double other = 0.0;
             for (const TerrainPoint::Contribution& c : points[i].features) {
-                if (c.feature == feature && std::fabs(c.meters) > score) {
-                    score = std::fabs(c.meters);
-                    best = i;
+                if (c.feature == feature) {
+                    here = std::fabs(c.meters);
+                } else if (std::find(avoid.begin(), avoid.end(), c.feature) != avoid.end()) {
+                    other += std::fabs(c.meters);
                 }
+            }
+            // Dry ground only: a landform the sea has drowned is not the one asked for.
+            const bool dry = !sea || points[i].height_m > *sea + 0.02 * relief;
+            if (dry && here > 0.0 && here - other > score) {
+                score = here - other;
+                best = i;
             }
         }
         return std::pair{places[best], score};
@@ -274,8 +287,7 @@ Result<dvec3> place_of(const RegionError& err, const PlanetTerrain& input, const
     }
     auto [at, score] = best_of(places);
     if (!(score > 0.0)) {
-        return err(std::format("'{}' changes the ground nowhere on this body", feature),
-                   "its biome may not occur here; pick a feature the body has, or switch the region off");
+        return std::nullopt;  // the feature shapes no dry ground on this body (its biome may not occur here)
     }
     for (const double span : {1.8 * deg, 0.25 * deg}) {
         places.clear();
@@ -368,7 +380,7 @@ Result<std::vector<ErodedRegion>> erode_regions(const StarSystem& system, const 
     std::shared_ptr<const water::OceanMask> ocean;
     for (const ErosionRegionSpec& spec : type.erosion) {
         const std::string name = std::format("{}/erosion.{}", type.id, spec.id);
-        if (options.disabled_features.contains(name)) {
+        if (!region_enabled(type, spec, options)) {
             continue;
         }
         const RegionError err{spec, type};
@@ -384,7 +396,7 @@ Result<std::vector<ErodedRegion>> erode_regions(const StarSystem& system, const 
         const json spec_json = {{"id", spec.id},           {"at", spec.at},         {"size", spec.size},
                                 {"nodes", spec.nodes},     {"blend", spec.blend},   {"input", spec.input},
                                 {"erosion", spec.erosion}, {"strata", spec.strata}, {"detail", spec.detail},
-                                {"exclude", spec.exclude}};
+                                {"exclude", spec.exclude}, {"avoid", spec.avoid}};
         const std::uint64_t key =
             veach::hash(hash_id(generator), body.terrain_seed, hash_id(spec_json.dump()), input.terrain_hash(),
                         std::bit_cast<std::uint64_t>(relief), std::bit_cast<std::uint64_t>(body.radius),
@@ -417,10 +429,15 @@ Result<std::vector<ErodedRegion>> erode_regions(const StarSystem& system, const 
         }
         if (region.map == nullptr) {
             // Where, then the input ground on the grid.
-            auto at = place_of(err, input, body, spec.at);
-            if (!at) {
-                return std::unexpected(at.error());
+            auto found = place_of(err, input, body, spec.at, spec.avoid);
+            if (!found) {
+                return std::unexpected(found.error());
             }
+            if (!*found) {
+                log::info("space", "{}: {} shapes no dry ground on {}; no region there", name, spec.at, body.name);
+                continue;
+            }
+            const dvec3* at = &**found;
             const procgen::MapChart chart =
                 procgen::MapChart::around({at->x, at->y, at->z}, cell_m / body.radius, spec.nodes, spec.nodes);
             std::vector<dvec3> positions(std::size_t{spec.nodes} * spec.nodes);

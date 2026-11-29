@@ -1298,7 +1298,7 @@ Result<std::shared_ptr<const PlanetTerrain>> planet_terrain(const StarSystem& sy
     // reading their maps.
     bool erodes = false;
     for (const ErosionRegionSpec& r : type->erosion) {
-        erodes = erodes || !options.disabled_features.contains(std::format("{}/erosion.{}", type->id, r.id));
+        erodes = erodes || detail::region_enabled(*type, r, options);
     }
     if (!erodes) {
         return build_terrain(system, body, catalog, options, type, {});
@@ -1382,6 +1382,7 @@ Result<std::shared_ptr<const PlanetTerrain>> build_terrain(const StarSystem& sys
     struct Override {
         const ErosionRegionSpec* spec = nullptr;
         json params;
+        std::string kind;    ///< the feature kind the params are for (empty: any)
         std::string weight;  ///< the region's weight node (final pass)
     };
     std::map<std::string, Override, std::less<>> overrides;
@@ -1401,7 +1402,7 @@ Result<std::shared_ptr<const PlanetTerrain>> build_terrain(const StarSystem& sys
             if (!erosion.input && r == regions.end()) {
                 continue;  // switched off
             }
-            if (erosion.input && options.disabled_features.contains(std::format("{}/erosion.{}", type->id, spec.id))) {
+            if (erosion.input && !detail::region_enabled(*type, spec, options)) {
                 continue;
             }
             for (const auto& [feature, params] : spec.input) {
@@ -1412,7 +1413,8 @@ Result<std::shared_ptr<const PlanetTerrain>> build_terrain(const StarSystem& sys
                                     type->id, overrides[feature].spec->id, spec.id, feature),
                         "one region per feature: give each region its own feature");
                 }
-                overrides[feature] = Override{&spec, params, r != regions.end() ? map_node(*r, "weight") : ""};
+                overrides[feature] = Override{&spec, params.at("params"), params.value("kind", ""),
+                                              r != regions.end() ? map_node(*r, "weight") : ""};
             }
         }
     }
@@ -1422,7 +1424,7 @@ Result<std::shared_ptr<const PlanetTerrain>> build_terrain(const StarSystem& sys
     std::set<std::string, std::less<>> excluded;  // the input pass: features left out of the erosion's ground
     if (erosion.input) {
         for (const ErosionRegionSpec& spec : type->erosion) {
-            if (!options.disabled_features.contains(std::format("{}/erosion.{}", type->id, spec.id))) {
+            if (detail::region_enabled(*type, spec, options)) {
                 excluded.insert(spec.exclude.begin(), spec.exclude.end());
             }
         }
@@ -1433,7 +1435,10 @@ Result<std::shared_ptr<const PlanetTerrain>> build_terrain(const StarSystem& sys
             return Lowered{
                 before.empty() ? g.constant(scope + "zero", 0.0) : before, g.constant(scope + "none", 0.0), {}, 0.0};
         }
-        const auto it = overrides.find(name);
+        auto it = overrides.find(name);
+        if (it != overrides.end() && !it->second.kind.empty() && it->second.kind != f.kind) {
+            it = overrides.end();  // a project changed the feature's kind: the region erodes it as it is
+        }
         if (it == overrides.end()) {
             // Fine detail a region left out of its erosion's ground comes back over the eroded ground, at `keep` of
             // its strength inside the region (canyon country's slickrock is not lumpy).
@@ -1458,7 +1463,17 @@ Result<std::shared_ptr<const PlanetTerrain>> build_terrain(const StarSystem& sys
         }
         FeatureSpec in = f;
         in.params.merge_patch(it->second.params);
+        const std::size_t first = g.nodes.size();
         auto mine = lower_feature(g, ctx, in, scope + "in/", before, inputs);
+        // The same noise as the feature's own lowering (its ids without "in/"): the region's canyon follows the
+        // course the canyon has outside it, and the two blend over the border band without a second network.
+        const std::string prefix = scope + "in/";
+        for (std::size_t k = first; k < g.nodes.size(); ++k) {
+            const std::string id = g.nodes[k]["id"].get<std::string>();
+            if (id.starts_with(prefix)) {
+                g.nodes[k]["seed"] = scope + id.substr(prefix.size());
+            }
+        }
         if (!mine || erosion.input) {
             return mine;
         }

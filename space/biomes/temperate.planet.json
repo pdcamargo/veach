@@ -31,25 +31,36 @@
         "nodes": 1024,
         "input": {
           "space:desert/canyons": {
-            "profile": "valley",
-            "width": { "planet_m": 15000 },
-            "depth": { "relief": 0.35 },
-            "rim": 0.1,
-            "forks": 0,
-            "tributaries": 0.7
+            "kind": "space:canyons@3",
+            "params": {
+              "profile": "valley",
+              "width": { "planet_m": 15000 },
+              "depth": { "relief": 0.35 },
+              "rim": 0.1,
+              "forks": 0,
+              "tributaries": 0.7
+            }
           }
         },
-        "exclude": ["space:temperate/detail"],
-        "erosion": { "iterations": 400, "incision": 0.01, "weathering": 0.06, "channel": 100, "sediment_decay": 0.02 },
+        "exclude": ["detail"],
+        "avoid": ["ranges", "volcanoes", "rifts"],
+        "erosion": {
+          "iterations": 400,
+          "incision": 0.01,
+          "weathering": 0.06,
+          "channel": 100,
+          "sediment_decay": 0.04,
+          "sediment_erodibility": 8
+        },
         "strata": { "thickness": 0.03, "cliff": [0.25, 0.55], "bench": 0.2 },
-        "detail": { "keep": 0.2 }
+        "detail": { "keep": 0.1 }
       },
       {
         "id": "range",
-        "at": "space:temperate/ranges",
+        "at": "ranges",
         "size": { "relief": 12 },
         "nodes": 1024,
-        "exclude": ["space:temperate/detail"],
+        "exclude": ["detail"],
         "erosion": {
           "iterations": 300,
           "incision": 0.02,

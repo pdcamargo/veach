@@ -153,6 +153,9 @@ struct ErosionRegionSpec {
     /// Features left out of the erosion's input ground ("<owner>/<feature id>"): fine detail finer than the grid,
     /// which the terrain adds back over the eroded ground.
     std::vector<std::string> exclude;
+    /// Features the region's place should keep clear of ("<owner>/<feature id>"): it is centered where `at` changes
+    /// the ground most less what these change there.
+    std::vector<std::string> avoid;
     nlohmann::json erosion = nlohmann::json::object();  ///< rates (docs/guides/biomes.md#erosion)
     nlohmann::json strata = nlohmann::json::object();   ///< the rock column
     nlohmann::json detail = nlohmann::json::object();   ///< fine beds and joints over the eroded ground

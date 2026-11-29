@@ -32,6 +32,15 @@ struct Beds {
     return "erosion/" + spec.id + "/beds";
 }
 
+/// Whether a region is on: neither it ("<type>/erosion.<id>"), nor the feature it is placed at, nor that feature's
+/// biome is switched off.
+[[nodiscard]] inline bool region_enabled(const PlanetTypeSpec& type, const ErosionRegionSpec& spec,
+                                         const TerrainOptions& options) {
+    return !options.disabled_features.contains(type.id + "/erosion." + spec.id) &&
+           !options.disabled_features.contains(spec.at) &&
+           !options.disabled_biomes.contains(spec.at.substr(0, spec.at.find('/')));
+}
+
 /// The feature kinds whose nodes have fixed ids (the planetary band): they cannot be lowered twice, so no region may
 /// override their params.
 [[nodiscard]] bool fixed_ids(std::string_view kind);

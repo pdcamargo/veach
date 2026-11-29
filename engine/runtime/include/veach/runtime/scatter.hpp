@@ -1,6 +1,6 @@
 #pragma once
 
-// The scatter (VCH-159, ADR 0119; guide: docs/guides/scatter.md): trees, bushes, rocks and flora placed on a body by
+// The scatter (VCH-159, ADR 0123; guide: docs/guides/scatter.md): trees, bushes, rocks and flora placed on a body by
 // rules, as data, not entities. Placement is canonical (veach/nature/scatter.hpp): a pure function of the seed, the
 // layers and the ground, cell by cell. This module places the cells around the viewers on jobs and draws them in tiers:
 //
@@ -106,7 +106,7 @@ public:
     [[nodiscard]] virtual std::span<const ScatterLayerSpec> layers() const = 0;
 };
 
-/// A canonical scatter edit: an instance removed (ADR 0119; the edit journal's model is ADR 0054's).
+/// A canonical scatter edit: an instance removed (ADR 0123; the edit journal's model is ADR 0054's).
 struct ScatterEdit {
     std::uint32_t version = 1;
     std::uint64_t instance = 0;

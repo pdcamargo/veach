@@ -13,7 +13,7 @@ target_compile_definitions(veach-slice PRIVATE VEACH_SLICE_PROJECT_DIR="${CMAKE_
 # The scene renderer's shaders (real-time visibility buffer and shading, the photo-mode path tracer), standard
 # materials and the terrain material.
 veach_add_terrain_material(veach-slice-lib)  # the planets' surfaces (docs/specs/terrain-materials/spec.md)
-veach_add_nature_materials(veach-slice-lib)  # the scatter's plants and rocks (ADR 0117, ADR 0119)
-veach_add_nature_materials(veach-slice-lib)  # the scatter's plants and rocks (ADR 0117, ADR 0119)
+veach_add_nature_materials(veach-slice-lib)  # the scatter's plants and rocks (ADR 0117, ADR 0123)
+veach_add_nature_materials(veach-slice-lib)  # the scatter's plants and rocks (ADR 0117, ADR 0123)
 veach_add_scene_shaders(veach-slice-lib NAMESPACE slice_shaders)
 veach_shader_library(veach-slice-lib NAMESPACE slice_shaders)

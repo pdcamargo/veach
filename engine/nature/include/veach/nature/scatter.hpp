@@ -1,6 +1,6 @@
 #pragma once
 
-// Canonical scatter placement (VCH-159, ADR 0119): which trees, bushes and rocks exist on a body and where, as a pure
+// Canonical scatter placement (VCH-159, ADR 0123): which trees, bushes and rocks exist on a body and where, as a pure
 // function of a seed, the scatter layers and the ground. Canonical code (ADR 0043): + - * /, sqrt, floor,
 // veach::dmath and counter-based hashing only, so a harvest on one machine removes the same tree on every other one
 // and on the server. Nothing here knows the ECS or the renderer: veach::runtime's ScatterModule places cells around

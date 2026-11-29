@@ -74,7 +74,7 @@ struct SlotSpec {
     std::optional<math::vec3> tint;
 };
 
-/// What a scatter set places (VCH-159, ADR 0119): a procedural model (a nature preset and/or generator with its
+/// What a scatter set places (VCH-159, ADR 0123): a procedural model (a nature preset and/or generator with its
 /// parameters, ADR 0117) or a handmade one (an asset path or id), placed by the same rules.
 struct ScatterItem {
     std::string model;                                 ///< asset path or id; empty for a procedural model

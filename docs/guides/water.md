@@ -8,7 +8,7 @@ the visual ocean (foam, reflections, swash), underwater, currents, wakes, buoyan
 ## A sea on a planet
 
 A planet type's `sea_level` gives every body it claims a sea ([biomes guide](biomes.md),
-[ADR 0114](../adr/0114-moons-by-formation-and-seas-by-cover.md)): a fraction of the body's relief above its radius
+[ADR 0115](../adr/0115-moons-by-formation-and-seas-by-cover.md)): a fraction of the body's relief above its radius
 (`0.28`), or the share of its surface under the sea, drawn per body (`{"cover": [0.35, 0.75]}`), and
 `"frozen": true` for ice (no water; the biomes make the ice). `UniverseModule` builds it with the body's terrain: the mask from the ground at 128 × 128 cells
 per cube face, tides from the rails. The log says how much of the surface is ocean:
@@ -18,7 +18,7 @@ space: b1: sea level 531.3 m above the radius, ocean 37.1 % of the surface (3646
        the ground's 10th, 50th and 90th percentiles -216, 70, 1097 m above sea level
 ```
 
-The built-in temperate type covers a third to three quarters of each body (the slice's home: 54.5 % ocean, drawn 56.4 %),
+The built-in temperate type covers a third to three quarters of each body (the slice's home: 55.5 % ocean, drawn 56.4 %),
 arid ones a twentieth to a sixth, and cold ones freeze theirs. `scripts/planet_lab_oceans.luau` shows the slice's
 home from 2,000 km; the planet lab's `biomes/seas.planet.json` keeps a fixed level (0.28 of the relief) for the water
 spike, and `scripts/planet_lab_water.luau` puts the camera on its coast:
@@ -40,7 +40,7 @@ universe:set(c.WindStub, { speed = 15, heading = 200 })  -- the sea grows toward
 ```
 
 Tides keep their physical height in meters at every scale (ADR 0106), timed by the scaled orbits; `Universe.tide`
-multiplies them (genesis, like the other Universe settings). Generated moons form as real ones do (S1 v2, ADR 0114): on habitable
+multiplies them (genesis, like the other Universe settings). Generated moons form as real ones do (S1 v2, ADR 0115): on habitable
 worlds that turn, tides are 0.5 m at the median and 1.5 m at the 90th percentile; the slice's home's moon, at 53 radii,
 raises 0.31 m and its star 0.14 m. The model's numbers are the `Universe` component's `moon_*` fields
 (genesis: impact chances, the impact moon's mass ratio, the tidal Q range, small moons, giants' satellites).

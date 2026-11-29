@@ -266,7 +266,7 @@ json generate_system_schema() {
               {"moons",
                {{"type", "object"},
                 {"description",
-                 "The universe's moon settings (ADR 0114; the Universe component's moon_* fields): any of "
+                 "The universe's moon settings (ADR 0115; the Universe component's moon_* fields): any of "
                  "impact_chance, small_impact_chance, impact_mass_ratio, tidal_q_min, tidal_q_max, "
                  "small_moon_chance, gas_giant_satellites, ice_giant_satellites. Omitted ones keep their defaults."},
                 {"additionalProperties", {{"type", "number"}}}}}}},
@@ -340,7 +340,7 @@ Result<McpToolOutput> generate_system(World&, const json& args) {
             if (field == nullptr || !value.is_number()) {
                 return invalid(std::format("moons.{} is not a moon setting given as a number", key),
                                "impact_chance, small_impact_chance, impact_mass_ratio, tidal_q_min, tidal_q_max, "
-                               "small_moon_chance, gas_giant_satellites or ice_giant_satellites (ADR 0114)");
+                               "small_moon_chance, gas_giant_satellites or ice_giant_satellites (ADR 0115)");
             }
             *field = value.get<double>();
         }

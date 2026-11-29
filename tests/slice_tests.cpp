@@ -32,10 +32,11 @@ struct Expected {
 // Regenerate only on purpose: a different value means the realization, the flight model, Jolt, the terrain or the
 // scene changed. The INFO lines of a failing run print the new values. Changed on purpose: VCH-158 (the slice
 // planet's terrain comes from its biomes), VCH-160 (its landforms and caves; the autopilot also lands at rest on
-// uneven ground), VCH-154 (the craft feels the canonical wind's drag), VCH-175 (home has seas; the site is on land).
+// uneven ground), VCH-154 (the craft feels the canonical wind's drag), VCH-160 phase 3 (canyon systems and
+// mountain chains), VCH-176 (home has seas; the site is on land).
 constexpr Expected expected[] = {
-    {0.01, "scripts/slice_s0.01.luau", 0x1ce7567d7202b4efULL, 0x167ec668e6bfc8c0ULL},
-    {1.0, "scripts/slice_s1.luau", 0xfe53ef81336f09a0ULL, 0x6321e02382cf4f1eULL},
+    {0.01, "scripts/slice_s0.01.luau", 0xd8315dc566186f34ULL, 0xe00f64f7ac3398e9ULL},
+    {1.0, "scripts/slice_s1.luau", 0x19ee1809a4028968ULL, 0xaecfe740bbdf65cdULL},
 };
 
 std::string hex(std::uint64_t v) {
@@ -133,7 +134,7 @@ void fly_record_replay(const Expected& e) {
         CHECK(pilot.hover_max < 55.0);
         CHECK(pilot.touchdown_speed < 1.5);
         CHECK(pilot.landing_offset < 10.0);
-        // [seas.AC5] The site is on land: home has seas over about half its surface (ADR 0114).
+        // [seas.AC5] The site is on land: home has seas over about half its surface (ADR 0115).
         const auto& u = run.engine->services().get<veach::space::UniverseWorld>();
         const auto planet = u.planet(u.home().index);
         REQUIRE(planet != nullptr);

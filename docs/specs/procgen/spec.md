@@ -163,6 +163,13 @@ auto built = sandbox.build_graph(graph_source, "terrain.graph.luau");      // th
   share past 0.95, no thickness, no period, an unknown input kind, a sphere input without a body radius).
   `lattice_range` (local ranges and rounding bounds from a point's values) is checked by `[biomes.AC11]` and the
   voxel classification tests.
+- **procgen.AC15** — `veach:cells@1` (VCH-160, [ADR 0114](../../adr/0114-canyon-systems-mountain-chains-and-chunk-programs.md))
+  gives the same bits in boxes and batches of 1 and 256 (a committed hash), on p and on the sphere; it reaches near 0
+  (cell walls) and past 0.8; on 20,000 point pairs it never changes faster than its bound (no jumps where the nearest
+  points change or the search widens); a cell without a unit class is refused.
+- **procgen.AC16** — A program specialized to a box (`specialize`, VCH-168) gives outputs equal to the program's at
+  every point of 60 boxes of several sizes, and on most of them, far from a mask's window, evaluates fewer noise
+  octaves. Chunk samples are compared on the real terrain by `[biomes.AC15]` and `veach-bench-planet stream`.
 
 ## Out of scope
 

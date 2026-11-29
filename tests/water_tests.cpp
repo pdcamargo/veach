@@ -503,7 +503,7 @@ TEST_CASE("[seas.AC2] Earth-like worlds' seas cover a third to three quarters of
                 static_cast<unsigned long long>(h));
     CHECK(shares.back() - shares.front() > 0.1);  // it varies by body
     // Regenerate only on purpose: the temperate type, its features, the draw or procgen changed.
-    CHECK(h == 0xad5e01b4ce744417ULL);
+    CHECK(h == 0x3d5a4308a03f8d29ULL);
 }
 
 TEST_CASE("[seas.AC3] altitude is measured from sea level, coasts are sandy and flattened toward it") {

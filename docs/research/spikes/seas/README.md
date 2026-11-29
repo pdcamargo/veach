@@ -1,6 +1,6 @@
-# Seas and tides from generation (VCH-175)
+# Seas and tides from generation (VCH-176)
 
-Date: 2026-11-28. Decisions: [ADR 0114](../../../adr/0114-moons-by-formation-and-seas-by-cover.md); spec:
+Date: 2026-11-28. Decisions: [ADR 0115](../../../adr/0115-moons-by-formation-and-seas-by-cover.md); spec:
 [seas and tides](../../../specs/seas-and-tides/spec.md). Follows the water spike's findings 3 and 4
 ([spikes/water](../water/README.md)).
 
@@ -26,12 +26,12 @@ its mass (v1: 0.46 %), now at 53 planet radii instead of 10.5, raising 0.31 m (v
 
 | Body | Drawn cover | Ocean | Dry basins | Sea level |
 |---|---|---|---|---|
-| The slice's home, temperate, s = 0.1 | 56.4 % | 54.5 % | 2.6 % | 765 m (0.40 of the relief) |
-| The same body as arid | 9.9 % | 6.7 % | 7.3 % | 315 m |
+| The slice's home, temperate, s = 0.1 | 56.4 % | 55.5 % | 2.1 % | 668 m (0.35 of the relief) |
+| The same body as arid (48² mask) | 9.9 % | 7.5 % | | |
 | The same body as cold | (frozen) | none: ice | | |
 
 Temperate bodies draw a third to three quarters (the mean of two uniform draws: around half is common); see the
-`seas.AC2` output for eight of them. The ocean is the drawn share less the hollows cut off from the open sea, which stay
+`seas.AC2` output for eight of them (drawn 40-58 %, oceans 39-57 %). The ocean is the drawn share less the hollows cut off from the open sea, which stay
 dry (ADR 0106). Arid seas are small and its many dry basins below sea level get salt pans near the level; cold seas
 are flat ice at the level.
 
@@ -51,9 +51,9 @@ local time under the camera); the cold and arid views force `PlanetLab.planet_ty
 1. **The star dominates on most habitable planets, and locks most of them.** 84 % of the sample's habitable planets
    orbit M and K dwarfs close enough to be locked; their tide stands still and their impact moons are lost. The
    variable tides the owner sees are on the 16 % that turn.
-2. **A fixed level is steep.** On the temperate continents 0.28 of the relief covers 37 %, 0.40 covers 55 %, 0.02
-   covers nothing; landform changes move it. Drawing the cover and finding the level holds the share whatever the
-   features are.
+2. **A fixed level is steep.** On the temperate continents 0.28 of the relief covered 37 % and 0.02 nothing;
+   the slice's home needed 0.40 for 55 % before the mountain chains (ranges@2) landed and 0.35 after. Drawing the cover
+   and finding the level holds the share whatever the features are.
 3. **Measuring altitude from the sea** keeps coasts at the waterline on every body; the highlands' and frozen peaks'
    windows moved down by about the level (0.42 to 0.12, 0.45 to 0.18 of the relief).
 4. **The arid salt flats draw rings** around the basins deeper than their window (0.03 of the relief below the level),

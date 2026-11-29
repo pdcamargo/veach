@@ -136,7 +136,7 @@ struct ClimateSpec {
     double moisture_bias = 0.0;
 };
 
-/// A planet type's sea (ADR 0110, 0114): `"sea_level": 0.28` is a fixed level, a fraction of the relief above the
+/// A planet type's sea (ADR 0110, 0115): `"sea_level": 0.28` is a fixed level, a fraction of the relief above the
 /// radius; `"sea_level": {"cover": [0.35, 0.75]}` draws each body's share of the surface below the level (the mean of
 /// two uniform draws: middle values are common, the ends rare) and finds the level under that share of its ground.
 /// `"frozen": true` makes it ice, not water: the biomes shape the ice and no liquid sea is made.
@@ -229,7 +229,7 @@ struct TerrainOptions {
 struct TerrainPoint {
     double base_height_m = 0.0;  ///< after the planet features (what climate and envelopes see)
     double height_m = 0.0;       ///< the generated ground above the radius (without caves)
-    double altitude = 0.0;       ///< (base height - sea level) / relief: 0 at the shore (ADR 0114)
+    double altitude = 0.0;       ///< (base height - sea level) / relief: 0 at the shore (ADR 0115)
     double temperature_c = 0.0;
     double moisture = 0.0;
     struct Weight {
@@ -271,7 +271,7 @@ public:
     [[nodiscard]] Result<TerrainSurfaceDesc> surface(const TerrainLayerLibrary& library, bool palette) const;
     /// Whether "automatic" colors are palettes on this body (its type's `colors`).
     [[nodiscard]] bool palette_by_default() const { return type_.colors != "scanned"; }
-    /// The body's sea level in meters above the radius (its type's `sea_level`, ADR 0114): what altitude is measured
+    /// The body's sea level in meters above the radius (its type's `sea_level`, ADR 0115): what altitude is measured
     /// from. Nullopt: the type has no sea (altitude from the radius).
     [[nodiscard]] std::optional<double> sea_level_m() const { return sea_level_m_; }
     /// The share of the surface the level was drawn to have below it (`"cover"`), or nullopt for a fixed level.

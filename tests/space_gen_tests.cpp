@@ -168,7 +168,7 @@ TEST_CASE("[sp05][procgen.AC9] S1 and B1 stage hashes of a fixed sample match th
     INFO(std::format("S1 0x{:016x}, B1 0x{:016x}; S1 v1 0x{:016x}, B1 on it 0x{:016x}", c.s1, c.b1, c1.s1, c1.b1));
     // Regenerate only on purpose: a different value is a stage version bump (system_stage_version,
     // body_physics_stage_version), or a dmath or veach::hash change. A released version's values never change: S1 v1
-    // stays runnable beside v2 (ADR 0055, 0114).
+    // stays runnable beside v2 (ADR 0055, 0115).
     CHECK(c1.s1 == 0xc28a0456eedc0301ULL);
     CHECK(c1.b1 == 0xf2f6a4c18dbe873dULL);
     CHECK(combine(v1_runtime).s1 == c1.s1);

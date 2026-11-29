@@ -381,7 +381,7 @@ private:
 
     /// The flattest of 60 candidate points at 20° to 40° north (the field's slope over ±30 m), on land.
     void choose_site() {
-        // On land (the ground at least 10 m over the sea's still level, ADR 0114), in daylight (the sun at least 20
+        // On land (the ground at least 10 m over the sea's still level, ADR 0115), in daylight (the sun at least 20
         // degrees up at the start) if any candidate is; the flattest of those.
         const auto planet = universe_->planet(home_->index);
         const std::optional<double> sea = planet ? vs::sea_level_radius(*home_, *planet) : std::nullopt;

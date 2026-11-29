@@ -33,12 +33,12 @@ can the GPU draw the very same long waves? What does it cost, and how does it lo
 3. **The built-in temperate planet has no sea.** Its `sea_level` 0.02 lies under almost all of its ground (10th
    percentile 277 m above it at s = 0.1): 0 % ocean, 506 dry basin cells. The lab's `lab:seas` type (sea level 0.28 of
    the relief) gives 37 % ocean at every scale. Which way to fix it (raise the level, lower the continents, tie the
-   coast biome to the level) is a biome-data decision. Since [ADR 0114](../../../adr/0114-moons-by-formation-and-seas-by-cover.md) the
-   temperate type draws a cover of a third to three quarters per body (home: 54.5 % ocean) and altitude is measured
+   coast biome to the level) is a biome-data decision. Since [ADR 0115](../../../adr/0115-moons-by-formation-and-seas-by-cover.md) the
+   temperate type draws a cover of a third to three quarters per body (home: 55.5 % ocean) and altitude is measured
    from the sea ([spikes/seas](../seas/README.md)).
 4. **A close moon makes 39 m tides.** Real heights at every scale (ADR 0106) on the slice's home mean a 79 m range
    between bulge and trough; coasts would move kilometers. The creator's multiplier (`Universe.tide`) exists; whether
-   the generator should keep moons this close to habitable planets is a question for the dev lead. Since ADR 0114 (S1 v2) moons
+   the generator should keep moons this close to habitable planets is a question for the dev lead. Since ADR 0115 (S1 v2) moons
    form as real ones do: home's moon is at 53 radii and raises 0.31 m; habitable planets that turn see 0.5 m at the
    median.
 5. **Sun shadow maps and forward surfaces.** The cascades are fitted to the opaque depth before the transparent stage

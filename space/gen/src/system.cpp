@@ -436,7 +436,7 @@ void make_moons_v1(const SystemRecord& r, const BodyRecord& planet, std::uint64_
     }
 }
 
-// ---- moons, S1 v2 (ADR 0114) ----
+// ---- moons, S1 v2 (ADR 0115) ----
 //
 // Satellites by how they form, so tides on habitable worlds come out like real ones (Earth's Moon raises 0.54 m):
 //   - a giant-impact moon (solid planets): about 1 % of the planet, formed just outside the Roche limit and pushed out
@@ -678,7 +678,7 @@ veach::Result<> check_moon_settings(const MoonSettings& m) {
         return std::unexpected(veach::Error{veach::ErrorCode::universe_settings_invalid,
                                             std::format("moon setting {} = {} is outside {}", name, v, range),
                                             "Leave the moon settings at their defaults for tides like real ones "
-                                            "(docs/adr/0114-moons-by-formation-and-seas-by-cover.md)."});
+                                            "(docs/adr/0115-moons-by-formation-and-seas-by-cover.md)."});
     };
     for (const auto& [name, v] : {std::pair<std::string_view, double>{"impact_chance", m.impact_chance},
                                   {"small_impact_chance", m.small_impact_chance},
@@ -717,7 +717,7 @@ SystemRecord generate_system(const StageContext& ctx, std::uint32_t version) {
     r.address = ctx.address;
     r.version = version == 1 ? 1 : 2;
     // Every draw of v1's models keeps v1's seed (the star, the disc, the planets, their spins and angles); v2's moons
-    // draw from v2's seed (ADR 0114): a version reseeds only the models it changes.
+    // draw from v2's seed (ADR 0115): a version reseeds only the models it changes.
     const std::uint64_t seed = stage_seed(ctx, system_stage_id, 1);
     const std::uint64_t moon_seed = stage_seed(ctx, system_stage_id, r.version);
     const std::uint64_t addr = ctx.address.value;

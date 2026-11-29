@@ -61,7 +61,7 @@ struct Universe {
     std::string planet_type;
     /// The tides' height multiplier (ADR 0106): tides keep their real heights in meters at every scale, times this.
     double tide = 1.0;
-    // The generator's moons (space::gen::MoonSettings, ADR 0114): genesis, like the habitability bias.
+    // The generator's moons (space::gen::MoonSettings, ADR 0115): genesis, like the habitability bias.
     double moon_impact_chance = 0.4;         ///< a giant-impact moon, solid planets of at least half an Earth mass
     double moon_small_impact_chance = 0.15;  ///< the same below half an Earth mass
     double moon_impact_mass_ratio = 0.007;   ///< its median mass over its planet's

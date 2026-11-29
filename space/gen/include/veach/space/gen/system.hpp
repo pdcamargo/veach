@@ -17,7 +17,7 @@
 namespace space::gen {
 
 inline constexpr std::string_view system_stage_id = "space:system";
-/// 2: moons by how they form, tides like real ones (ADR 0114). 1 stays runnable: generate_system(ctx, 1).
+/// 2: moons by how they form, tides like real ones (ADR 0115). 1 stays runnable: generate_system(ctx, 1).
 inline constexpr std::uint32_t system_stage_version = 2;
 inline constexpr std::string_view body_physics_stage_id = "space:body.physics";
 inline constexpr std::uint32_t body_physics_stage_version = 1;
@@ -41,7 +41,7 @@ inline constexpr double jupiter_mass = 1.89813e27;    ///< kg
 inline constexpr double pi = 3.14159265358979323846;
 }  // namespace si
 
-/// The creator's settings for S1 v2's moons (genesis creator settings like the habitability bias; ADR 0114). The
+/// The creator's settings for S1 v2's moons (genesis creator settings like the habitability bias; ADR 0115). The
 /// defaults are the calibrated model: tides of 0.1 to a few meters on habitable worlds. Set from C++ here, from Luau
 /// and MCP on the `Universe` component (veach/space/universe.hpp, its `moon_*` fields) and in generate_system.
 struct MoonSettings {

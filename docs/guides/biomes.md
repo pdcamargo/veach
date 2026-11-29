@@ -94,8 +94,11 @@ over the built-ins).
 | `space:volcanoes@1` | cones with a caldera, scattered | `cell`, `chance`, `radius`, `height`, `caldera`, `caldera_depth`, `variation` |
 | `space:craters@1` | bowls with a raised rim, scattered | `cell`, `chance`, `radius`, `depth`, `rim` |
 | `space:canyons@2` | a deep meandering gorge: walls of rock layers (cliffs over benches), an inner gorge, side canyons and amphitheaters, buttes; or (`"valley"`) a smooth river valley | `profile`, `wavelength` (the course's meanders), `octaves`, `width` (rim to rim), `depth`, `widening`, `gorge`, `gorge_width`, `rim`, `buttes`, `tributaries`, `reach`, `layers`, `cliff`, `bench` |
+| `space:canyons@3` | a canyon system: a meandering main canyon, side canyons and their forks eaten back into the plateau (amphitheaters, promontories), buttes and temples, walls of horizontal beds and formations (sheer cliffs over talus and benches) broken along joints, an inner gorge; or (`"valley"`) a smooth river valley | `profile`, `wavelength` (meanders), `octaves`, `width` (main canyon, rim to rim), `depth`, `widening`, `gorge`, `gorge_width`, `rim`, `buttes`, `tributaries`, `reach`, `forks`, `layers`, `formations`, `cliff`, `bench`, `joint_spacing`, `joints` |
+| `space:canyons@2` | phase 2's gorge (superseded by @3; kept for saved universes, and the arid planet's badlands) | as @3 without `forks`, `formations`, `joint_spacing`, `joints` |
 | `space:canyons@1` | phase 1's channels (superseded; kept for saved universes) | `profile`, `wavelength`, `octaves`, `width`, `depth`, `steps`, `sharpness` |
-| `space:ranges@1` | mountain ranges: chains of ridges along long belts, peaks and saddles, ridged spurs and gullies | `belt_wavelength`, `belt_width`, `wavelength` (ridge spacing), `height`, `octaves`, `warp`, `peaks`, `foothills` |
+| `space:ranges@2` | mountain ranges: a chain along a long belt, the main divide down its middle, massifs and passes, a network of V valleys with sharp divides between, ridged spurs | `belt_wavelength`, `belt_width`, `wavelength` (the widest valleys' spacing), `height`, `octaves`, `warp`, `massifs`, `base`, `valleys` (octaves carved as valleys) |
+| `space:ranges@1` | phase 2's ranges (superseded by @2) | `belt_wavelength`, `belt_width`, `wavelength` (ridge spacing), `height`, `octaves`, `warp`, `peaks`, `foothills` |
 | `space:rifts@1` | rifts and trenches: a long straight-sided valley between stepped fault walls, raised shoulders, a flat floor | `wavelength`, `width`, `depth`, `floor`, `steps`, `shoulder`, `segments` |
 | `space:escarpments@1` | cliff lines with layered faces; a high threshold leaves mesas and buttes | `wavelength`, `octaves`, `threshold`, `height`, `edge`, `layers`, `cliff` |
 | `space:mesas@1` | stepped table-tops where a noise is high | `wavelength`, `octaves`, `threshold`, `height`, `steps`, `sharpness` |
@@ -119,14 +122,19 @@ sphere it is a heightfield ([ADR 0108](../adr/0108-landforms-on-the-sphere-and-l
 
 ### Canyons that look like canyons
 
-`space:canyons@2` cuts an erosion e (0 on the plateau, 1 on the floor) that falls as 1 - x² from the river (x = 0) to
-the rim (x = 1, `width` / 2 away, breathing by `widening` along the course), adds side canyons (a second noise's zero
-lines, cut as deep as `tributaries` near the canyon and rising to the plateau by `reach` half widths) and gullies
-where the ground is already cut, ragged rims (`rim`), and lowers e where a noise is high so buttes stand (`buttes`).
-The cut surface is then layered over its absolute height (`layers` beds over the depth, each with a `cliff` share of
-hard rock and a `bench` slope), and an inner gorge cut below the floor (`gorge` of the depth, `gorge_width` of the
-half width). Color the walls with a slot on steep ground and a `tint`, the benches with one on flat ground: the beds
-show as cliff and bench bands.
+`space:canyons@3` ([ADR 0114](../adr/0114-canyon-systems-mountain-chains-and-chunk-programs.md)) cuts an erosion e
+(0 on the plateau, 1 at the river) from a drainage network: the main canyon (`width` rim to rim, breathing by
+`widening`, meandering at `wavelength`), side canyons a third as wide whose floors rise from the main floor to the
+plateau `reach` half widths out (`tributaries`: how deep they join), their forks a third as wide again (`forks`),
+chutes on walls already cut, ragged rims (`rim` scales the erosion by 1 ± rim, never pitting the plateau) and buttes
+and temples where a noise stops the erosion short (`buttes`). The cut surface is notched along joints
+(`veach:cells@1` walls `joint_spacing` apart, `joints` of a bed deep) and layered over its absolute height: `layers`
+beds through the depth (each with a `cliff` share of hard rock and a `bench` slope) inside `formations` thicker units,
+so the same beds run through every wall and butte. An inner gorge is cut below the floor (`gorge` of the depth,
+`gorge_width` of the half width). Color the walls with a slot on steep ground and a `tint`, the benches with one on
+flat ground.
+
+`veach-bench-planet preview --find space:desert/canyons --size-km 30` shows the system's plan in seconds.
 
 ```json
 { "id": "terraces", "kind": "space:graph@1", "params": { "output": "out", "nodes": [
@@ -154,7 +162,7 @@ The highest-priority type whose `when` holds claims a body (`atmosphere` kinds, 
 `temperature_k` [lo, hi)); a type without `when` claims whatever is left. The climate: temperature is the body's mean
 (plus `greenhouse_k`, clamped to `mean_c`) + `equator_c` − `pole_drop_c` sin² latitude − `lapse_c` × altitude ±
 `wobble_c`; moisture is a continental noise, a little drier up high, times `moisture_scale` plus `moisture_bias`.
-`sea_level` sets the body's sea ([ADR 0114](../adr/0114-moons-by-formation-and-seas-by-cover.md)): a fraction of the
+`sea_level` sets the body's sea ([ADR 0115](../adr/0115-moons-by-formation-and-seas-by-cover.md)): a fraction of the
 relief above the radius (`0.28`), or `{"cover": [lo, hi]}`, the share of the surface under it, drawn per body (the
 mean of two uniform draws, so middle values are common) and found from the planet features' heights; add
 `"frozen": true` for ice instead of water (the biomes shape the ice: the cold type's `space:sea_ice`). Altitude is

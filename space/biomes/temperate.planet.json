@@ -2,7 +2,7 @@
   "$schema": "../../schemas/planet.schema.json",
   "veach_planet": 1,
   "id": "space:temperate",
-  "version": 3,
+  "version": 4,
   "name": "Temperate",
   "description": "Potentially habitable worlds: green lowlands cut by river valleys, deserts with canyons and mesas where it is dry, seas over about half the surface (a third to three quarters, by body) with sandy beaches and shallow shelves, mountain ranges along long belts, rift valleys, rocky highlands, snow on the peaks and toward the poles, and scattered volcanoes.",
   "priority": 30,
@@ -13,7 +13,7 @@
   "sea_level": { "cover": [0.35, 0.75] },
   "features": [
     { "id": "continents", "kind": "space:continents@1" },
-    { "id": "ranges", "kind": "space:ranges@1" },
+    { "id": "ranges", "kind": "space:ranges@2" },
     { "id": "rifts", "kind": "space:rifts@1", "params": { "segments": 0.4 } },
     {
       "id": "volcanoes",

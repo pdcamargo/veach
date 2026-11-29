@@ -24,7 +24,7 @@ namespace {
 
 using nlohmann::json;
 
-constexpr std::array<NodeType, 17> node_types{{
+constexpr std::array<NodeType, 18> node_types{{
     {"veach:fbm", 1, Op::fbm, {"p"}, {"wavelength", "octaves", "lacunarity", "gain", "amplitude"}},
     {"veach:ridge", 1, Op::ridge, {"x"}, {"offset"}},
     {"veach:remap", 1, Op::remap, {"x"}, {"from", "to"}},
@@ -42,6 +42,7 @@ constexpr std::array<NodeType, 17> node_types{{
     {"veach:strata", 1, Op::strata, {"x"}, {"thickness", "cliff", "bench"}},
     {"veach:altitude", 1, Op::altitude, {"p"}, {"range"}},
     {"veach:fold", 1, Op::fold, {"x"}, {"period"}},
+    {"veach:cells", 1, Op::cells, {"p"}, {"cell"}},
 }};
 
 constexpr std::string_view unit_name(LengthUnit u) {
@@ -366,12 +367,22 @@ Result<> parse_params(const Errors& err, const json& node_json, NodeIR& node) {
                                 "x folds onto [0, period / 2]: its distance to the nearest multiple of period");
             }
             return {};
+        case Op::cells: {
+            auto cell = read.length("cell");
+            if (!cell) {
+                return std::unexpected(cell.error());
+            }
+            node.values[0] = cell->first;
+            node.unit = cell->second;
+            return {};
+        }
         case Op::abs:
         case Op::blend:
         case Op::add:
         case Op::mul:
         case Op::min:
-        case Op::max: return {};
+        case Op::max:
+        case Op::constant: return {};
     }
     return {};
 }
@@ -562,7 +573,8 @@ Result<FieldGraph> parse_field_graph_json(const json& doc, std::string_view sour
             }
             if (position) {
                 node.position = *kind;
-                if ((node.type->op == Op::fbm || node.type->op == Op::spots) && node.unit != unit_of(*kind)) {
+                if ((node.type->op == Op::fbm || node.type->op == Op::spots || node.type->op == Op::cells) &&
+                    node.unit != unit_of(*kind)) {
                     return err.node(ErrorCode::procgen_graph_invalid, node.id,
                                     std::format("'{}' is in {} but its position '{}' is {}",
                                                 node.type->op == Op::fbm ? "wavelength" : "cell", unit_name(node.unit),
@@ -754,12 +766,23 @@ Result<FieldProgram> compile(const FieldGraph& graph, const BodyConstants& body)
                 payload.insert(payload.end(), {bits(v[0]), bits(v[1])});
                 break;
             case Op::fold: payload.insert(payload.end(), {bits(v[0]), bits(1.0 / v[0])}); break;
+            case Op::cells: {
+                // As veach:fbm@1: cells per unit direction (cube faces) and per realized meter (lattice).
+                const double radius =
+                    in_planet_m(node.position) ? body.radius_planet_m : body.radius_planet_m / body.planet_m_per_m;
+                const std::uint64_t node_seed = veach::hash(body.seed, hash_id(node.id));
+                payload.insert(payload.end(), {bits(radius / v[0]), static_cast<std::uint32_t>(node_seed),
+                                               static_cast<std::uint32_t>(node_seed >> 32)});
+                push_double(payload, (in_planet_m(node.position) ? body.planet_m_per_m : 1.0) / v[0]);
+                break;
+            }
             case Op::abs:
             case Op::blend:
             case Op::add:
             case Op::mul:
             case Op::min:
-            case Op::max: break;
+            case Op::max:
+            case Op::constant: break;
         }
         program.words.insert(program.words.end(), {static_cast<std::uint32_t>(node.type->op), dst, src[0], src[1],
                                                    src[2], static_cast<std::uint32_t>(payload.size())});

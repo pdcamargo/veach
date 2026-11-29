@@ -200,10 +200,21 @@ void ProgramDensity::sample(const ChunkKey& key, std::uint8_t face_mask, ChunkSa
         return Sample{encode_distance(d, settings_.encoding), m};
     };
 
+    // The program as this chunk's box sees it: every sample (the grid and the faces' points) lies within
+    // chunk_cells / 2 + 2 cells of its center on each axis.
+    procgen::FieldProgram local;
+    if (settings_.specialize) {
+        constexpr std::int64_t half = chunk_cells / 2;
+        const double reach = static_cast<double>((half + 2) * s) * lod0_cell_meters;
+        local = procgen::specialize(program_, lod0_lattice, {o[0] + half * s, o[1] + half * s, o[2] + half * s},
+                                    std::sqrt(3.0) * reach);
+    }
+    const procgen::FieldProgram& program = settings_.specialize ? local : program_;
+
     const procgen::LatticeBox grid{.first = {o[0] - s, o[1] - s, o[2] - s}, .step = s, .count = {n, n, n}};
     const std::size_t count = grid.size();
     values.resize(outputs * count);
-    procgen::evaluate(program_, lod0_lattice, grid, values);
+    procgen::evaluate(program, lod0_lattice, grid, values);
     out.grid.resize(count);
     std::size_t i = 0;
     for (int z = -1; z <= chunk_cells + 1; ++z) {
@@ -235,7 +246,7 @@ void ProgramDensity::sample(const ChunkKey& key, std::uint8_t face_mask, ChunkSa
         box.count[c] = fn;
         const std::size_t face_count = box.size();
         values.resize(outputs * face_count);
-        procgen::evaluate(program_, lod0_lattice, box, values);
+        procgen::evaluate(program, lod0_lattice, box, values);
         face.resize(face_count);
         std::size_t j = 0;
         std::array<std::uint32_t, 3> at{};

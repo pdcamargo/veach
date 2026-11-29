@@ -732,3 +732,102 @@ TEST_CASE("[procgen.AC14] landform nodes: strata, fold, altitude, abs, and posit
         "outputs": {"n": "n"}})");
     CHECK(no_radius.hint.find("radius_planet_m") != std::string::npos);
 }
+
+TEST_CASE("[procgen.AC15] veach:cells@1: Voronoi cell walls, exact (continuous and 2-Lipschitz), canonical") {
+    const pg::BodyConstants body{.seed = 42, .radius_planet_m = 6.0e6, .planet_m_per_m = 100.0};
+    const std::string_view json = R"({"veach_graph": 1, "id": "t", "inputs": {"q": "p_local", "qs": "sphere_local"},
+        "nodes": [
+        {"id": "joints", "type": "veach:cells@1", "inputs": {"p": "q"}, "params": {"cell": {"m": 40}}},
+        {"id": "flat", "type": "veach:cells@1", "inputs": {"p": "qs"}, "params": {"cell": {"m": 25}}}],
+        "outputs": {"flat": "flat", "joints": "joints"}})";
+    const pg::FieldProgram p = program_of(json, body);
+    const std::int64_t r = 120'000;
+    const pg::LatticeBox box{.first = {r - 400, -3000, -3000}, .step = 16, .count = {16, 48, 48}};
+    const std::vector<float> a = eval_box(p, box);
+    CHECK(bit_equal(a, eval_box(p, box, {.batch = 1})));
+    INFO(std::format("cells 0x{:016X}", hash_floats(a)));
+    CHECK(hash_floats(a) == 0x4640256F00602E19ull);
+
+    // Walls (near 0) and cell middles (near 1) both occur, nothing outside the bound.
+    const std::vector<pg::FieldBound> bounds = pg::lattice_bounds(p);
+    float lo = 1e9f, hi = -1e9f;
+    for (const float v : std::span(a).subspan(box.size())) {
+        lo = std::min(lo, v);
+        hi = std::max(hi, v);
+    }
+    CHECK(lo < 0.05f);
+    CHECK(hi > 0.8f);
+    CHECK(hi <= bounds[1].hi);
+
+    // Every pair of nearby points differs by at most the Lipschitz bound times their distance: no jumps where the
+    // nearest points change, nor where the search widens to 125 cells.
+    HashStream pick = HashStream::make(15, "procgen.cells", 0);
+    std::vector<pg::LatticePoint> pairs;
+    for (int k = 0; k < 20000; ++k) {
+        const pg::LatticePoint q{r + pick.range(-400, 400), pick.range(-20000, 20000), pick.range(-20000, 20000)};
+        const std::int64_t step = pick.range(1, 40);
+        pairs.push_back(q);
+        pairs.push_back({q[0] + (k % 3 == 0 ? step : 0), q[1] + step, q[2] + (k % 2 == 0 ? step : 0)});
+    }
+    std::vector<float> out(pairs.size() * 2);
+    pg::evaluate(p, lod0, pairs, out);
+    for (std::size_t o = 0; o < 2; ++o) {
+        int steep = 0;
+        for (std::size_t i = 0; i < pairs.size(); i += 2) {
+            double d2 = 0.0;
+            for (std::size_t ax = 0; ax < 3; ++ax) {
+                const double d = static_cast<double>(pairs[i + 1][ax] - pairs[i][ax]) * lod0.spacing_m;
+                d2 += d * d;
+            }
+            const double change = std::fabs(static_cast<double>(out[o * pairs.size() + i + 1]) -
+                                            static_cast<double>(out[o * pairs.size() + i])) -
+                                  2.0 * bounds[o].error;
+            steep += change > bounds[o].lipschitz * std::sqrt(d2) ? 1 : 0;
+        }
+        INFO("output " << p.outputs[o].name);
+        CHECK(steep == 0);
+    }
+    CHECK(compile_error(R"({"veach_graph": 1, "id": "t", "inputs": {"q": "p_local"}, "nodes": [
+        {"id": "c", "type": "veach:cells@1", "inputs": {"p": "q"}, "params": {"cell": 4}}], "outputs": {"c": "c"}})")
+              .message.find("unit class") != std::string::npos);
+}
+
+TEST_CASE("[procgen.AC16] a program specialized to a box gives the same outputs there, with less to evaluate") {
+    // A ground of two "biomes": a mountain mask that is exactly 0 far from its belt, and features under it.
+    const pg::BodyConstants body{.seed = 7, .radius_planet_m = 6.0e6, .planet_m_per_m = 100.0};
+    const std::string_view json = R"({"veach_graph": 1, "id": "t", "inputs": {"p": "p_planet", "q": "p_local"},
+        "nodes": [
+        {"id": "base", "type": "veach:fbm@1", "inputs": {"p": "p"}, "params": {"wavelength": {"planet_m": 900000}, "octaves": 3}},
+        {"id": "belt", "type": "veach:fbm@1", "inputs": {"p": "p"}, "params": {"wavelength": {"planet_m": 2000000}, "octaves": 1}},
+        {"id": "mask", "type": "veach:window@1", "inputs": {"x": "belt"}, "params": {"above": [0.2, 0.3]}},
+        {"id": "peaks", "type": "veach:fbm@1", "inputs": {"p": "q"}, "params": {"wavelength": {"m": 300}, "octaves": 6}},
+        {"id": "ridges", "type": "veach:ridge@1", "inputs": {"x": "peaks"}},
+        {"id": "lifted", "type": "veach:mul@1", "inputs": {"a": "ridges", "b": "mask"}},
+        {"id": "high", "type": "veach:remap@1", "inputs": {"x": "lifted"}, "params": {"from": [0, 1], "to": [0, 800]}},
+        {"id": "height", "type": "veach:add@1", "inputs": {"a": "base", "b": "high"}},
+        {"id": "capped", "type": "veach:clamp@1", "inputs": {"x": "belt"}, "params": {"min": 0.9, "max": 2}},
+        {"id": "low", "type": "veach:min@1", "inputs": {"a": "base", "b": "capped"}}],
+        "outputs": {"height": "height", "low": "low"}})";
+    const pg::FieldProgram p = program_of(json, body);
+    int folded = 0, kept = 0;
+    HashStream pick = HashStream::make(16, "procgen.specialize", 0);
+    for (int k = 0; k < 60; ++k) {
+        const pg::LatticePoint c{pick.range(-120'000, 120'000), pick.range(-120'000, 120'000), 120'000};
+        const std::int64_t step = 1 << pick.range(0, 6);
+        const pg::LatticeBox box{
+            .first = {c[0] - 16 * step, c[1] - 16 * step, c[2] - 16 * step}, .step = step, .count = {33, 33, 33}};
+        const double radius = std::sqrt(3.0) * 16.0 * static_cast<double>(step) * lod0.spacing_m;
+        const pg::FieldProgram s = pg::specialize(p, lod0, c, radius);
+        const std::vector<float> whole = eval_box(p, box);
+        const std::vector<float> local = eval_box(s, box);
+        int differ = 0;
+        for (std::size_t i = 0; i < whole.size(); ++i) {
+            differ += whole[i] == local[i] ? 0 : 1;  // equal as floats (a zero may lose its sign)
+        }
+        CHECK(differ == 0);
+        (s.noise_octaves < p.noise_octaves ? folded : kept) += 1;
+    }
+    INFO("folded " << folded << ", kept " << kept);
+    CHECK(folded > 10);  // far from the belt: the peaks' six octaves are gone
+    CHECK(kept > 0);
+}

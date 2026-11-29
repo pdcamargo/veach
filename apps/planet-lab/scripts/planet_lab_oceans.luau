@@ -1,5 +1,5 @@
 --!strict
--- Oceans (ADR 0114): the slice's planet at s = 0.1 with the built-in temperate type's seas (about half the surface,
+-- Oceans (ADR 0115): the slice's planet at s = 0.1 with the built-in temperate type's seas (about half the surface,
 -- drawn per body), seen from 2,000 km over the morning side. Move PlanetCamera down to a coast (try latitude -34.76,
 -- longitude 43.945, altitude 400, heading 45, pitch -10) to see the beaches and the shallow shelves.
 local veach = require("@veach")

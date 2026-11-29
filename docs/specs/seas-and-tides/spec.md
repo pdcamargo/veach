@@ -80,9 +80,9 @@ None.
 
 ## Links
 
-- ADRs: [0114](../../adr/0114-moons-by-formation-and-seas-by-cover.md), [0110](../../adr/0110-canonical-water-foundations.md),
+- ADRs: [0115](../../adr/0115-moons-by-formation-and-seas-by-cover.md), [0110](../../adr/0110-canonical-water-foundations.md),
   [0106](../../adr/0106-water-and-weather-owner-decisions.md), [0103](../../adr/0103-biomes-and-terrain-features.md),
   [0055](../../adr/0055-universe-identity-and-versioning.md)
-- Backlog: VCH-175
+- Backlog: VCH-176
 - Guides: [biomes](../../guides/biomes.md), [water](../../guides/water.md)
 - Findings: [spikes/seas](../../research/spikes/seas/README.md)

@@ -175,8 +175,11 @@ public:
         top_ = bands_.body_fixed_below;
         up_alpha_ = vs::filter_alpha(dt, up_tau);
         autopilot_ = options.autopilot || veach::env_is_one("VEACH_SLICE_AUTOPILOT");
-        if (const auto route = veach::env("VEACH_SLICE_BENCH"); route && (*route == "flight" || *route == "low")) {
-            bench_ = BenchPilot(*route == "low" ? BenchPilot::Route::low : BenchPilot::Route::flight);
+        if (const auto route = veach::env("VEACH_SLICE_BENCH");
+            route && (*route == "flight" || *route == "low" || *route == "warp")) {
+            bench_ = BenchPilot(*route == "low"    ? BenchPilot::Route::low
+                                : *route == "warp" ? BenchPilot::Route::warp
+                                                   : BenchPilot::Route::flight);
             autopilot_ = false;
             veach::log::info("slice", "benchmark flight '{}'", *route);
         }
@@ -1216,8 +1219,14 @@ private:
             }
             // Never inside the ground: a hill behind the subject pulls the camera in along its line to the subject (a
             // spring arm), then lifts it to 1.5 m over the ground if it is still under it.
-            {
-                const dvec3 from = subject.r + up * 1.5;
+            // The same arm as the step before (at rest) gives the same eye: nine density searches saved a step.
+            const dvec3 from = subject.r + up * 1.5;
+            if (arm_valid_ && from == arm_from_ && eye == arm_to_ && digs_ == arm_digs_) {
+                eye = arm_eye_;
+            } else {
+                arm_from_ = from;
+                arm_to_ = eye;
+                arm_digs_ = digs_;
                 const dvec3 to = eye;
                 for (int i = 1; i <= 8; ++i) {
                     const dvec3 p = from + (to - from) * (i / 8.0);
@@ -1229,6 +1238,8 @@ private:
                 if (const double g = ground_radius(eye); length(eye) < g + 1.5) {
                     eye = unit(eye) * (g + 1.5);
                 }
+                arm_eye_ = eye;
+                arm_valid_ = true;
             }
             if (holding_) {
                 // A popping hold (VEACH_SLICE_HOLD): the camera stays where the hold began, in the body-fixed frame;
@@ -2236,6 +2247,9 @@ private:
     Autopilot pilot_;
     Autopilot::Phase last_phase_ = Autopilot::Phase::coast;
     Controls autopilot_controls_;
+    dvec3 arm_from_{0.0}, arm_to_{0.0}, arm_eye_{0.0};  ///< the camera's last spring arm and the eye it gave
+    std::uint32_t arm_digs_ = 0;
+    bool arm_valid_ = false;
     std::optional<BenchPilot> bench_;  ///< VEACH_SLICE_BENCH
     BenchPilot::Phase last_bench_phase_ = BenchPilot::Phase::settle;
     Controls bench_controls_;

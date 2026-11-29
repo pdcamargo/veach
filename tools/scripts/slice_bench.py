@@ -24,6 +24,7 @@ SCENES = {
     "coast": ("scripts/slice_coast.luau", "low"),
     "storm": ("scripts/slice_storm.luau", "low"),
     "canyon": ("scripts/slice_canyon.luau", "low"),
+    "warp": ("scripts/slice.luau", "warp"),
 }
 
 
@@ -37,7 +38,8 @@ def percentile(values, p):
 
 def summarize(path, skip=2):
     rows = list(csv.DictReader(open(path)))
-    rows = [r for r in rows if int(r["frame"]) > skip]  # the first frames load the scene
+    # The first frames load the scene; a killed run may leave a cut last row.
+    rows = [r for r in rows if r["label"] is not None and int(r["frame"]) > skip]
     segments = {}
     order = []
     for r in rows:

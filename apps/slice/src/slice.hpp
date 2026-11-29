@@ -158,13 +158,14 @@ private:
     int timer_ = 0;
 };
 
-/// The benchmark flight (VCH-170; VEACH_SLICE_BENCH=flight or low, tools/scripts/slice_bench.py): from the ground
-/// start, sit 10 s while the ground streams in, take off, fly low (80 m) and fast with the boost. `flight` then climbs
-/// to orbit, coasts, warps to 1,000x and 10,000x, descends, lands and warps on the ground; `low` stops after the low
-/// flight (the bookmarks). Each phase names the frames it covers (FrameStats::label). Reads the readout only.
+/// The benchmark flight (VCH-170; VEACH_SLICE_BENCH=flight, low or warp, tools/scripts/slice_bench.py): from the
+/// ground start, sit 10 s while the ground streams in, take off, fly low (80 m) and fast with the boost. `flight` then
+/// climbs to orbit, coasts, warps to 1,000x and 10,000x, descends, lands and warps on the ground; `low` stops after
+/// the low flight (the bookmarks); `warp` warps on the ground right after the sit. Each phase names the frames it
+/// covers (FrameStats::label). Reads the readout only.
 class BenchPilot {
 public:
-    enum class Route : std::uint8_t { flight, low };
+    enum class Route : std::uint8_t { flight, low, warp };
     enum class Phase : std::uint8_t {
         settle,
         takeoff,

@@ -58,7 +58,7 @@ Controls BenchPilot::next(const SliceReadout& r) {
     switch (phase_) {
         case Phase::settle:
             if (timer_ >= 10 * second) {
-                enter(Phase::takeoff);
+                enter(route_ == Route::warp ? Phase::ground_warp_1000 : Phase::takeoff);
             }
             break;
         case Phase::takeoff:

@@ -7,6 +7,10 @@
 //                                                  [--res N] [--out PATH] [--heading D]
 //
 //   build/release/tests/veach-bench-planet mouths  [--scale S] (--find F | --lat D --lon D) [--size-km K] [--res N]
+//   build/release/tests/veach-bench-planet views   [--scale S] (--find F | --lat D --lon D) [--size-km K]
+//
+// All take [--cache DIR] (the erosion cache, ADR 0118) and [--erosion-out PREFIX] (each region generated this run as
+// PNGs: input and eroded ground, sediment, drainage, and a profile).
 //
 // All take [--type PLANET_TYPE] [--disable owner/feature,...] [--biomes DIR] (a folder of biome files layered over the
 // built-ins, as a project's biomes/ folder is).
@@ -86,6 +90,8 @@ struct Args {
     int res = 768;
     double heading = 0.0;
     std::string out = "planet_preview.png";
+    std::string cache;        ///< --cache DIR: the erosion cache (empty: memory only)
+    std::string erosion_out;  ///< --erosion-out PREFIX: what each generated region's erosion did, as PNGs
     int index = 0;
     int specialize = 1;  ///< 0: every chunk samples the whole program (VCH-168's before)
     int descent = 1;     ///< 0: only the 100 m selection's chunks/s
@@ -133,6 +139,100 @@ struct Planet {
     std::shared_ptr<const voxel::ProgramDensity> density;
 };
 
+/// --erosion-out PREFIX: each generated erosion region as <PREFIX><region id>.png, four panels at most 512 px a side:
+/// the input ground and the eroded ground (shaded, tinted by height, the same color scale), the sediment and the
+/// drainage. And a profile across the middle row, both grounds at true scale.
+void write_erosion(const std::string& prefix, const vs::ErosionRegionInfo& r, std::span<const float> input,
+                   std::span<const float> eroded, std::span<const float> sediment, std::span<const float> area) {
+    const int n = static_cast<int>(r.nodes);
+    const int step = std::max(1, n / 512);
+    const int m = n / step;
+    const auto [lo_it, hi_it] = std::minmax_element(input.begin(), input.end());
+    const double lo =
+        std::min(static_cast<double>(*lo_it), static_cast<double>(*std::min_element(eroded.begin(), eroded.end())));
+    const double hi =
+        std::max(static_cast<double>(*hi_it), static_cast<double>(*std::max_element(eroded.begin(), eroded.end())));
+    std::vector<std::uint8_t> rgba(static_cast<std::size_t>(4 * m * m * 4));
+    const int w = 2 * m;
+    const auto put = [&](int panel, int i, int j, double rr, double gg, double bb) {
+        const int x = (panel % 2) * m + i;
+        const int y = (panel / 2) * m + j;
+        const std::size_t k =
+            (static_cast<std::size_t>(y) * static_cast<std::size_t>(w) + static_cast<std::size_t>(x)) * 4;
+        rgba[k] = static_cast<std::uint8_t>(std::clamp(rr, 0.0, 1.0) * 255.0);
+        rgba[k + 1] = static_cast<std::uint8_t>(std::clamp(gg, 0.0, 1.0) * 255.0);
+        rgba[k + 2] = static_cast<std::uint8_t>(std::clamp(bb, 0.0, 1.0) * 255.0);
+        rgba[k + 3] = 255;
+    };
+    const dvec3 sun = math::normalize(dvec3(-1.0, 1.0, 1.1));
+    const auto shade = [&](std::span<const float> h, int panel) {
+        for (int j = 0; j < m; ++j) {
+            for (int i = 0; i < m; ++i) {
+                const int gi = std::clamp(i * step, 1, n - 2);
+                const int gj = std::clamp((m - 1 - j) * step, 1, n - 2);  // north up
+                const double dzdx = (h[ix(gi + 1, gj, n)] - h[ix(gi - 1, gj, n)]) / (2.0 * r.cell_m);
+                const double dzdy = (h[ix(gi, gj + 1, n)] - h[ix(gi, gj - 1, n)]) / (2.0 * r.cell_m);
+                const dvec3 nrm = math::normalize(dvec3(-dzdx, -dzdy, 1.0));
+                const double light = std::max(0.0, math::dot(nrm, sun));
+                const double t = (h[ix(gi, gj, n)] - lo) / std::max(hi - lo, 1.0);
+                put(panel, i, j, (0.35 + 0.65 * t) * (0.25 + 0.75 * light), (0.45 + 0.35 * t) * (0.25 + 0.75 * light),
+                    (0.35 + 0.25 * t) * (0.25 + 0.75 * light));
+            }
+        }
+    };
+    shade(input, 0);
+    shade(eroded, 1);
+    const double cell_area = r.cell_m * r.cell_m;
+    for (int j = 0; j < m; ++j) {
+        for (int i = 0; i < m; ++i) {
+            const std::size_t k = ix(i * step, (m - 1 - j) * step, n);
+            const double sd = std::min(1.0, sediment[k] / 20.0);
+            put(2, i, j, 0.2 + 0.8 * sd, 0.2 + 0.6 * sd, 0.2);
+            const double f = std::log2(std::max(1.0, area[k] / cell_area)) / std::log2(static_cast<double>(n) * n);
+            put(3, i, j, 0.1, 0.1 + 0.5 * f, 0.15 + 0.85 * f);
+        }
+    }
+    const std::string id = r.name.substr(r.name.find("erosion.") + 8);
+    const std::string path = prefix + id + ".png";
+    if (auto ok = render::write_png(path, static_cast<std::uint32_t>(w), static_cast<std::uint32_t>(w), rgba); !ok) {
+        fail(ok.error().message);
+    }
+    // The profile along the middle row (west to east), at true scale: the input grey, the eroded ground red.
+    const int pw = 1600;
+    const double span_m = r.size_m;
+    const int ph = std::max(64, static_cast<int>((hi - lo) / span_m * pw) + 20);
+    std::vector<std::uint8_t> prof(static_cast<std::size_t>(pw * ph * 4), 255);
+    for (int x = 0; x < pw; ++x) {
+        const int gi = std::min(n - 1, x * n / pw);
+        for (int pass = 0; pass < 2; ++pass) {
+            const double hv = (pass == 0 ? input : eroded)[ix(gi, n / 2, n)];
+            const int y = ph - 10 - static_cast<int>((hv - lo) / span_m * pw);
+            for (int yy = std::max(0, y); yy < ph; ++yy) {
+                const std::size_t k = (static_cast<std::size_t>(yy) * pw + static_cast<std::size_t>(x)) * 4;
+                if (pass == 0) {
+                    prof[k] = prof[k + 1] = prof[k + 2] = 190;
+                } else if (yy < y + 2) {
+                    prof[k] = 200;
+                    prof[k + 1] = prof[k + 2] = 30;
+                }
+            }
+        }
+    }
+    const std::string ppath = prefix + id + "_profile.png";
+    if (auto ok = render::write_png(ppath, static_cast<std::uint32_t>(pw), static_cast<std::uint32_t>(ph), prof); !ok) {
+        fail(ok.error().message);
+    }
+    double moved = 0.0;
+    for (std::size_t k = 0; k < input.size(); ++k) {
+        moved += std::fabs(static_cast<double>(eroded[k]) - input[k]);
+    }
+    std::printf("%s: input %.0f to %.0f m, eroded %.0f to %.0f m, mean |change| %.1f m; wrote %s\n", r.name.c_str(),
+                static_cast<double>(*lo_it), static_cast<double>(*hi_it),
+                static_cast<double>(*std::min_element(eroded.begin(), eroded.end())),
+                static_cast<double>(*std::max_element(eroded.begin(), eroded.end())),
+                moved / static_cast<double>(input.size()), path.c_str());
+}
+
 Planet make_planet(const Args& a) {
     const std::uint64_t address = ::space::gen::parse_system_address("S:1000400100008000")->value;
     auto system = vs::realize({.seed = 42, .system = address, .scale = a.scale});
@@ -155,6 +255,16 @@ Planet make_planet(const Args& a) {
         fail(catalog.error().message + " / " + catalog.error().hint);
     }
     vs::TerrainOptions options{.disabled_features = split(a.disable), .planet_type = a.type};
+    static JobSystem erosion_jobs(0);
+    options.jobs = &erosion_jobs;
+    options.erosion_cache = a.cache;
+    if (!a.erosion_out.empty()) {
+        options.on_eroded = [prefix = a.erosion_out](const vs::ErosionRegionInfo& r, std::span<const float> input,
+                                                     std::span<const float> eroded, std::span<const float> sediment,
+                                                     std::span<const float> area) {
+            write_erosion(prefix, r, input, eroded, sediment, area);
+        };
+    }
     if (a.caves == 0) {
         // Every cave feature of the planet's biomes off.
         for (const auto& [id, biome] : catalog->biomes()) {
@@ -171,6 +281,11 @@ Planet make_planet(const Args& a) {
     }
     p.terrain = *t;
     p.density = (*t)->density();
+    for (const vs::ErosionRegionInfo& r : p.terrain->erosion_regions()) {
+        std::printf("%s: %.4f, %.4f, %.1f km at %.1f m (%u nodes), %s in %.0f ms, %zu bytes, map %016llx\n",
+                    r.name.c_str(), r.latitude_deg, r.longitude_deg, r.size_m / 1000.0, r.cell_m, r.nodes,
+                    r.source.c_str(), r.milliseconds, r.file_bytes, static_cast<unsigned long long>(r.map_hash));
+    }
     return p;
 }
 
@@ -324,8 +439,8 @@ void preview(const Args& a) {
     }
     const auto [lo_it, hi_it] = std::minmax_element(h.begin(), h.end());
     const double lo = *lo_it, hi = *hi_it;
-    std::printf("place %.4f, %.4f: %.1f km square, heights %.0f to %.0f m (relief %.0f m)\n", lat, lon, a.size_km, lo,
-                hi, p.home->relief);
+    std::printf("place %.4f, %.4f: %.1f km square, heights %.0f to %.0f m (relief %.0f m, radius %.0f m)\n", lat, lon,
+                a.size_km, lo, hi, p.home->relief, p.home->radius);
     std::vector<std::uint8_t> rgba(ix(0, n, n) * 4);
     const dvec3 sun = math::normalize(dvec3(-1.0, 1.0, 1.1));  // x east, y north, z up
     const auto at = [&](int i, int j) {
@@ -594,6 +709,93 @@ void stream(const Args& a) {
 
 /// Cave mouths and chambers near a place: on a grid of columns, where the ground opens into a passage within a few
 /// meters of the surface (a mouth), and where a column crosses a room taller than 10 m underground (a chamber).
+/// Camera places over a landform for the planet lab (PlanetCamera: latitude, longitude, altitude above the ground,
+/// heading, pitch), from the ground's heights on a grid around the place: `inside`, over the lowest ground looking
+/// along the lowest way out; `rim`, on the highest ground within 1.5 km of it looking at it; `air`, 3 km up and 7 km
+/// away looking down at it.
+void views(const Args& a) {
+    const Planet p = make_planet(a);
+    const auto [lat0, lon0] = place_of(p, a);
+    const double radius = p.home->radius;
+    const double size = a.size_km * 1000.0;
+    const int n = 160;
+    const double step = size / n;
+    const dvec3 up = direction(lat0, lon0);
+    const dvec3 north{-dmath::sin(lat0 * deg) * dmath::cos(lon0 * deg), dmath::cos(lat0 * deg),
+                      dmath::sin(lat0 * deg) * dmath::sin(lon0 * deg)};
+    const dvec3 east = math::cross(north, up);
+    const auto dir_at = [&](double x, double y) {
+        return math::normalize(up * radius + east * x + north * y);
+    };
+    std::vector<dvec3> dirs;
+    for (int j = 0; j < n; ++j) {
+        for (int i = 0; i < n; ++i) {
+            dirs.push_back(dir_at((i + 0.5 - 0.5 * n) * step, (j + 0.5 - 0.5 * n) * step));
+        }
+    }
+    const std::vector<float> h = heights(p, dirs);
+    const std::optional<double> sea = p.terrain ? p.terrain->sea_level_m() : std::optional<double>{};
+    // The lowest dry ground in the middle half of the square.
+    int best = -1;
+    for (int j = n / 4; j < 3 * n / 4; ++j) {
+        for (int i = n / 4; i < 3 * n / 4; ++i) {
+            const int k = j * n + i;
+            if ((!sea || h[static_cast<std::size_t>(k)] > *sea + 5.0) &&
+                (best < 0 || h[static_cast<std::size_t>(k)] < h[static_cast<std::size_t>(best)])) {
+                best = k;
+            }
+        }
+    }
+    if (best < 0) {
+        fail("no dry ground near the place");
+    }
+    const double bx = (best % n + 0.5 - 0.5 * n) * step, by = (best / n + 0.5 - 0.5 * n) * step;
+    const auto latlon = [&](double x, double y) {
+        const dvec3 d = dir_at(x, y);
+        return std::pair{dmath::asin(d.y) / deg, dmath::atan2(-d.z, d.x) / deg};
+    };
+    const auto heading = [](double dx, double dy) {
+        return std::fmod(std::atan2(dx, dy) / deg + 360.0, 360.0);
+    };
+    // Along the lowest way out: the direction, of 16, whose ground 1 km out is lowest.
+    double low = 1e30, out_dx = 0.0, out_dy = 1.0;
+    for (int k = 0; k < 16; ++k) {
+        const double t = k * 2.0 * pi / 16.0;
+        const int i = static_cast<int>((bx + 1000.0 * std::sin(t)) / step + 0.5 * n);
+        const int j = static_cast<int>((by + 1000.0 * std::cos(t)) / step + 0.5 * n);
+        if (i >= 0 && j >= 0 && i < n && j < n && h[static_cast<std::size_t>(j * n + i)] < low) {
+            low = h[static_cast<std::size_t>(j * n + i)];
+            out_dx = std::sin(t);
+            out_dy = std::cos(t);
+        }
+    }
+    // The highest ground within 1.5 km.
+    int rim = best;
+    const int reach = static_cast<int>(1500.0 / step);
+    for (int j = std::max(0, best / n - reach); j < std::min(n, best / n + reach + 1); ++j) {
+        for (int i = std::max(0, best % n - reach); i < std::min(n, best % n + reach + 1); ++i) {
+            const double dx = (i - best % n) * step, dy = (j - best / n) * step;
+            if (dx * dx + dy * dy <= 1500.0 * 1500.0 &&
+                h[static_cast<std::size_t>(j * n + i)] > h[static_cast<std::size_t>(rim)]) {
+                rim = j * n + i;
+            }
+        }
+    }
+    const double rx = (rim % n + 0.5 - 0.5 * n) * step, ry = (rim / n + 0.5 - 0.5 * n) * step;
+    const auto [ilat, ilon] = latlon(bx, by);
+    const auto [rlat, rlon] = latlon(rx, ry);
+    const double depth = h[static_cast<std::size_t>(rim)] - h[static_cast<std::size_t>(best)];
+    const double rim_dist = std::hypot(bx - rx, by - ry);
+    std::printf("inside %.5f %.5f 60 %.0f 2   (ground %.0f m)\n", ilat, ilon, heading(out_dx, out_dy),
+                static_cast<double>(h[static_cast<std::size_t>(best)]));
+    std::printf("rim %.5f %.5f 150 %.0f %.0f   (ground %.0f m, %.0f m above the floor %.0f m away)\n", rlat, rlon,
+                heading(bx - rx, by - ry), -std::atan2(depth + 150.0, std::max(rim_dist, 1.0)) / deg * 0.6,
+                static_cast<double>(h[static_cast<std::size_t>(rim)]), depth, rim_dist);
+    const double ax = bx - 7000.0 * out_dy, ay = by + 7000.0 * out_dx;  // beside the way out, looking across it
+    const auto [alat, alon] = latlon(ax, ay);
+    std::printf("air %.5f %.5f 3000 %.0f -22\n", alat, alon, heading(bx - ax, by - ay));
+}
+
 void mouths(const Args& a) {
     const Planet p = make_planet(a);
     if (!p.terrain) {
@@ -664,6 +866,10 @@ int main(int argc, char** argv) {
             a.disable = v;
         } else if (k == "--biomes") {
             a.biomes = v;
+        } else if (k == "--cache") {
+            a.cache = v;
+        } else if (k == "--erosion-out") {
+            a.erosion_out = v;
         } else if (k == "--find") {
             a.find = v;
         } else if (k == "--index") {
@@ -694,6 +900,8 @@ int main(int argc, char** argv) {
         preview(a);
     } else if (a.mode == "mouths") {
         mouths(a);
+    } else if (a.mode == "views") {
+        views(a);
     } else if (a.mode == "stream") {
         stream(a);
     } else {

@@ -11,6 +11,7 @@ add_library(veach_space STATIC
     "${CMAKE_CURRENT_BINARY_DIR}/builtin_biomes.cpp"
     src/backdrop.cpp      # VCH-133: the system's space backdrop
     src/clock.cpp
+    src/erosion.cpp       # VCH-175: erosion regions at generation, cached (ADR 0118)
     src/flight.cpp        # VCH-115: governor, handoff bands, assisted flight
     src/mcp_tools.cpp
     src/ocean.cpp         # VCH-155: a body's sea: sea level, the ocean mask, tides from the rails

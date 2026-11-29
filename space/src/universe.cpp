@@ -3,6 +3,7 @@
 #include <veach/space/universe.hpp>
 #include <veach/space/weather_module.hpp>
 
+#include <veach/asset/asset_server.hpp>
 #include <veach/core/dmath.hpp>
 #include <veach/core/jobs.hpp>
 #include <veach/physics/module.hpp>
@@ -137,7 +138,18 @@ Result<> make_terrain(World& world, UniverseWorld& u, const RealizedBody& b, con
             return make_error(ErrorCode::biome_invalid, "the built-in biomes did not load",
                               "this is a toolbox bug: the log has the built-in catalog's error");
         }
-        auto made = planet_terrain(system, b, *catalog, options);
+        // Erosion regions (ADR 0118) run on the world's jobs and are cached in the project's generated-data cache:
+        // generated once per seed and generator version, read back on every later run.
+        TerrainOptions with = options;
+        if (with.jobs == nullptr) {
+            with.jobs = services(world).find<JobSystem>();
+        }
+        if (with.erosion_cache.empty()) {
+            if (const auto* assets = services(world).find<AssetServer>()) {
+                with.erosion_cache = assets->root() / ".veach" / "cache" / "erosion";
+            }
+        }
+        auto made = planet_terrain(system, b, *catalog, with);
         if (!made) {
             return std::unexpected(made.error());
         }

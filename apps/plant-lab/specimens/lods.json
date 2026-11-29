@@ -1,0 +1,31 @@
+{
+  "comment": "One model's LODs side by side (docs/guides/procedural-nature.md): the same skeleton meshed four ways. The renderer does not pick LODs yet (VCH-139); press L to see every specimen at one LOD.",
+  "gap_m": 3,
+  "row_gap_m": 4,
+  "rows": [
+    {
+      "label": "Oak",
+      "items": [
+        {"preset": "veach:oak", "seed": 1, "lod": 0, "label": "oak LOD 0"},
+        {"preset": "veach:oak", "seed": 1, "lod": 1, "label": "oak LOD 1"},
+        {"preset": "veach:oak", "seed": 1, "lod": 2, "label": "oak LOD 2"},
+        {"preset": "veach:oak", "seed": 1, "lod": 3, "label": "oak LOD 3"}
+      ]
+    },
+    {
+      "label": "Alien and rock",
+      "items": [
+        {"preset": "veach:alien_spiral", "seed": 11, "lod": 0},
+        {"preset": "veach:alien_spiral", "seed": 11, "lod": 1},
+        {"preset": "veach:alien_spiral", "seed": 11, "lod": 2},
+        {"preset": "veach:alien_spiral", "seed": 11, "lod": 3},
+        {"preset": "veach:chipped", "seed": 22, "lod": 0},
+        {"preset": "veach:chipped", "seed": 22, "lod": 1},
+        {"preset": "veach:chipped", "seed": 22, "lod": 2},
+        {"preset": "veach:chipped", "seed": 22, "lod": 3}
+      ]
+    }
+  ],
+  "ground": {"scan": "quixel/Grass_Wild_pjwbe0_2K_surface_ms", "tile_m": 2.0, "color": [0.06, 0.08, 0.03]},
+  "grass": {}
+}

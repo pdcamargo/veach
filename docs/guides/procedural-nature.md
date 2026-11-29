@@ -1,0 +1,137 @@
+# Procedural nature: plants, rocks and ground cover
+
+How to put generated trees, bushes, alien flora, rocks and grass in a world, steer their look from data or Luau, and
+iterate on them in the plant lab. Decision: [ADR 0117](../adr/0117-procedural-nature-parametric-skeletons.md); spec:
+[procedural models](../specs/procedural-models/spec.md); survey: [research](../research/vegetation-and-rocks.md).
+
+## Drawing one
+
+Import the module and register the materials in the app's CMake:
+
+```cpp
+engine.import<veach::NatureModule>();
+```
+
+```cmake
+veach_add_nature_materials(my-game-lib)
+veach_add_scene_shaders(my-game-lib NAMESPACE my_game_shaders)
+```
+
+Then any entity with a transform and a `ProceduralModel` draws it:
+
+```lua
+local tree = veach.spawn("tree")
+tree:set(c.Transform, { translation = veach.position(0, 0, 0), rotation = veach.quat.identity(), scale = vector.one })
+tree:set(c.ProceduralModel, {
+	preset = "veach:oak",             -- a starting point (below); "" for a bare generator
+	generator = "",                   -- "" = the preset's; or "veach:plant@1", "veach:rock@1", "veach:grass@1"
+	params = '{"height_m": 9, "leaves": {"color": [0.3, 0.1, 0.4]}}',  -- JSON merged over the preset's
+	seed = "7",                       -- decimal, 64-bit
+	lod = 0,                          -- 0 finest .. 3
+})
+```
+
+The same component is set from C++ (`veach::ProceduralModel{...}`) or over MCP (`set_component`). The entity gets a
+`RuntimeMeshInstance` and a `ProceduralModelInfo` (cache key, LOD count, triangles, height, width, and the error when
+the parameters are wrong). Entities with equal preset, generator, parameters and seed share one model: a forest of
+one species and seed is one mesh.
+
+Parameters are checked: a misspelled key, a value out of range or an unknown choice logs `nature.invalid_params` with
+the path and the fix (`'leaves.colour' unknown — did you mean 'color'?`) and draws nothing.
+
+## Presets
+
+| Preset | Generator | What |
+|---|---|---|
+| `veach:oak` | plant | spreading crown, oak sprigs (Quixel atlas when present) |
+| `veach:birch` | plant | slender, white bark, small leaves |
+| `veach:spruce` | plant | conical, whorled drooping branches, needle sprays |
+| `veach:willow` | plant | weeping shoots with long leaves |
+| `veach:palm` | plant | ringed curved trunk, drooping fronds |
+| `veach:bush`, `veach:fern` | plant | shrub; rosette of fronds |
+| `veach:alien_spiral` | plant | helical coiled stems, ring leaves |
+| `veach:alien_bulb` | plant | swollen succulent stems, glowing pods |
+| `veach:alien_fan` | plant | whip stems with fans in whorls |
+| `veach:alien_tendril` | plant | weeping red tendrils with spikes |
+| `veach:boulder`, `veach:chipped`, `veach:strata`, `veach:pebble` | rock | mossy boulder, sharp facets, layered sandstone, pebble |
+| `veach:alien_crystal`, `veach:alien_ridged` | rock | spiky glowing host rock; ridged porous outcrop |
+| `veach:meadow`, `veach:dry_grass`, `veach:alien_stalks` | grass | ground cover clumps |
+
+`veach::nature::presets()` lists them with their parameters (engine/nature/src/presets.cpp).
+
+## Plant parameters (`veach:plant@1`)
+
+A trunk, then `levels` of branches (0 to 3), then leaves on the last level (or from `leaves.from_level`). Angles are
+degrees, sizes meters.
+
+- `height_m` (8; 0.02 to 200): the trunk's length. `crown`: how branch length varies up the trunk: `conical`,
+  `spherical`, `hemispherical`, `cylindrical`, `tapered` (default), `flame`, `inverse`, `tend_flame`.
+- `trunk`: `radius` (0.03 of the height), `taper` (0.85: the tip's radius is 1 − taper of the base's), `flare`
+  (root flare), `bulge` and `bulges` (swellings along it), `curve` (total bend), `curve_v` (wiggle), `twist` (the bend
+  turns around the stem: helices and coils), `gravity` (+ bends up, − droops), `sides`, `segments`.
+- `levels[i]`: `count` (children per parent), `start` (where on the parent they begin, 0 to 1), `length` (of the
+  parent's), `length_v`, `angle` and `angle_v` (from the parent), `rotate` (phyllotaxis, 137.5), `radius` (of the
+  parent's there), `taper`, `curve`, `curve_v`, `twist`, `gravity`, `bulge`, `bulges`, `sides`, `segments`. Arrays
+  replace whole when merged over a preset: give every level.
+- `leaves`: `count` per stem, `size_m`, `size_v`, `aspect` (width / length of a card), `angle` (from the stem),
+  `bend` (curl along the card; with `segments` > 1 fronds arch), `start`, `roll`, `normals` (how much the normals
+  lean out of the crown, for volume-like shading), `arrangement` (`along`, `tips`, `whorls`), `from_level`.
+  The shape: `shape` (`broad`, `oval`, `lanceolate`, `needle`, `heart`, `lobed`, `frond`, `round`, `ring`, `spike`,
+  `fan`, `sprig`) sets defaults for `width`, `widest`, `tip`, `lobes`, `lobe_depth`, `slant`, `serration`, `vein`,
+  `hole`, `notch`, each overridable. Color: `color`, `color_tip`, `color_v` (variation), `glow` (nits), `roughness`.
+  `scan` and `cells`: an atlas (below).
+- `bark`: `color`, `ridges`, `depth`, `plates`, `lichen`, `lichen_color`, `tile_m`, `roughness`, `scan`.
+
+## Rock parameters (`veach:rock@1`)
+
+`size_m`; `scale` (ellipsoid axes, e.g. `[1, 0.7, 0.85]`); `facets`, `facet_depth`, `roundness` (chips and how worn
+their edges are); `noise`, `noise_scale`, `octaves`, `ridged`, `detail` (relief); `strata`, `strata_count`,
+`strata_tilt` (layers with eroded lips); `spikes`, `spike_length`, `spike_sharpness` (crystal-like growths); `base`
+(flattened bottom); `resolution` (LOD 0 grid; LODs halve it). Look: `color`, `color2`, `banding`, `grit`, `cavity`,
+`moss`, `moss_color`, `glow`, `glow_color`, `roughness`, `scan` (projected triplanar).
+
+## Ground cover parameters (`veach:grass@1`)
+
+`cards`, `height_m`, `height_v`, `width_m`, `radius_m` (clump), `lean`, `curl`, `segments`; what each card draws:
+`blades`, `blade_width`, `style` (`blades`, `stalks`, `fronds`, `tendrils`); `color`, `color_tip`, `color_v`,
+`root_dark`, `normals`, `glow`.
+
+## Scans and atlases
+
+A material's `scan` names a folder under the local assets (`local-assets/`, or `VEACH_LOCAL_ASSETS`): its
+`*_Albedo`/`*_BaseColor` (with `*_Opacity` as alpha) and `*_Normal` are cooked once to BC7, with mips that keep a
+cutout's coverage, and cached in `local-assets/cache/nature/`. A leaf atlas takes `cells: [columns, rows]` (at most 16
+each); every card picks a sprite. Without the folder the material draws its procedural look from the same parameters,
+so a preset works on every machine. Scans are third-party assets and are never committed.
+
+## The plant lab
+
+`veach-plant-lab` (apps/plant-lab) lays out a specimens file in rows: `specimens.json` by default,
+`specimens/earth.json`, `alien.json`, `rocks.json` and `lods.json`. Each item is a `preset` and/or `generator` with
+`params`, a `seed`, `variants` (seeds seed, seed + 1, ...), a `lod` and a `label`; the file also sets `gap_m`,
+`row_gap_m`, the `ground` (`scan`, `tile_m`, `color`) and the `grass` (a ground-cover item plus `count`, `radius_m`,
+`variants`). Save the file and the rows rebuild; only changed models regenerate.
+
+Keys: arrows or left-drag orbit, Q/E or the wheel zoom, N/B next and previous specimen, 0 the overview, L the next
+LOD, G grass on and off, R reload. Its state is `PlantLab` (file, live, hour, focus, lod, grass) and `PlantLabCamera`
+(yaw, pitch, distance), so Luau and MCP drive it the same way; `PlantLabReadout` reports the specimens, the focus and
+the triangles drawn. Views for screenshots are in `apps/plant-lab/scripts/shots/`:
+
+```sh
+VEACH_LOCAL_ASSETS=$PWD/local-assets build/debug/apps/plant-lab/veach-plant-lab --rhi metal --headless --frames 24 \
+    --script scripts/shots/oak_close.luau --screenshot oak.png
+```
+
+## Adding a generator
+
+A generator is a `veach::nature::Generator`: an id with a version (`mygame:mushroom@1`), a `resolve(params)` that
+validates and fills defaults (engine/nature/src/build.hpp's `Params` does the checking and the error messages), and a
+`generate(resolved, seed)` that returns a `veach::nature::Model`, canonically (only `+ - * /`, `sqrt`, `floor`,
+`veach::dmath` and `veach::hash`). Register it before entities ask for it:
+
+```cpp
+veach::services(world).get<veach::NatureModels>().generators().add({"mygame:mushroom@1", "Mushrooms", resolve, generate});
+```
+
+Commit a hash of its output in a test (as tests/nature_tests.cpp does) so Windows CI checks it. Changing what a
+version generates breaks every cache of it: bump the version instead.

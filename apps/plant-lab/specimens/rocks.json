@@ -1,0 +1,26 @@
+{
+  "comment": "Rocks (docs/guides/procedural-nature.md): veach:rock@1 presets and variants; the boulder and chipped rock take a Quixel scan when present.",
+  "gap_m": 1.5,
+  "row_gap_m": 2,
+  "rows": [
+    {
+      "label": "Rocks",
+      "items": [
+        {"preset": "veach:boulder", "seed": 21, "variants": 2},
+        {"preset": "veach:chipped", "seed": 22, "variants": 2},
+        {"preset": "veach:strata", "seed": 23, "variants": 2}
+      ]
+    },
+    {
+      "label": "Small",
+      "items": [
+        {"preset": "veach:pebble", "seed": 24, "variants": 4},
+        {"preset": "veach:chipped", "seed": 30, "params": {"size_m": 0.4, "scan": ""}},
+        {"preset": "veach:alien_crystal", "seed": 25},
+        {"preset": "veach:alien_ridged", "seed": 26}
+      ]
+    }
+  ],
+  "ground": {"scan": "quixel/Grass_Wild_pjwbe0_2K_surface_ms", "tile_m": 2.0, "color": [0.06, 0.08, 0.03]},
+  "grass": {"preset": "veach:meadow", "params": {"height_m": 0.3}, "count": 6000, "radius_m": 16, "variants": 4}
+}

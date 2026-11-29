@@ -33,10 +33,11 @@ struct Expected {
 // scene changed. The INFO lines of a failing run print the new values. Changed on purpose: VCH-158 (the slice
 // planet's terrain comes from its biomes), VCH-160 (its landforms and caves; the autopilot also lands at rest on
 // uneven ground), VCH-154 (the craft feels the canonical wind's drag), VCH-160 phase 3 (canyon systems and
-// mountain chains), VCH-176 (home has seas; the site is on land).
+// mountain chains), VCH-176 (home has seas; the site is on land), VCH-175 (erosion regions: the weather and the ocean
+// mask read the eroded heights).
 constexpr Expected expected[] = {
-    {0.01, "scripts/slice_s0.01.luau", 0xd8315dc566186f34ULL, 0xe00f64f7ac3398e9ULL},
-    {1.0, "scripts/slice_s1.luau", 0x19ee1809a4028968ULL, 0xaecfe740bbdf65cdULL},
+    {0.01, "scripts/slice_s0.01.luau", 0xc729ade926c412fbULL, 0x021d2fd507bf4822ULL},
+    {1.0, "scripts/slice_s1.luau", 0x4cf412ceee48180eULL, 0xe005bcd950d2840fULL},
 };
 
 std::string hex(std::uint64_t v) {

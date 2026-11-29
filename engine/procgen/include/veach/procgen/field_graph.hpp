@@ -21,6 +21,7 @@
 // batches or one sample at a time (docs/adr/0071-field-graph-precision-rules.md rule 3).
 
 #include <veach/core/error.hpp>
+#include <veach/procgen/field_map.hpp>
 
 #include <array>
 #include <cstddef>
@@ -70,6 +71,9 @@ enum class Op : std::uint32_t {
                     ///<                   F2 - F1 of a jittered cubic lattice's points: 0 on the Voronoi cell
                     ///<                   walls (joints), in cells (see field_eval.cpp)
     constant = 19,  ///< (no node type) payload: value   a constant: what specialize() folds an op into
+    // Generated data (VCH-175):
+    map = 20,  ///< veach:map@1      payload: map index, channel, R (double)   a FieldMap channel at p's direction
+               ///<                  (field_map.hpp): FieldProgram::maps[index]; R the realized radius (bounds)
 };
 
 inline constexpr std::uint32_t op_header_words = 6;
@@ -130,6 +134,8 @@ struct BodyConstants {
     /// Planet meters per realized meter: p_planet = p_local * planet_m_per_m. The toolbox sets 1 / s_p
     /// (docs/adr/0049-scale-model.md); a game without a scale model leaves 1.
     double planet_m_per_m = 1.0;
+    /// The maps veach:map@1 nodes name (field_map.hpp): generated data such as eroded heights, shared, never copied.
+    std::vector<NamedMap> maps;
 };
 
 struct FieldOutput {
@@ -146,6 +152,9 @@ struct FieldProgram {
     /// each sample onto this sphere once per batch. A position port's source word (a) is 1 for a sphere position.
     double sphere_radius_m = 0.0;
     std::uint64_t graph_hash = 0;
+    /// The maps veach:map@1 ops read, by the index in their payload. The op list does not hold them: a program's
+    /// identity is its graph hash plus each map's FieldMap::hash().
+    std::vector<std::shared_ptr<const FieldMap>> maps;
 };
 
 /// Compiles a graph for one body: folds constants, derives seeds, allocates registers. Fails with

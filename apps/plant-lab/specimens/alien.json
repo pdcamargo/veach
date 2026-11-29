@@ -1,0 +1,27 @@
+{
+  "comment": "Alien flora (docs/guides/procedural-nature.md): the same generators as the Earth-like set, other parameters and procedural colors.",
+  "gap_m": 4,
+  "row_gap_m": 6,
+  "rows": [
+    {
+      "label": "Plants",
+      "items": [
+        {"preset": "veach:alien_spiral", "seed": 11},
+        {"preset": "veach:alien_bulb", "seed": 12, "variants": 2},
+        {"preset": "veach:alien_fan", "seed": 13},
+        {"preset": "veach:alien_tendril", "seed": 14}
+      ]
+    },
+    {
+      "label": "Ground",
+      "items": [
+        {"preset": "veach:alien_crystal", "seed": 25, "variants": 2},
+        {"preset": "veach:alien_ridged", "seed": 26},
+        {"preset": "veach:alien_stalks", "seed": 15, "variants": 3},
+        {"preset": "veach:alien_spiral", "seed": 16, "params": {"height_m": 2.5, "leaves": {"shape": "fan", "color": [0.05, 0.25, 0.3], "color_tip": [0.3, 0.8, 0.6]}}}
+      ]
+    }
+  ],
+  "ground": {"scan": "quixel/red_desert_sand_sj0jahwa_2k", "tile_m": 3.0, "color": [0.3, 0.12, 0.06]},
+  "grass": {"preset": "veach:alien_stalks", "params": {"glow": 0.3}, "count": 5000, "radius_m": 34, "variants": 3}
+}

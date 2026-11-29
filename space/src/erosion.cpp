@@ -1,0 +1,520 @@
+// veach: canonical (every map made here, its center and its cache key; the timings and the log are not)
+// Erosion regions (ADR 0118, erosion_internal.hpp): find each region's place on the input terrain, sample the
+// ground there, erode it over a rock column (veach/procgen/erosion.hpp), and keep the result as a field map, in
+// memory and on disk, keyed by everything it is made from.
+
+#include "erosion_internal.hpp"
+
+#include <veach/core/dmath.hpp>
+#include <veach/core/env.hpp>
+#include <veach/core/hash.hpp>
+#include <veach/core/log.hpp>
+#include <veach/procgen/erosion.hpp>
+#include <veach/space/ocean.hpp>
+#include <veach/space/realization.hpp>
+#include <veach/water/ocean.hpp>
+
+#include <algorithm>
+#include <bit>
+#include <chrono>
+#include <cmath>
+#include <filesystem>
+#include <format>
+#include <map>
+#include <mutex>
+
+namespace veach::space::detail {
+
+namespace {
+
+using math::dvec3;
+using nlohmann::json;
+
+/// The generator's version: part of every cache key. Bump it when the erosion, the sampling or the channels change.
+constexpr std::string_view generator = "space:erosion@1";
+
+constexpr double pi = 3.141592653589793238462643383279502884;
+
+struct RegionError {
+    const ErosionRegionSpec& spec;
+    const PlanetTypeSpec& type;
+    [[nodiscard]] std::unexpected<Error> operator()(std::string_view message, std::string hint = {}) const {
+        return make_error(ErrorCode::biome_invalid,
+                          std::format("{} ({}) erosion region '{}': {}", type.source, type.id, spec.id, message),
+                          std::move(hint));
+    }
+};
+
+/// A number from an object, with a default and a range.
+Result<double> number(const RegionError& err, const json& object, std::string_view where, std::string_view key,
+                      double fallback, double lo, double hi) {
+    if (!object.contains(key)) {
+        return fallback;
+    }
+    const json& v = object[std::string(key)];
+    if (!v.is_number() || !(v.get<double>() >= lo && v.get<double>() <= hi)) {
+        return err(std::format("'{}.{}' must be a number from {} to {}", where, key, lo, hi));
+    }
+    return v.get<double>();
+}
+
+Result<> only(const RegionError& err, const json& object, std::string_view where,
+              std::initializer_list<std::string_view> keys) {
+    for (const auto& [key, value] : object.items()) {
+        if (std::find(keys.begin(), keys.end(), key) == keys.end()) {
+            std::string list;
+            for (const std::string_view k : keys) {
+                list += std::format("{}{}", list.empty() ? "" : ", ", k);
+            }
+            return err(std::format("'{}' has no field '{}'", where, key), std::format("its fields are {}", list));
+        }
+    }
+    return {};
+}
+
+Result<Beds> beds_of(const RegionError& err, const ErosionRegionSpec& spec, double relief);
+
+#define VEACH_TRY_NUM(var, ...)                   \
+    double var = 0.0;                             \
+    if (auto got_ = number(__VA_ARGS__); !got_) { \
+        return std::unexpected(got_.error());     \
+    } else {                                      \
+        var = *got_;                              \
+    }
+
+/// A layer's rates from {"erodibility", "weathering", "talus"}, over defaults.
+Result<procgen::Stratum> rock_of(const RegionError& err, const json& v, std::string_view where,
+                                 procgen::Stratum fallback) {
+    if (!v.is_object()) {
+        return err(std::format("'{}' must be an object of erodibility, weathering and talus", where));
+    }
+    if (auto ok = only(err, v, where, {"erodibility", "weathering", "talus"}); !ok) {
+        return std::unexpected(ok.error());
+    }
+    VEACH_TRY_NUM(e, err, v, where, "erodibility", fallback.erodibility, 0.0, 100.0);
+    VEACH_TRY_NUM(w, err, v, where, "weathering", fallback.weathering, 0.0, 100.0);
+    VEACH_TRY_NUM(t, err, v, where, "talus", fallback.talus, 0.05, 50.0);
+    return procgen::Stratum{.bottom_m = 0.0, .erodibility = e, .weathering = w, .talus = t};
+}
+
+/// The region's settings from its data, in realized meters (lengths follow the relief and the cell).
+Result<procgen::ErosionSettings> settings_of(const RegionError& err, const ErosionRegionSpec& spec, double relief,
+                                             double cell_m, double z_lo, double z_hi, std::uint64_t seed,
+                                             std::uint64_t beds_seed) {
+    const json& e = spec.erosion;
+    if (auto ok = only(err, e, "erosion",
+                       {"iterations", "incision", "weathering", "talus_rate", "talus_steps", "sediment_talus",
+                        "sediment_erodibility", "shield", "uplift", "rock", "flood_every", "roughness", "channel",
+                        "sediment_decay", "weathering_slope", "drainage_every"});
+        !ok) {
+        return std::unexpected(ok.error());
+    }
+    procgen::ErosionSettings s;
+    s.width = spec.nodes;
+    s.height = spec.nodes;
+    s.cell_m = cell_m;
+    VEACH_TRY_NUM(iterations, err, e, "erosion", "iterations", 300, 1, 5000);
+    VEACH_TRY_NUM(incision, err, e, "erosion", "incision", 0.004, 0.0, 10.0);
+    VEACH_TRY_NUM(weathering, err, e, "erosion", "weathering", 0.01, 0.0, 1.0);
+    VEACH_TRY_NUM(talus_rate, err, e, "erosion", "talus_rate", 0.5, 0.0, 1.0);
+    VEACH_TRY_NUM(talus_steps, err, e, "erosion", "talus_steps", 2, 0, 16);
+    VEACH_TRY_NUM(sediment_talus, err, e, "erosion", "sediment_talus", 0.6, 0.05, 5.0);
+    VEACH_TRY_NUM(sediment_erodibility, err, e, "erosion", "sediment_erodibility", 4.0, 0.0, 100.0);
+    VEACH_TRY_NUM(shield, err, e, "erosion", "shield", 0.5, 0.001, 100.0);
+    VEACH_TRY_NUM(flood_every, err, e, "erosion", "flood_every", 16, 1, 1000);
+    VEACH_TRY_NUM(drainage_every, err, e, "erosion", "drainage_every", 2, 1, 1000);
+    VEACH_TRY_NUM(roughness, err, e, "erosion", "roughness", 0.05, 0.0, 10.0);
+    VEACH_TRY_NUM(channel, err, e, "erosion", "channel", 100, 0, 1.0e6);
+    VEACH_TRY_NUM(sediment_decay, err, e, "erosion", "sediment_decay", 0.01, 0.0, 1.0);
+    VEACH_TRY_NUM(weathering_slope, err, e, "erosion", "weathering_slope", 0.2, 0.0, 10.0);
+    double uplift = 0.0;
+    if (e.contains("uplift")) {
+        const json& u = e["uplift"];
+        if (!u.is_object() || u.size() != 1 || !u.contains("relief") || !u["relief"].is_number()) {
+            return err("'erosion.uplift' must be like {\"relief\": 0.1}", "the total rise over the run, in reliefs");
+        }
+        uplift = u["relief"].get<double>() * relief;
+    }
+    s.iterations = static_cast<std::uint32_t>(iterations);
+    s.incision = incision;
+    s.weathering = weathering * cell_m;  // a fraction of a cell per iteration on a slope of 1
+    s.talus_rate = talus_rate;
+    s.talus_steps = static_cast<std::uint32_t>(talus_steps);
+    s.sediment_talus = sediment_talus;
+    s.sediment_erodibility = sediment_erodibility;
+    s.shield_m = shield * cell_m;
+    s.flood_every = static_cast<std::uint32_t>(flood_every);
+    s.drainage_every = static_cast<std::uint32_t>(drainage_every);
+    s.uplift_m = uplift / iterations;
+    s.roughness_m = roughness * cell_m;
+    s.channel_area_m2 = channel * cell_m * cell_m;  // in nodes' areas
+    s.sediment_decay = sediment_decay;
+    s.weathering_slope = weathering_slope;
+    s.seed = seed;
+
+    procgen::Stratum rock{.bottom_m = 0.0, .erodibility = 1.0, .weathering = 1.0, .talus = 1.2};
+    if (e.contains("rock")) {
+        auto r = rock_of(err, e["rock"], "erosion.rock", rock);
+        if (!r) {
+            return std::unexpected(r.error());
+        }
+        rock = *r;
+    }
+    const json& st = spec.strata;
+    if (st.empty()) {
+        s.strata = {rock};
+        return s;
+    }
+    // The column: beds `thickness` thick (in reliefs) over absolute height, each a soft part under a hard part that
+    // is `cliff` of the bed (a share drawn per bed), exactly the beds of the veach:strata@1 node the terrain lays over
+    // the eroded ground (beds_of): the hard parts the erosion left as cliffs are the ones that node sharpens.
+    const auto beds = beds_of(err, spec, relief);
+    if (!beds) {
+        return std::unexpected(beds.error());
+    }
+    procgen::Stratum hard{.bottom_m = 0.0, .erodibility = 0.3, .weathering = 0.03, .talus = 4.0};
+    procgen::Stratum soft{.bottom_m = 0.0, .erodibility = 1.5, .weathering = 1.0, .talus = 0.7};
+    for (const auto& [key, into] : {std::pair{"hard", &hard}, std::pair{"soft", &soft}}) {
+        if (st.contains(key)) {
+            auto r = rock_of(err, st[key], std::format("strata.{}", key), *into);
+            if (!r) {
+                return std::unexpected(r.error());
+            }
+            *into = *r;
+        }
+    }
+    const double t = beds->thickness_m;
+    const auto first = static_cast<std::int64_t>(std::floor(z_lo / t)) - 2;
+    const auto last = static_cast<std::int64_t>(std::floor(z_hi / t)) + 2;
+    for (std::int64_t k = first; k <= last; ++k) {
+        const std::uint64_t h = veach::hash(beds_seed, static_cast<std::uint64_t>(k));
+        const double c =
+            beds->cliff[0] + (beds->cliff[1] - beds->cliff[0]) * (static_cast<double>(h >> 40) * (1.0 / 16777216.0));
+        s.strata.push_back(soft);
+        s.strata.back().bottom_m = static_cast<double>(k) * t;
+        s.strata.push_back(hard);
+        s.strata.back().bottom_m = (static_cast<double>(k) + 1.0 - c) * t;
+    }
+    return s;
+}
+
+Result<Beds> beds_of(const RegionError& err, const ErosionRegionSpec& spec, double relief) {
+    const json& st = spec.strata;
+    if (auto ok = only(err, st, "strata", {"thickness", "cliff", "bench", "hard", "soft"}); !ok) {
+        return std::unexpected(ok.error());
+    }
+    VEACH_TRY_NUM(thickness, err, st, "strata", "thickness", 0.04, 0.002, 1.0);
+    VEACH_TRY_NUM(bench, err, st, "strata", "bench", 0.2, 0.0, 0.9);
+    Beds b{.thickness_m = thickness * relief, .cliff = {0.25, 0.55}, .bench = bench};
+    if (st.contains("cliff")) {
+        const json& c = st["cliff"];
+        if (!c.is_array() || c.size() != 2 || !c[0].is_number() || !c[1].is_number() || c[0].get<double>() < 0.05 ||
+            c[0].get<double>() > c[1].get<double>() || c[1].get<double>() > 0.95) {
+            return err("'strata.cliff' must be [lo, hi] with 0.05 <= lo <= hi <= 0.95",
+                       "the share of each bed that is hard rock, standing as a cliff");
+        }
+        b.cliff = {c[0].get<double>(), c[1].get<double>()};
+    }
+    return b;
+}
+
+#undef VEACH_TRY_NUM
+
+}  // namespace
+
+Result<Beds> beds_of(const ErosionRegionSpec& spec, const PlanetTypeSpec& type, double relief) {
+    return beds_of(RegionError{spec, type}, spec, relief);
+}
+
+namespace {
+
+/// Where `feature` changes the input ground most: the largest |meters| on a latitude-longitude grid, then two finer
+/// grids around the best. Ties keep the first found (canonical: the queries are).
+Result<std::optional<dvec3>> place_of(const RegionError& err, const PlanetTerrain& input, const RealizedBody& body,
+                                      const std::string& feature, const std::vector<std::string>& avoid) {
+    const auto names = input.features();
+    if (std::find(names.begin(), names.end(), feature) == names.end()) {
+        std::string list;
+        for (const std::string& n : names) {
+            list += (list.empty() ? "" : ", ") + n;
+        }
+        return err(std::format("'at' names '{}', which this body's terrain does not have", feature),
+                   std::format("its features are {}", list));
+    }
+    const auto direction = [](double lat, double lon) {
+        return dvec3{dmath::cos(lat) * dmath::cos(lon), dmath::sin(lat), -dmath::cos(lat) * dmath::sin(lon)};
+    };
+    const std::optional<double> sea = input.sea_level_m();
+    const double relief = std::max(body.relief, 1.0);
+    const auto best_of = [&](const std::vector<std::pair<double, double>>& places) {
+        std::vector<dvec3> positions;
+        positions.reserve(places.size());
+        for (const auto& [lat, lon] : places) {
+            positions.push_back(direction(lat, lon) * body.radius);
+        }
+        const std::vector<TerrainPoint> points = input.query(positions);
+        std::size_t best = 0;
+        double score = -1.0;
+        for (std::size_t i = 0; i < points.size(); ++i) {
+            // The feature's change, less what the features to avoid change there (a canyon on a plateau, not
+            // through a range).
+            double here = -1.0;
+            double other = 0.0;
+            for (const TerrainPoint::Contribution& c : points[i].features) {
+                if (c.feature == feature) {
+                    here = std::fabs(c.meters);
+                } else if (std::find(avoid.begin(), avoid.end(), c.feature) != avoid.end()) {
+                    other += std::fabs(c.meters);
+                }
+            }
+            // Dry ground only: a landform the sea has drowned is not the one asked for.
+            const bool dry = !sea || points[i].height_m > *sea + 0.02 * relief;
+            if (dry && here > 0.0 && here - other > score) {
+                score = here - other;
+                best = i;
+            }
+        }
+        return std::pair{places[best], score};
+    };
+    std::vector<std::pair<double, double>> places;
+    const double deg = pi / 180.0;
+    for (int i = 0; i < 100; ++i) {
+        const double lat = (-89.1 + 178.2 * i / 99.0) * deg;
+        const int columns = std::max(8, static_cast<int>(200.0 * dmath::cos(lat)));
+        for (int j = 0; j < columns; ++j) {
+            places.emplace_back(lat, (-180.0 + 360.0 * (j + 0.5) / columns) * deg);
+        }
+    }
+    auto [at, score] = best_of(places);
+    if (!(score > 0.0)) {
+        return std::nullopt;  // the feature shapes no dry ground on this body (its biome may not occur here)
+    }
+    for (const double span : {1.8 * deg, 0.25 * deg}) {
+        places.clear();
+        for (int a = -7; a <= 7; ++a) {
+            for (int b = -7; b <= 7; ++b) {
+                places.emplace_back(at.first + span * a / 7.0, at.second + span * b / 7.0);
+            }
+        }
+        at = best_of(places).first;
+    }
+    return direction(at.first, at.second);
+}
+
+/// The region's map from the input ground and the eroded one: the change, faded to 0 over the border band (and 0 on
+/// the outer two rings), the fade itself (the weight of the region's input params), the sediment and the flow.
+Result<std::shared_ptr<const procgen::FieldMap>> map_of(const procgen::MapChart& chart, const ErosionRegionSpec& spec,
+                                                        std::span<const float> input,
+                                                        const procgen::ErosionResult& eroded, double cell_m) {
+    const std::uint32_t n = spec.nodes;
+    const double band = std::max(spec.blend * static_cast<double>(n - 1), 4.0);
+    std::vector<procgen::FieldMap::Channel> ch(4);
+    ch[0].name = "delta";
+    ch[1].name = "weight";
+    ch[2].name = "sediment";
+    ch[3].name = "flow";
+    for (auto& c : ch) {
+        c.values.resize(std::size_t{n} * n);
+    }
+    const double cell_area = cell_m * cell_m;
+    const double full = dmath::log2(static_cast<double>(n) * static_cast<double>(n));
+    for (std::uint32_t j = 0; j < n; ++j) {
+        for (std::uint32_t i = 0; i < n; ++i) {
+            const std::size_t k = std::size_t{j} * n + i;
+            const double d = static_cast<double>(std::min(std::min(i, j), std::min(n - 1 - i, n - 1 - j)));
+            const double x = std::clamp((d - 2.0) / (band - 2.0), 0.0, 1.0);
+            const double t = d < 2.0 ? 0.0 : x * x * (3.0 - 2.0 * x);
+            const double flow =
+                std::clamp(dmath::log2(static_cast<double>(eroded.area[k]) / cell_area) / full, 0.0, 1.0);
+            ch[0].values[k] = static_cast<float>(t * (static_cast<double>(eroded.height[k]) - input[k]));
+            ch[1].values[k] = static_cast<float>(t);
+            ch[2].values[k] = static_cast<float>(t * eroded.sediment[k]);
+            ch[3].values[k] = static_cast<float>(t * flow);
+            if (t == 0.0) {
+                for (auto& c : ch) {
+                    c.values[k] = 0.0f;  // not -0: the border must hold the outside value bit for bit in the hash
+                }
+            }
+        }
+    }
+    return procgen::FieldMap::make(chart, std::move(ch));
+}
+
+struct Cached {
+    std::shared_ptr<const procgen::FieldMap> map;
+};
+
+std::mutex& cache_mutex() {
+    static std::mutex m;
+    return m;
+}
+std::map<std::uint64_t, Cached>& memory_cache() {
+    static std::map<std::uint64_t, Cached> cache;
+    return cache;
+}
+
+}  // namespace
+
+bool fixed_ids(std::string_view kind) {
+    return kind == "space:continents@1" || kind == "space:basins@1" || kind == "space:detail@1";
+}
+
+Result<std::vector<ErodedRegion>> erode_regions(const StarSystem& system, const RealizedBody& body,
+                                                const PlanetTypeSpec& type, const PlanetTerrain& input,
+                                                const TerrainOptions& options) {
+    std::vector<ErodedRegion> out;
+    const double relief = std::max(body.relief, 1.0);
+    // The cache: the caller's, else VEACH_CACHE_DIR's erosion folder (tests and tools share one), else memory only.
+    std::filesystem::path cache = options.erosion_cache;
+    if (cache.empty()) {
+        if (const std::optional<std::string> dir = env("VEACH_CACHE_DIR"); dir && !dir->empty()) {
+            cache = std::filesystem::path(*dir) / "erosion";
+        }
+    }
+    // The body's sea level (ADR 0115: drawn from the planet features alone, so the same for the input and the final
+    // terrain); none: no sea.
+    const std::optional<double> sea_level = input.sea_level_m();
+    const double sea_m = sea_level ? *sea_level : -std::numeric_limits<double>::infinity();
+    // Rivers end at the sea: where the ground is below sea level and the ocean mask (on the input ground) has ocean.
+    // A basin below sea level but cut off from the ocean is dry land.
+    std::shared_ptr<const water::OceanMask> ocean;
+    for (const ErosionRegionSpec& spec : type.erosion) {
+        const std::string name = std::format("{}/erosion.{}", type.id, spec.id);
+        if (!region_enabled(type, spec, options)) {
+            continue;
+        }
+        const RegionError err{spec, type};
+        const auto start = std::chrono::steady_clock::now();
+        const double size_m = spec.size * relief;
+        const double cell_m = size_m / static_cast<double>(spec.nodes - 1);
+        if (!(size_m < 0.5 * body.radius)) {
+            return err(std::format("'size' is {:.0f} m on a body of radius {:.0f} m", size_m, body.radius),
+                       "a region is a patch of ground: keep its side under half the radius");
+        }
+
+        // The key: the generator, the body, the region's data and the input terrain (its graph and every map).
+        const json spec_json = {{"id", spec.id},           {"at", spec.at},         {"size", spec.size},
+                                {"nodes", spec.nodes},     {"blend", spec.blend},   {"input", spec.input},
+                                {"erosion", spec.erosion}, {"strata", spec.strata}, {"detail", spec.detail},
+                                {"exclude", spec.exclude}, {"avoid", spec.avoid}};
+        const std::uint64_t key =
+            veach::hash(hash_id(generator), body.terrain_seed, hash_id(spec_json.dump()), input.terrain_hash(),
+                        std::bit_cast<std::uint64_t>(relief), std::bit_cast<std::uint64_t>(body.radius),
+                        std::bit_cast<std::uint64_t>(system.scale.s_p));
+        ErodedRegion region{.spec = &spec, .map_name = "erosion." + spec.id, .map = nullptr, .info = {}};
+        region.info.name = name;
+        region.info.size_m = size_m;
+        region.info.cell_m = cell_m;
+        region.info.nodes = spec.nodes;
+        region.info.key = key;
+        const std::filesystem::path file =
+            cache.empty() ? std::filesystem::path{} : cache / std::format("{}-{:016x}.vmap", spec.id, key);
+        {
+            std::lock_guard lock(cache_mutex());
+            const auto it = memory_cache().find(key);
+            if (it != memory_cache().end()) {
+                region.map = it->second.map;
+                region.info.source = "memory";
+            }
+        }
+        if (region.map == nullptr && !file.empty() && std::filesystem::exists(file)) {
+            auto loaded = procgen::load_field_map(file);
+            if (loaded) {
+                region.map = *loaded;
+                region.info.source = "disk";
+            } else {
+                log::warn("space", "{}: the cached erosion is unreadable, generating it again: {}", name,
+                          loaded.error().message);
+            }
+        }
+        if (region.map == nullptr) {
+            // Where, then the input ground on the grid.
+            auto found = place_of(err, input, body, spec.at, spec.avoid);
+            if (!found) {
+                return std::unexpected(found.error());
+            }
+            if (!*found) {
+                log::info("space", "{}: {} shapes no dry ground on {}; no region there", name, spec.at, body.name);
+                continue;
+            }
+            const dvec3* at = &**found;
+            const procgen::MapChart chart =
+                procgen::MapChart::around({at->x, at->y, at->z}, cell_m / body.radius, spec.nodes, spec.nodes);
+            std::vector<dvec3> positions(std::size_t{spec.nodes} * spec.nodes);
+            for (std::uint32_t j = 0; j < spec.nodes; ++j) {
+                for (std::uint32_t i = 0; i < spec.nodes; ++i) {
+                    const auto d = chart.node_direction(i, j);
+                    positions[std::size_t{j} * spec.nodes + i] = dvec3{d[0], d[1], d[2]} * body.radius;
+                }
+            }
+            const std::vector<float> ground = input.heights(positions, options.jobs);
+            std::vector<std::uint8_t> held(ground.size(), 0);
+            if (sea_level && !input.sea_frozen()) {
+                if (ocean == nullptr) {
+                    ocean = std::make_shared<const water::OceanMask>(
+                        ocean_mask(input, body, body.radius + sea_m, {}, options.jobs));
+                }
+                for (std::size_t k = 0; k < ground.size(); ++k) {
+                    held[k] = ground[k] <= sea_m && ocean->kind[ocean->cell_of(positions[k])] == water::OceanMask::ocean
+                                  ? 1
+                                  : 0;
+                }
+            }
+            const auto [lo, hi] = std::minmax_element(ground.begin(), ground.end());
+            auto settings =
+                settings_of(err, spec, relief, cell_m, *lo, *hi, veach::hash(body.terrain_seed, hash_id(name)),
+                            veach::hash(body.terrain_seed, hash_id(beds_node(spec))));
+            if (!settings) {
+                return std::unexpected(settings.error());
+            }
+            settings->held = std::move(held);
+            auto eroded = procgen::erode(ground, *settings, options.jobs);
+            if (!eroded) {
+                return err(eroded.error().message, eroded.error().hint);
+            }
+            auto map = map_of(chart, spec, ground, *eroded, cell_m);
+            if (!map) {
+                return std::unexpected(map.error());
+            }
+            region.map = *map;
+            region.info.source = "generated";
+            if (options.on_eroded) {
+                const auto& c = chart.center;
+                ErosionRegionInfo shown = region.info;
+                shown.latitude_deg = dmath::asin(std::clamp(c[1], -1.0, 1.0)) * 180.0 / pi;
+                shown.longitude_deg = dmath::atan2(-c[2], c[0]) * 180.0 / pi;
+                options.on_eroded(shown, ground, eroded->height, eroded->sediment, eroded->area);
+            }
+            log::info("space",
+                      "{}: eroded {} x {} nodes ({:.1f} m apart) in {:.0f} ms ({} iterations; depressions {:.0f}, "
+                      "drainage {:.0f}, rivers {:.0f}, weathering {:.0f}, collapse {:.0f} ms)",
+                      name, spec.nodes, spec.nodes, cell_m, eroded->milliseconds, settings->iterations,
+                      eroded->phase_ms[0], eroded->phase_ms[1], eroded->phase_ms[2], eroded->phase_ms[3],
+                      eroded->phase_ms[4]);
+            if (!file.empty()) {
+                if (auto saved = procgen::save_field_map(**map, file); !saved) {
+                    log::warn("space", "{}: could not cache the erosion: {}", name, saved.error().message);
+                }
+            }
+        }
+        {
+            std::lock_guard lock(cache_mutex());
+            memory_cache()[key] = Cached{region.map};
+        }
+        const auto& c = region.map->chart().center;
+        region.info.latitude_deg = dmath::asin(std::clamp(c[1], -1.0, 1.0)) * 180.0 / pi;
+        region.info.longitude_deg = dmath::atan2(-c[2], c[0]) * 180.0 / pi;
+        region.info.map_hash = region.map->hash();
+        if (!file.empty()) {
+            std::error_code ec;
+            const auto bytes = std::filesystem::file_size(file, ec);
+            region.info.file_bytes = ec ? 0 : static_cast<std::size_t>(bytes);
+        }
+        region.info.milliseconds =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        out.push_back(std::move(region));
+    }
+    return out;
+}
+
+}  // namespace veach::space::detail

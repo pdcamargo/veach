@@ -31,6 +31,8 @@ struct NodeIR {
     const NodeType* type = nullptr;
     std::array<std::string, 3> inputs;  ///< what each port is wired to: a node id or a graph input name
     std::array<double, 6> values{};     ///< per op: see parse_params() in field_graph.cpp
+    std::array<std::string, 2> names;   ///< veach:map@1: the map and the channel
+    std::string seed_id;                ///< what seeds the node in place of its id ("seed"), empty: the id
     LengthUnit unit = LengthUnit::planet_m;
     PositionKind position = PositionKind::p_planet;  ///< of the "p" port, if any
 };

@@ -24,6 +24,7 @@
 #include <veach/space/scatter.hpp>
 #include <veach/space/sun.hpp>
 #include <veach/space/surface.hpp>
+#include <veach/space/walk.hpp>
 
 #include <algorithm>
 #include <charconv>
@@ -815,6 +816,16 @@ UniverseModule::UniverseModule(World& world) {
         .member(&FlightAssist::tau_near, "tau_near")
         .member(&FlightAssist::tau_cruise, "tau_cruise")
         .member(&FlightAssist::v_floor, "v_floor")
+        .member(&FlightAssist::orbit_thrust, "orbit_thrust")
+        .add<Scriptable>();
+    world.component<CharacterControl>()
+        .member(&CharacterControl::walk_speed, "walk_speed")
+        .member(&CharacterControl::run_speed, "run_speed")
+        .member(&CharacterControl::turn_rate, "turn_rate")
+        .member(&CharacterControl::face_rate, "face_rate")
+        .member(&CharacterControl::jump_speed, "jump_speed")
+        .member(&CharacterControl::camera_distance, "camera_distance")
+        .member(&CharacterControl::camera_height, "camera_height")
         .add<Scriptable>();
     world.component<Boardable>()
         .member(&Boardable::reach, "reach")

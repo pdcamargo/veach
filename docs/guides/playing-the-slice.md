@@ -27,30 +27,64 @@ around. `slice_s1_ground.luau` is the real size (6,371 km, 99 km of air).
 
 ## Controls
 
-The readout (top left) says where you are; the lines at the bottom show the main keys and, under them, what to do
-next. **F1** shows the full list on screen.
+The readout (top left) says where you are; the lines at the bottom show the keys for what you are doing now (flying,
+coasting in orbit, on foot) and, under them, what to do next. **F1** shows the full list for that mode on screen. In
+the window the cursor is captured for mouse look; Esc quits.
+
+**Flying** (on the ground, in the air, climbing out):
 
 | What | Keyboard | Gamepad |
 |---|---|---|
 | Engine on (hold) | Space | right trigger |
 | Up / down | R / F | right stick up / down |
-| Forward / back (walk on foot) | W / S | left stick up / down |
+| Forward / back | W / S | left stick up / down |
 | Slide left / right | A / D | left stick left / right |
 | Turn left / right | Q / E | right stick left / right |
 | Boost (hold, with the engine) | Left Shift | left shoulder |
 | Orbit drive (hold, above the air) | O | north button (Y / triangle) |
-| Get out / back in | X | south button (A / cross) |
-| Dig (on foot) | G | west button (X / square) |
+| Get out (landed) | X | south button (A / cross) |
 | Time faster / slower | Up / Down arrows | d-pad up / down |
 | Look around | mouse, or I / J / K / L | |
 | Look straight again | C | right stick click |
-| Controls list | F1 | view (back) |
-| Readout on / off | F2 | |
-| Quit | Esc | |
+
+**In orbit** (above the air with the engine off: the stick burns directly, Newtonian):
+
+| What | Keyboard | Gamepad |
+|---|---|---|
+| Burn prograde / retrograde (along the nose) | W / S | left stick up / down |
+| Burn radial out / in | R / F | right stick up / down |
+| Burn sideways | A / D | left stick left / right |
+| Turn left / right | Q / E | right stick left / right |
+| Pitch the nose up / down | T / G | d-pad right / left |
+| Boost the burn (hold, 4x) | Left Shift | left shoulder |
+| Circular orbit drive (hold) | O | north button (Y / triangle) |
+| Stop and go down | Space + F | right trigger + right stick down |
+| Look around the craft | mouse, or I / J / K / L | |
+| Wide view of the planet | V | left stick click |
+| Time faster / slower | Up / Down arrows | d-pad up / down |
+
+**On foot** (third person: you walk where the camera looks):
+
+| What | Keyboard | Gamepad |
+|---|---|---|
+| Walk forward / back | W / S | left stick up / down |
+| Step left / right | A / D | left stick left / right |
+| Look around (the walk follows the view) | mouse | right stick |
+| Turn left / right | Q / E | right stick left / right |
+| Run (hold) | Left Shift | left shoulder |
+| Jump | Space | east button (B / circle) |
+| Dig | G | west button (X / square) |
+| Get back in (by the craft) | X | south button (A / cross) |
+| Time faster / slower | Up / Down arrows | d-pad up / down |
+
+Everywhere: F1 the controls list (view / back on the pad), F2 the readout on or off, Esc quits.
 
 How the craft flies: with the engine on, the assist holds the craft still; the keys ask for a speed up, forward or
 sideways, and it closes on it (it allows more speed the higher you are). Release Space and the craft falls, or
-coasts in space.
+coasts in space, where the same keys burn the thrusters directly (10 m/s², 40 with the boost): W speeds up along the
+orbit and raises its far side, S slows and lowers it. The pilot walks like a third-person character: W goes where
+the camera looks and the pilot turns to face the way it walks; the mouse swings the camera around. Trees, boulders
+and big rocks are solid for the pilot and the craft; grass and small plants are not.
 
 ## Ground to orbit and back
 
@@ -59,15 +93,18 @@ coasts in space.
    faster. From the ground to two and a half times the top takes about 45 s at s = 0.1 and 70 s at s = 1.
 3. **Orbit:** turn (Q/E) to face where you want to go, hold O for a moment, then release O and Space. You coast in a
    circular orbit: the readout shows the orbital speed next to the circular one, and the apoapsis and periapsis (the
-   highest and lowest points of the orbit). Coasting in space, the camera pulls back to show the whole planet.
+   highest and lowest points of the orbit). Coasting, the camera stays around the craft with the planet below; move
+   the mouse to look around, V for the wide view of the whole planet. Burn with W/S (prograde, retrograde) and R/F
+   (radial) to change the orbit; the readout's apoapsis and periapsis follow.
 4. **Speed up time:** Up arrow, one step per press: 10x, 100x, 1,000x, 10,000x. The craft follows its orbit at that
    speed while the planet turns under it, day and night pass and the clouds move.
-5. **Come down:** Down arrow back to 1x, then hold Space and F. The craft drops into the air, slows at the top and
+5. **Come down:** Down arrow back to 1x, then hold Space and F (the hint line says so in orbit). The craft drops into the air, slows at the top and
    descends; keep F held and the assist brakes near the ground by itself (about 3.5 m/s at touchdown). From orbit to
    the ground takes about 70 s at s = 0.1 and 2 minutes at s = 1. Release Space once you are down: the readout says
    "landed".
-6. **Get out:** X. Walk with W/S and turn with Q/E; dig with G (three digs make a hole you can step into; more than
-   3 m from the last hole starts a new one). Walk back within about 7 m of the craft and press X to get back in.
+6. **Get out:** X. Walk with W/A/S/D where the camera looks (the mouse turns it), run with Shift, jump with Space;
+   dig with G (three digs make a hole you can step into; more than 3 m from the last hole starts a new one). Walk back
+   within about 7 m of the craft and press X to get back in.
 
 Time warp works on the ground, on foot (you walk in real time while the world runs fast) and coasting in an orbit
 above the air. While you fly under power or fall through the air it stays at 1x and the readout says why, for
@@ -83,7 +120,7 @@ picked when it starts, from the planet and the weather at that moment, so it is 
 | Script | Where you start | What to look at |
 |---|---|---|
 | `slice.luau` | Landed on flat land at 40°N, morning | pines, rocks and hills; take off from here |
-| `slice_orbit.luau` | Coasting in orbit, one planet radius up | the planet, its clouds and seas from space, the galaxy; F with Space to go down |
+| `slice_orbit.luau` | Coasting in orbit, one planet radius up | the planet, its clouds and seas from space (V: the wide view), the galaxy; burn with W/S, F with Space to go down |
 | `slice_s1_ground.luau` | Landed at s = 1 | the real-size planet: a flatter horizon, a longer climb |
 | `slice_meadow.luau` | In the equatorial grassland at a forest's edge, 10:00 local (the clock skips ahead) | dense grass under oaks and pines; hop up a few meters to see the meadows and forests |
 | `slice_coast.luau` | 50 m inland of the nearest shore, facing the sea | palms, the beach, waves and glint; fly out over the sea |
@@ -114,6 +151,7 @@ picked when it starts, from the planet and the weather at that moment, so it is 
 ## Known limits
 
 - The craft is a plain box and the pilot a small orange box.
+- Only trunks collide, up to 0.7 of a tree's height: a craft flying through a forest's crowns meets the trunks only.
 - Time warp never applies while flying under power (ADR 0125): there is no physics warp yet.
 - Only home and its moons have terrain; other planets are points of light. Landing on the moon is not in yet.
 - Frame rates (first performance pass, VCH-170, [findings](../research/spikes/perf/README.md)): a steady 60 fps in

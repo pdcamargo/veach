@@ -69,9 +69,9 @@ veach_add_shader(veach_render shaders/backdrop.slang ENTRIES backdrop_bake:compu
 veach_add_shader(veach_render shaders/backdrop_composite.slang ENTRIES backdrop_composite:compute)
 # The transparent stage's opaque copy (ADR 0110, realtime_renderer.cpp).
 veach_add_shader(veach_render shaders/transparent_copy.slang ENTRIES transparent_copy:compute)
-# The ocean's GPU side: the canonical band's grids, probes and the first surface (ADR 0110, ocean.cpp).
+# The ocean's GPU side: the waves' grids, foam, the rings' vertices, probes and the surface (ADR 0110, ADR 0111).
 veach_add_shader(veach_render shaders/ocean.slang
-    ENTRIES ocean_rows:compute ocean_columns:compute ocean_probe:compute ocean_vs:vertex ocean_fs:fragment
+    ENTRIES ocean_rows:compute ocean_columns:compute ocean_foam:compute ocean_displace:compute ocean_probe:compute ocean_vs:vertex ocean_fs:fragment
     INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/shaders/default_materials")
 # Particles: spawn, update, compaction and a counting sort with indirect arguments, then the draw (ADR 0116,
 # particles.cpp).

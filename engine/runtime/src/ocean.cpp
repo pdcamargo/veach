@@ -3,6 +3,11 @@
 #include <veach/runtime/ocean.hpp>
 
 #include <veach/core/hash.hpp>
+#include <veach/ecs/components.hpp>
+#include <veach/ecs/frames.hpp>
+#include <veach/ecs/services.hpp>
+#include <veach/ecs/transform.hpp>
+#include <veach/render/renderer.hpp>
 
 #include <algorithm>
 #include <bit>
@@ -14,12 +19,32 @@ namespace veach {
 namespace {
 
 constexpr double half_pi = 1.5707963267948966192313216916398;
+/// Higher than any crest of the canonical band (its Hs is 6.7 m at 20 m/s, about 15 m at the 40 m/s cap).
+constexpr double max_wave_height_m = 30.0;
 
 // The GPU evaluates the canonical bands as veach::water defines them.
 static_assert(render::ocean_band_grid[0] == water::canonical_bands[0].grid);
 static_assert(render::ocean_band_grid[1] == water::canonical_bands[1].grid);
 static_assert(render::ocean_band_radius[0] == water::canonical_bands[0].radius);
 static_assert(render::ocean_band_radius[1] == water::canonical_bands[1].radius);
+static_assert(render::ocean_band_grid[2] == water::visual_bands[0].grid);
+static_assert(render::ocean_band_grid[3] == water::visual_bands[1].grid);
+static_assert(render::ocean_band_radius[2] == water::visual_bands[0].radius);
+static_assert(render::ocean_band_radius[3] == water::visual_bands[1].radius);
+
+/// A band's waves, dense over |ix|, |iy| <= radius in (iy, ix) order, as the GPU reads them.
+std::vector<render::OceanWave> dense_waves(const water::BandSpectrum& band) {
+    const std::int32_t r = band.layout.radius;
+    const auto side = static_cast<std::size_t>(2 * r + 1);
+    std::vector<render::OceanWave> out(side * side);
+    for (const water::Wave& w : band.waves) {
+        render::OceanWave& g = out[static_cast<std::size_t>(w.iy + r) * side + static_cast<std::size_t>(w.ix + r)];
+        g.h0 = {static_cast<float>(w.h0.re), static_cast<float>(w.h0.im), static_cast<float>(w.h0_minus.re),
+                static_cast<float>(w.h0_minus.im)};
+        g.m = w.m;
+    }
+    return out;
+}
 
 std::uint64_t bits(double v) {
     return std::bit_cast<std::uint64_t>(v);
@@ -42,6 +67,7 @@ render::OceanFrame OceanFrames::build(const water::Ocean& ocean, const OceanView
     f.tick = view.tick;
     f.fraction = view.fraction;
     f.choppiness = static_cast<float>(d.waves.choppiness);
+    f.gravity = d.waves.gravity;
     f.blend_band_m = d.blend_band_m;
     f.sea_cells = d.sea_state.cells;
     for (std::uint32_t i = 0; i < water::chart_faces; ++i) {
@@ -81,8 +107,15 @@ render::OceanFrame OceanFrames::build(const water::Ocean& ocean, const OceanView
         }
     };
     touch(n);
+    // Waves are drawn only where a pixel can show them: within 8 km, or the camera's height, of the footpoint (at
+    // most a few sea-state cells at any scale); from higher than 30 km only the footpoint's sea state (its slopes are
+    // the glint's roughness). The rest of the rings is the same sea without the waves' displacement.
+    const double wave_reach = std::min(reach, std::max(8000.0, f.camera_height_m) / d.radius_m);
     for (const double fraction : {0.25, 0.5, 1.0}) {
-        const double theta = std::min(reach * fraction, 3.0);
+        if (f.camera_height_m > 30000.0) {
+            break;
+        }
+        const double theta = std::min(wave_reach * fraction, 3.0);
         for (int k = 0; k < 48; ++k) {
             const double phi = 6.283185307179586 * k / 48.0;
             touch(n * std::cos(theta) + (e1 * std::cos(phi) + e2 * std::sin(phi)) * std::sin(theta));
@@ -120,19 +153,32 @@ render::OceanFrame OceanFrames::build(const water::Ocean& ocean, const OceanView
         slot.weights = std::move(weights);
         const auto spectrum = ocean.spectrum(key);
         for (std::size_t b = 0; b < 2; ++b) {
-            const water::BandSpectrum& band = spectrum->bands.at(b);
-            const std::int32_t r = band.layout.radius;
-            const auto side = static_cast<std::size_t>(2 * r + 1);
-            std::vector<render::OceanWave>& out = slot.waves.at(b);
-            out.assign(side * side, {});
-            for (const water::Wave& w : band.waves) {
-                render::OceanWave& g =
-                    out[static_cast<std::size_t>(w.iy + r) * side + static_cast<std::size_t>(w.ix + r)];
-                g.h0 = {static_cast<float>(w.h0.re), static_cast<float>(w.h0.im), static_cast<float>(w.h0_minus.re),
-                        static_cast<float>(w.h0_minus.im)};
-                g.m = w.m;
-            }
+            slot.waves.at(b) = dense_waves(spectrum->bands.at(b));
         }
+        // The visual band, drawn once per sea state and kept (VCH-155 phase 5).
+        auto& visual = visual_[slot.key];
+        if (!visual.waves) {
+            const auto bands = water::draw_visual_bands(d.waves, key.face, spectrum->wind_speed, spectrum->wind_angle);
+            visual.waves = std::make_shared<const std::array<std::vector<render::OceanWave>, 2>>(
+                std::array<std::vector<render::OceanWave>, 2>{dense_waves(bands[0]), dense_waves(bands[1])});
+            double drawn = 0.0;
+            for (std::size_t b = 0; b < 2; ++b) {
+                visual.variance.at(b) = static_cast<float>(water::slope_variance(spectrum->bands.at(b)));
+                visual.variance.at(b + 2) = static_cast<float>(water::slope_variance(bands.at(b)));
+            }
+            for (std::size_t b = 0; b < 4; ++b) {
+                drawn += visual.variance.at(b);
+            }
+            visual.variance[4] =
+                static_cast<float>(std::max(water::total_slope_variance(spectrum->wind_speed) - drawn, 0.0));
+        }
+        visual.frame = frame_;
+        slot.visual = visual.waves;
+        slot.slope_variance = visual.variance;
+        slot.wind_speed = static_cast<float>(spectrum->wind_speed);
+        slot.wind_angle = static_cast<float>(spectrum->wind_angle);
+        slot.significant_height_m = static_cast<float>(spectrum->significant_height_m);
+        slot.peak_wavelength_m = static_cast<float>(spectrum->peak_wavelength_m);
         f.slots.push_back(std::move(slot));
     }
 
@@ -142,7 +188,11 @@ render::OceanFrame OceanFrames::build(const water::Ocean& ocean, const OceanView
     if (d.mask && d.mask->cells > 0) {
         const std::uint64_t h = d.mask->hash();
         if (!mask_ || h != mask_hash_) {
+            // Where water reaches, then the ground above sea level (float bits): the coastline seen from far away.
             auto reach_bits = std::make_shared<std::vector<std::uint32_t>>(d.mask->reach.begin(), d.mask->reach.end());
+            for (const float g : d.mask->ground_m) {
+                reach_bits->push_back(std::bit_cast<std::uint32_t>(g));
+            }
             mask_ = std::move(reach_bits);
             mask_hash_ = h;
         }
@@ -151,6 +201,9 @@ render::OceanFrame OceanFrames::build(const water::Ocean& ocean, const OceanView
         f.mask_key = mask_hash_;
     }
     f.probes = view.probes;
+    // Sea states not drawn for a while are let go.
+    ++frame_;
+    std::erase_if(visual_, [&](const auto& v) { return frame_ - v.second.frame > 600; });
     return f;
 }
 
@@ -189,6 +242,13 @@ void apply_camera_medium(const water::Ocean& ocean, const math::dvec3& camera_bo
     if (medium.kind == Medium::interior) {
         return;
     }
+    // Well above the still level no wave reaches the camera: the waves' grids (a few per sea state at the point, every
+    // tick) are not evaluated for nothing.
+    const double distance = std::sqrt(math::dot(camera_body_fixed, camera_body_fixed));
+    if (distance <= 0.0 ||
+        distance - ocean.desc().radius_m - ocean.tide_at(camera_body_fixed / distance, tick) > max_wave_height_m) {
+        return;
+    }
     const std::optional<double> height = ocean.height_at(camera_body_fixed, tick);
     if (!height) {
         return;
@@ -200,6 +260,90 @@ void apply_camera_medium(const water::Ocean& ocean, const math::dvec3& camera_bo
         medium.body = body_frame;
         medium.depth_m = static_cast<float>(depth);
     }
+}
+
+namespace {
+
+/// What OceanModule keeps between frames: each OceanBody's sea, rebuilt when its component changes.
+struct OceanBodies {
+    struct Entry {
+        std::uint64_t key = 0;
+        std::shared_ptr<const water::Ocean> ocean;
+    };
+    std::map<std::uint64_t, Entry> seas;
+    OceanFrames frames;
+};
+
+std::uint64_t key_of(const OceanBody& b) {
+    return veach::hash(bits(b.radius), bits(b.wind_speed), bits(b.wind_heading), static_cast<std::uint64_t>(b.seed),
+                       bits(b.gravity));
+}
+
+}  // namespace
+
+OceanModule::OceanModule(World& world) {
+    world.module<OceanModule>();
+    world.component<OceanBody>()
+        .member(&OceanBody::radius, "radius")
+        .member(&OceanBody::wind_speed, "wind_speed")
+        .member(&OceanBody::wind_heading, "wind_heading")
+        .member(&OceanBody::seed, "seed")
+        .member(&OceanBody::gravity, "gravity")
+        .add<Scriptable>();
+    auto* renderer = services(world).find<render::Renderer>();
+    if (renderer == nullptr) {
+        return;  // no renderer (a server): the component is only data
+    }
+    auto state = std::make_shared<OceanBodies>();
+    renderer->add_extractor("ocean_bodies", [state](const World& w, render::RenderWorld& out) {
+        if (out.views.empty()) {
+            return;
+        }
+        render::RenderView& view = out.views.front();
+        const std::int64_t tick = static_cast<std::int64_t>(w.get<Time>().fixed_step);
+        const Entity render_frame = out.space.frame != 0 ? Entity(w, out.space.frame) : Entity{};
+        bool drawn = false;
+        w.each([&](Entity e, const OceanBody& body, const FrameTransform& at) {
+            OceanBodies::Entry& entry = state->seas[e.id()];
+            const std::uint64_t key = key_of(body);
+            if (!entry.ocean || entry.key != key) {
+                water::OceanDesc d;
+                d.radius_m = std::max(body.radius, 1.0);
+                d.waves.seed = static_cast<std::uint64_t>(body.seed);
+                d.waves.gravity = body.gravity;
+                d.wind =
+                    std::make_shared<water::SteadyWind>(body.wind_speed, body.wind_heading * 3.14159265358979 / 180.0);
+                entry.ocean = std::make_shared<const water::Ocean>(std::move(d));
+                entry.key = key;
+            }
+            if (drawn) {
+                return;  // one sea per view
+            }
+            const Entity from = at.frame != 0 ? Entity(w, at.frame) : Entity{};
+            const Result<FramePose> pose = frame_pose(w, from, render_frame);
+            if (!pose) {
+                return;
+            }
+            // The body's center and axes in render space's frame; the camera in the body's (unrotated) frame.
+            const math::dvec3 center = pose->point(at.translation);
+            const math::dmat3 axes = pose->rotation * math::dmat3(math::mat3_cast(at.rotation()));
+            const math::dvec3 camera = out.space.origin + math::dvec3(view.position);
+            const math::dvec3 body_fixed = math::transpose(axes) * (camera - center);
+            if (math::length(body_fixed) > 64.0 * entry.ocean->desc().radius_m) {
+                return;
+            }
+            apply_camera_medium(*entry.ocean, body_fixed, tick, e.id(), view.medium);
+            render::OceanFrame frame = state->frames.build(*entry.ocean, {.camera_body_fixed = body_fixed,
+                                                                          .render_from_body = axes,
+                                                                          .camera_render = view.position,
+                                                                          .tick = tick,
+                                                                          .surface = e.id()});
+            w.each([&](const OceanLook& look) { frame.look = look; });
+            out.emplace<render::OceanFrame>(std::move(frame));
+            drawn = true;
+        });
+    });
+    renderer->add_feature(std::make_unique<render::OceanSurface>());
 }
 
 }  // namespace veach

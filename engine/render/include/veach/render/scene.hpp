@@ -196,6 +196,19 @@ struct SealedInterior {
     bool sealed = true;  ///< false: as if it were not there
 };
 
+/// On any one entity: how the ocean looks (docs/specs/visual-ocean/spec.md, ADR 0116). Visual only: the canonical
+/// sea (what floats and what physics reads) is not touched. None means the defaults. Scriptable.
+struct OceanLook {
+    float foam = 1.0f;        ///< whitecaps and surf foam, times this (0: none)
+    float foam_decay = 4.0f;  ///< seconds foam lasts after the wave that made it
+    float surf = 1.0f;        ///< the surf's breaking waves over shallow ground, times this (0: none)
+    float swash = 1.0f;       ///< how far the swash runs up the beach, times this (0: none)
+    float clarity = 1.0f;     ///< how far one sees into the water, times this
+    float sediment = 1.0f;    ///< the shallows' suspended sediment, times this
+    math::vec3 tint{1.0f};    ///< the water's own color (its backscatter), times this
+    bool shore = true;        ///< bake the ground near the camera for the shore effects (false: none)
+};
+
 /// On a camera entity: the sun shadows of the real-time renderer (docs/specs/sun-shadows/spec.md, ADR 0095). The
 /// brightest directional lights (`suns` of them, at most two) cast cascaded shadow maps from the camera out to
 /// `distance` meters, fading out over its last fifth; beyond it, and for every other light, geometry casts no shadow.

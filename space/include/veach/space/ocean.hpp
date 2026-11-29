@@ -16,17 +16,22 @@
 // level per region.
 
 #include <veach/core/error.hpp>
+#include <veach/render/ocean.hpp>
 #include <veach/space/biomes.hpp>
 #include <veach/space/realization.hpp>
 #include <veach/water/ocean.hpp>
 
+#include <array>
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <vector>
 
 namespace veach {
 class JobSystem;
-}
+class TaskGroup;
+}  // namespace veach
 
 namespace veach::space {
 
@@ -73,5 +78,41 @@ private:
 /// The same sea with another wind (the mask and the rest shared).
 [[nodiscard]] std::shared_ptr<const water::Ocean> with_wind(const water::Ocean& ocean,
                                                             std::shared_ptr<const water::WindField> wind);
+
+/// The shore map the visual ocean reads (render::OceanFrame::shore, visual tier): the generated ground around the
+/// camera on two squares, 1 km and 16 km across, baked on the job system. The first bake, and one for a camera that
+/// left a square, waits for its result (a run is the same every time); later ones, as the camera moves on, finish in
+/// the background and swap in. Nothing is baked from higher than the far square is wide.
+class ShoreMaps {
+public:
+    ShoreMaps();
+    ~ShoreMaps();
+    ShoreMaps(const ShoreMaps&) = delete;
+    ShoreMaps& operator=(const ShoreMaps&) = delete;
+    ShoreMaps(ShoreMaps&&) = delete;
+    ShoreMaps& operator=(ShoreMaps&&) = delete;
+
+    /// Fills `frame.shore` for a camera at `camera_body_fixed` over `body`'s terrain, with mean sea level at
+    /// `sea_radius` (m from the center). `jobs` may be null (bakes on the calling thread).
+    void update(const PlanetTerrain& terrain, const RealizedBody& body, double sea_radius,
+                const math::dvec3& camera_body_fixed, JobSystem* jobs, render::OceanFrame& frame);
+
+    static constexpr std::array<double, render::ocean_shore_levels> extents_m{1024.0, 16384.0};
+
+private:
+    struct Bake {
+        math::dvec3 center{0.0};
+        std::vector<float> ground;
+        std::unique_ptr<TaskGroup> group;
+        std::atomic<std::uint32_t> left{0};
+    };
+    struct Level {
+        render::OceanFrame::Shore shore;
+        std::unique_ptr<Bake> pending;
+    };
+    std::array<Level, render::ocean_shore_levels> levels_;
+    const PlanetTerrain* terrain_ = nullptr;
+    std::uint64_t serial_ = 0;
+};
 
 }  // namespace veach::space

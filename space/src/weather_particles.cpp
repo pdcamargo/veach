@@ -39,9 +39,9 @@ std::optional<BodyPlace> place_of(const World& world, const UniverseWorld& unive
 
 /// The canonical wind at a point of any frame (ADR 0112), in that frame's axes: the air's velocity there, so in an
 /// inertial frame the air turns with its body.
-class WeatherWind final : public WindSampler {
+class ParticleWeatherWind final : public WindSampler {
 public:
-    WeatherWind(const UniverseWorld& universe, Weather& weather) : universe_(&universe), weather_(&weather) {}
+    ParticleWeatherWind(const UniverseWorld& universe, Weather& weather) : universe_(&universe), weather_(&weather) {}
 
     [[nodiscard]] math::dvec3 wind_at(const World& world, Entity frame, const math::dvec3& position) const override {
         const std::optional<BodyPlace> place = place_of(world, *universe_, frame);
@@ -193,7 +193,7 @@ WeatherParticlesModule::WeatherParticlesModule(World& world) {
         return;
     }
     if (auto* particles = registry.find<ParticleSystem>()) {
-        particles->set_wind(std::make_shared<WeatherWind>(*universe, *weather));
+        particles->set_wind(std::make_shared<ParticleWeatherWind>(*universe, *weather));
     }
 
     world.system<WeatherParticles, const FrameTransform>("WeatherParticlesStep")

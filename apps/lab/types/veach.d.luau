@@ -165,6 +165,23 @@ export type FrameSpin = {
 	rate: number,
 	phase: number,
 }
+export type OceanBody = {
+	radius: number,
+	wind_speed: number,
+	wind_heading: number,
+	seed: number,
+	gravity: number,
+}
+export type OceanLook = {
+	foam: number,
+	foam_decay: number,
+	surf: number,
+	swash: number,
+	clarity: number,
+	sediment: number,
+	tint: vector,
+	shore: boolean,
+}
 export type Orrery = {
 	system: string,
 	scale: number,
@@ -450,6 +467,8 @@ export type Veach = {
 		read DarkAdaptation: Component<DarkAdaptation>,
 		read DirectionalLight: Component<DirectionalLight>,
 		read FrameSpin: Component<FrameSpin>,
+		read OceanBody: Component<OceanBody>,
+		read OceanLook: Component<OceanLook>,
 		read Orrery: Component<Orrery>,
 		read ParticleBurst: Component<ParticleBurst>,
 		read ParticleCollision: Component<ParticleCollision>,

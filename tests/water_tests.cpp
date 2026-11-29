@@ -844,6 +844,26 @@ TEST_CASE(
     CHECK(warm.absorption.z < cold.absorption.z);
 }
 
+TEST_CASE("[visual_ocean.AC10] whitecaps cover as much of the sea as Monahan's coverage at the wind") {
+    // None in a light air, about 1 % at 10 m/s, a tenth in a gale (Monahan and O'Muircheartaigh 1980).
+    CHECK(render::ocean_whitecap_coverage(0.0f) == 0.0f);
+    CHECK(render::ocean_whitecap_coverage(3.0f) < 2e-4f);
+    CHECK(render::ocean_whitecap_coverage(10.0f) == doctest::Approx(0.0099).epsilon(0.02));
+    CHECK(render::ocean_whitecap_coverage(20.0f) == doctest::Approx(0.105).epsilon(0.02));
+    float last = 0.0f;
+    for (float u = 1.0f; u <= 40.0f; u += 1.0f) {
+        const float w = render::ocean_whitecap_coverage(u);
+        CHECK(w >= last);
+        CHECK(w <= 0.25f);
+        last = w;
+    }
+    // The compression a crest must pass, in standard deviations, for that share of the sea to break.
+    CHECK(render::ocean_upper_quantile(0.5f) == doctest::Approx(0.0).epsilon(1e-3));
+    CHECK(render::ocean_upper_quantile(0.158655f) == doctest::Approx(1.0).epsilon(1e-3));
+    CHECK(render::ocean_upper_quantile(0.0227501f) == doctest::Approx(2.0).epsilon(1e-3));
+    CHECK(render::ocean_upper_quantile(0.0013499f) == doctest::Approx(3.0).epsilon(1e-3));
+}
+
 TEST_CASE(
     "[visual_ocean.AC5] the shore map holds the ground around the "
     "camera, the terrain's own surface") {

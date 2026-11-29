@@ -127,3 +127,4 @@ An ADR records one decision: the context, what we chose, what it costs, and what
 | 0114 | [Canyon systems from a drainage network, mountain chains from a valley network, chunks sample a program specialized to their box](0114-canyon-systems-mountain-chains-and-chunk-programs.md) | Accepted |
 | 0115 | [Moons by how they form (S1 v2); seas by the share of the surface they cover, and altitude above sea level](0115-moons-by-formation-and-seas-by-cover.md) | Accepted |
 | 0116 | [The visual ocean: optics from where the water is, the shore from the terrain near the camera, surf and swash on depth, detail by footprint](0116-visual-ocean.md) | Accepted |
+| 0119 | [Amendments to the visual ocean: Cox and Munk's Gaussian glint, ripples near the camera, whitecaps by coverage, a refracted path and caustics](0119-ocean-look-amendments.md) | Accepted |

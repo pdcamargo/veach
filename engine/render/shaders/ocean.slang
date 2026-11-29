@@ -7,15 +7,16 @@
 //                              sums for the canonical bands), into grids of displacement and slope, velocity and
 //                              slope, and the displacement's Jacobian. The canonical bands per sea state (slot); the
 //                              visual bands once, for the local sea: the slots' spectra weighted as at the camera
-//   ocean_foam                 foam in the local sea's band grids: where the waves fold (the Jacobian below a bias),
-//                              kept and decaying from frame to frame, drifting a little with the water
+//   ocean_foam                 foam in the local sea's band grids: on the most compressed crests (the Jacobian), as
+//                              many as break at the wind (Monahan's whitecap coverage), kept and decaying from frame
+//                              to frame, drifting a little with the water
 //   ocean_probe                the displacement at given directions, read back by tests (water.AC10)
 //   ocean_displace             every vertex of the rings: the canonical displacement (Catmull-Rom, as the CPU), the
 //                              visual band's long end near the camera, and the shore: shoaling, surf, the swash sheet
 //   ocean_vs, ocean_fs         the rings from ocean_displace's vertices; the water's light: Fresnel reflection of the
-//                              sky and the sun's glint widened by the slopes too small to draw, refraction of the
-//                              opaque image through water that absorbs and scatters by its depth, foam, swash and
-//                              wet sand on the beach
+//                              sky and the sun's glint (Cox and Munk's Gaussian slopes, ripples drawn near the camera),
+//                              refraction of the opaque image through water that absorbs and scatters by its depth,
+//                              caustics on shallow bottoms, foam (whitecaps aging into streaks), swash and wet sand
 //
 // Layouts match render::OceanParams, OceanConstants, OceanWave and OceanFace (src/ocean.cpp).
 
@@ -97,6 +98,7 @@ struct OceanConstants {
     float4 shore_e1[2];
     float4 shore_e2[2];
     float4 look;  ///< OceanLook: x foam, y surf, z swash (folded into sea.w too), w clarity
+    float4 foam;  ///< whitecaps: the compression's standard deviation in bands 0, 1 (xy), where each breaks (zw, in them)
 };
 
 struct OceanParams {
@@ -346,9 +348,11 @@ void ocean_foam(uint3 id: SV_DispatchThreadID) {
         }
     }
     const float det = (1.0 + jac.x) * (1.0 + jac.y) - jac.z * jac.z;
-    // Whitecaps where the surface folds; the long band breaks a little before it folds, the short one only folded.
-    const float bias = b == 0 ? 0.55 : 0.35;
-    const float fresh = saturate((bias - det) * (b == 0 ? 2.5 : 1.6));
+    // Whitecaps on the most compressed crests: as many as break at this wind (Monahan's coverage, c.foam), so a
+    // gale whitens a tenth of its crests and a breeze a few, never the whole sea. Fresh foam is 1 and decays.
+    const float sigma = max(b == 0 ? c.foam.x : c.foam.y, 1e-5);
+    const float z = (1.0 - det) / sigma;
+    const float fresh = saturate((z - (b == 0 ? c.foam.z : c.foam.w)) * 1.25);
     const float dt = c.time.w;
     // Advected a little: with the water's orbital motion and a drift of 3 % of the wind.
     const float2 drift = velocity + 0.03 * c.local.w * float2(cos(c.local.x), sin(c.local.x));
@@ -921,6 +925,47 @@ float water_fresnel(float cos_theta) {
     return 0.02 + 0.98 * m2 * m2 * m;
 }
 
+/// Smith's Λ for Gaussian slopes of variance `variance` along a direction at `cos_theta` from the normal (Walter et
+/// al. 2007's rational fit for Beckmann).
+float beckmann_lambda(float cos_theta, float variance) {
+    const float c = clamp(cos_theta, 1e-4, 1.0);
+    const float tan_theta = sqrt(max(1.0 - c * c, 0.0)) / c;
+    const float a = 1.0 / max(sqrt(2.0 * variance) * tan_theta, 1e-6);
+    return a >= 1.6 ? 0.0 : (1.0 - 1.259 * a + 0.396 * a * a) / (3.535 * a + 2.181 * a * a);
+}
+
+/// The sun's glint off the slopes no band draws at this pixel (f × cos, per unit irradiance): Cox and Munk's Gaussian
+/// distribution of slopes, wider along the wind than across it, around the drawn normal `n`. Gaussian, not GGX: GGX's
+/// long tail lit the whole sea grey in a gale, where Cox and Munk's photographs show a glitter path with dark water
+/// beside it.
+float glint_brdf(float3 n, float3 v, float3 l, float3 wind, float upwind_variance, float crosswind_variance) {
+    const float n_dot_l = dot(n, l);
+    const float n_dot_v = dot(n, v);
+    if (n_dot_l <= 0.0 || n_dot_v <= 0.0) {
+        return 0.0;
+    }
+    const float3 h = normalize(v + l);
+    const float n_dot_h = dot(n, h);
+    if (n_dot_h <= 1e-3) {
+        return 0.0;
+    }
+    float3 u = wind - n * dot(wind, n);
+    u = dot(u, u) > 1e-8 ? normalize(u) : frame_of(n).t;
+    const float3 w = cross(n, u);
+    // The facet's slopes along and across the wind.
+    const float su = -dot(h, u) / n_dot_h;
+    const float sw = -dot(h, w) / n_dot_h;
+    const float p = exp(-0.5 * (su * su / upwind_variance + sw * sw / crosswind_variance)) /
+                    (two_pi * sqrt(upwind_variance * crosswind_variance));
+    const float cos2 = n_dot_h * n_dot_h;
+    const float d = p / (cos2 * cos2);
+    // Masking by the slopes' variance in each direction's plane.
+    const float mean_variance = 0.5 * (upwind_variance + crosswind_variance);
+    const float g = 1.0 / (1.0 + beckmann_lambda(n_dot_v, mean_variance) + beckmann_lambda(n_dot_l, mean_variance));
+    const float f = water_fresnel(dot(v, h));
+    return d * g * f / (4.0 * n_dot_v);
+}
+
 /// The foam's look: patches with holes, in [0, 1], at band 1's chart meters (wraps with its patch).
 float foam_pattern(float2 x, float footprint) {
     const float2 p = x / 85.0;
@@ -929,6 +974,67 @@ float foam_pattern(float2 x, float footprint) {
     const float fine = 1.0 - smoothstep(0.05, 0.2, footprint);
     v += (ocean_noise(p * 512.0 + 7.7, 512u) - 0.5) * 0.4 * fine;
     return lerp(0.55, v, 1.0 - smoothstep(0.3, 2.0, footprint));
+}
+
+/// Value noise in [0, 1] whose lattice wraps every `period.x` cells along x and `period.y` along y.
+float ocean_noise2(float2 p, uint2 period) {
+    const float2 f = floor(p);
+    const float2 t = p - f;
+    const float2 s = t * t * (3.0 - 2.0 * t);
+    const int2 i = int2(f);
+    const int2 n = int2(period);
+    float v[4];
+    for (uint k = 0; k < 4; ++k) {
+        const int2 corner = i + int2(int(k & 1u), int(k >> 1));
+        const uint2 w = uint2((corner % n + n) % n);
+        v[k] = float(ocean_hash(w + uint2(0u, 7919u)) & 0xFFFFu) / 65535.0;
+    }
+    return lerp(lerp(v[0], v[1], s.x), lerp(v[2], v[3], s.x), s.y);
+}
+
+/// Old foam drawn out along the wind: streaks some meters long and decimeters wide, in [0, 1], at band 1's chart
+/// meters. The wind's direction is rounded to whole lattice steps (a, b) so the pattern still wraps with the patch.
+float foam_streaks(float2 x, float wind_angle, float footprint) {
+    const float2 d = round(float2(cos(wind_angle), sin(wind_angle)) * 4.0);
+    const float2 p = x / 85.0;
+    const float u = dot(p, d);                   // along the wind: whole cells a patch
+    const float v = dot(p, float2(-d.y, d.x));   // across it
+    float s = ocean_noise2(float2(u * 2.0, v * 24.0), uint2(2u, 24u)) * 0.65;
+    s += ocean_noise2(float2(u * 8.0, v * 96.0) + 0.37, uint2(8u, 96u)) * 0.35;
+    const float fine = 1.0 - smoothstep(0.02, 0.1, footprint);
+    s = lerp(0.5, s, 1.0 - smoothstep(0.15, 1.0, footprint));
+    s += (ocean_noise2(float2(u * 32.0, v * 256.0) + 0.71, uint2(32u, 256u)) - 0.5) * 0.25 * fine;
+    return s;
+}
+
+/// The Laplacian of band 3's surface (1/m) at band 3 texel coordinates `t`: from its slopes, by central differences.
+float band3_laplacian(float2 t) {
+    const float texel = band_size[3] / float(band_grid[3]);
+    const float sx1 = foam_bilinear(3, t.x + 1.0, t.y).y;
+    const float sx0 = foam_bilinear(3, t.x - 1.0, t.y).y;
+    const float sy1 = foam_bilinear(3, t.x, t.y + 1.0).z;
+    const float sy0 = foam_bilinear(3, t.x, t.y - 1.0).z;
+    return (sx1 - sx0 + sy1 - sy0) / (2.0 * texel);
+}
+
+/// How much the waves above focus the sun on a bottom point `depth` m down (1: as on flat water). Each crest is a
+/// lens of focal length n / ((n - 1) κ), κ = -∇²h: the light is 1 / |1 - depth (n - 1) κ / n| (Jacobian of the
+/// refracted rays). Band 3 and its first ripple octave (ocean_fs), at the surface point the sun's refracted ray
+/// crossed: `x3` the pixel's band 3 chart meters, `offset` render-space from the surface pixel to the bottom point.
+float caustics(OceanConstants c, float2 x3, float3 ex, float3 ey, float3 up, float3 offset, float3 sun, float depth) {
+    float2 x = x3 + float2(dot(offset, ex), dot(offset, ey));
+    const float3 across = sun - up * dot(sun, up);
+    const float sin_t = length(across) / 1.333;
+    if (sin_t > 1e-4) {
+        const float3 toward = across / length(across);
+        x += float2(dot(toward, ex), dot(toward, ey)) * depth * sin_t / sqrt(1.0 - sin_t * sin_t);
+    }
+    float laplacian = band3_laplacian(frac(x / band_size[3]) * float(band_grid[3]) + 0.5);
+    const float2 ab = float2(3.0, 2.0);  // ocean_fs's first ripple octave: band 3 at (3, 2)
+    const float gain = min(sqrt(0.4 * c.sea.x / max(c.slope_variance.w, 1e-6)), 4.0);
+    const float2 xr = float2(ab.x * x.x - ab.y * x.y, ab.y * x.x + ab.x * x.y);
+    laplacian += band3_laplacian(frac(xr / band_size[3]) * float(band_grid[3]) + 0.5) * length(ab) * gain;
+    return clamp(1.0 / max(abs(1.0 + 0.248 * depth * laplacian), 0.2), 0.0, 3.0);
 }
 
 /// Render-space position of a pixel at reverse-Z depth `z`.
@@ -990,6 +1096,32 @@ OceanOut ocean_fs(OceanVertex in) {
     if (detail3 > 0.0) {
         visual_slope += foam_bilinear(3, t3.x, t3.y).yz * detail3;
     }
+    // Ripples: most of the slope variance is in waves shorter than any band (Cox and Munk's total less the drawn
+    // bands, c.sea.x). Near the camera, where a pixel is small enough to see them, band 3 drawn again at two smaller
+    // scales stands in for them, turned so they do not line up with it and scaled to carry most of that variance, so
+    // the sun breaks into glints there instead of a smooth haze. Further away they are roughness again.
+    float ripple_variance = 0.0;
+    {
+        const float source = max(c.slope_variance.w, 1e-6);
+        // Integer rotations and scales (a, b): the scaled chart still wraps with band 3's patch.
+        const int2 steps[2] = { int2(3, 2), int2(12, -5) };
+        const float shares[2] = { 0.4, 0.35 };
+        for (uint o = 0; o < 2; ++o) {
+            const float2 ab = float2(steps[o]);
+            const float scale = length(ab);
+            const float seen = 1.0 - smoothstep(0.08, 0.35, footprint * scale / band_shortest[3]);
+            if (seen <= 0.0) {
+                continue;
+            }
+            const float gain = min(sqrt(shares[o] * c.sea.x / source), 4.0);
+            const float2 xr = float2(ab.x * x3.x - ab.y * x3.y, ab.y * x3.x + ab.x * x3.y);
+            const float2 tr = frac(xr / band_size[3]) * float(band_grid[3]) + 0.5;
+            const float2 sr = foam_bilinear(3, tr.x, tr.y).yz;
+            // The slope of h(M x) / |M|: Mᵀ ∇h / |M|.
+            visual_slope += float2(ab.x * sr.x + ab.y * sr.y, -ab.y * sr.x + ab.x * sr.y) / scale * gain * seen;
+            ripple_variance += gain * gain * source * seen;
+        }
+    }
     float4 local0 = float4(0.0, 0.0, 0.0, 0.0);  // bands 0 and 1: foam and slopes, read once
     float4 local1 = float4(0.0, 0.0, 0.0, 0.0);
     local0 = foam_bilinear(0, t0.x, t0.y);
@@ -1010,7 +1142,8 @@ OceanOut ocean_fs(OceanVertex in) {
     const float calm = 1.0 - 0.85 * swash;  // the swash sheet is thin: its short waves are small
     float3 normal = normalize(in.normal.xyz - (ex * visual_slope.x + ey * visual_slope.y) * calm);
     normal = normalize(lerp(normal, up_render, swash * 0.7));
-    const float unresolved = c.sea.x + unresolved_long + c.slope_variance.z * (1.0 - detail2) +
+    const float unresolved = max(c.sea.x - ripple_variance, 0.15 * c.sea.x) + unresolved_long +
+                             c.slope_variance.z * (1.0 - detail2) +
                              c.slope_variance.w * (1.0 - detail3);
     const float alpha = clamp(sqrt(2.0 * unresolved), 0.025, 0.5);
     const float n_dot_v_raw = dot(normal, view);
@@ -1027,6 +1160,7 @@ OceanOut ocean_fs(OceanVertex in) {
     float bottom_depth = 1e4; // that point's depth below the still level, m
     float ground_here = -1e4; // the ground behind this pixel, above the still level (the beach)
     float3 behind_point = p;
+    float3 bottom_point = p;  // what the refracted view reaches
     if (have_copy) {
         const Texture2D<float> depth_tex = params.opaque_depth;
         const Texture2D<float4> color_tex = params.opaque_radiance;
@@ -1061,7 +1195,13 @@ OceanOut ocean_fs(OceanVertex in) {
         bottom = max((bottom - air.rgb) / max(air.a, 1e-3), float3(0.0, 0.0, 0.0));
         if (z > 0.0) {
             const float3 q = unproject(c, ruv, z);
-            path = length(q - p);
+            bottom_point = q;
+            // Through the water the view bends toward the vertical (Snell, n = 1.333): the path to the bottom is its
+            // depth under the surface over the refracted ray's cosine, much shorter than along the view at a grazing
+            // look. Measured along the view, shallow water seen from eye height turned milky a few meters out.
+            const float cos_i = saturate(dot(view, up_render));
+            const float cos_t = sqrt(1.0 - (1.0 - cos_i * cos_i) / 1.7769);
+            path = min(length(q - p), max(dot(p - q, up_render), 0.0) / cos_t);
             const float3 fq = q - c.footpoint.xyz;
             bottom_depth = max(tide - (dot(fq, footpoint_up) + dot(fq, fq) / (2.0 * radius)), 0.0);
         }
@@ -1102,20 +1242,12 @@ OceanOut ocean_fs(OceanVertex in) {
     }
 
     // ---- the light on the surface: the sun's glint and the sky's reflection.
-    SurfaceSample s;
-    s.base_color = float3(0.0, 0.0, 0.0);
-    s.alpha = 1.0;
-    s.normal = normal;
-    s.metallic = 0.0;
-    s.roughness = sqrt(alpha);
-    s.emission = float3(0.0, 0.0, 0.0);
-    const Frame frame = frame_of(normal);
-    const float3 v = frame.to_local(view);
-    Brdf b = brdf_of(s, max(v.z, 1e-4));
-    b.f0 = float3(0.02, 0.02, 0.02);
-    b.diffuse = float3(0.0, 0.0, 0.0);
+    const float3 wind = ex * cos(c.local.x) + ey * sin(c.local.x);
+    // Cox and Munk: of the slope variance, about 0.62 is along the wind and 0.38 across it.
+    const float glint_variance = max(unresolved, 4e-4);  // the total: the mean square slope
     float3 glint = float3(0.0, 0.0, 0.0);
     float3 sun_irradiance = float3(0.0, 0.0, 0.0);  // on a level surface: what lights the water's inside
+    float3 sun_on_face = float3(0.0, 0.0, 0.0);     // on the wave's face here: what lights the foam
     // No sun shadow maps on the water yet: they are fitted to the opaque depth before the transparent stage.
     // TODO(VCH-155): fit the cascades' receivers to forward surfaces too, then call light_shadow here.
     for (uint i = 0; i < params.light_count; ++i) {
@@ -1127,10 +1259,8 @@ OceanOut ocean_fs(OceanVertex in) {
             irradiance = sky_light_irradiance(sky, veach_scene.lights[i], p, origin, l);
         }
         sun_irradiance += irradiance * max(dot(up_render, l), 0.0);
-        if (dot(normal, l) > 0.0) {
-            float pdf;
-            glint += irradiance * brdf_eval(b, v, frame.to_local(l), pdf);
-        }
+        sun_on_face += irradiance * saturate(dot(normal, l) * 0.8 + 0.2);  // foam scatters some light round
+        glint += irradiance * glint_brdf(normal, view, l, wind, glint_variance * 0.62, glint_variance * 0.38);
     }
     // The sky in the mirror direction, kept above the horizon (a sea never mirrors the ground below it), blended to the
     // sky's pre-filtered light as the slopes widen the lobe.
@@ -1172,19 +1302,36 @@ OceanOut ocean_fs(OceanVertex in) {
     const float3 deep = 0.33 * backscatter / (c.absorption.xyz + backscatter) * down;
     // Wet ground is darker: what is under water, and the sand the swash just left.
     const float wet_dark = 0.5;
-    const float3 seen_bottom = bottom * wet_dark;
+    float3 seen_bottom = bottom * wet_dark;
+    // Caustics: the short waves focus the sun on the bottom of shallow water into a net of bright lines.
+    const float bottom_seen = luminance(through);
+    if (bottom_seen > 0.02 && bottom_depth < 12.0 && footprint < 0.15) {
+        const float sun_share = luminance(sun_irradiance) / max(luminance(sun_irradiance) + ocean_pi * luminance(sky_down), 1e-6);
+        const float focus = caustics(c, x3, ex, ey, up_render, bottom_point - p, sun, bottom_depth);
+        const float fade = (1.0 - smoothstep(0.03, 0.15, footprint)) * (1.0 - smoothstep(4.0, 12.0, bottom_depth)) *
+                           smoothstep(0.02, 0.15, bottom_depth) * (1.0 - swash * (1.0 - covered));
+        seen_bottom *= lerp(1.0, focus, sun_share * fade);
+    }
     float3 inside = seen_bottom * through + deep * (1.0 - along);
     // Light through the crests: thin water lit from behind by the sun (Atlas's approximation).
     const float crest = saturate(in.world.w / max(c.local.y, 0.2));
     const float toward_sun = pow(saturate(dot(-view, sun) * 0.5 + 0.5), 4.0);
     inside += float3(0.1, 0.55, 0.5) * crest * crest * toward_sun * sun_irradiance * 0.006 * (1.0 - swash);
 
-    // ---- foam: whitecaps from the folding (the foam grids), the surf's breaking crests, the swash's front.
+    // ---- foam: whitecaps on the most compressed crests (the foam grids), the surf's breaking crests, the swash's front.
     float foam = 0.0;
     {
-        const float f0 = local0.x;
-        const float f1 = local1.x;
-        const float whitecaps = saturate(f0 + f1 * 0.8) * (1.0 - swash);
+        // 1 where a crest breaks now, decaying since (ocean_foam). Read where the grids' texels cannot show: a little
+        // off, by a noise a meter across, so a patch never takes the bilinear grid's diamond shape.
+        float whitecaps = saturate(max(local0.x, local1.x));
+        if (whitecaps > 0.0 && footprint < 1.0) {
+            const float2 cells = x1 / 85.0 * 64.0;
+            const float2 warp = float2(ocean_noise(cells, 64u), ocean_noise(cells + 31.7, 64u)) - 0.5;
+            const float2 w0 = t0 + warp * (1.6 / (band_size[0] / float(band_grid[0])));
+            const float2 w1 = t1 + warp * (1.6 / (band_size[1] / float(band_grid[1])));
+            whitecaps = saturate(max(foam_bilinear(0, w0.x, w0.y).x, foam_bilinear(1, w1.x, w1.y).x));
+        }
+        whitecaps *= 1.0 - swash;
         float breaking = 0.0;
         if (surf_zone > 0.0) {
             const float depth = in.chart.z;
@@ -1204,12 +1351,25 @@ OceanOut ocean_fs(OceanVertex in) {
         }
         // The swash sheet carries foam lace, most of it near the front.
         const float lace = swash * covered * (0.3 + 0.35 * exp(-max(front - ground_here, 0.0) * 8.0));
-        const float coverage = saturate(max(max(whitecaps, breaking), max(front_foam, lace)) * c.look.x);
-        const float pattern = coverage > 0.004 ? foam_pattern(x1, footprint) : 0.0;
-        foam = saturate((pattern - (1.0 - coverage)) * 2.5) * (0.4 + 0.6 * coverage);
+        const float coverage = saturate(max(max(breaking, front_foam), lace) * c.look.x);
+        const float pattern = coverage > 0.004 || whitecaps > 0.004 ? foam_pattern(x1, footprint) : 0.0;
+        // Bubbles and holes: foam is never flat white.
+        const float grain = footprint < 0.2 && (coverage > 0.004 || whitecaps > 0.004) ? ocean_noise(x1 / 85.0 * 1024.0, 1024u) : 0.5;
+        foam = saturate((pattern - (1.0 - coverage)) * 2.0) * (0.4 + 0.6 * coverage) * lerp(0.8, 1.0, grain);
         foam = max(foam, front_foam * 0.85 * smoothstep(0.25, 0.6, pattern));
+        if (whitecaps > 0.004) {
+            // A fresh cap is dense and white; as it ages it thins into lace and, in a strong wind, into streaks along
+            // the wind, then goes.
+            const float streaky = saturate(1.3 - 1.6 * whitecaps) * smoothstep(7.0, 15.0, c.local.w);
+            const float shape = streaky > 0.0 ? lerp(pattern, foam_streaks(x1, c.local.x, footprint), streaky) : pattern;
+            // Old foam stays visible as thin lace longer than its value says (it is a film, not a cap).
+            const float age = sqrt(whitecaps);
+            const float threshold = 0.95 - 0.8 * age;
+            const float cap = smoothstep(threshold - 0.1, threshold + 0.1, shape) * (0.3 + 0.7 * whitecaps);
+            foam = max(foam, cap * lerp(0.75, 1.0, grain));
+        }
     }
-    const float3 foam_light = 0.85 * down;
+    const float3 foam_light = 0.85 * (sky_down + sun_on_face / ocean_pi);
 
     const float3 water = glint + reflected * fresnel + inside * (1.0 - fresnel);
     float3 light = lerp(water, foam_light, foam);

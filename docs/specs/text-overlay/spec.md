@@ -98,7 +98,8 @@ Over MCP: `set_component { entity = "hud", component = "ScreenText", value = { t
   dropped; the degree sign has its glyph, every other code point and invalid byte one box; text with no characters
   lays out nothing.
 - **text.AC4** — `ScreenText` is reflected and Scriptable: set from Luau with the anchor by name (missing fields take
-  their defaults), read back in Luau, and read and written over MCP.
+  their defaults), read back in Luau, and read and written over MCP. It is `DisplayOnly`: changing it leaves the
+  replay's simulation hash alone.
 - **text.AC5** — An overlay registered before another feature still records after it; on the null RHI the
   "text overlay" pass is recorded with its reads declared and no error logged, blocks are extracted in entity-id order
   without hidden ones, no pass is recorded with nothing to draw, and the engine registers the feature in every app.

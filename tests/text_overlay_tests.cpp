@@ -9,6 +9,7 @@
 #include <veach/render/renderer.hpp>
 #include <veach/render/text.hpp>
 #include <veach/runtime/mcp_server.hpp>
+#include <veach/runtime/replay.hpp>
 #include <veach/veach.hpp>
 
 #include <doctest/doctest.h>
@@ -228,7 +229,7 @@ TEST_CASE("[text.AC3] lines, alignment, spaces, the degree sign and unknown char
     }
 }
 
-TEST_CASE("[text.AC4] ScreenText is reflected and Scriptable: set from Luau, read and written over MCP") {
+TEST_CASE("[text.AC4] ScreenText is reflected and Scriptable: set from Luau, read and written over MCP, display only") {
     test::TempProject project("text-overlay");
     project.write("veach.project.json", R"({"name": "text-overlay"})");
     project.write("main.luau", R"(--!strict
@@ -282,6 +283,14 @@ veach.spawn("hidden"):set(c.ScreenText, { text = "x", visible = false })
     CHECK(hud.get<ScreenText>().text == "LANDED");
     CHECK(hud.get<ScreenText>().anchor == TextAnchor::bottom);
     CHECK(hud.get<ScreenText>().scale == 3.0f);
+
+    // DisplayOnly: a HUD's text (with the frame time in it, say) is not simulation state, so a recording replays.
+    const StateHash before = simulation_hash(engine.world());
+    hud.set(ScreenText{.text = "16.7 ms"});
+    CHECK(simulation_hash(engine.world()).total == before.total);
+    for (const auto& [name, hash] : before.components) {
+        CHECK(name.find("ScreenText") == std::string::npos);
+    }
 }
 
 TEST_CASE("[text.AC5] overlays record after every other feature, and the pass runs on the null RHI") {

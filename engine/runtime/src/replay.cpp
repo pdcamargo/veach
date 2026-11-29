@@ -48,7 +48,7 @@ nlohmann::json event_json(const PlatformEvent& e) {
 StateHash simulation_hash(const World& world) {
     std::vector<std::pair<std::string, ecs::entity_t>> types;
     world.each([&](Entity e, const flecs::Component& c) {
-        if (c.size > 0 && e.has<Scriptable>()) {
+        if (c.size > 0 && e.has<Scriptable>() && !e.has<DisplayOnly>()) {
             types.emplace_back(e.path("::", "").c_str(), e.id());
         }
     });

@@ -73,6 +73,7 @@ CoreModule::CoreModule(World& world) {
     }
 
     world.component<Scriptable>();
+    world.component<DisplayOnly>();
     world.component<Optional>();
 
     world.component<Time>()

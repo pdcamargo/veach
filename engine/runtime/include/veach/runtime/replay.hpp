@@ -52,7 +52,8 @@ struct ReplayLog {
     std::vector<ReplayFrame> frames;
 };
 
-/// FNV-1a over every entity's Scriptable components, serialized through reflection, in entity order.
+/// FNV-1a over every entity's Scriptable components (but DisplayOnly ones), serialized through reflection, in entity
+/// order.
 [[nodiscard]] StateHash simulation_hash(const World& world);
 
 /// Reads a whole recording; replay.invalid on anything it cannot use.

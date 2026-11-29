@@ -33,6 +33,11 @@ struct Random {
 ///   world.component<Spin>().member(&Spin::speed, "speed").add<veach::Scriptable>();
 struct Scriptable {};
 
+/// Tag on a component type: what it holds is for display only (a HUD's text with the frame time, say), never
+/// simulation state, so record/replay leaves it out of the simulation hash (docs/specs/record-replay/spec.md).
+///   world.component<ScreenText>()...add<veach::Scriptable>().add<veach::DisplayOnly>();
+struct DisplayOnly {};
+
 /// The core ECS module: phases' companion components (Time, Random) and
 /// reflection for std::string and veach::math types. Imported by the engine.
 struct CoreModule {

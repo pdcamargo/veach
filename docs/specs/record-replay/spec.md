@@ -35,7 +35,7 @@ and the per-frame hash proves it was repeated. Roadmap: VISION item 3 (agents in
   events and steps, and ignores the OS's input and resize events (it still honors quit and close). Headless or
   windowed.
 - The state hash is FNV-1a over every entity's Scriptable components, serialized through reflection, in entity
-  order. A mismatch logs `replay.diverged` with the frame and the first component that differs (by comparing
+  order; component types tagged `DisplayOnly` (a HUD's `ScreenText`, which may show the frame time) are left out. A mismatch logs `replay.diverged` with the frame and the first component that differs (by comparing
   per-component hashes, recorded alongside), and the replay stops: exit code 1.
 - A file from another engine version, another fixed step or a malformed line is `replay.invalid`, with the fix.
 - Hot reload is off while recording or replaying: a changed script would make the run unrepeatable.

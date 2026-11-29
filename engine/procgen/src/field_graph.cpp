@@ -532,10 +532,19 @@ Result<FieldGraph> parse_field_graph_json(const json& doc, std::string_view sour
         NodeIR node;
         node.id = n["id"].get<std::string>();
         for (const auto& [key, value] : n.items()) {
-            if (key != "id" && key != "type" && key != "inputs" && key != "params") {
+            if (key != "id" && key != "type" && key != "inputs" && key != "params" && key != "seed") {
                 return err.node(ErrorCode::data_unknown_field, node.id, std::format("unknown field '{}'", key),
-                                "a node has id, type, inputs and params");
+                                "a node has id, type, inputs, params and seed");
             }
+        }
+        // "seed": another stable name to seed the node with (default its id): a copy of a fragment under new ids
+        // draws the same noise as the original (VCH-175: a feature lowered twice, inside and outside a region).
+        if (n.contains("seed")) {
+            if (!n["seed"].is_string() || n["seed"].get<std::string>().empty()) {
+                return err.node(ErrorCode::procgen_graph_invalid, node.id, "'seed' must be a non-empty string",
+                                "the name the node's seed is hashed from in place of its id");
+            }
+            node.seed_id = n["seed"].get<std::string>();
         }
         if (by_id.contains(node.id) || input_kind(node.id)) {
             return err.node(ErrorCode::procgen_graph_invalid, node.id, "the id is used twice",
@@ -721,7 +730,8 @@ Result<FieldProgram> compile(const FieldGraph& graph, const BodyConstants& body)
                     in_planet_m(node.position) ? body.radius_planet_m : body.radius_planet_m / body.planet_m_per_m;
                 payload.insert(payload.end(), {octaves, bits(radius / wavelength), bits(v[2]), bits(v[3]), bits(v[4])});
                 // ADR 0052: the node's seed is hash(body_seed, hash_id(node_id)); each octave hashes its index into it.
-                const std::uint64_t node_seed = veach::hash(body.seed, hash_id(node.id));
+                const std::uint64_t node_seed =
+                    veach::hash(body.seed, hash_id(node.seed_id.empty() ? node.id : node.seed_id));
                 for (std::uint32_t o = 0; o < octaves; ++o) {
                     const std::uint64_t h = veach::hash(node_seed, o);
                     payload.push_back(static_cast<std::uint32_t>(h ^ (h >> 32)));
@@ -763,14 +773,16 @@ Result<FieldProgram> compile(const FieldGraph& graph, const BodyConstants& body)
                 }
                 push_double(payload, (in_planet_m(node.position) ? body.planet_m_per_m : 1.0) / v[0]);
                 push_double(payload, radius / v[0]);
-                const std::uint64_t node_seed = veach::hash(body.seed, hash_id(node.id));
+                const std::uint64_t node_seed =
+                    veach::hash(body.seed, hash_id(node.seed_id.empty() ? node.id : node.seed_id));
                 payload.insert(payload.end(),
                                {static_cast<std::uint32_t>(node_seed), static_cast<std::uint32_t>(node_seed >> 32),
                                 bits(v[1]), bits(v[2]), bits(v[3])});
                 break;
             }
             case Op::strata: {
-                const std::uint64_t node_seed = veach::hash(body.seed, hash_id(node.id));
+                const std::uint64_t node_seed =
+                    veach::hash(body.seed, hash_id(node.seed_id.empty() ? node.id : node.seed_id));
                 payload.insert(payload.end(),
                                {bits(v[0]), bits(1.0 / v[0]), bits(v[1]), bits(v[2]), bits(v[3]),
                                 static_cast<std::uint32_t>(node_seed), static_cast<std::uint32_t>(node_seed >> 32)});
@@ -786,7 +798,8 @@ Result<FieldProgram> compile(const FieldGraph& graph, const BodyConstants& body)
                 // As veach:fbm@1: cells per unit direction (cube faces) and per realized meter (lattice).
                 const double radius =
                     in_planet_m(node.position) ? body.radius_planet_m : body.radius_planet_m / body.planet_m_per_m;
-                const std::uint64_t node_seed = veach::hash(body.seed, hash_id(node.id));
+                const std::uint64_t node_seed =
+                    veach::hash(body.seed, hash_id(node.seed_id.empty() ? node.id : node.seed_id));
                 payload.insert(payload.end(), {bits(radius / v[0]), static_cast<std::uint32_t>(node_seed),
                                                static_cast<std::uint32_t>(node_seed >> 32)});
                 push_double(payload, (in_planet_m(node.position) ? body.planet_m_per_m : 1.0) / v[0]);

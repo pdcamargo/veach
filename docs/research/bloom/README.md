@@ -32,7 +32,8 @@ sunlit ground 0.008.
   light to a glow too wide to see; the brightest get a faint halo on top of their own glare (ADR 0091). The backdrop
   therefore takes part in bloom like everything else on screen (ADR 0099 rule 4).
 - SP-14's cave has a seam at the horizon line on its walls (a thin bright line, there before bloom); bloom makes it
-  glow a little. It is the spike's mesh, not the renderer.
+  glow a little. It was aerial perspective, not the spike's mesh: fixed by VCH-169
+  ([findings](../aerial-horizon/README.md)).
 
 ## Intensity and radius
 

@@ -1,6 +1,6 @@
 # The canonical weather: findings (VCH-154 phase 1)
 
-Date: 2026-11-28. Spec: [weather](../../specs/weather/spec.md), [ADR 0111](../../adr/0111-canonical-weather.md),
+Date: 2026-11-28. Spec: [weather](../../specs/weather/spec.md), [ADR 0112](../../adr/0112-canonical-weather.md),
 [guide](../../guides/weather.md).
 
 ## What the slice system's bodies get

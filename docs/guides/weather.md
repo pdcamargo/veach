@@ -1,7 +1,7 @@
 # Weather
 
 The canonical weather of every body with an atmosphere ([spec](../specs/weather/spec.md),
-[ADR 0111](../adr/0111-canonical-weather.md)): wind, pressure, temperature, clouds, precipitation and its kind, dust and
+[ADR 0112](../adr/0112-canonical-weather.md)): wind, pressure, temperature, clouds, precipitation and its kind, dust and
 ash, storms and the forecast. It is data: the toolbox computes the channels, a game decides what rain or a storm does
 ([ADR 0106](../adr/0106-water-and-weather-owner-decisions.md)). Wind pushes craft through flight's drag.
 

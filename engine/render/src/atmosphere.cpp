@@ -45,7 +45,7 @@ static_assert(rhi::parameters_match<AerialVolumeParams>(veach_render_shaders::la
 struct alignas(16) SkyFrame {
     AtmosphereParams atmosphere;
     math::vec4 sun{0.0f};       ///< xyz toward the sun, w = the brightest sun's illuminance at the top (lux)
-    math::vec4 camera{0.0f};    ///< x = altitude (km)
+    math::vec4 camera{0.0f};    ///< x = altitude (km), y = the angle across one aerial cell's diagonal at most (rad)
     math::vec4 constant{0.0f};  ///< xyz = constant mode's radiance (nits)
     math::mat4 inverse_view_projection{1.0f};
     rhi::DescriptorHandle transmittance;
@@ -57,7 +57,7 @@ struct alignas(16) SkyFrame {
     std::uint32_t mode = 0;  ///< 0 none, 1 constant, 2 physical
     std::uint32_t aerial_on = 0;
     std::uint32_t aerial_slices = 0;
-    std::uint32_t pad1 = 0;
+    std::uint32_t aerial_cells = 0;  ///< the volume's cells across | down << 16
     // The planet block: a PlanetSky's (planet = 1), or the Sky's one sun around a center below the camera.
     math::vec4 origin{0.0f};   ///< xyz = the camera relative to the planet's center (km), w = altitude (km)
     math::vec4 frame_x{0.0f};  ///< the sky-view LUT's azimuth origin, perpendicular to local up
@@ -148,6 +148,22 @@ constexpr Lut ambient_lut{"sky ambient", "sky_ambient_lut", ambient_table_angles
 /// The aerial-perspective volume: one cell per this many pixels across and down, and its depth slices.
 constexpr std::uint32_t aerial_cell_pixels = 16;
 constexpr std::uint32_t aerial_slices = 32;
+
+/// The view direction through ndc (x, y) (reverse-Z), as aerial_cell_direction in veach/atmosphere.slang.
+math::vec3 ndc_direction(const math::mat4& inverse_view_projection, math::vec2 ndc) {
+    const math::vec4 near = inverse_view_projection * math::vec4(ndc, 1.0f, 1.0f);
+    const math::vec4 mid = inverse_view_projection * math::vec4(ndc, 0.5f, 1.0f);
+    return math::normalize(math::vec3(mid) / mid.w - math::vec3(near) / near.w);
+}
+
+/// The largest angle (radians) between view rays one aerial cell's diagonal apart: across the screen's center, where
+/// a perspective projection spreads the fewest pixels over an angle. With a quarter more for rounding.
+float aerial_cell_angle(const math::mat4& inverse_view_projection, std::array<std::uint32_t, 2> cells) {
+    const math::vec3 center = ndc_direction(inverse_view_projection, math::vec2(0.0f));
+    const math::vec3 corner = ndc_direction(
+        inverse_view_projection, math::vec2(2.0f / static_cast<float>(cells[0]), 2.0f / static_cast<float>(cells[1])));
+    return 1.25f * std::acos(std::clamp(math::dot(center, corner), -1.0f, 1.0f));
+}
 
 math::vec3 extinction_at(const AtmosphereParams& a, float height) {
     const float rayleigh = std::exp(-height / a.rayleigh.w);
@@ -480,7 +496,7 @@ void fill_planet(SkyFrame& f, const PlanetSky& p) {
     f.atmosphere = p.medium;
     f.planet = 1;
     f.origin = math::vec4(-p.center, p.altitude);
-    f.camera = math::vec4(p.altitude, 0.0f, 0.0f, 0.0f);
+    f.camera.x = p.altitude;  // y (the aerial cell angle) is the view's
     const math::vec3 up = math::normalize(-p.center);
     f.sun_count = std::min<std::uint32_t>(p.sun_count, static_cast<std::uint32_t>(p.suns.size()));
     float reference = 0.0f;
@@ -529,12 +545,13 @@ SkyResources AtmosphereRenderer::record(RenderGraph& graph, const ResolvedSky& s
     f.atmosphere = atmosphere_params(sky.settings);
     f.sun = math::vec4(sky.sun_direction, sky.sun_illuminance_top);
     const float altitude = std::max(static_cast<float>(view.height_in_frame), 0.0f) * 0.001f;
-    f.camera = math::vec4(altitude, 0.0f, 0.0f, 0.0f);
+    f.camera = math::vec4(altitude, aerial_cell_angle(view.inverse_view_projection, s.aerial_size), 0.0f, 0.0f);
     f.constant = math::vec4(sky.settings.color, 0.0f);
     f.inverse_view_projection = view.inverse_view_projection;
     f.mode = sky.mode == SkyMode::physical ? 2u : sky.mode == SkyMode::constant ? 1u : 0u;
     f.aerial_on = sky.settings.aerial_perspective ? 1u : 0u;
     f.aerial_slices = aerial_slices;
+    f.aerial_cells = s.aerial_size[0] | (s.aerial_size[1] << 16);
     // The Sky's flat world as a planet block, for the aerial-perspective volume: the center straight below the
     // camera (world +Y is up), one sun of color 1.
     f.origin = math::vec4(0.0f, f.atmosphere.planet.x + std::max(altitude, 0.001f), 0.0f, std::max(altitude, 0.001f));

@@ -99,10 +99,10 @@ MCP: the same three names, the same JSON ([guide](../../guides/weather.md)).
 
 - Clouds, rain, snow and dust as visuals (VCH-154 phases 7 and 8), wet and snowy ground, lightning (strike times are
   canonical but not generated yet).
-- Overrides (a director forcing weather; replicated server state): VCH-169.
+- Overrides (a director forcing weather; replicated server state): VCH-170.
 - The sea state from the wind and swell (VCH-155), sails (no sailing craft yet).
 - Condensables from the generation stages (today a classifier from the atmosphere kind), weather from the biome data
-  (a planet type's own weather rules): VCH-170.
+  (a planet type's own weather rules): VCH-171.
 - Default gameplay effects of precipitation and storms (ADR 0106: games decide).
 
 ## Open questions
@@ -111,9 +111,9 @@ None.
 
 ## Links
 
-- ADRs: [0111](../../adr/0111-canonical-weather.md), [0106](../../adr/0106-water-and-weather-owner-decisions.md),
+- ADRs: [0112](../../adr/0112-canonical-weather.md), [0106](../../adr/0106-water-and-weather-owner-decisions.md),
   [0057](../../adr/0057-simulation-lod.md), [0043](../../adr/0043-determinism-tiers-and-strict-floating-point.md),
   [0044](../../adr/0044-counter-based-hash-randomness.md), [0059](../../adr/0059-gravity-flight-travel.md)
-- Backlog: VCH-154 (phase 1), VCH-169, VCH-170
+- Backlog: VCH-154 (phase 1), VCH-170, VCH-171
 - Guides: [weather](../../guides/weather.md), [Luau API](../../guides/luau-api.md)
 - Findings: [docs/research/weather/README.md](../../research/weather/README.md)

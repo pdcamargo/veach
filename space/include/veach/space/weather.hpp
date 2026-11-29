@@ -1,7 +1,7 @@
 #pragma once
 
 // veach: canonical
-// The canonical weather (docs/specs/weather/spec.md, ADR 0111, VCH-154 phase 1): a clock function (ADR 0057) of the
+// The canonical weather (docs/specs/weather/spec.md, ADR 0112, VCH-154 phase 1): a clock function (ADR 0057) of the
 // universe seed, the body and the tick, so any machine, any server and any tick agree without syncing state, a tick
 // far ahead is evaluated directly (catch-up is free) and the forecast is the same function at future ticks.
 // Canonical (ADR 0043): + − × ÷ √, floor and veach::dmath; every seeded value is veach::hash (ADR 0044).

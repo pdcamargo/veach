@@ -1,4 +1,4 @@
-# 0111: The weather is a canonical clock function of the seed, the body and the tick
+# 0112: The weather is a canonical clock function of the seed, the body and the tick
 
 Date: 2026-11-28
 
@@ -21,7 +21,7 @@ universe needs it on Mac and Windows alike without sending it (ADR 0043, 0056).
 1. **A pure function, no state.** `WeatherModel::at(tick)` gives the body's moving systems and its sun at a tick;
    `sample(at(tick), position, height)` gives every channel. Built on `veach::dmath`, `veach::hash` and + − × ÷ √
    (canonical files, committed hashes). Catch-up is evaluating the tick; the forecast is evaluating future ticks. The
-   only state a later phase adds is overrides (replicated, VCH-169).
+   only state a later phase adds is overrides (replicated, VCH-170).
 2. **Continuous in space; cells for means and records.** Winds and pressure are continuous functions of the
    position (compact bumps on the unit sphere, no cell edges). The sim cells of ADR 0057 (cube sphere, level 5, 6,144
    per body, gnomonic, SP-07's face layout, `space/sim_cells.hpp`) hold the climate means and the eruption schedule,
@@ -51,7 +51,7 @@ universe needs it on Mac and Windows alike without sending it (ADR 0043, 0056).
    its boiling point); CO2 air water if liquid water can exist, CO2 frost below its frost point otherwise; dust where
    the regolith is dry or the aerosol is dust; ash from a per-cell eruption schedule on volcanic ground (lava biomes and
    volcano features in the planet terrain's climate bake). The composition gains condensables of its own later
-   (VCH-170).
+   (VCH-171).
 8. **Climate from the biomes when there are some.** A body with a planet terrain bakes each cell's temperature and
    moisture from the biome stage's climate fields; others use a closed form from the body's mean temperature. The
    weather's committed hashes use the closed form, so terrain changes don't move them.

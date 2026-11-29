@@ -30,6 +30,10 @@ cave: unoccluded aerial perspective filled the chamber with haze brighter than i
 - Air and surfaces within reach of the camera's surroundings MUST receive the sky's light times their sky visibility
   (ADR 0082 rule 5): no haze inside a cave or an interior, the haze back beyond them. The visibility comes from a
   `SkyVisibility` component on the camera; without one the camera is in the open.
+- A surface MUST read each cell of the volume at its own fraction of that cell's span where the cell's ray ends as
+  its own does (both at the ground, or both at the shell's exit), and at its own distance along the cell's ray where
+  they end differently (across the horizon, from inside; ADR 0111): no haze from a thousand km of air on a wall a few
+  meters away.
 - The engine MUST offer a way to measure sky visibility from static geometry (`physics::sky_visibility`).
 - Transmittance and multiple-scattering tables MUST be built only when a medium is new or was evicted from a small
   per-medium cache.
@@ -82,6 +86,11 @@ camera:set(c.SkyVisibility, { visibility = 0, reach = 10 })
   at s = 0.01). By eye in `veach-slice`, the evening from the sun 2 degrees up to 18 down is a gradient at both scales
   ([screenshots](../../research/spikes/twilight/README.md)).
 
+- **atmosphere.AC8** — A wall 30 m ahead of a camera 1.7 m above the ground, across the horizon, under a physical
+  day sky at 640 × 360 (the horizon between two cell rows' centers): no row within 40 of the horizon departs from
+  the straight line through the rows 8 above and 8 below it by 2 of 255 or more (the band was 7). By eye, SP-14's
+  cave mouth and chamber show no line at the horizon's height ([findings](../../research/aerial-horizon/README.md)).
+
 ## Out of scope
 
 - Human-scale haze (ADR 0063, 0049): physical coefficients near the camera at compressed scale (VCH-136; VCH-109
@@ -99,7 +108,8 @@ None.
 
 - ADRs: [0063](../../adr/0063-astronomical-rendering.md), [0076](../../adr/0076-amendments-from-sp-10.md),
   [0082](../../adr/0082-amendments-from-sp-14.md), [0090](../../adr/0090-rhi-texture-kinds-updates-and-raster-state.md),
-  [0092](../../adr/0092-aerial-perspective-follows-the-air.md), [0094](../../adr/0094-twilight-precision.md)
-- Backlog: VCH-135 (this), VCH-136 (follow-ups)
+  [0092](../../adr/0092-aerial-perspective-follows-the-air.md), [0094](../../adr/0094-twilight-precision.md),
+  [0111](../../adr/0111-aerial-cells-read-by-how-their-rays-end.md)
+- Backlog: VCH-135 (this), VCH-136 (follow-ups), VCH-169 (the line at the horizon)
 - Guides: [rendering](../../guides/rendering.md), [space realization](../../guides/space-realization.md),
   [Luau API](../../guides/luau-api.md)

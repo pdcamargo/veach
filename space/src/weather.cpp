@@ -432,7 +432,7 @@ std::shared_ptr<const WeatherModel> WeatherModel::make(std::shared_ptr<const Sta
     b.tropopause = std::min(1.3 * b.scale_height, 0.8 * b.top);
     b.boundary_layer = std::max(1000.0 * b.s_a, 20.0);
 
-    // What condenses (ADR 0111's first classifier).
+    // What condenses (ADR 0112's first classifier).
     if (air->kind == sg::atmosphere_temperate) {
         b.condensable = Condensable::water;
         b.wetness = 1.0;

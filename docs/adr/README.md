@@ -121,4 +121,5 @@ An ADR records one decision: the context, what we chose, what it costs, and what
 | 0108 | [Landforms are heightfields on the body's sphere; boxes are proven from local ranges; caves come in systems](0108-landforms-on-the-sphere-and-local-box-ranges.md) | Accepted |
 | 0109 | [Amendments from VCH-166: the sky occlusion's walk never steps over a wall, and what it sees is lit only where the sun reaches it](0109-sky-occlusion-amendments-from-vch-166.md) | Accepted |
 | 0110 | [Canonical water: integer wave phases on the cube-sphere chart, the GPU drawing the same band; a transparent stage and the camera medium](0110-canonical-water-foundations.md) | Accepted |
-| 0111 | [The weather is a canonical clock function of the seed, the body and the tick](0111-canonical-weather.md) | Accepted |
+| 0111 | [Aerial perspective reads each cell by how its ray ends: the span fraction alike, the distance across the horizon](0111-aerial-cells-read-by-how-their-rays-end.md) | Accepted |
+| 0112 | [The weather is a canonical clock function of the seed, the body and the tick](0112-canonical-weather.md) | Accepted |

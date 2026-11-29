@@ -11,6 +11,8 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstring>
+#include <fstream>
 #include <map>
 #include <set>
 #include <unordered_set>
@@ -131,7 +133,9 @@ struct TerrainBody::ColliderPrefetch {
 
 struct TerrainBody::Prefetch {
     std::vector<std::array<double, 3>> viewers;
-    std::vector<ChunkKey> deferred;  ///< what the selection waited for, classified first
+    double start_ms = 0.0;
+    std::atomic<bool> cancel{false};  ///< teardown: stop classifying; the classes are dropped
+    std::vector<ChunkKey> deferred;   ///< what the selection waited for, classified first
     double lambda = 0.0;
     ChunkClasses classes;
     std::unique_ptr<TaskGroup> group;
@@ -144,6 +148,86 @@ TerrainBody::TerrainBody(std::shared_ptr<const DensitySource> source, TerrainSet
       edits_(source_->encoding()),
       lambda_(settings_.lambda) {
     settings_.mesher.encoding = source_->encoding();
+    load_classes();
+}
+
+namespace {
+
+constexpr std::uint32_t classes_magic = 0x534C4356;  // "VCLS"
+constexpr std::uint32_t classes_version = 1;
+
+struct ClassRecord {
+    std::uint8_t level = 0;
+    std::uint8_t cls = 0;
+    std::uint16_t pad = 0;
+    std::int32_t x = 0, y = 0, z = 0;
+};
+static_assert(sizeof(ClassRecord) == 16);
+
+}  // namespace
+
+void TerrainBody::load_classes() {
+    if (settings_.class_cache.empty()) {
+        return;
+    }
+    std::ifstream in(settings_.class_cache, std::ios::binary);
+    std::uint32_t head[2] = {0, 0};
+    std::uint64_t key = 0, count = 0;
+    if (!in.read(reinterpret_cast<char*>(head), sizeof(head)) || head[0] != classes_magic ||
+        head[1] != classes_version || !in.read(reinterpret_cast<char*>(&key), sizeof(key)) ||
+        key != settings_.class_cache_key || !in.read(reinterpret_cast<char*>(&count), sizeof(count)) ||
+        count > (std::uint64_t{1} << 26)) {
+        return;  // none yet, or made for another source: replaced by stop()
+    }
+    std::vector<ClassRecord> records(static_cast<std::size_t>(count));
+    if (!in.read(reinterpret_cast<char*>(records.data()),
+                 static_cast<std::streamsize>(records.size() * sizeof(ClassRecord)))) {
+        return;
+    }
+    ChunkClasses classes;
+    classes.reserve(records.size());
+    for (const ClassRecord& r : records) {
+        if (r.cls > static_cast<std::uint8_t>(BoxClass::surface)) {
+            return;  // not a file this wrote
+        }
+        classes.emplace(ChunkKey{r.level, r.x, r.y, r.z}, static_cast<BoxClass>(r.cls));
+    }
+    loaded_classes_ = classes.size();
+    selector_.merge(std::move(classes));
+}
+
+void TerrainBody::save_classes() {
+    if (settings_.class_cache.empty() || selector_.classes().size() <= loaded_classes_) {
+        return;  // nothing new
+    }
+    std::vector<ClassRecord> records;
+    records.reserve(selector_.classes().size());
+    for (const auto& [k, cls] : selector_.classes()) {
+        if (edits_.touches(sample_box(k))) {
+            continue;  // an edit decides there, not the source
+        }
+        records.push_back({.level = k.level, .cls = static_cast<std::uint8_t>(cls), .x = k.x, .y = k.y, .z = k.z});
+    }
+    std::error_code ec;
+    std::filesystem::create_directories(settings_.class_cache.parent_path(), ec);
+    std::filesystem::path tmp = settings_.class_cache;
+    tmp += ".tmp";
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        const std::uint32_t head[2] = {classes_magic, classes_version};
+        const std::uint64_t key = settings_.class_cache_key;
+        const std::uint64_t count = records.size();
+        out.write(reinterpret_cast<const char*>(head), sizeof(head));
+        out.write(reinterpret_cast<const char*>(&key), sizeof(key));
+        out.write(reinterpret_cast<const char*>(&count), sizeof(count));
+        out.write(reinterpret_cast<const char*>(records.data()),
+                  static_cast<std::streamsize>(records.size() * sizeof(ClassRecord)));
+        if (!out) {
+            return;  // a cache: losing it only costs time
+        }
+    }
+    std::filesystem::rename(tmp, settings_.class_cache, ec);
+    loaded_classes_ = selector_.classes().size();
 }
 
 TerrainBody::~TerrainBody() {
@@ -151,6 +235,7 @@ TerrainBody::~TerrainBody() {
         batch.group->wait();
     }
     if (prefetch_) {
+        prefetch_->cancel.store(true, std::memory_order_relaxed);
         prefetch_->group->wait();
     }
     if (collider_prefetch_) {
@@ -179,10 +264,14 @@ BoxClass TerrainBody::classify_key(const ChunkKey& key) const {
     return source_->classify(box);
 }
 
-void TerrainBody::classify(std::span<const ChunkKey> keys, std::span<BoxClass> out, JobSystem& jobs) const {
+void TerrainBody::classify(std::span<const ChunkKey> keys, std::span<BoxClass> out, JobSystem& jobs,
+                           const std::atomic<bool>* cancel) const {
     // One key per job: a box's cost ranges from one interval evaluation to thousands (an empty box near the surface).
     jobs.parallel_for("voxel: classify", keys.size(), 1, [&](std::size_t begin, std::size_t end) {
         for (std::size_t i = begin; i < end; ++i) {
+            if (cancel != nullptr && cancel->load(std::memory_order_relaxed)) {
+                return;  // a cancelled prefetch: its classes are never used
+            }
             out[i] = classify_key(keys[i]);
         }
     });
@@ -269,6 +358,17 @@ void TerrainBody::wait() {
     }
 }
 
+void TerrainBody::stop() {
+    if (prefetch_) {
+        prefetch_->cancel.store(true, std::memory_order_relaxed);
+        prefetch_->group->wait();
+        prefetch_.reset();
+        selector_.merge({});  // ends the hold, keeping what select() classified meanwhile
+    }
+    wait();
+    save_classes();
+}
+
 void TerrainBody::finish_collider_prefetch() {
     collider_prefetch_->group->wait();
     absorb_collider_prefetch();
@@ -301,6 +401,8 @@ void TerrainBody::absorb_collider_prefetch() {
 }
 
 void TerrainBody::finish_prefetch() {
+    last_prefetch_ms_ = now_ms() - prefetch_->start_ms;
+    last_prefetched_ = static_cast<std::uint32_t>(prefetch_->classes.size());
     selector_.merge(std::move(prefetch_->classes));
     prefetch_.reset();
 }
@@ -328,8 +430,11 @@ void TerrainBody::launch_prefetch(JobSystem& jobs) {
         return;  // a still viewer: everything it needs is classified
     }
     prefetched_ = at;
-    prefetch_ = std::make_unique<Prefetch>(
-        Prefetch{.viewers = std::move(at), .deferred = std::move(deferred), .lambda = lambda_});
+    prefetch_ = std::make_unique<Prefetch>();
+    prefetch_->viewers = std::move(at);
+    prefetch_->deferred = std::move(deferred);
+    prefetch_->lambda = lambda_;
+    prefetch_->start_ms = now_ms();
     // Soon: the classes are needed within frames, ahead of the chunk jobs; but never run by a frame waiting on its own.
     prefetch_->group = std::make_unique<TaskGroup>(jobs, JobPriority::soon);
     selector_.hold(true);
@@ -337,7 +442,8 @@ void TerrainBody::launch_prefetch(JobSystem& jobs) {
     p->group->run("voxel: prefetch", [this, p, &jobs] {
         selector_.prefetch(
             p->viewers, p->deferred, p->lambda, settings_.hysteresis,
-            [&](std::span<const ChunkKey> keys, std::span<BoxClass> out) { classify(keys, out, jobs); }, p->classes);
+            [&](std::span<const ChunkKey> keys, std::span<BoxClass> out) { classify(keys, out, jobs, &p->cancel); },
+            p->classes);
     });
 }
 
@@ -379,6 +485,12 @@ StreamStats TerrainBody::update(JobSystem& jobs) {
     if (prefetch_ && prefetch_->group->done()) {
         finish_prefetch();
     }
+    // A loading screen hides the stream: its own lambda, never lowered to keep frames short.
+    const double loading_lambda =
+        settings_.loading_lambda > 0.0 ? std::min(settings_.loading_lambda, settings_.lambda) : settings_.lambda;
+    if (loading_) {
+        lambda_ = loading_lambda;
+    }
 
     const std::uint64_t classified_before = selector_.classified();
     const double ts = now_ms();
@@ -390,9 +502,14 @@ StreamStats TerrainBody::update(JobSystem& jobs) {
     stats.classified = static_cast<std::uint32_t>(selector_.classified() - classified_before);
     stats.target = static_cast<std::uint32_t>(target.size());
     stats.lambda = lambda_;
+    stats.full_lambda = loading_ ? loading_lambda : settings_.lambda;
+    stats.deferred = selector_.last_waits();
     if (settings_.asynchronous && !prefetch_) {
         launch_prefetch(jobs);
     }
+    stats.prefetching = prefetch_ != nullptr;
+    stats.prefetch_ms = last_prefetch_ms_;
+    stats.prefetched = last_prefetched_;
 
     // The same selection, everything drawn, nothing collected or edited since the last update: nothing to request,
     // launch or evict (what follows would find exactly that, at the cost of a pass over every chunk).
@@ -449,9 +566,10 @@ StreamStats TerrainBody::update(JobSystem& jobs) {
         return a.second < b.second;
     });
     // At most jobs_per_frame launched an update, and (when updates do not wait for them) twice that in flight.
-    const std::size_t room = 2 * std::size_t{settings_.budget.jobs_per_frame} -
-                             std::min(pending_.size(), 2 * std::size_t{settings_.budget.jobs_per_frame});
-    const std::size_t count = std::min({missing.size(), std::size_t{settings_.budget.jobs_per_frame}, room});
+    // A loading screen: four times that (nothing waits on a frame).
+    const std::size_t per_update = std::size_t{settings_.budget.jobs_per_frame} * (loading_ ? 4 : 1);
+    const std::size_t room = 2 * per_update - std::min(pending_.size(), 2 * per_update);
+    const std::size_t count = std::min({missing.size(), per_update, room});
     std::vector<ChunkSlot> now;
     now.reserve(count);
     for (std::size_t i = 0; i < count; ++i) {
@@ -465,14 +583,11 @@ StreamStats TerrainBody::update(JobSystem& jobs) {
     }
 
     // Never a hole: switch only to a complete selection.
-    bool complete = true;
     for (const ChunkSlot& s : target) {
         const auto it = cache_.find(s);
-        if (it == cache_.end() || it->second.stale) {
-            complete = false;
-            break;
-        }
+        stats.missing += it == cache_.end() || it->second.stale ? 1 : 0;
     }
+    const bool complete = stats.missing == 0;
     if (complete) {
         drawn_.clear();
         drawn_.reserve(target.size());
@@ -486,7 +601,7 @@ StreamStats TerrainBody::update(JobSystem& jobs) {
     // A drawn set lagging past the budget's patience lowers the effective lambda, so the selection needs fewer fine
     // chunks and can complete; it recovers slowly once the stream keeps up (ADR 0053, 0079 rule 3).
     const TerrainStreamingBudget& b = settings_.budget;
-    if (stale_ > b.patience) {
+    if (stale_ > b.patience && !loading_) {
         lambda_ = std::max(b.min_lambda, lambda_ * b.lower);
     } else if (stale_ == 0) {
         lambda_ = std::min(settings_.lambda, lambda_ * b.recover);
@@ -721,18 +836,18 @@ void TerrainBody::launch_collider_prefetch(std::span<const ColliderProbe> probes
     collider_prefetch_ = std::move(p);
 }
 
-ColliderStats TerrainBody::update_colliders(std::span<const ColliderProbe> probes, std::uint64_t tick,
-                                            JobSystem& jobs) {
-    VEACH_ZONE("voxel: colliders");
-    ColliderStats stats;
-    // The chunks within reach of each probe's path over the lookahead.
-    std::map<ChunkKey, bool> wanted;  // key -> may hold a surface
-    const double reach = settings_.collider_reach_m / lod0_cell_meters;
+namespace {
+
+/// The LOD0 chunks within reach of each probe's path over the lookahead (`wanted`, each false: not known to hold a
+/// surface yet), and those with their neighbors, which feed the rings (`needed`).
+void collider_keys(std::span<const ColliderProbe> probes, const TerrainSettings& settings,
+                   std::map<ChunkKey, bool>& wanted, std::map<ChunkKey, bool>& needed) {
+    const double reach = settings.collider_reach_m / lod0_cell_meters;
     for (const ColliderProbe& p : probes) {
         std::array<double, 3> a{}, b{};
         for (std::size_t i = 0; i < 3; ++i) {
             a[i] = p.position_m[i] / lod0_cell_meters;
-            b[i] = (p.position_m[i] + p.velocity_m_s[i] * settings_.collider_lookahead_s) / lod0_cell_meters;
+            b[i] = (p.position_m[i] + p.velocity_m_s[i] * settings.collider_lookahead_s) / lod0_cell_meters;
         }
         std::array<std::int64_t, 3> lo{}, hi{};
         for (std::size_t i = 0; i < 3; ++i) {
@@ -751,8 +866,7 @@ ColliderStats TerrainBody::update_colliders(std::span<const ColliderProbe> probe
             }
         }
     }
-    // Their neighbors feed the rings.
-    std::map<ChunkKey, bool> needed = wanted;
+    needed = wanted;
     for (const auto& [k, unused] : wanted) {
         for (int dz = -1; dz <= 1; ++dz) {
             for (int dy = -1; dy <= 1; ++dy) {
@@ -762,6 +876,30 @@ ColliderStats TerrainBody::update_colliders(std::span<const ColliderProbe> probe
             }
         }
     }
+}
+
+}  // namespace
+
+std::pair<std::uint32_t, std::uint32_t> TerrainBody::colliders_ready(std::span<const ColliderProbe> probes) const {
+    std::map<ChunkKey, bool> wanted, needed;
+    collider_keys(probes, settings_, wanted, needed);
+    std::uint32_t ready = 0;
+    for (const auto& [k, unused] : needed) {
+        const auto c = collider_classes_.find(k);
+        const auto m = collider_meshes_.find(k);
+        const bool known = (c != collider_classes_.end() && c->second != BoxClass::surface) ||
+                           (m != collider_meshes_.end() && !m->second.stale) || collider_ahead_.contains(k);
+        ready += known ? 1 : 0;
+    }
+    return {static_cast<std::uint32_t>(needed.size()), ready};
+}
+
+ColliderStats TerrainBody::update_colliders(std::span<const ColliderProbe> probes, std::uint64_t tick,
+                                            JobSystem& jobs) {
+    VEACH_ZONE("voxel: colliders");
+    ColliderStats stats;
+    std::map<ChunkKey, bool> wanted, needed;  // key -> may hold a surface
+    collider_keys(probes, settings_, wanted, needed);
     std::vector<ChunkKey> keys;
     for (const auto& [k, unused] : needed) {
         keys.push_back(k);

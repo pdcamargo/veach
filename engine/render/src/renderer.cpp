@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <format>
@@ -595,7 +596,12 @@ void Renderer::render() {
     }
 
     // Frames in flight (ADR 0030): blocks only if the GPU is frames_in_flight frames behind.
+    const auto ms_since = [](std::chrono::steady_clock::time_point t) {
+        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
+    };
+    auto waited = std::chrono::steady_clock::now();
     device_.begin_frame();
+    last_wait_ms_ = ms_since(waited);
     readbacks_.deliver();  // frame N - frames_in_flight's readbacks: begin_frame has waited for that frame
 
     RenderGraph graph(device_, &pool_);
@@ -638,8 +644,10 @@ void Renderer::render() {
             surface_height_ = height;
         }
         auto ready = ensure_present_pipeline();
+        waited = std::chrono::steady_clock::now();
         auto image =
             ready ? device_.acquire_image(surface_) : Result<rhi::TextureHandle>(std::unexpected(ready.error()));
+        last_wait_ms_ += ms_since(waited);
         if (image) {
             present = surface_;
             const GraphResource swapchain =

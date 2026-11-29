@@ -6,6 +6,7 @@
 // makes them deterministic regardless of machine speed.
 
 #include <cstdint>
+#include <string>
 
 namespace veach {
 
@@ -41,6 +42,18 @@ private:
     double step_;
     std::uint32_t max_steps_;
     double accumulator_ = 0.0;
+};
+
+/// The last finished frame's wall-clock timings (the engine's FrameStats service; statistics only, never fed back
+/// into simulation). VEACH_FRAME_CSV=path writes one row per frame (docs/guides/profiling.md).
+struct FrameStats {
+    std::uint64_t frame = 0;  ///< the frame these describe
+    std::uint32_t steps = 0;  ///< fixed steps it ran
+    double frame_ms = 0.0;    ///< from this frame's start to the next one's (pacing and waits included)
+    double cpu_ms = 0.0;      ///< the main thread's work: the frame minus GPU waits and pacing
+    double wait_ms = 0.0;     ///< blocked on the GPU: a free frame slot, the next drawable
+    double gpu_ms = 0.0;      ///< the GPU's time for the last completed frame
+    std::string label;        ///< set by the app (a benchmark's segment), written to the CSV
 };
 
 }  // namespace veach

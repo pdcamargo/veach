@@ -498,6 +498,8 @@ public:
     [[nodiscard]] UploadRing& uploads() { return uploads_; }
     /// The last compiled graph, as text (RenderGraph::describe()).
     [[nodiscard]] const std::string& last_graph() const { return last_graph_; }
+    /// Milliseconds the last render() spent blocked on the GPU: a free frame slot and the next drawable.
+    [[nodiscard]] double last_wait_ms() const { return last_wait_ms_; }
 
 private:
     struct NamedExtractor {
@@ -518,6 +520,7 @@ private:
     bool features_prepared_ = false;
     TransientPool pool_;
     ReadbackQueue readbacks_;
+    double last_wait_ms_ = 0.0;
     UploadRing uploads_;  ///< its buffer is made on first use
 
     rhi::TextureHandle scene_color_;

@@ -10,6 +10,7 @@
 #include <veach/asset/scene.hpp>
 #include <veach/asset/texture.hpp>
 #include <veach/core/assert.hpp>
+#include <veach/core/env.hpp>
 #include <veach/core/jobs.hpp>
 #include <veach/core/log.hpp>
 #include <veach/core/profile.hpp>
@@ -31,6 +32,7 @@
 #include <csignal>
 #include <cstdio>
 #include <format>
+#include <fstream>
 #include <iostream>
 #include <thread>
 
@@ -160,12 +162,14 @@ Result<> Engine::init() {
         [&]() -> Result<std::string> {
             jobs_ = std::make_unique<JobSystem>(project.jobs);
             services_.provide<JobSystem>(*jobs_);
+            services_.provide<FrameStats>(frame_stats_);
             const std::uint32_t threads = jobs_->thread_count();
             return threads == 1
                        ? std::string("1 thread, no workers")
                        : std::format("{} threads: main + {} worker{}", threads, threads - 1, threads == 2 ? "" : "s");
         },
         [this] {
+            services_.revoke<FrameStats>();
             services_.revoke<JobSystem>();
             jobs_.reset();  // joins the workers
         });
@@ -434,6 +438,12 @@ bool Engine::frame() {
     VEACH_ZONE("frame");
     const ProjectConfig& project = config_.project;
     const bool unpaced = project.headless && (project.frames > 0 || config_.mcp);
+    const double frame_start = clock::now_seconds();
+    if (frame_start_ > 0.0) {
+        frame_stats_.frame_ms = (frame_start - frame_start_) * 1e3;  // the previous frame, pacing included
+        write_frame_stats();
+    }
+    frame_start_ = frame_start;
 
     double frame_delta = fixed_delta_seconds;
     std::uint32_t steps = 1;
@@ -549,6 +559,11 @@ bool Engine::frame() {
 
     world_->frame_end();
     VEACH_FRAME_MARK();
+    frame_stats_.frame = frame_;
+    frame_stats_.steps = steps;
+    frame_stats_.wait_ms = renderer_ ? renderer_->last_wait_ms() : 0.0;
+    frame_stats_.cpu_ms = (clock::now_seconds() - frame_start) * 1e3 - frame_stats_.wait_ms;
+    frame_stats_.gpu_ms = device_ ? device_->last_frame_gpu_ms() : 0.0;
 
     if (!unpaced) {
         // Nothing presents yet, so pace the loop ourselves instead of spinning a core.
@@ -564,6 +579,26 @@ bool Engine::frame() {
         return false;
     }
     return !world_->should_quit();
+}
+
+void Engine::write_frame_stats() {
+    if (!frame_csv_checked_) {
+        frame_csv_checked_ = true;
+        if (const auto path = env("VEACH_FRAME_CSV"); path && !path->empty()) {
+            frame_csv_ = std::make_unique<std::ofstream>(*path);
+            if (!*frame_csv_) {
+                log::warn("engine", "VEACH_FRAME_CSV: cannot write '{}'", *path);
+                frame_csv_.reset();
+            } else {
+                *frame_csv_ << "frame,steps,frame_ms,cpu_ms,wait_ms,gpu_ms,label\n";
+            }
+        }
+    }
+    if (frame_csv_) {
+        *frame_csv_ << std::format("{},{},{:.3f},{:.3f},{:.3f},{:.3f},{}\n", frame_stats_.frame, frame_stats_.steps,
+                                   frame_stats_.frame_ms, frame_stats_.cpu_ms, frame_stats_.wait_ms,
+                                   frame_stats_.gpu_ms, frame_stats_.label);
+    }
 }
 
 bool Engine::step(std::uint64_t count) {

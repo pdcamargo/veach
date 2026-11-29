@@ -1,6 +1,6 @@
 # The first slice (docs/specs/first-slice/spec.md, VCH-115): a game on the engine and the space toolbox. The module is
 # a library so the tests can drive it through the input path (tests/slice_tests.cpp).
-add_library(veach-slice-lib STATIC src/autopilot.cpp src/slice.cpp)
+add_library(veach-slice-lib STATIC src/autopilot.cpp src/bench.cpp src/slice.cpp)
 target_link_libraries(veach-slice-lib PUBLIC veach::veach veach::space)
 target_include_directories(veach-slice-lib PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 set_target_properties(veach-slice-lib PROPERTIES FOLDER "apps")

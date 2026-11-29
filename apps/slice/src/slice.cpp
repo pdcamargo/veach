@@ -175,6 +175,11 @@ public:
         top_ = bands_.body_fixed_below;
         up_alpha_ = vs::filter_alpha(dt, up_tau);
         autopilot_ = options.autopilot || veach::env_is_one("VEACH_SLICE_AUTOPILOT");
+        if (const auto route = veach::env("VEACH_SLICE_BENCH"); route && (*route == "flight" || *route == "low")) {
+            bench_ = BenchPilot(*route == "low" ? BenchPilot::Route::low : BenchPilot::Route::flight);
+            autopilot_ = false;
+            veach::log::info("slice", "benchmark flight '{}'", *route);
+        }
         shots_ = veach::env("VEACH_SLICE_SHOTS").value_or("");
         read_measurement_options(world);
         // VEACH_SLICE_TOUR=n: straight to tour view n (2 or more: they need no landing), for the lighting views.
@@ -296,7 +301,7 @@ public:
 
     /// One fixed step, Simulation phase: controls, handoffs at the tick boundary, colliders, forces.
     void simulate(veach::World world) {
-        Controls c = autopilot_ ? autopilot_controls_ : read_controls(world);
+        Controls c = autopilot_ ? autopilot_controls_ : bench_ ? bench_controls_ : read_controls(world);
         const bool exit_edge = c.exit && !last_exit_;
         const bool dig_edge = c.dig && !last_dig_;
         last_exit_ = c.exit;
@@ -349,6 +354,19 @@ public:
         if (steps_ % 300 == 0 || r.mode != last_mode_) {
             log_readout(r);
             last_mode_ = r.mode;
+        }
+        if (bench_) {
+            bench_controls_ = bench_->next(r);
+            if (auto* stats = veach::services(world).find<veach::FrameStats>()) {
+                stats->label = std::string(BenchPilot::name(bench_->phase()));
+            }
+            if (bench_->phase() != last_bench_phase_) {
+                veach::log::info("slice", "benchmark: {} at step {}", BenchPilot::name(bench_->phase()), steps_);
+                last_bench_phase_ = bench_->phase();
+            }
+            if (bench_->phase() == BenchPilot::Phase::done) {
+                world.quit();
+            }
         }
         if (autopilot_) {
             autopilot_controls_ = pilot_.next(r);
@@ -2218,6 +2236,9 @@ private:
     Autopilot pilot_;
     Autopilot::Phase last_phase_ = Autopilot::Phase::coast;
     Controls autopilot_controls_;
+    std::optional<BenchPilot> bench_;  ///< VEACH_SLICE_BENCH
+    BenchPilot::Phase last_bench_phase_ = BenchPilot::Phase::settle;
+    Controls bench_controls_;
     std::string shots_;
     std::uint32_t shot_ = 0, altitude_marks_ = 0, done_frames_ = 0;
     std::uint32_t tour_ = 0, tour_frames_ = 0;  ///< the demo's extra view (0: none) and frames on it

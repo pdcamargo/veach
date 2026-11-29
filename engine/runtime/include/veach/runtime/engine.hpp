@@ -26,6 +26,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <fstream>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -106,6 +107,7 @@ private:
     Result<> run_step(std::string name, const std::function<Result<std::string>()>& init,
                       std::function<void()> teardown);
     void run_phase(PhaseId phase, double delta);
+    void write_frame_stats();  ///< the last frame's row, when VEACH_FRAME_CSV names a file
 
     EngineConfig config_;
     std::optional<Error> config_error_;
@@ -136,6 +138,10 @@ private:
     std::optional<ReplayRecorder> recorder_;  ///< --record (docs/specs/record-replay/spec.md)
     std::vector<ReplayEdit> pending_edits_;   ///< MCP edits since the last recorded frame
     std::optional<ReplayLog> replay_;         ///< --replay
+    FrameStats frame_stats_;                  ///< the FrameStats service: the last finished frame
+    double frame_start_ = 0.0;
+    std::unique_ptr<std::ofstream> frame_csv_;  ///< VEACH_FRAME_CSV
+    bool frame_csv_checked_ = false;
 };
 
 }  // namespace veach

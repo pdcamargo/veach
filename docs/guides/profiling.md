@@ -106,3 +106,23 @@ the median GPU ms of every pass over `samples` frames after frame `warmup`, whil
 even untouched ones, then looks two to three times slower. The same holds when the CPU is the bottleneck, so compare
 builds at the same CPU cost per frame, or say what each one's was. `docs/research/gpu-driven/scripts/timings.py`
 drives a run this way, and resizes the window over MCP first.
+
+## Frame times per frame (VEACH_FRAME_CSV)
+
+Every app writes one row per frame to a CSV when `VEACH_FRAME_CSV=path` is set: `frame, steps, frame_ms, cpu_ms,
+wait_ms, gpu_ms, label`. `frame_ms` is wall clock from one frame's start to the next (pacing and waits included);
+`cpu_ms` is the main thread's work (the frame minus the time `Renderer::render` spent blocked on the GPU for a free
+frame slot or the next drawable, `wait_ms`, and minus pacing); `gpu_ms` is the GPU's time for the last completed
+frame; `label` is whatever the app put in the `FrameStats` service's `label` this frame. The same numbers are the
+`FrameStats` service (`services(world).find<veach::FrameStats>()`), the last finished frame's, for a HUD.
+
+The slice's benchmark (VCH-170, [findings](../research/spikes/perf/README.md)) uses it: `VEACH_SLICE_BENCH=flight`
+flies a scripted session from the ground start (sit, take off, fly low and fast, climb to orbit, coast, warp to
+1,000x and 10,000x, descend, land, warp on the ground) and labels each part; `tools/scripts/slice_bench.py` runs it
+and the bookmarks through `bench.sh` and prints avg / p99 / max per part:
+
+```sh
+tools/scripts/slice_bench.py                                  # headless, build/release, every scene
+tools/scripts/slice_bench.py --window --scenes flight,coast   # windowed (2560x1440, paced by the display)
+tools/scripts/slice_bench.py --report --out build/slice-bench # summarize CSVs again
+```

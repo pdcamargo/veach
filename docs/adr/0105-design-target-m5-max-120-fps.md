@@ -24,6 +24,10 @@ a good FPS on my macOS (which in theory reaches 120 fps) I am good with that for
 3. Quality presets ([0064](0064-quality-presets.md)) stay the way to serve other machines later; nothing is tuned for
    them now.
 
+**Owner, 2026-11-29:** the dev lead owns the frame-rate target. If 90 fps can't be held with everything on, less is
+acceptable, as long as a full game (multiplayer, simulation, gameplay) holds a steady 60 fps on the M5 Max; the
+renderer's share of the frame is set with that headroom in mind.
+
 ## Consequences
 
 - Features are judged against 8.3 ms. Today's slice near the ground is inside it on the GPU but has CPU hitches

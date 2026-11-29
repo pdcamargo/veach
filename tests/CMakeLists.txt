@@ -20,6 +20,7 @@ add_executable(veach-tests
     procgen_sandbox_tests.cpp
     procgen_stage_tests.cpp
     procgen_tests.cpp
+    erosion_tests.cpp  # VCH-175: erosion at generation, field maps, cached regions
     realtime_tests.cpp
     render_tests.cpp
     rhi_tests.cpp
@@ -82,7 +83,9 @@ add_subdirectory(seams)  # The seams sweep: octant planes, poles, chunk corners;
 include("${doctest_SOURCE_DIR}/scripts/cmake/doctest.cmake")
 # The end-to-end slice replays (orbit to a dug hole) take minutes in Debug on CI's runners, and sanitized builds run
 # the heavier canonical tests about ten times slower (VCH-131 makes them faster).
-doctest_discover_tests(veach-tests TEST_PREFIX "unit: " PROPERTIES TIMEOUT 900)
+# Erosion regions (ADR 0115) are generated once per build tree and read back by every later test process.
+doctest_discover_tests(veach-tests TEST_PREFIX "unit: " PROPERTIES TIMEOUT 900
+                       ENVIRONMENT "VEACH_CACHE_DIR=${CMAKE_BINARY_DIR}/generated-cache")
 
 # ---- Integration checks (acceptance criteria that need the real binaries) ----
 

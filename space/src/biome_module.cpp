@@ -629,6 +629,51 @@ json planet_type_schema() {
         climate_props[key] = {{"type", "number"}};
     }
     climate_props["mean_c"] = {{"type", "array"}, {"items", {{"type", "number"}}}, {"minItems", 2}, {"maxItems", 2}};
+    // Erosion regions (ADR 0115, docs/guides/biomes.md#erosion): the rates, strata and detail are checked when a body's
+    // terrain is built, with the region named; the schema lists their fields.
+    const json number = {{"type", "number"}};
+    const json relief = {{"type", "object"},
+                         {"properties", {{"relief", number}}},
+                         {"required", {"relief"}},
+                         {"additionalProperties", false}};
+    const json rock = {{"type", "object"},
+                       {"properties", {{"erodibility", number}, {"weathering", number}, {"talus", number}}},
+                       {"additionalProperties", false}};
+    json erosion_props = json::object();
+    for (const char* key : {"iterations", "incision", "weathering", "weathering_slope", "talus_rate", "talus_steps",
+                            "sediment_talus", "sediment_erodibility", "sediment_decay", "shield", "channel",
+                            "roughness", "flood_every", "drainage_every"}) {
+        erosion_props[key] = number;
+    }
+    erosion_props["uplift"] = relief;
+    erosion_props["rock"] = rock;
+    const json region = {
+        {"type", "object"},
+        {"properties",
+         {{"id", {{"type", "string"}}},
+          {"at",
+           {{"type", "string"}, {"description", "<owner id>/<feature id>: centered where it changes the ground most"}}},
+          {"size", relief},
+          {"nodes", {{"type", "integer"}, {"minimum", 64}, {"maximum", 4096}}},
+          {"blend", {{"type", "number"}, {"exclusiveMinimum", 0}, {"maximum", 0.4}}},
+          {"input", {{"type", "object"}, {"additionalProperties", {{"type", "object"}}}}},
+          {"exclude", {{"type", "array"}, {"items", {{"type", "string"}}}}},
+          {"erosion", {{"type", "object"}, {"properties", erosion_props}, {"additionalProperties", false}}},
+          {"strata",
+           {{"type", "object"},
+            {"properties",
+             {{"thickness", number},
+              {"cliff", {{"type", "array"}, {"items", number}, {"minItems", 2}, {"maxItems", 2}}},
+              {"bench", number},
+              {"hard", rock},
+              {"soft", rock}}},
+            {"additionalProperties", false}}},
+          {"detail",
+           {{"type", "object"},
+            {"properties", {{"keep", number}, {"beds", number}, {"wetness", number}, {"talus", number}}},
+            {"additionalProperties", false}}}}},
+        {"required", {"id", "at"}},
+        {"additionalProperties", false}};
     return {{"$schema", "https://json-schema.org/draft/2020-12/schema"},
             {"$id", "planet.schema.json"},
             {"description",
@@ -650,7 +695,11 @@ json planet_type_schema() {
               {"sea_level", {{"type", {"number", "null"}}}},
               {"features", feature_schema()},
               {"finish", feature_schema()},
-              {"biomes", {{"type", "array"}, {"items", {{"type", "string"}}}, {"minItems", 1}}}}},
+              {"biomes", {{"type", "array"}, {"items", {{"type", "string"}}}, {"minItems", 1}}},
+              {"erosion",
+               {{"type", "object"},
+                {"properties", {{"regions", {{"type", "array"}, {"items", region}}}}},
+                {"additionalProperties", false}}}}},
             {"required", {"veach_planet", "id", "biomes"}},
             {"additionalProperties", false}};
 }

@@ -4,6 +4,7 @@
 
 #include <veach/space/biomes.hpp>
 
+#include "erosion_internal.hpp"
 #include "surface_internal.hpp"
 
 #include <veach/core/hash.hpp>
@@ -1189,6 +1190,20 @@ struct PlanetTerrain::Impl {
     double radius = 0.0;
 };
 
+namespace {
+
+/// Which terrain build_terrain makes (ADR 0115).
+struct ErosionPass {
+    bool input = false;                                          ///< every region's input params, everywhere
+    const std::vector<detail::ErodedRegion>* regions = nullptr;  ///< the final terrain over these regions
+};
+
+Result<std::shared_ptr<const PlanetTerrain>> build_terrain(const StarSystem& system, const RealizedBody& body,
+                                                           const BiomeCatalog& catalog, const TerrainOptions& options,
+                                                           const PlanetTypeSpec* type, const ErosionPass& erosion);
+
+}  // namespace
+
 Result<std::shared_ptr<const PlanetTerrain>> planet_terrain(const StarSystem& system, const RealizedBody& body,
                                                             const BiomeCatalog& catalog,
                                                             const TerrainOptions& options) {
@@ -1216,7 +1231,34 @@ Result<std::shared_ptr<const PlanetTerrain>> planet_terrain(const StarSystem& sy
         }
         type = *selected;
     }
+    // Erosion (ADR 0115): the terrain with each region's input params, the regions eroded from it, then the terrain
+    // reading their maps.
+    bool erodes = false;
+    for (const ErosionRegionSpec& r : type->erosion) {
+        erodes = erodes || !options.disabled_features.contains(std::format("{}/erosion.{}", type->id, r.id));
+    }
+    if (!erodes) {
+        return build_terrain(system, body, catalog, options, type, {});
+    }
+    auto input = build_terrain(system, body, catalog, options, type, {.input = true});
+    if (!input) {
+        return std::unexpected(input.error());
+    }
+    auto regions = detail::erode_regions(system, body, *type, **input, options);
+    if (!regions) {
+        return std::unexpected(regions.error());
+    }
+    return build_terrain(system, body, catalog, options, type, {.regions = &*regions});
+}
 
+namespace {
+
+/// The planet type's terrain: its features and biomes lowered into one graph, compiled for the body. `erosion`
+/// selects the pass (ADR 0115): plain (no regions), the input (each region's input params everywhere) or the final
+/// (the regions' maps: their params inside, the eroded change added).
+Result<std::shared_ptr<const PlanetTerrain>> build_terrain(const StarSystem& system, const RealizedBody& body,
+                                                           const BiomeCatalog& catalog, const TerrainOptions& options,
+                                                           const PlanetTypeSpec* type, const ErosionPass& erosion) {
     auto out = std::make_shared<PlanetTerrain>();
     auto impl = std::make_shared<PlanetTerrain::Impl>();
     out->type_ = *type;
@@ -1272,6 +1314,107 @@ Result<std::shared_ptr<const PlanetTerrain>> planet_terrain(const StarSystem& sy
 
     Builder g;
     g.lat = g.node("climate/lat", "veach:axis@1", {{"p", "p"}}, {{"axis", "y"}});
+
+    // Erosion regions (ADR 0115): the features whose params a region overrides, and each region's map nodes.
+    struct Override {
+        const ErosionRegionSpec* spec = nullptr;
+        json params;
+        std::string weight;  ///< the region's weight node (final pass)
+    };
+    std::map<std::string, Override, std::less<>> overrides;
+    const std::vector<detail::ErodedRegion> no_regions;
+    const std::vector<detail::ErodedRegion>& regions = erosion.regions != nullptr ? *erosion.regions : no_regions;
+    const auto map_node = [&](const detail::ErodedRegion& r, std::string_view channel) {
+        const std::string id = std::format("erosion/{}/{}", r.spec->id, channel);
+        if (std::none_of(g.nodes.begin(), g.nodes.end(), [&](const json& n) { return n["id"] == id; })) {
+            g.node(id, "veach:map@1", {{"p", "ps"}}, {{"map", r.map_name}, {"channel", channel}});
+        }
+        return id;
+    };
+    if (erosion.input || erosion.regions != nullptr) {
+        for (const ErosionRegionSpec& spec : type->erosion) {
+            const auto r = std::find_if(regions.begin(), regions.end(),
+                                        [&](const detail::ErodedRegion& e) { return e.spec == &spec; });
+            if (!erosion.input && r == regions.end()) {
+                continue;  // switched off
+            }
+            if (erosion.input && options.disabled_features.contains(std::format("{}/erosion.{}", type->id, spec.id))) {
+                continue;
+            }
+            for (const auto& [feature, params] : spec.input) {
+                if (overrides.contains(feature)) {
+                    return make_error(
+                        ErrorCode::biome_invalid,
+                        std::format("{} ({}): erosion regions '{}' and '{}' both set input params of {}", type->source,
+                                    type->id, overrides[feature].spec->id, spec.id, feature),
+                        "one region per feature: give each region its own feature");
+                }
+                overrides[feature] = Override{&spec, params, r != regions.end() ? map_node(*r, "weight") : ""};
+            }
+        }
+    }
+    // Lowers a feature; one a region overrides is lowered with the region's params too (under "<scope>in/", the ids
+    // the input pass used) and blended by the region's weight: w in + (1 - w) own, so inside the region the own
+    // lowering multiplies a 0 and drops out of every chunk program (ADR 0114 decision 6).
+    std::set<std::string, std::less<>> excluded;  // the input pass: features left out of the erosion's ground
+    if (erosion.input) {
+        for (const ErosionRegionSpec& spec : type->erosion) {
+            if (!options.disabled_features.contains(std::format("{}/erosion.{}", type->id, spec.id))) {
+                excluded.insert(spec.exclude.begin(), spec.exclude.end());
+            }
+        }
+    }
+    const auto lower = [&](const FeatureSpec& f, const std::string& name, const std::string& scope,
+                           const std::string& before, const FragmentInputs& inputs) -> Result<Lowered> {
+        if (excluded.contains(name)) {
+            return Lowered{
+                before.empty() ? g.constant(scope + "zero", 0.0) : before, g.constant(scope + "none", 0.0), {}, 0.0};
+        }
+        const auto it = overrides.find(name);
+        if (it == overrides.end()) {
+            // Fine detail a region left out of its erosion's ground comes back over the eroded ground, at `keep` of
+            // its strength inside the region (canyon country's slickrock is not lumpy).
+            for (const detail::ErodedRegion& r : regions) {
+                if (std::find(r.spec->exclude.begin(), r.spec->exclude.end(), name) == r.spec->exclude.end()) {
+                    continue;
+                }
+                auto own = lower_feature(g, ctx, f, scope, before, inputs);
+                if (!own || !own->cave.empty()) {
+                    return own;
+                }
+                const double keep = std::clamp(r.spec->detail.value("keep", 0.3), 0.0, 1.0);
+                const std::string fade = g.remap(scope + "erosion_fade", map_node(r, "weight"), 0.0, 1.0, 1.0, keep);
+                const std::string delta = g.mul(scope + "erosion_kept", own->delta, fade);
+                return Lowered{g.add(scope + "erosion_sum", before, delta), delta, {}, 0.0};
+            }
+            return lower_feature(g, ctx, f, scope, before, inputs);
+        }
+        if (detail::fixed_ids(f.kind)) {
+            return invalid(ctx, std::format("erosion region '{}' sets input params of {}", it->second.spec->id, name),
+                           "the planetary band (continents, basins, detail) cannot be overridden; erode its result");
+        }
+        FeatureSpec in = f;
+        in.params.merge_patch(it->second.params);
+        auto mine = lower_feature(g, ctx, in, scope + "in/", before, inputs);
+        if (!mine || erosion.input) {
+            return mine;
+        }
+        if (!mine->cave.empty()) {
+            return invalid(ctx,
+                           std::format("erosion region '{}' sets input params of a cave feature", it->second.spec->id),
+                           "erosion reshapes the ground; caves are carved after it");
+        }
+        auto own = lower_feature(g, ctx, f, scope, before, inputs);
+        if (!own) {
+            return own;
+        }
+        const std::string& w = it->second.weight;
+        const std::string keep = g.remap(scope + "erosion_keep", w, 0.0, 1.0, 1.0, 0.0);
+        g.mul(scope + "erosion_own", own->delta, keep);
+        g.mul(scope + "erosion_in", mine->delta, w);
+        const std::string delta = g.add(scope + "erosion_delta", scope + "erosion_own", scope + "erosion_in");
+        return Lowered{g.add(scope + "erosion_sum", before, delta), delta, {}, 0.0};
+    };
     json query_outputs = json::object();
     std::string h;  // the height so far (empty: 0)
     std::vector<std::string> caves;
@@ -1285,7 +1428,7 @@ Result<std::shared_ptr<const PlanetTerrain>> planet_terrain(const StarSystem& sy
             ctx.where = std::format("{} ({}) feature '{}'", type->source, type->id, f.id);
             const std::string scope = std::format("{}/", f.id);
             const std::string before = h;
-            auto lowered = lower_feature(g, ctx, f, scope, h, {});
+            auto lowered = lower(f, name, scope, h, {});
             if (!lowered) {
                 return std::unexpected(lowered.error());
             }
@@ -1371,7 +1514,7 @@ Result<std::shared_ptr<const PlanetTerrain>> planet_terrain(const StarSystem& sy
             ctx.where = std::format("{} ({}) feature '{}'", b.source, b.id, f.id);
             const std::string fs = scope + f.id + "/";
             const std::string before = hb;
-            auto lowered = lower_feature(g, ctx, f, fs, hb, climate);
+            auto lowered = lower(f, b.id + "/" + f.id, fs, hb, climate);
             if (!lowered) {
                 return std::unexpected(lowered.error());
             }
@@ -1396,8 +1539,72 @@ Result<std::shared_ptr<const PlanetTerrain>> planet_terrain(const StarSystem& sy
         }
         out->biomes_.push_back(b);
     }
+    const std::string unfinished = h;  // before the meter band: the surface a region's beds follow
     if (auto ok = run_planet(type->finish); !ok) {
         return std::unexpected(ok.error());
+    }
+    // The eroded regions' change, last: the ground they eroded was this height (ADR 0115). Each is a feature of the
+    // query ("<type>/erosion.<id>"), and the surface's fields see the eroded ground: the climate's altitude over it
+    // (snow follows carved valleys) and, by the region's wetness, its drainage.
+    std::string eroded_base = h0;
+    std::string wet;
+    for (const detail::ErodedRegion& r : regions) {
+        const std::string delta = map_node(r, "delta");
+        h = g.add(std::format("erosion/{}/sum", r.spec->id), h, delta);
+        if (!r.spec->strata.empty()) {
+            // The region's beds over the eroded ground (without the meter band, so the plateau stays flat): the same
+            // beds the erosion ran over (erosion.cpp), so its hard beds' steep walls become sheer cliff bands over
+            // benches, crisp at any grid spacing.
+            auto beds = detail::beds_of(*r.spec, *type, relief);
+            if (!beds) {
+                return std::unexpected(beds.error());
+            }
+            const std::string id = detail::beds_node(*r.spec);
+            const std::string surface = g.add(id + "_surface", unfinished, delta);
+            g.node(id, "veach:strata@1", {{"x", surface}},
+                   {{"thickness", beds->thickness_m},
+                    {"cliff", {beds->cliff[0], beds->cliff[1]}},
+                    {"bench", beds->bench}});
+            const double strength = std::clamp(r.spec->detail.value("beds", 1.0), 0.0, 1.0);
+            const std::string w =
+                strength == 1.0 ? map_node(r, "weight") : g.scale(id + "_strength", map_node(r, "weight"), strength);
+            h = g.add(id + "_sum", h, g.mul(id + "_in", id, w));
+        }
+        eroded_base = g.add(std::format("erosion/{}/base", r.spec->id), eroded_base, delta);
+        query_outputs[std::format("f{:02}", impl->features.size())] = delta;
+        impl->features.push_back({r.info.name, -1});
+        out->feature_names_.push_back(r.info.name);
+        out->erosion_.push_back(r.info);
+        const double wetness = r.spec->detail.value("wetness", 0.0);
+        if (wetness > 0.0) {
+            const std::string add = g.scale(std::format("erosion/{}/wet", r.spec->id), map_node(r, "flow"), wetness);
+            wet = wet.empty() ? add : g.add(std::format("erosion/{}/wetter", r.spec->id), wet, add);
+        }
+        // Talus and alluvium hold water and plants: debris a hundredth of the relief deep or more is `talus` wetter
+        // (grey-green aprons under the cliffs in a desert).
+        const double talus = r.spec->detail.value("talus", 0.0);
+        if (talus > 0.0) {
+            const std::string add = g.ramp(std::format("erosion/{}/talus", r.spec->id), map_node(r, "sediment"), 0.0,
+                                           0.01 * relief, 0.0, talus);
+            wet = wet.empty() ? add : g.add(std::format("erosion/{}/talus_wetter", r.spec->id), wet, add);
+        }
+    }
+    std::string field_temperature = temperature;
+    std::string field_moisture = moisture;
+    if (!regions.empty()) {
+        const std::string alt = g.remap("erosion/climate/altitude", eroded_base, 0.0, relief, 0.0, 1.0);
+        g.clamp("erosion/climate/alt", alt, -0.3, 1.5);
+        g.scale("erosion/climate/t_alt", "erosion/climate/alt", -c.lapse_c);
+        g.add("erosion/climate/t_sum", "climate/t_lat", "erosion/climate/t_alt");
+        field_temperature = g.add("erosion/climate/temperature", "erosion/climate/t_sum", "climate/t_wobble");
+        g.scale("erosion/climate/m_alt", "erosion/climate/alt", -0.15);
+        g.add("erosion/climate/m_sum", "climate/m_base", "erosion/climate/m_alt");
+        std::string m = g.remap("erosion/climate/m_scaled", "erosion/climate/m_sum", 0.0, 1.0, c.moisture_bias,
+                                c.moisture_bias + c.moisture_scale);
+        if (!wet.empty()) {
+            m = g.add("erosion/climate/m_wet", m, wet);
+        }
+        field_moisture = g.clamp("erosion/climate/moisture", m, 0.0, 1.0);
     }
     const std::string density = g.scale("density", h, -1.0);
     std::string cave;
@@ -1421,9 +1628,12 @@ Result<std::shared_ptr<const PlanetTerrain>> planet_terrain(const StarSystem& sy
     if (!cave.empty()) {
         terrain_outputs["cave"] = cave;
     }
-    const procgen::BodyConstants constants{.seed = body.terrain_seed,
-                                           .radius_planet_m = body.radius / system.scale.s_p,
-                                           .planet_m_per_m = 1.0 / system.scale.s_p};
+    procgen::BodyConstants constants{.seed = body.terrain_seed,
+                                     .radius_planet_m = body.radius / system.scale.s_p,
+                                     .planet_m_per_m = 1.0 / system.scale.s_p};
+    for (const detail::ErodedRegion& r : regions) {
+        constants.maps.push_back({r.map_name, r.map});
+    }
     const auto compile = [&](std::string_view id, const json& outputs) -> Result<procgen::FieldProgram> {
         auto graph = procgen::parse_field_graph(graph_json(id, outputs).dump(), std::format("{} terrain", type->id));
         if (!graph) {
@@ -1456,8 +1666,11 @@ Result<std::shared_ptr<const PlanetTerrain>> planet_terrain(const StarSystem& sy
     out->density_ = *made;
     out->terrain_hash_ =
         hash(terrain_graph->hash(), std::bit_cast<std::uint64_t>(cave.empty() ? 0.0 : type->cave_depth_m));
+    for (const detail::ErodedRegion& r : regions) {
+        out->terrain_hash_ = hash(out->terrain_hash_, r.map->hash());  // the data the graph reads
+    }
 
-    auto climate_program = compile("climate", {{"temperature", temperature}, {"moisture", moisture}});
+    auto climate_program = compile("climate", {{"temperature", field_temperature}, {"moisture", field_moisture}});
     if (!climate_program) {
         return std::unexpected(climate_program.error());
     }
@@ -1508,6 +1721,8 @@ Result<std::shared_ptr<const PlanetTerrain>> planet_terrain(const StarSystem& sy
     out->impl_ = std::move(impl);
     return std::shared_ptr<const PlanetTerrain>(std::move(out));
 }
+
+}  // namespace
 
 std::vector<float> PlanetTerrain::heights(std::span<const math::dvec3> positions, JobSystem* jobs) const {
     const Impl& m = *impl_;

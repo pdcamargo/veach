@@ -30,6 +30,7 @@
 #include <nlohmann/json.hpp>
 
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
@@ -136,6 +137,27 @@ struct ClimateSpec {
     double moisture_bias = 0.0;
 };
 
+/// A region of a planet type eroded once when the body is generated (VCH-175, ADR 0115): a square of ground around a
+/// feature, its rivers, weathering and collapse simulated over rock layers (veach/procgen/erosion.hpp), cached on
+/// disk per seed and generator version, read back by the terrain as maps (veach:map@1). Lengths follow the body's
+/// relief, so the landform keeps its proportions at every scale. docs/guides/biomes.md#erosion.
+struct ErosionRegionSpec {
+    std::string id;
+    std::string at;              ///< "<owner>/<feature id>": centered where that feature changes the ground most
+    double size = 12.0;          ///< the square's side, in reliefs
+    std::uint32_t nodes = 1024;  ///< a side of the grid (cost grows with its square)
+    double blend = 0.15;         ///< the border band, a fraction of the side, over which the region fades out
+    /// "<owner>/<feature id>" to that feature's params inside the region: the ground the erosion starts from (a
+    /// canyon's trunk without its side canyons, say). Outside the region the feature keeps its own.
+    std::map<std::string, nlohmann::json, std::less<>> input;
+    /// Features left out of the erosion's input ground ("<owner>/<feature id>"): fine detail finer than the grid,
+    /// which the terrain adds back over the eroded ground.
+    std::vector<std::string> exclude;
+    nlohmann::json erosion = nlohmann::json::object();  ///< rates (docs/guides/biomes.md#erosion)
+    nlohmann::json strata = nlohmann::json::object();   ///< the rock column
+    nlohmann::json detail = nlohmann::json::object();   ///< fine beds and joints over the eroded ground
+};
+
 struct PlanetTypeSpec {
     std::string id;
     std::uint32_t version = 1;
@@ -147,9 +169,10 @@ struct PlanetTypeSpec {
     std::vector<FeatureSpec> features;  ///< planet-wide, in order, before the biomes (what the climate sees)
     std::vector<FeatureSpec> finish;    ///< planet-wide, after the biomes (the meter detail band)
     std::vector<std::string> biomes;
-    std::string colors = "palette";   ///< what "automatic" surface colors are on it: "scanned" or "palette"
-    double cave_depth_m = 500.0;      ///< the cave band below the generated surface (ADR 0053)
-    std::optional<double> sea_level;  ///< fraction of the relief; a seam until water exists (VCH-155)
+    std::string colors = "palette";          ///< what "automatic" surface colors are on it: "scanned" or "palette"
+    double cave_depth_m = 500.0;             ///< the cave band below the generated surface (ADR 0053)
+    std::optional<double> sea_level;         ///< fraction of the relief; a seam until water exists (VCH-155)
+    std::vector<ErosionRegionSpec> erosion;  ///< regions eroded at generation (ADR 0115)
     std::string source;
     std::uint64_t content_hash = 0;
 };
@@ -207,12 +230,37 @@ using HookReader = std::function<Result<std::string>(const std::string& biome_pa
 
 // ---- a body's terrain from its planet type ------------------------------------------------------------------------
 
+/// An eroded region of a body's terrain (ADR 0115): where it is and what it cost.
+struct ErosionRegionInfo {
+    std::string name;  ///< "<planet type id>/erosion.<region id>"
+    double latitude_deg = 0.0;
+    double longitude_deg = 0.0;  ///< east
+    double size_m = 0.0;         ///< the square's side, realized meters
+    double cell_m = 0.0;         ///< node spacing
+    std::uint32_t nodes = 0;     ///< a side
+    double milliseconds = 0.0;   ///< sampling and erosion when generated here; reading when from disk (not canonical)
+    std::string source;          ///< "generated", "disk" or "memory"
+    std::uint64_t key = 0;       ///< the cache key: everything the region is made from
+    std::uint64_t map_hash = 0;  ///< the result's identity (veach::procgen::FieldMap::hash)
+    std::size_t file_bytes = 0;  ///< its cache file's size
+};
+
 /// What to leave out (the planet lab's switches): biome ids, and features as "<owner id>/<feature id>" (owner: the
 /// planet type's or a biome's id).
 struct TerrainOptions {
     std::set<std::string, std::less<>> disabled_biomes;
+    /// Also erosion regions, as "<planet type id>/erosion.<region id>" (the region's ground is then the noise's).
     std::set<std::string, std::less<>> disabled_features;
     std::string planet_type;  ///< force this type; empty: BiomeCatalog::select
+    /// Where eroded regions are cached (ADR 0115): one file per region, keyed by everything it is made from. Empty:
+    /// only in memory (a region generated once per process).
+    std::filesystem::path erosion_cache;
+    JobSystem* jobs = nullptr;  ///< runs region erosion and sampling in parallel (the same bits without)
+    /// Called once per region generated (not read from a cache) with its input ground, eroded ground, sediment and
+    /// drainage area on the grid (row-major, `nodes` a side): tools that show what the erosion did.
+    std::function<void(const ErosionRegionInfo& region, std::span<const float> input, std::span<const float> eroded,
+                       std::span<const float> sediment, std::span<const float> area)>
+        on_eroded;
 };
 
 /// A point's ground as the biomes see it (canonical: the same programs as the terrain).
@@ -259,6 +307,8 @@ public:
     /// The body's surface (ADR 0098) from its biomes' slots: at most six roles over every biome, found in
     /// `library` (biome.invalid with a hint if more). `palette` paints the palette colors.
     [[nodiscard]] Result<TerrainSurfaceDesc> surface(const TerrainLayerLibrary& library, bool palette) const;
+    /// The regions eroded at generation (ADR 0115), in the planet type's order; empty when it has none.
+    [[nodiscard]] std::span<const ErosionRegionInfo> erosion_regions() const { return erosion_; }
     /// Whether "automatic" colors are palettes on this body (its type's `colors`).
     [[nodiscard]] bool palette_by_default() const { return type_.colors != "scanned"; }
 
@@ -268,6 +318,7 @@ public:
     PlanetTypeSpec type_;
     std::vector<BiomeSpec> biomes_;
     std::vector<std::string> feature_names_;
+    std::vector<ErosionRegionInfo> erosion_;
     std::shared_ptr<const voxel::ProgramDensity> density_;
     std::string graph_json_;
     std::uint64_t terrain_hash_ = 0;

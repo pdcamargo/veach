@@ -62,6 +62,209 @@
     "description": {
       "type": "string"
     },
+    "erosion": {
+      "additionalProperties": false,
+      "properties": {
+        "regions": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "at": {
+                "description": "<owner id>/<feature id>: centered where it changes the ground most",
+                "type": "string"
+              },
+              "blend": {
+                "exclusiveMinimum": 0,
+                "maximum": 0.4,
+                "type": "number"
+              },
+              "detail": {
+                "additionalProperties": false,
+                "properties": {
+                  "beds": {
+                    "type": "number"
+                  },
+                  "keep": {
+                    "type": "number"
+                  },
+                  "talus": {
+                    "type": "number"
+                  },
+                  "wetness": {
+                    "type": "number"
+                  }
+                },
+                "type": "object"
+              },
+              "erosion": {
+                "additionalProperties": false,
+                "properties": {
+                  "channel": {
+                    "type": "number"
+                  },
+                  "drainage_every": {
+                    "type": "number"
+                  },
+                  "flood_every": {
+                    "type": "number"
+                  },
+                  "incision": {
+                    "type": "number"
+                  },
+                  "iterations": {
+                    "type": "number"
+                  },
+                  "rock": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "erodibility": {
+                        "type": "number"
+                      },
+                      "talus": {
+                        "type": "number"
+                      },
+                      "weathering": {
+                        "type": "number"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "roughness": {
+                    "type": "number"
+                  },
+                  "sediment_decay": {
+                    "type": "number"
+                  },
+                  "sediment_erodibility": {
+                    "type": "number"
+                  },
+                  "sediment_talus": {
+                    "type": "number"
+                  },
+                  "shield": {
+                    "type": "number"
+                  },
+                  "talus_rate": {
+                    "type": "number"
+                  },
+                  "talus_steps": {
+                    "type": "number"
+                  },
+                  "uplift": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "relief": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "relief"
+                    ],
+                    "type": "object"
+                  },
+                  "weathering": {
+                    "type": "number"
+                  },
+                  "weathering_slope": {
+                    "type": "number"
+                  }
+                },
+                "type": "object"
+              },
+              "exclude": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "id": {
+                "type": "string"
+              },
+              "input": {
+                "additionalProperties": {
+                  "type": "object"
+                },
+                "type": "object"
+              },
+              "nodes": {
+                "maximum": 4096,
+                "minimum": 64,
+                "type": "integer"
+              },
+              "size": {
+                "additionalProperties": false,
+                "properties": {
+                  "relief": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "relief"
+                ],
+                "type": "object"
+              },
+              "strata": {
+                "additionalProperties": false,
+                "properties": {
+                  "bench": {
+                    "type": "number"
+                  },
+                  "cliff": {
+                    "items": {
+                      "type": "number"
+                    },
+                    "maxItems": 2,
+                    "minItems": 2,
+                    "type": "array"
+                  },
+                  "hard": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "erodibility": {
+                        "type": "number"
+                      },
+                      "talus": {
+                        "type": "number"
+                      },
+                      "weathering": {
+                        "type": "number"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "soft": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "erodibility": {
+                        "type": "number"
+                      },
+                      "talus": {
+                        "type": "number"
+                      },
+                      "weathering": {
+                        "type": "number"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "thickness": {
+                    "type": "number"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "id",
+              "at"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "extends": {
       "type": "string"
     },

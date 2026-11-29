@@ -2,7 +2,7 @@
   "$schema": "../../schemas/planet.schema.json",
   "veach_planet": 1,
   "id": "space:temperate",
-  "version": 3,
+  "version": 4,
   "name": "Temperate",
   "description": "Potentially habitable worlds: green lowlands cut by river valleys, deserts with canyons and mesas where it is dry, sandy coasts, mountain ranges along long belts, rift valleys, rocky highlands, snow on the peaks and toward the poles, and scattered volcanoes.",
   "priority": 30,
@@ -22,5 +22,45 @@
     }
   ],
   "finish": [{ "id": "detail", "kind": "space:detail@1" }],
+  "erosion": {
+    "regions": [
+      {
+        "id": "canyon",
+        "at": "space:desert/canyons",
+        "size": { "relief": 12 },
+        "nodes": 1024,
+        "input": {
+          "space:desert/canyons": {
+            "profile": "valley",
+            "width": { "planet_m": 15000 },
+            "depth": { "relief": 0.35 },
+            "rim": 0.1,
+            "forks": 0,
+            "tributaries": 0.7
+          }
+        },
+        "exclude": ["space:temperate/detail"],
+        "erosion": { "iterations": 400, "incision": 0.01, "weathering": 0.06, "channel": 100, "sediment_decay": 0.02 },
+        "strata": { "thickness": 0.03, "cliff": [0.25, 0.55], "bench": 0.2 },
+        "detail": { "keep": 0.2 }
+      },
+      {
+        "id": "range",
+        "at": "space:temperate/ranges",
+        "size": { "relief": 12 },
+        "nodes": 1024,
+        "exclude": ["space:temperate/detail"],
+        "erosion": {
+          "iterations": 300,
+          "incision": 0.02,
+          "weathering": 0.04,
+          "channel": 50,
+          "sediment_decay": 0.03,
+          "rock": { "talus": 0.9 }
+        },
+        "detail": { "keep": 0.6, "wetness": 0.3 }
+      }
+    ]
+  },
   "biomes": ["space:grassland", "space:desert", "space:coast", "space:highlands", "space:snowfields"]
 }

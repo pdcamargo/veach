@@ -57,10 +57,11 @@ time, and somewhere to keep the result.
    A changed solver, schedule or channel set bumps the generator version; a changed region bumps the planet type's
    (temperate v5).
 7. **What this changes for saves and generation** (product-visible, stated for the owner): terrain is no longer pure
-   on-the-fly noise. A body with erosion regions costs seconds to generate the first time (9 to 11 s per region on the
-   M5 Max under load, numbers in the findings) and about 16 MB of cache per region; later runs read it back in tens of
-   milliseconds. Collision and digging depend on the cached data, so a server and its clients must hold the same maps:
-   they regenerate them from the same seed and version (the fingerprint of ADR 0055 covers both), never ship them.
+   on-the-fly noise. A body with erosion regions costs seconds to generate the first time (7 to 16 s per region on
+   the M5 Max, about 18 s for the temperate planet's two at s = 1 on a near-quiet machine; numbers in the findings) and
+   16.8 MB of cache per region; later runs read a region back in under 0.1 s. Collision and digging depend on the
+   cached data, so a server and its clients must hold the same maps: they regenerate them from the same seed and
+   version (the fingerprint of ADR 0055 covers both), never ship them.
 
 ## Consequences
 

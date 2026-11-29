@@ -84,7 +84,37 @@ What the erosion did (s = 0.1): ![](41_range_erosion_s0.1.png)
 
 ## Cost
 
-PENDING_COST
+Release, M5 Max (18 cores, `JobSystem(0)`: 17 workers), through `tools/scripts/bench.sh` with the load it printed.
+Other engineers were building and benchmarking on the same machine all along: the numbers are approximate (the first
+run waited the full 30 minutes for a quiet machine and ran at load 5.8 to 10.8; the others ran at 3.8 to 7.3 with
+the limit raised to 16). Generation is `veach-bench-planet preview` with an empty cache directory; reading back, the
+same with the cache filled.
+
+| s | Region | Grid | Generated | Depressions | Drainage | Rivers | Weathering | Collapse | Load |
+|---|---|---|---|---|---|---|---|---|---|
+| 0.1 | canyon (400 iterations) | 1024², 22.3 m | 15.7 s | 3.0 s | 3.2 s | 4.9 s | 1.4 s | 2.8 s | 5.8 to 10.8 |
+| 0.1 | range (300) | 1024², 22.3 m | 10.6 s | 2.7 s | 2.0 s | 3.1 s | 0.6 s | 1.9 s | 5.8 to 10.8 |
+| 1 | canyon (400) | 1024², 70.4 m | 11.3 s | 2.1 s | 2.6 s | 4.0 s | 0.7 s | 1.6 s | 3.8 to 4.7 |
+| 1 | range (300) | 1024², 70.4 m | 7.3 s | 1.5 s | 1.6 s | 2.8 s | 0.2 s | 0.9 s | 3.8 to 4.7 |
+
+- **Per planet**: both regions, about 18.5 s at s = 1 on a near-quiet machine (26 s at s = 0.1 under load), once per
+  seed, scale and generator version. The rest of the time (sampling the input ground on the grid, finding the place,
+  the ocean mask, the map's pyramid) is under 0.3 s a region. The drainage tree, the stream-power pass and the
+  depression floods are sequential (about 60 % of the time); collapse and weathering run on the job system.
+- **Cache**: 16,777,383 bytes a region (four float channels of 1024² nodes and a 183-byte header): 32 MB a temperate
+  planet at one scale. Reading a region back and rebuilding its map: 76 ms (load 3.8).
+- **Without the regions** the slice planet's terrain builds in 0.13 s (the whole preview run); with them and a filled
+  cache it builds the terrain once more with the regions' input params first (its hash keys the cache) and reads the
+  two maps (76 ms each).
+- **Streaming** (`veach-bench-planet stream --descent 0`, the 100 m selection over the canyon floor at 26.13° S,
+  78.50° W, s = 0.1): the specialized chunk programs are bit-identical to the whole program in every chunk (0 of
+  3,239 differ), and cheaper inside the region than without it, because the canyon system's own lowering multiplies a
+  0 there and drops out: on one thread a chunk's grid takes 25.6 ms (whole program 41.5 ms; 57 noise octaves and 1,462
+  words a sample) against 34.0 ms (40.5 ms; 59 octaves, 1,601 words) with the regions off. The whole program grows from
+  83 octaves and 2,467 words to 95 and 2,903 (the input lowering, the map nodes, the beds), paid only where a chunk sees
+  a region's border band. The parallel chunks/s moved with the load (412 against 270 per second) and are not a
+  comparison. At s = 1 the same: 24.2 ms on one thread with the regions (0 of 4,219 chunks differ) against 33.5 ms
+  without (load 5.4 and 9.3).
 
 ## What it showed
 
@@ -116,8 +146,8 @@ PENDING_COST
   drowned canyons are welcome.
 - **The map is the right seam.** `veach:map@1` costs one B-spline per sample where a region is near and nothing
   elsewhere: outside a region the node is provably 0 and every chunk program folds it away, so the terrain there is the
-  round-3 terrain bit for bit (`[erosion.AC5]`), and the slice's landing and dig hashes move only through the weather
-  and ocean mask that read the terrain's heights.
+  round-3 terrain bit for bit (`[erosion.AC5]`). The slice's landing and dig hashes moved once, on purpose (the
+  terrain's heights feed the weather and the ocean mask); it still lands on land and digs.
 - **No whole-planet map.** A coarse cube-sphere erosion at kilometer cells would shape continental drainage, which
   nothing a player sees near the ground reads today, and would need the solver and the map's bounds across cube-face
   seams. It waits for rivers and lakes (VCH-155), which need continental drainage anyway.

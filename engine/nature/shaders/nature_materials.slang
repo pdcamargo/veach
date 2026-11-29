@@ -1,0 +1,354 @@
+// The procedural nature materials (docs/specs/procedural-models/spec.md, ADR 0116): what veach::nature's models draw
+// with. Each reads its parameters packed in the record's custom0 (three 8-bit values per float, or an rgb color;
+// engine/nature/src/build.cpp pack3/pack_rgb) and, when its material names a scan, samples the scan's textures
+// instead of its procedural look. Visual tier: nothing here feeds gameplay.
+//
+//   NatureLeaf   a leaf, frond or sprig on a card: shape from parameters (width, widest point, tip, lobes, slant,
+//                serration, veins, a hole, a notch), or an atlas cell. uv = cell + local (0..1 across, 0..1 base to
+//                tip); the cell picks the atlas sprite or seeds the variation.
+//   NatureBark   bark on a stem: uv.x around (whole repeats), uv.y along, in tiles; furrows, plates and lichen.
+//   NatureGrass  a card of blades, stalks, fronds or tendrils: uv = cell + local (0..1 across, 0..1 root to tip).
+//   NatureRock   rock from object-space noise: two colors, banding, grit, moss on top, cavities (uv.x) and height
+//                (uv.y) baked by the generator; a scan is projected triplanar.
+import veach.bindless;  // every DescriptorHandle dereference is checked in debug builds (ADR 0027)
+import veach.material;
+
+static const float nature_pi = 3.14159265;
+
+float3 nature_unpack3(float packed) {
+    const uint v = uint(max(packed, 0.0) + 0.5);
+    return float3(float((v >> 16) & 255u), float((v >> 8) & 255u), float(v & 255u)) / 255.0;
+}
+
+uint nature_hash(uint x) {
+    x ^= x >> 16;
+    x *= 0x7feb352du;
+    x ^= x >> 15;
+    x *= 0x846ca68bu;
+    x ^= x >> 16;
+    return x;
+}
+
+float nature_rand(float2 cell, float salt) {
+    const uint h = nature_hash(uint(int(cell.x) + 4099 * int(cell.y)) ^ nature_hash(uint(salt * 977.0)));
+    return float(h & 0xffffu) / 65535.0;
+}
+
+float nature_lattice(int3 p, uint salt) {
+    const uint h = nature_hash(uint(p.x) * 73856093u ^ uint(p.y) * 19349663u ^ uint(p.z) * 83492791u ^ salt);
+    return float(h & 0xffffu) / 65535.0 * 2.0 - 1.0;
+}
+
+/// Value noise in [-1, 1]; `period` > 0 wraps x (bark around a stem).
+float nature_noise(float3 p, uint salt, int period) {
+    const float3 f = floor(p);
+    const float3 t = p - f;
+    const float3 w = t * t * (3.0 - 2.0 * t);
+    const int3 i = int3(f);
+    float c[8];
+    for (int k = 0; k < 8; ++k) {
+        int3 q = i + int3(k & 1, (k >> 1) & 1, (k >> 2) & 1);
+        if (period > 0) {
+            q.x = ((q.x % period) + period) % period;
+        }
+        c[k] = nature_lattice(q, salt);
+    }
+    const float x0 = lerp(lerp(c[0], c[1], w.x), lerp(c[2], c[3], w.x), w.y);
+    const float x1 = lerp(lerp(c[4], c[5], w.x), lerp(c[6], c[7], w.x), w.y);
+    return lerp(x0, x1, w.z);
+}
+
+float nature_fbm(float3 p, uint salt, int octaves) {
+    float sum = 0.0, amplitude = 0.5, norm = 0.0;
+    for (int o = 0; o < octaves; ++o) {
+        sum += amplitude * nature_noise(p, salt + uint(o), 0);
+        norm += amplitude;
+        amplitude *= 0.5;
+        p = p * 2.03 + float3(17.1, 5.3, 11.7);
+    }
+    return sum / norm;
+}
+
+/// A texture at custom coordinates, filtered by the surface's gradients scaled the same way (mip 0 without them).
+float4 nature_sample(MaterialContext c, DescriptorHandle<Texture2D<float4>> texture, float2 uv, float2 scale) {
+    if (all(c.surface.uv_dx == 0.0) && all(c.surface.uv_dy == 0.0)) {
+        return nonuniform(texture)->SampleLevel(nonuniform(c.record.sampler), uv, 0.0);
+    }
+    return nonuniform(texture)->SampleGrad(nonuniform(c.record.sampler), uv, c.surface.uv_dx * scale,
+                                           c.surface.uv_dy * scale);
+}
+
+/// A normal from a height's slopes along the surface's tangent (dh/du) and bitangent (dh/dv).
+float3 nature_bump(MaterialContext c, float dhdu, float dhdv) {
+    const float3 n = normalize(c.surface.normal);
+    float3 t = c.surface.tangent.xyz - n * dot(n, c.surface.tangent.xyz);
+    if (dot(t, t) < 1e-12) {
+        return n;
+    }
+    t = normalize(t);
+    const float3 b = cross(n, t) * (c.surface.tangent.w < 0.0 ? -1.0 : 1.0);
+    const float3 shading = normalize(n - t * dhdu - b * dhdv);
+    return dot(shading, c.surface.geometric_normal) > 0.0 ? shading : n;
+}
+
+// ---- leaves --------------------------------------------------------------------------------------------------------
+
+struct LeafShape {
+    float width, widest, tip, lobes, lobe_depth, slant, serration, vein, hole, notch, variation;
+    float2 cells;
+};
+
+LeafShape leaf_shape(MaterialContext c) {
+    const float3 a = nature_unpack3(c.record.custom0.x);
+    const float3 b = nature_unpack3(c.record.custom0.y);
+    const float3 d = nature_unpack3(c.record.custom0.z);
+    const float3 e = nature_unpack3(c.record.custom0.w);
+    LeafShape s;
+    s.width = a.x;
+    s.widest = clamp(a.y, 0.05, 0.95);
+    s.tip = a.z;
+    s.lobes = round(b.x * 63.0);
+    s.lobe_depth = b.y;
+    s.slant = b.z;
+    s.serration = d.x;
+    s.vein = d.y;
+    s.hole = d.z;
+    s.notch = e.x;
+    s.variation = e.y;
+    const uint cells = uint(e.z * 255.0 + 0.5);
+    s.cells = float2(float(cells >> 4) + 1.0, float(cells & 15u) + 1.0);
+    return s;
+}
+
+/// Coverage of the procedural leaf at local (x across 0..1, y base to tip 0..1), and how far along the blade.
+float leaf_coverage(LeafShape s, float2 local, float seed, out float along, out float edge) {
+    const float u = local.x * 2.0 - 1.0;
+    const float stalk = 0.07;
+    const float v = (local.y - stalk) / (1.0 - stalk);
+    along = saturate(v);
+    edge = 0.0;
+    if (v < 0.0) {
+        return abs(u) < 0.035 ? 1.0 : 0.0;  // the petiole
+    }
+    const float k = log(0.5) / log(s.widest);
+    const float e = lerp(0.45, 1.3, s.tip);
+    float w = s.width * pow(saturate(sin(nature_pi * pow(saturate(v), k))), e);
+    if (s.lobes > 0.0 && s.lobe_depth > 0.0) {
+        const float phase = v * s.lobes - abs(u) * s.slant * s.lobes * 0.6 + seed * 0.3;
+        w *= 1.0 - s.lobe_depth * (0.5 - 0.5 * cos(2.0 * nature_pi * phase));
+    }
+    if (s.serration > 0.0) {
+        w *= 1.0 - s.serration * 0.2 * abs(frac(v * 34.0 + seed) - 0.5) * 2.0;
+    }
+    float covered = abs(u) < w ? 1.0 : 0.0;
+    covered = max(covered, abs(u) < 0.025 * (1.0 - v) + 0.008 ? 1.0 : 0.0);  // the midrib holds fronds together
+    if (s.notch > 0.0 && v < s.notch * 0.25 * (1.0 - abs(u) / max(s.width, 0.01))) {
+        covered = 0.0;
+    }
+    if (s.hole > 0.0 && length(float2(u / max(s.width, 0.01), (v - 0.5) * 2.0)) < s.hole) {
+        covered = 0.0;
+    }
+    edge = saturate(abs(u) / max(w, 1e-3));
+    return covered;
+}
+
+struct NatureLeaf : IMaterial {
+    override float4 evalBaseColor(MaterialContext c) {
+        const LeafShape s = leaf_shape(c);
+        const float2 cell = floor(c.surface.uv);
+        const float2 local = c.surface.uv - cell;
+        const float r = nature_rand(cell, 1.0);
+        const float3 tip_color = nature_unpack3(c.record.emission_metallic.w);
+        if ((c.record.flags & material_has_base_color_texture) != 0) {
+            // An atlas: sprite `cell` of cells.x by cells.y, base at the sprite's bottom.
+            const float2 atlas = (cell + float2(local.x, 1.0 - local.y)) / s.cells;
+            const float4 t = nature_sample(c, c.record.base_color_texture, atlas, 1.0 / s.cells);
+            const float shade = 1.0 + s.variation * 0.35 * (r - 0.5);
+            return float4(t.rgb * shade, t.a);
+        }
+        float along, edge;
+        const float covered = leaf_coverage(s, local, r * 7.0, along, edge);
+        float3 color = lerp(c.record.base_color.rgb, tip_color, saturate(along * along * 0.8 + edge * 0.35));
+        color *= 1.0 + s.variation * 0.6 * (r - 0.5);
+        color = lerp(color, tip_color, s.variation * 0.5 * nature_rand(cell, 2.0));
+        // The midrib and lateral veins, a little lighter.
+        const float u = abs(local.x * 2.0 - 1.0);
+        const float rib = 1.0 - smoothstep(0.0, 0.05, u);
+        const float lateral = 1.0 - smoothstep(0.0, 0.08, abs(frac(along * 9.0 - u * 1.5) - 0.5) * 2.0 - 0.9);
+        color *= 1.0 + s.vein * (0.45 * rib + 0.12 * lateral * (1.0 - u));
+        return float4(color, covered);
+    }
+    override float2 evalMetallicRoughness(MaterialContext c) { return float2(0.0, c.record.roughness); }
+};
+
+// ---- bark ----------------------------------------------------------------------------------------------------------
+
+float bark_height(float2 uv, float ridges, float plates, uint salt) {
+    const int period = max(int(ridges), 1) * 4;
+    const float3 p = float3(uv.x * float(period), uv.y * max(ridges, 1.0) * 0.6, 0.0);
+    // Furrows: ridged noise stretched along the stem.
+    const float n = nature_noise(p, salt, period) * 0.7 + nature_noise(p * float3(2.0, 2.0, 1.0), salt + 7u, period * 2) * 0.3;
+    const float furrows = 1.0 - abs(n);
+    // Plates: cells broken across by horizontal cracks.
+    const float row = floor(uv.y * max(ridges, 1.0) * 0.8 + nature_noise(p * 0.5, salt + 3u, period) * 0.6);
+    const float crack = abs(frac(uv.y * max(ridges, 1.0) * 0.8 + nature_noise(p * 0.5, salt + 3u, period) * 0.6) - 0.5) * 2.0;
+    const float plate = smoothstep(0.75, 1.0, crack) + 0.15 * nature_rand(float2(row, floor(p.x)), 5.0);
+    return lerp(furrows, furrows * (1.0 - plate), plates);
+}
+
+struct NatureBark : IMaterial {
+    override float4 evalBaseColor(MaterialContext c) {
+        if ((c.record.flags & material_has_base_color_texture) != 0) {
+            return float4(standardBaseColor(c).rgb, 1.0);
+        }
+        const float ridges = c.record.custom0.x;
+        const float3 p = nature_unpack3(c.record.custom0.y);  // depth, lichen, plates
+        const float3 lichen_color = nature_unpack3(c.record.custom0.z);
+        const float h = bark_height(c.surface.uv, ridges, p.z, 11u);
+        float3 color = c.record.base_color.rgb * lerp(0.35, 1.3, h);
+        const float patch = nature_noise(float3(c.surface.uv * float2(4.0, 1.5), 0.0), 23u, 4) * 0.5 + 0.5;
+        const float lichen = smoothstep(1.0 - p.y, 1.0 - p.y + 0.2, patch + 0.25 * h) * step(0.001, p.y);
+        color = lerp(color, lichen_color * lerp(0.7, 1.1, h), lichen);
+        return float4(color, 1.0);
+    }
+    override float3 evalNormal(MaterialContext c) {
+        if ((c.record.flags & material_has_normal_texture) != 0) {
+            return standardNormal(c);
+        }
+        const float ridges = c.record.custom0.x;
+        const float3 p = nature_unpack3(c.record.custom0.y);
+        const float e = 0.004;
+        const float h = bark_height(c.surface.uv, ridges, p.z, 11u);
+        const float hu = bark_height(c.surface.uv + float2(e, 0.0), ridges, p.z, 11u);
+        const float hv = bark_height(c.surface.uv + float2(0.0, e * 4.0), ridges, p.z, 11u);
+        const float strength = p.x * 0.012;
+        return nature_bump(c, (hu - h) / e * strength, (hv - h) / (e * 4.0) * strength);
+    }
+    override float2 evalMetallicRoughness(MaterialContext c) { return float2(0.0, c.record.roughness); }
+};
+
+// ---- grass ---------------------------------------------------------------------------------------------------------
+
+struct NatureGrass : IMaterial {
+    override float4 evalBaseColor(MaterialContext c) {
+        const float3 a = nature_unpack3(c.record.custom0.x);  // blades / 40, blade width, color variation
+        const float3 tip_color = nature_unpack3(c.record.custom0.y);
+        const float3 d = nature_unpack3(c.record.custom0.z);  // style / 3, root darkening, cells
+        const float2 cell = floor(c.surface.uv);
+        const float2 local = c.surface.uv - cell;
+        const float blades = max(round(a.x * 40.0), 1.0);
+        const uint style = uint(d.x * 3.0 + 0.5);
+        const float h = local.y;
+        const float x = local.x * blades;
+        const float b = floor(x);
+        const float2 key = float2(b + cell.x * 64.0, cell.y + 17.0);
+        const float tall = 0.5 + 0.5 * nature_rand(key, 3.0);
+        const float lean = (nature_rand(key, 7.0) - 0.5) * 0.8;
+        float across = frac(x) - 0.5 - lean * h * h;
+        if (style == 3u) {
+            across += 0.25 * sin(h * 18.0 + nature_rand(key, 9.0) * 6.0) * h;  // tendrils curl
+        }
+        const float t = h / tall;
+        float half_width = 0.5 * a.y;
+        float alpha = 0.0;
+        if (style == 1u) {
+            // Stalks: a thin stem and a round head.
+            half_width = 0.09;
+            alpha = (abs(across) < half_width && t < 1.0) ? 1.0 : 0.0;
+            const float2 q = float2(across / 0.3, (t - 0.9) * blades * 1.3 / 0.3);
+            alpha = max(alpha, length(q) < 1.0 ? 1.0 : 0.0);
+        } else if (style == 2u) {
+            // Fronds: a midrib with leaflets.
+            const float leaflets = abs(frac(t * 14.0 - abs(across) * 3.0) - 0.5) * 2.0;
+            const float w = half_width * 1.6 * saturate(1.0 - t) * smoothstep(0.0, 0.2, t) * step(0.35, leaflets);
+            alpha = (abs(across) < max(w, 0.04 * (1.0 - t)) && t < 1.0) ? 1.0 : 0.0;
+        } else {
+            const float w = half_width * saturate(1.0 - pow(t, 1.5));
+            alpha = abs(across) < w ? 1.0 : 0.0;
+        }
+        float3 color = lerp(c.record.base_color.rgb, tip_color, saturate(pow(t, 1.3)));
+        color *= lerp(1.0 - d.y, 1.0, saturate(h * 3.0));
+        color *= 1.0 + a.z * 0.8 * (nature_rand(key, 11.0) - 0.5);
+        return float4(color, alpha);
+    }
+    override float2 evalMetallicRoughness(MaterialContext c) { return float2(0.0, c.record.roughness); }
+    override float3 evalEmission(MaterialContext c) {
+        // Glow (alien tips) brightens toward the tips.
+        return standardEmission(c) * saturate(frac(c.surface.uv.y) * 1.4 - 0.3);
+    }
+};
+
+// ---- rock ----------------------------------------------------------------------------------------------------------
+
+/// The scan projected along the three object axes, blended by the normal, filtered by the pixel's footprint.
+float3 rock_triplanar(MaterialContext c, float tile) {
+    const float3 p = c.surface.object_position / tile;
+    const float3 dx = c.surface.object_dx / tile;
+    const float3 dy = c.surface.object_dy / tile;
+    const bool filtered = any(dx != 0.0) || any(dy != 0.0);
+    float3 w = pow(abs(c.surface.object_normal), float3(4.0, 4.0, 4.0));
+    w /= w.x + w.y + w.z;
+    float3 color = float3(0.0, 0.0, 0.0);
+    for (uint axis = 0; axis < 3; ++axis) {
+        const float2 uv = axis == 0 ? p.zy : (axis == 1 ? p.xz : p.xy);
+        const float2 gx = axis == 0 ? dx.zy : (axis == 1 ? dx.xz : dx.xy);
+        const float2 gy = axis == 0 ? dy.zy : (axis == 1 ? dy.xz : dy.xy);
+        float4 t;
+        if (filtered) {
+            t = nonuniform(c.record.base_color_texture)->SampleGrad(nonuniform(c.record.sampler), uv, gx, gy);
+        } else {
+            t = nonuniform(c.record.base_color_texture)->SampleLevel(nonuniform(c.record.sampler), uv, 0.0);
+        }
+        color += t.rgb * w[axis];
+    }
+    return color;
+}
+
+struct NatureRock : IMaterial {
+    override float4 evalBaseColor(MaterialContext c) {
+        const float3 p = c.surface.object_position;
+        const float3 color2 = nature_unpack3(c.record.custom0.x);
+        const float3 moss_color = nature_unpack3(c.record.custom0.y);
+        const float3 m = nature_unpack3(c.record.custom0.z);  // moss, grit, cavity
+        const float banding = nature_unpack3(c.record.custom0.w).x;
+        float3 color;
+        if ((c.record.flags & material_has_base_color_texture) != 0) {
+            color = rock_triplanar(c, 1.5);
+        } else {
+            const float n = nature_fbm(p * 1.1, 31u, 4);
+            color = lerp(c.record.base_color.rgb, color2, smoothstep(-0.25, 0.35, n));
+            const float bands = sin((c.surface.uv.y * 38.0 + n * 3.0) * 1.0);
+            color *= 1.0 + banding * 0.22 * bands;
+            const float speck = nature_noise(p * 31.0, 37u, 0);
+            color *= 1.0 + m.y * 0.22 * speck;
+        }
+        color *= 1.0 - m.z * 0.75 * saturate(c.surface.uv.x);
+        if (m.x > 0.0) {
+            const float up = c.surface.object_normal.y + nature_fbm(p * 2.3, 41u, 3) * 0.35;
+            const float moss = smoothstep(1.0 - m.x, 1.0 - m.x + 0.22, up);
+            color = lerp(color, moss_color * (0.8 + 0.4 * nature_noise(p * 12.0, 43u, 0)), moss);
+        }
+        return float4(color, 1.0);
+    }
+    override float3 evalNormal(MaterialContext c) {
+        const float grit = nature_unpack3(c.record.custom0.z).y;
+        const float3 n = normalize(c.surface.normal);
+        if (grit <= 0.0) {
+            return n;
+        }
+        const float3 p = c.surface.object_position * 9.0;
+        const float e = 0.05;
+        const float h = nature_fbm(p, 51u, 3);
+        const float3 g = float3(nature_fbm(p + float3(e, 0.0, 0.0), 51u, 3) - h,
+                                nature_fbm(p + float3(0.0, e, 0.0), 51u, 3) - h,
+                                nature_fbm(p + float3(0.0, 0.0, e), 51u, 3) - h) / e;
+        float3 gw = mul(c.surface.object_to_world, g);
+        gw -= n * dot(gw, n);
+        const float3 shading = normalize(n - gw * grit * 0.06);
+        return dot(shading, c.surface.geometric_normal) > 0.0 ? shading : n;
+    }
+    override float2 evalMetallicRoughness(MaterialContext c) {
+        const float cavity = saturate(c.surface.uv.x);
+        return float2(0.0, lerp(c.record.roughness, 1.0, cavity * 0.5));
+    }
+};

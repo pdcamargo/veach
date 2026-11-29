@@ -6,11 +6,13 @@
 
 #include <veach/render/clouds.hpp>
 #include <veach/render/renderer.hpp>
+#include <veach/space/clouds.hpp>
 #include <veach/space/universe.hpp>
 #include <veach/space/weather_module.hpp>
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <format>
 #include <memory>
@@ -156,23 +158,50 @@ TEST_CASE("[clouds.AC6] the toolbox's clouds are its canonical weather's: cover,
     auto& weather = run.engine->services().get<vs::Weather>();
     const vs::RealizedBody& home = universe.home();
     CHECK(f->scale == doctest::Approx(universe.system().scale.s_a));
-    REQUIRE(f->cube.size == 32);
-    REQUIRE(f->cube.columns->size() == 6u * 32 * 32);
+    REQUIRE(f->cube.size == 64);
+    REQUIRE(f->cube.columns->size() == 6u * 64 * 64);
     REQUIRE(f->local.size > 0);
     REQUIRE(f->local.columns->size() == std::size_t{f->local.size} * f->local.size);
-    // Every local texel is the canonical weather at its center, at the universe's tick (the map was built a frame
-    // or two earlier: the weather moved by a tick).
+    // Every local texel is the canonical weather where the systems wind it from (cloud_weather_place): the mean of
+    // 3 x 3 samples over the texel, smoothed with its neighbors (1 2 1 binomial), at the universe's tick (the map was
+    // built a frame or two earlier: the weather moved by a tick).
     const auto model = weather.model(home.index);
     const vs::WeatherTick tick = model->at(universe.tick());
+    const auto n = static_cast<std::int64_t>(f->local.size);
+    const auto mean_at = [&](std::int64_t i, std::int64_t j) {
+        i = std::clamp<std::int64_t>(i, 0, n - 1);
+        j = std::clamp<std::int64_t>(j, 0, n - 1);
+        double cover = 0.0;
+        double rain = 0.0;
+        for (int k = 0; k < 9; ++k) {
+            const double su = ((static_cast<double>(i) + (k % 3 + 0.5) / 3.0) / static_cast<double>(n) - 0.5) *
+                              f->local.extent_m / home.radius;
+            const double sv = ((static_cast<double>(j) + (k / 3 + 0.5) / 3.0) / static_cast<double>(n) - 0.5) *
+                              f->local.extent_m / home.radius;
+            const math::dvec3 d = math::normalize(f->local.center + f->local.e1 * su + f->local.e2 * sv);
+            const vs::WeatherSample w = model->sample(tick, vs::cloud_weather_place(tick, d) * home.radius, 10.0);
+            cover += w.cloud_cover / 9.0;
+            rain += vr::cloud_rain(static_cast<float>(w.precipitation)) / 9.0;
+        }
+        return std::pair{cover, rain};
+    };
     std::size_t raining = 0;
     std::size_t clear = 0;
-    for (std::uint32_t j = 0; j < f->local.size; j += 7) {
-        for (std::uint32_t i = 0; i < f->local.size; i += 7) {
-            const math::dvec3 d = vr::cloud_square_direction(f->local, home.radius, i, j);
-            const vs::WeatherSample w = model->sample(tick, d * home.radius, 10.0);
-            const vr::CloudColumn& c = (*f->local.columns)[std::size_t{j} * f->local.size + i];
-            CHECK(c.cover == doctest::Approx(w.cloud_cover).epsilon(1e-3));  // a tick or two apart
-            CHECK(c.rain == doctest::Approx(vr::cloud_rain(static_cast<float>(w.precipitation))).epsilon(1e-3));
+    for (std::int64_t j = 0; j < n; j += 13) {
+        for (std::int64_t i = 0; i < n; i += 13) {
+            double cover = 0.0;
+            double rain = 0.0;
+            for (std::int64_t dj = -1; dj <= 1; ++dj) {
+                for (std::int64_t di = -1; di <= 1; ++di) {
+                    const double w = static_cast<double>((2 - std::abs(di)) * (2 - std::abs(dj))) / 16.0;
+                    const auto [c, r] = mean_at(i + di, j + dj);
+                    cover += c * w;
+                    rain += r * w;
+                }
+            }
+            const vr::CloudColumn& c = (*f->local.columns)[static_cast<std::size_t>(j * n + i)];
+            CHECK(c.cover == doctest::Approx(cover).epsilon(2e-3));  // a tick or two apart
+            CHECK(c.rain == doctest::Approx(rain).epsilon(2e-3));
             CHECK(c.top_m > c.base_m);
             // Where it rains there is cloud; where the weather is clear there is none to draw.
             if (c.rain > 0.1f) {
@@ -185,4 +214,95 @@ TEST_CASE("[clouds.AC6] the toolbox's clouds are its canonical weather's: cover,
     MESSAGE(std::format("local map: {} texels sampled raining, {} clear", raining, clear));
     // The wind carries the shapes: the drift follows the weather's wind at the clouds' height.
     CHECK(math::length(math::dvec3(f->wind)) > 0.0);
+}
+
+TEST_CASE("[clouds.AC8] the weather's systems wind the clouds' weather into spirals") {
+    vs::WeatherTick w;
+    vs::PressureSystem low;
+    low.kind = vs::PressureKind::low;
+    low.center = math::normalize(math::dvec3(0.0, 0.8, 0.6));  // northern hemisphere
+    low.radius = 0.3;
+    low.intensity = 1.0;
+    low.sense = 1.0;
+    w.systems.push_back(low);
+    // Outside every system: where it is.
+    const math::dvec3 far = math::normalize(math::dvec3(0.0, -0.5, 1.0));
+    CHECK(math::length(vs::cloud_weather_place(w, far) - far) < 1e-12);
+    // Inside: on the sphere, turned about the center, more near the center than near the rim.
+    const math::dvec3 east = math::normalize(math::cross(math::dvec3(0.0, 1.0, 0.0), low.center));
+    const auto turned = [&](double r) {
+        const math::dvec3 p = math::normalize(low.center + east * r);
+        const math::dvec3 s = vs::cloud_weather_place(w, p);
+        CHECK(math::length(s) == doctest::Approx(1.0));
+        // The angle about the center, signed counterclockwise seen from above it.
+        const math::dvec3 a = p - low.center * math::dot(p, low.center);
+        const math::dvec3 b = s - low.center * math::dot(s, low.center);
+        return std::atan2(math::dot(math::cross(a, b), low.center), math::dot(a, b));
+    };
+    const double inner = turned(0.05);
+    const double outer = turned(0.25);
+    // A northern low turns counterclockwise: the weather a place shows comes from clockwise of it.
+    CHECK(inner < 0.0);
+    CHECK(std::abs(inner) > std::abs(outer));
+    CHECK(std::abs(turned(0.35)) < 1e-12);  // past the rim (the chord to it is 0.33)
+    // A tropical cyclone winds tighter than a low.
+    w.systems.front().kind = vs::PressureKind::tropical;
+    CHECK(std::abs(turned(0.05)) > std::abs(inner));
+    // In the south the sense flips.
+    w.systems.front().kind = vs::PressureKind::low;
+    w.systems.front().center = math::normalize(math::dvec3(0.0, -0.8, 0.6));
+    low.center = w.systems.front().center;
+    const math::dvec3 east_s = math::normalize(math::cross(math::dvec3(0.0, 1.0, 0.0), low.center));
+    const math::dvec3 p = math::normalize(low.center + east_s * 0.05);
+    const math::dvec3 s = vs::cloud_weather_place(w, p);
+    const math::dvec3 a = p - low.center * math::dot(p, low.center);
+    const math::dvec3 b = s - low.center * math::dot(s, low.center);
+    CHECK(std::atan2(math::dot(math::cross(a, b), low.center), math::dot(a, b)) > 0.0);
+}
+
+TEST_CASE("[clouds.AC9] rain and snow fall only under the clouds drawn raining") {
+    CloudRun run;
+    const auto& universe = run.engine->services().get<vs::UniverseWorld>();
+    auto& weather = run.engine->services().get<vs::Weather>();
+    const vs::RealizedBody& home = universe.home();
+    const double s_a = universe.system().scale.s_a;
+    const std::int64_t tick = universe.tick();
+    World& world = run.engine->world();
+    // Places where something falls under the clouds.
+    std::vector<math::dvec3> wet;
+    for (int k = 0; k < 400 && wet.size() < 4; ++k) {
+        const double lat = -1.2 + 2.4 * ((k * 37) % 400) / 400.0;
+        const double lon = 6.283185307179586 * ((k * 91) % 400) / 400.0;
+        const math::dvec3 d(std::cos(lat) * std::cos(lon), std::sin(lat), std::cos(lat) * std::sin(lon));
+        const vs::WeatherSample s =
+            vs::weather_under_clouds(world, weather, home.index, d * home.radius, 10.0, tick, s_a);
+        if (s.precipitation_kind != vs::Precipitation::none) {
+            wet.push_back(d);
+        }
+    }
+    REQUIRE(!wet.empty());
+    for (const math::dvec3& d : wet) {
+        const vs::WeatherSample below =
+            vs::weather_under_clouds(world, weather, home.index, d * home.radius, 10.0, tick, s_a);
+        // It is the weather at the clouds' place.
+        const vs::WeatherSample there = weather.sample(
+            home.index, vs::cloud_weather_place(weather.at(home.index, tick), d) * home.radius, 10.0, tick);
+        CHECK(below.precipitation == doctest::Approx(there.precipitation));
+        // Above the drawn tops nothing falls.
+        const double top = vs::cloud_drawn_top(below, s_a);
+        CHECK(top > below.cloud_base);
+        const vs::WeatherSample above =
+            vs::weather_under_clouds(world, weather, home.index, d * home.radius, top + 100.0, tick, s_a);
+        CHECK(above.precipitation_kind == vs::Precipitation::none);
+    }
+    // The Clouds component overrides: its precipitation replaces the rate; turned off, nothing falls.
+    Entity clouds = world.entity("clouds_override").set(Clouds{.precipitation = 0.5f});
+    const vs::WeatherSample set =
+        vs::weather_under_clouds(world, weather, home.index, wet.front() * home.radius, 10.0, tick, s_a);
+    CHECK(set.precipitation == doctest::Approx(-3.0 * std::log(0.5)));
+    clouds.set(Clouds{.enabled = false});
+    const vs::WeatherSample off =
+        vs::weather_under_clouds(world, weather, home.index, wet.front() * home.radius, 10.0, tick, s_a);
+    CHECK(off.precipitation_kind == vs::Precipitation::none);
+    CHECK(off.precipitation == 0.0);
 }

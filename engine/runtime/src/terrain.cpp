@@ -402,6 +402,7 @@ TerrainModule::TerrainModule(World& world) {
                          .material_wraps = {static_cast<std::int16_t>(wraps.x), static_cast<std::int16_t>(wraps.y),
                                             static_cast<std::int16_t>(wraps.z)},
                          .dissolve = d,
+                         .blend_m = 1.5f,  // the ground blends with whatever stands in it (narrower wins)
                          .ground = true});
                 };
                 for (const vx::ChunkRef& r : fade.kept) {

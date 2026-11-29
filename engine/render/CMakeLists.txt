@@ -48,6 +48,11 @@ veach_add_shader(veach_render shaders/gpu_cull.slang
 veach_add_shader(veach_render shaders/instance_batches.slang ENTRIES batch_expand:compute
     INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/shaders/default_materials")
 veach_add_shader(veach_render shaders/hiz.slang ENTRIES hiz_reduce:compute)
+# Screen-space contact shadows toward the main sun (VCH-178, realtime_renderer.cpp).
+veach_add_shader(veach_render shaders/contact_shadows.slang ENTRIES contact_trace:compute)
+# Mesh blending: soft seams where blending surfaces meet (VCH-177, realtime_renderer.cpp).
+veach_add_shader(veach_render shaders/mesh_blend.slang ENTRIES mesh_blend:compute mesh_blend_apply:compute
+    INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/shaders/default_materials")
 veach_add_shader(veach_render shaders/shadow_pyramids.slang
     ENTRIES receivers_clear:compute receivers_mark:compute pyramid_reduce:compute occluders_build:compute)
 # GTAO and its blur (ADR 0096, ambient_occlusion.cpp).

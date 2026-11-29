@@ -71,6 +71,7 @@ static_assert(offsetof(InstanceRecord, sphere) == 208);
 static_assert(offsetof(InstanceRecord, meshlet_count) == 224);
 constexpr std::uint32_t instance_cone_culling = 1u << 1;  ///< InstanceRecord::flags: normal cones hold in render space
 constexpr std::uint32_t instance_has_deform = 1u << 2;    ///< InstanceRecord::flags: `deform` holds wind data
+constexpr std::uint32_t instance_ground = 1u << 3;        ///< InstanceRecord::flags: a ground draw (MeshDraw::ground)
 
 /// InstanceRecord::id for a draw's entity: 24 bits of a hash, never 0xFFFFFF (temporal AA's id of the sky, taa.slang).
 [[nodiscard]] constexpr std::uint32_t surface_id(std::uint64_t entity) {

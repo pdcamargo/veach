@@ -763,6 +763,7 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
     std::uint32_t task_count = 0;
     std::array<std::uint32_t, draw_list_count> list_capacity{};
     std::vector<std::pair<std::uint32_t, std::uint32_t>> ground_draws;  ///< record, index count
+    bool blends = false;  ///< some draw or batch blends its seams (MeshBlend)
     // A draw's materials, one per slot, as a run of material records (draws with the same materials share one).
     const auto material_run = [&](std::uint32_t slot_count, const std::vector<AssetId>& of) {
         std::vector<AssetId> key(slot_count);
@@ -835,6 +836,8 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
         inst.material_wraps = {draw.material_wraps[0], draw.material_wraps[1], draw.material_wraps[2], 0};
         inst.dissolve = draw.dissolve;
         inst.blend_m = draw.blend_m;
+        inst.flags |= draw.ground ? instance_ground : 0u;
+        blends = blends || draw.blend_m > 0.0f;
         if (draw.wind_response > 0.0f && !photo) {
             // The phase jitters per entity, so a grove does not sway in step.
             const float jitter = static_cast<float>(surface_id(draw.entity) & 0xFFu) * (1.7f / 256.0f);
@@ -994,6 +997,7 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
             h.wind_phase = batch.wind_phase_s;
             h.blend_m = batch.blend_m;
             h.flags = batch.snap ? batch_snaps : 0u;
+            blends = blends || batch.blend_m > 0.0f;
             snaps = snaps || batch.snap;
             const auto index = static_cast<std::uint32_t>(headers.size());
             headers.push_back(h);
@@ -1200,7 +1204,8 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
                                      .light_count = static_cast<std::uint32_t>(lights.size()),
                                      .sky = sky.frame,
                                      .read_sky = sky.read,
-                                     .still = still};
+                                     .still = still,
+                                     .blends = blends};
         s.realtime.record(graph, frame, *view, realtime);
         return;
     }

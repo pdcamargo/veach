@@ -59,8 +59,8 @@
       "cluster": {"wavelength_m": 260, "cover": 0.4, "edge": 0.15, "floor": 0.15},
       "rules": [{"depth": "surface"}],
       "items": [
-        {"preset": "veach:strata", "weight": 2, "size_m": [1.0, 4.0], "variants": 3, "align": 0.5, "sink_m": 0.3, "collides": true, "wind": 0, "blend_m": 0.5},
-        {"preset": "veach:chipped", "weight": 1, "size_m": [0.4, 1.5], "variants": 2, "align": 0.8, "sink_m": 0.1, "wind": 0, "blend_m": 0.25, "draw_m": 300}
+        {"preset": "veach:strata", "weight": 2, "size_m": [1.0, 4.0], "variants": 3, "align": 0.5, "sink_m": 0.3, "collides": true, "wind": 0, "blend_m": 0.25},
+        {"preset": "veach:chipped", "weight": 1, "size_m": [0.4, 1.5], "variants": 2, "align": 0.8, "sink_m": 0.1, "wind": 0, "blend_m": 0.125, "draw_m": 300}
       ]
     },
     {
@@ -71,8 +71,8 @@
       "cluster": {"wavelength_m": 260, "cover": 0.4, "edge": 0.15, "floor": 0.15},
       "rules": [{"depth": "surface"}],
       "items": [
-        {"preset": "veach:alien_ridged", "weight": 2, "size_m": [1.2, 4.5], "variants": 3, "align": 0.5, "sink_m": 0.3, "collides": true, "wind": 0, "blend_m": 0.5},
-        {"preset": "veach:alien_crystal", "weight": 1, "size_m": [0.8, 2.4], "variants": 3, "align": 0.6, "sink_m": 0.2, "collides": true, "wind": 0, "blend_m": 0.3}
+        {"preset": "veach:alien_ridged", "weight": 2, "size_m": [1.2, 4.5], "variants": 3, "align": 0.5, "sink_m": 0.3, "collides": true, "wind": 0, "blend_m": 0.25},
+        {"preset": "veach:alien_crystal", "weight": 1, "size_m": [0.8, 2.4], "variants": 3, "align": 0.6, "sink_m": 0.2, "collides": true, "wind": 0, "blend_m": 0.15}
       ]
     },
     {

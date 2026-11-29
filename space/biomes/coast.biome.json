@@ -25,7 +25,7 @@
       "cluster": {"wavelength_m": 220, "cover": 0.5, "edge": 0.15, "floor": 0.1},
       "rules": [{"slope": {"below": [0.06, 0.14]}, "depth": "surface", "temperature": {"above": [12, 18]}}],
       "items": [
-        {"preset": "veach:palm", "weight": 1, "size_m": [7, 13], "variants": 4, "sink_m": 0.1, "collides": true, "harvestable": true, "wind": 1.4, "blend_m": 0.3}
+        {"preset": "veach:palm", "weight": 1, "size_m": [7, 13], "variants": 4, "sink_m": 0.1, "collides": true, "harvestable": true, "wind": 1.4, "blend_m": 0.15}
       ]
     },
     {

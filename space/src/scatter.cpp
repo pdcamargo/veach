@@ -67,8 +67,23 @@ void PlanetScatter::radii(std::span<const math::dvec3> directions, std::span<dou
         at[i] = directions[i] * (radius_ + static_cast<double>(first[i]));
     }
     const std::vector<float> second = planet_->heights(at);
+    const voxel::ProgramDensity* density = planet_->density().get();
     for (std::size_t i = 0; i < directions.size(); ++i) {
-        out[i] = radius_ + static_cast<double>(second[i]);
+        double r = radius_ + static_cast<double>(second[i]);
+        // The ground is where the voxel terrain's distance crosses zero (negative solid): what its chunks and
+        // colliders are meshed from. The biome height is the field before what only the density adds (eroded
+        // regions, the finish band), so two Newton steps along the radius land on the drawn surface.
+        if (density != nullptr) {
+            for (int step = 0; step < 2; ++step) {
+                const math::dvec3 p = directions[i] * r;
+                const double d = density->distance(p.x, p.y, p.z);
+                if (!(std::abs(d) < 50.0)) {
+                    break;  // far off or not finite: keep the height
+                }
+                r -= d;
+            }
+        }
+        out[i] = r;
     }
 }
 
@@ -82,6 +97,13 @@ void PlanetScatter::weights(const nature::ScatterCell& /*cell*/, std::span<const
     for (std::size_t i = 0; i < points.size(); ++i) {
         const TerrainPoint& g = ground[i];
         const double altitude = points[i].radius_m - radius_;
+        // Under the sea (ADR 0115) nothing of the land grows: seabed sets are a later kind (VCH-155).
+        if (const std::optional<double> sea = planet_->sea_level_m(); sea && altitude < *sea - 0.2) {
+            for (std::size_t l = 0; l < layer_count; ++l) {
+                out[i * layer_count + l] = 0.0;
+            }
+            continue;
+        }
         for (std::size_t l = 0; l < layer_count; ++l) {
             double w = 0.0;
             if (l < rules_.size()) {

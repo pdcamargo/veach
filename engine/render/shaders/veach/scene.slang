@@ -70,6 +70,7 @@ bool dissolve_covers(float dissolve, float2 pixel, uint frame) {
 static const uint instance_has_alpha = 1;     ///< some slot is alpha-masked or blended
 static const uint instance_cone_culling = 2;  ///< uniform scale, not mirrored: normal cones hold in render space
 static const uint instance_has_deform = 4;    ///< `deform` holds per-vertex branch data (wind, VCH-181)
+static const uint instance_ground = 8;        ///< a ground draw (render::MeshDraw::ground)
 
 static const uint light_directional = 0;
 static const uint light_point = 1;

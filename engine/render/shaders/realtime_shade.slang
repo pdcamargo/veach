@@ -46,12 +46,14 @@ struct ShadeParams {
     uint light_count;
     uint flags;  ///< shade_auto_exposure, shade_no_fp16_clamp
     uint tile_capacity;
-    uint pad0;
+    uint contact_light;  ///< with shade_contact_shadows: the light the contact shadows were traced toward
     DescriptorHandle<StructuredBuffer<ShadowFrame>> shadows;  ///< the sun shadow maps (shadows.cpp)
     /// With shade_ambient_occlusion: the visible fraction per pixel (ambient_occlusion.slang).
     DescriptorHandle<Texture2D<float>> ambient_occlusion;
     /// With shade_sky_occlusion: the large-scale sky occlusion (veach/sky_occlusion.slang, sky_occlusion.cpp).
     DescriptorHandle<StructuredBuffer<SkyOcclusionFrame>> sky_occlusion;
+    /// With shade_contact_shadows: the share of `contact_light` the depth buffer lets through (contact_shadows.slang).
+    DescriptorHandle<Texture2D<float>> contact_shadows;
 };
 [[vk::push_constant]] ConstantBuffer<ShadeParams> params;
 
@@ -62,6 +64,7 @@ static const uint shade_show_occlusion = 8u;  ///< VEACH_SHOW_AO=1: the image is
 static const uint shade_sky_occlusion = 16u;
 /// VEACH_SHOW_SKY_OCCLUSION=1: the image is the ambient light on a white diffuse surface, without screen-space AO.
 static const uint shade_show_sky_occlusion = 32u;
+static const uint shade_contact_shadows = 64u;  ///< VCH-178
 static const float fp16_max = 65504.0;
 
 /// The exposed radiance as rgba16_float stores it, clamped to the fp16 maximum: the sun's disk (about 1.9e9 nits above
@@ -176,8 +179,11 @@ float4 surface_pixel(SkyFrame sky, uint kind, uint2 visible_id, float2 pixel, fl
                 }
             }
             // The one seam for shadows: the share of this light its shadow map lets through (1 if it casts none).
-            const float shadow = light_shadow(shadows, i, hit.surface.position, facing, l, cos_l,
-                                              length(hit.surface.position - origin), veach_scene.lights[i].size);
+            float shadow = light_shadow(shadows, i, hit.surface.position, facing, l, cos_l,
+                                        length(hit.surface.position - origin), veach_scene.lights[i].size);
+            if ((params.flags & shade_contact_shadows) != 0 && i == params.contact_light) {
+                shadow *= params.contact_shadows.Load(int3(int2(pixel), 0));  // what the cascades are too coarse for
+            }
             if (shadow <= 0.0) {
                 continue;
             }

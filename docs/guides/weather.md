@@ -37,7 +37,7 @@ then `m->sample(w, p, h)` per point (`m->cells(w)` gives all 6,144 sim cells).
 
 | Function | Arguments | Returns |
 |---|---|---|
-| `weather_at` | `body?` ("b1"; default home), `latitude?`, `longitude?` (degrees) or `position?` ([x, y, z] body-fixed m), `height?` (m above the ground, default 10), `tick?` (string; default now) | `{body, tick, latitude, longitude, atmosphere, condition, cell, height, wind: {speed, from_deg, east, north, vector}, wind_mean, wind_10m, gust, pressure_hpa, pressure_anomaly_hpa, temperature_c, surface_temperature_c, humidity, cloud_cover, cloud_type, cloud_base_m, cloud_top_m, precipitation_mm_h, precipitation_kind, airborne, airborne_kind, storm, storm_kind, visibility_m, air_density}` |
+| `weather_at` | `body?` ("b1"; default home), `latitude?`, `longitude?` (degrees) or `position?` ([x, y, z] body-fixed m), `height?` (m above the ground, default 10), `tick?` (string; default now), `canonical?` (true: without forced weather) | `{body, tick, forced, latitude, longitude, atmosphere, condition, cell, height, wind: {speed, from_deg, east, north, vector}, wind_mean, wind_10m, gust, pressure_hpa, pressure_anomaly_hpa, temperature_c, surface_temperature_c, humidity, cloud_cover, cloud_type, cloud_base_m, cloud_top_m, precipitation_mm_h, precipitation_kind, airborne, airborne_kind, storm, storm_kind, visibility_m, air_density}` |
 | `forecast` | as `weather_at` but `from_tick?` instead of `tick`, `step_hours?` (default 3), `count?` (1-240, default 8) | `{body, latitude, longitude, height, from_tick, step_ticks, forecast: [{tick, hours_ahead, condition, temperature_c, wind_speed, wind_from_deg, gust, cloud_cover, precipitation_mm_h, precipitation_kind, storm_kind, pressure_hpa, visibility_m}]}` |
 | `weather_systems` | `body?`, `tick?` | `{body, tick, atmosphere, condensable, acidic, dusty, cells_per_hemisphere, hadley_edge_deg, subsolar_latitude_deg, thermal_equator_deg, systems: [{slot, kind, latitude, longitude, radius_km, radius_physical_km, wind, peak_wind, pressure_anomaly_hpa, life, storm, born_tick, dies_tick}]}` |
 
@@ -51,6 +51,31 @@ then `m->sample(w, p, h)` per point (`m->cells(w)` gives all 6,144 sim cells).
 - `airborne_kind`: `none`, `dust`, `ash`; `airborne` is 0 to 1.
 - `storm_kind`: `none`, `gale`, `thunderstorm`, `tropical_cyclone`, `blizzard`, `dust_storm`, `ash_storm`; `storm` is 0
   to 1.
+
+## Forcing the weather
+
+For creators and tests: a `WeatherOverride` on any entity forces the weather over a region or a whole body, faded in
+and out over `fade` seconds of fixed steps ([ADR 0127](../adr/0127-storms-as-they-rain-forced-weather-and-the-cloud-limb.md)).
+
+```luau
+local storm = veach.spawn("storm")
+storm:set(c.WeatherOverride, { condition = "thunderstorm" })                       -- everywhere, over 8 s
+storm:set(c.WeatherOverride, { condition = "rain", latitude = 12, longitude = -40,
+                               radius = 20000, edge = 5000 })                       -- a region (m on the ground)
+storm:set(c.WeatherOverride, { coverage = 0.8 })                                    -- just a cover
+storm:set(c.WeatherOverride, { enabled = false, condition = "rain" })               -- fade back to the natural weather
+```
+
+Conditions: `clear`, `partly_cloudy`, `mostly_cloudy`, `overcast`, `rain`, `heavy_rain`, `thunderstorm`, `snow`;
+`coverage` (0 to 1) and `precipitation` (mm/h) override the condition's. `body` limits it to one body ("b1"). The
+module writes `weight` (how much is blended in now) and `WeatherOverrideState` (the forced weather reached, eased when
+the condition changes). Over MCP, `set_component` with the same fields.
+
+It is a layer over the canonical weather, never part of it: the clouds draw it, rain and snow fall from it, and
+`space::weather_effective` (the slice's readout, `weather_at`, `forecast`) reports it, with `forced` (0 to 1) in
+`weather_at`'s result; `weather_at { ..., canonical = true }` gives the canonical weather alone. The canonical function
+and its hashes, and the wind and air flight's drag reads, never change: a forced storm brings no gusts. In the slice,
+F3 cycles clear, partly cloudy, overcast, rain, thunderstorm, snow and the natural weather.
 
 ## What makes it
 

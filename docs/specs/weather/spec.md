@@ -43,6 +43,11 @@ weather a clock function.
 - Flight MUST apply drag ½ρ|v − w|²C_dA against the canonical wind; the slice MUST stay deterministic (recorded and
   replayed landings), its committed hashes changed on purpose.
 - MCP and Luau MUST expose `weather_at`, `forecast` and `weather_systems` with the same arguments and results.
+- A creator or a test MUST be able to force the weather over a region or a whole body (`WeatherOverride`: a
+  condition, coverage, precipitation), faded in and out deterministically per fixed step; it is a visual and gameplay
+  layer over the canonical weather, never part of it (weather.AC12, [ADR 0127](../../adr/0127-storms-as-they-rain-forced-weather-and-the-cloud-limb.md)):
+  the canonical function, its hashes and the wind and air flight reads are untouched. `weather_at` and `forecast` report
+  the forced weather (with `forced`, 0 to 1) unless asked `canonical: true`.
 - The planet lab SHOULD draw the weather over the planet so it can be read from orbit.
 
 ## API sketch
@@ -65,6 +70,8 @@ math::dvec3 drag = drag_force(params, air.density, velocity, air.wind);
 local w = veach.call("weather_at", { latitude = 12.5, longitude = -40 })   -- any app with a universe
 print(w.condition, w.wind.speed, w.wind.from_deg, w.precipitation_kind)
 local f = veach.call("forecast", { latitude = 12.5, longitude = -40, count = 8, step_hours = 3 })
+veach.spawn("storm"):set(c.WeatherOverride, { condition = "thunderstorm", radius = 30000, latitude = 12.5,
+                                              longitude = -40 })   -- forced weather (a visual and gameplay layer)
 ```
 
 MCP: the same three names, the same JSON ([guide](../../guides/weather.md)).
@@ -93,13 +100,19 @@ MCP: the same three names, the same JSON ([guide](../../guides/weather.md)).
   6,144 cells, 7 µs for flight's air sample, 0.08 ms for a tick's systems).
 - **weather.AC11** — `weather_at`, `forecast` and `weather_systems` answer over MCP on a live slice; `veach.call`
   returns the same values in Luau; an unknown name fails with a did-you-mean.
+- **weather.AC12** — A `WeatherOverride` fades in over its fade in fixed steps (half way at half of it), forces its
+  condition (a thunderstorm: closed cover, 16 mm/h, the storm), leaves the wind, pressure and air density bit for bit
+  canonical; `weather_at` reports it with `forced` = 1 and the canonical weather with `canonical: true`; the forecast
+  holds it; a region forces inside, blends over its edge, leaves outside alone; snow cools the readout below -3 °C;
+  turned off it fades out and nothing is forced.
 - The slice's landing and dig hashes ([slice.AC5], [slice.AC6]) were changed on purpose: the craft feels the wind.
 
 ## Out of scope
 
 - Clouds, rain, snow and dust as visuals (VCH-154 phases 7 and 8), wet and snowy ground, lightning (strike times are
   canonical but not generated yet).
-- Overrides (a director forcing weather; replicated server state): VCH-171.
+- Overrides replicated as server state (a director forcing weather for every client): VCH-171. The local override
+  (`WeatherOverride`) is built.
 - The sea state from the wind and swell (VCH-155), sails (no sailing craft yet).
 - Condensables from the generation stages (today a classifier from the atmosphere kind), weather from the biome data
   (a planet type's own weather rules): VCH-172.

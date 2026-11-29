@@ -17,6 +17,7 @@
 #include <veach/space/universe.hpp>
 #include <veach/space/weather.hpp>
 #include <veach/space/weather_module.hpp>
+#include <veach/space/weather_override.hpp>
 
 #include <doctest/doctest.h>
 
@@ -477,5 +478,104 @@ return w.condition, w.temperature_c, #f.forecast, f.forecast[2].tick
     REQUIRE_FALSE(unknown.has_value());
     CHECK(unknown.error().message.find("weather_at") != std::string::npos);
     CHECK(run.engine->services().get<ScriptFunctions>().find("forecast") != nullptr);
+    run.engine->shutdown();
+}
+
+TEST_CASE(
+    "[weather.AC12] forced weather: a WeatherOverride fades in over the "
+    "canonical weather, which stays canonical") {
+    WeatherRun run;
+    World& world = run.engine->world();
+    auto& tools = run.engine->services().get<McpTools>();
+    auto& weather = run.engine->services().get<vs::Weather>();
+    const auto& universe = run.engine->services().get<vs::UniverseWorld>();
+    const std::uint32_t home = universe.home().index;
+    const dvec3 up = up_at(12.5, -40.0);
+    const dvec3 position = up * (weather.ground_radius(home, up) + 10.0);
+    const nlohmann::json where = {{"latitude", 12.5}, {"longitude", -40.0}};
+
+    // The profiles: every condition the slice cycles is known; nothing forced
+    // without a condition or a field.
+    for (const std::string_view c : vs::forced_conditions()) {
+        CHECK(vs::forced_weather(vs::WeatherOverride{.condition = std::string(c)}).has_value());
+    }
+    CHECK_FALSE(vs::forced_weather(vs::WeatherOverride{}).has_value());
+    CHECK_FALSE(vs::forced_weather(vs::WeatherOverride{.condition = "hail"}).has_value());
+    CHECK(vs::forced_weather(vs::WeatherOverride{.coverage = 0.8f})->cover == doctest::Approx(0.8));
+
+    // A thunderstorm everywhere, faded in over a second of fixed steps.
+    Entity storm = world.entity("storm").set(vs::WeatherOverride{.condition = "thunderstorm", .fade = 1.0f});
+    for (int i = 0; i < 30; ++i) {
+        REQUIRE(run.engine->frame());
+    }
+    const float half = storm.get<vs::WeatherOverride>().weight;
+    CHECK(half > 0.3f);
+    CHECK(half < 0.7f);
+    for (int i = 0; i < 40; ++i) {
+        REQUIRE(run.engine->frame());
+    }
+    CHECK(storm.get<vs::WeatherOverride>().weight == 1.0f);
+    const std::int64_t tick = universe.tick();
+    double forced = 0.0;
+    const vs::WeatherSample s = vs::weather_effective(world, weather, home, position, 10.0, tick, &forced);
+    CHECK(forced == 1.0);
+    CHECK(s.storm_kind == vs::Storm::thunderstorm);
+    CHECK(s.cloud_cover == 1.0);
+    CHECK(s.precipitation == doctest::Approx(16.0));
+    // The wind and the air flight reads are the canonical weather's, bit for bit.
+    const vs::WeatherSample canonical = weather.sample(home, position, 10.0, tick);
+    CHECK(s.wind == canonical.wind);
+    CHECK(s.air_density == canonical.air_density);
+    CHECK(s.pressure == canonical.pressure);
+
+    // weather_at reports what is forced, and the canonical weather on request;
+    // the forecast holds the override.
+    auto at = tools.call("weather_at", world, where);
+    REQUIRE_MESSAGE(at.has_value(), (at ? "" : at.error().message));
+    const nlohmann::json j = std::get<nlohmann::json>(*at);
+    CHECK(j["condition"] == "thunderstorm");
+    CHECK(j["forced"] == 1.0);
+    nlohmann::json raw = where;
+    raw["canonical"] = true;
+    auto natural = tools.call("weather_at", world, raw);
+    REQUIRE(natural.has_value());
+    CHECK(std::get<nlohmann::json>(*natural)["forced"] == 0.0);
+    CHECK(std::get<nlohmann::json>(*natural)["cloud_cover"].get<double>() ==
+          weather.sample(home, position, 10.0, universe.tick()).cloud_cover);
+    nlohmann::json ahead = where;
+    ahead["count"] = 3;
+    auto f = tools.call("forecast", world, ahead);
+    REQUIRE(f.has_value());
+    for (const nlohmann::json& step : std::get<nlohmann::json>(*f)["forecast"]) {
+        CHECK(step["condition"] == "thunderstorm");
+    }
+
+    // A region: forced inside, blended over its edge, natural outside.
+    storm.set(vs::WeatherOverride{
+        .condition = "snow", .latitude = 12.5, .longitude = -40.0, .radius = 20000.0, .edge = 5000.0, .fade = 0.01f});
+    REQUIRE(run.engine->frame());
+    const auto overrides = vs::weather_overrides(world, universe, home);
+    REQUIRE(overrides.size() == 1);
+    const double radius = universe.home().radius;
+    const auto at_distance = [&](double m) {
+        const dvec3 north = math::normalize(dvec3(0.0, 1.0, 0.0) - up * up.y);
+        return math::normalize(up + north * (m / radius)) * radius;
+    };
+    CHECK(vs::override_weight(overrides.front(), at_distance(0.0), radius) == doctest::Approx(1.0));
+    const double edge = vs::override_weight(overrides.front(), at_distance(17500.0), radius);
+    CHECK(edge > 0.1);
+    CHECK(edge < 0.9);
+    CHECK(vs::override_weight(overrides.front(), at_distance(30000.0), radius) == 0.0);
+    vs::WeatherSample snow = weather.sample(home, at_distance(0.0), 10.0, universe.tick());
+    vs::apply_weather_overrides(overrides, at_distance(0.0), radius, universe.system().scale.s_a, snow);
+    CHECK(snow.precipitation_kind == vs::Precipitation::snow);
+    CHECK(snow.temperature_c <= -3.0);
+
+    // Turned off, it fades out and the weather is canonical again.
+    storm.set(vs::WeatherOverride{.enabled = false, .condition = "snow", .fade = 0.01f, .weight = 1.0f});
+    REQUIRE(run.engine->frame());
+    REQUIRE(run.engine->frame());
+    CHECK(storm.get<vs::WeatherOverride>().weight == 0.0f);
+    CHECK(vs::weather_overrides(world, universe, home).empty());
     run.engine->shutdown();
 }

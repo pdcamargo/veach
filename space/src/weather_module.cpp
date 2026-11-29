@@ -1,5 +1,6 @@
 // The weather service and its MCP tools and Luau functions (weather_module.hpp).
 #include <veach/space/weather_module.hpp>
+#include <veach/space/weather_override.hpp>
 
 #include <veach/core/suggest.hpp>
 #include <veach/runtime/mcp_tools.hpp>
@@ -329,6 +330,10 @@ json weather_at_schema() {
                 {"maxItems", 3},
                 {"description", "Body-fixed meters from the body's center, instead of latitude/longitude."}}},
               {"height", {{"type", "number"}, {"description", "Meters above the ground. Default 10."}}},
+              {"canonical",
+               {{"type", "boolean"},
+                {"default", false},
+                {"description", "true: the canonical weather alone, without forced weather (WeatherOverride)."}}},
               {"tick",
                {{"type", "string"},
                 {"pattern", "^[0-9]+$"},
@@ -358,14 +363,24 @@ json weather_systems_schema() {
             {"additionalProperties", false}};
 }
 
+/// `canonical: true` asks for the canonical weather alone (no WeatherOverride).
+bool canonical_only(const json& args) {
+    return args.contains("canonical") && args["canonical"].is_boolean() && args["canonical"].get<bool>();
+}
+
 Result<json> weather_at(World& world, Weather& weather, const json& args) {
     auto w = where_argument(world, weather, args, false);
     if (!w) {
         return std::unexpected(w.error());
     }
-    json out = weather_json(weather.sample(w->body, w->position, w->height, w->tick), w->position);
+    double forced = 0.0;
+    const WeatherSample s = canonical_only(args)
+                                ? weather.sample(w->body, w->position, w->height, w->tick)
+                                : weather_effective(world, weather, w->body, w->position, w->height, w->tick, &forced);
+    json out = weather_json(s, w->position);
     out["body"] = services(world).get<UniverseWorld>().system().bodies[w->body].name;
     out["tick"] = dec(w->tick);
+    out["forced"] = forced;
     return out;
 }
 
@@ -377,6 +392,7 @@ Result<json> forecast(World& world, Weather& weather, const json& args) {
     }
     place.erase("step_hours");
     place.erase("count");
+    place.erase("canonical");
     auto w = where_argument(world, weather, place, true);
     if (!w) {
         return std::unexpected(w.error());
@@ -403,10 +419,18 @@ Result<json> forecast(World& world, Weather& weather, const json& args) {
     }
     const auto model = weather.model(w->body);
     const Local axes = local_axes(w->position / length(w->position));
+    // Forced weather holds as it is now (an override has no end in time).
+    const UniverseWorld& universe = services(world).get<UniverseWorld>();
+    const std::vector<ActiveWeatherOverride> overrides =
+        canonical_only(args) ? std::vector<ActiveWeatherOverride>{} : weather_overrides(world, universe, w->body);
     json entries = json::array();
     for (std::int64_t i = 0; i < count; ++i) {
         const std::int64_t tick = w->tick + step * i;
-        const WeatherSample s = model->sample(model->at(tick), w->position, w->height);
+        WeatherSample s = model->sample(model->at(tick), w->position, w->height);
+        if (!overrides.empty()) {
+            apply_weather_overrides(overrides, w->position, universe.system().bodies[w->body].radius,
+                                    universe.system().scale.s_a, s);
+        }
         const json wind = wind_json(s.wind_mean, axes);
         entries.push_back({{"tick", dec(tick)},
                            {"hours_ahead", static_cast<double>(step * i) / (3600.0 * ticks_per_second)},

@@ -18,6 +18,17 @@ are the blinking ones). The camera is still; the wind sways the plants.
 |---|---|---|
 | before (main at 2676e98) | 0.078 / 0.088 / 0.083 | 9,884 / 13,519 / 12,530 |
 | after | 0.047 / 0.053 / 0.049 | 3,419 / 3,061 / 4,216 |
+| after, the slice's default 75%, eight frames | 0.042 / 0.045 / 0.045 / 0.043 / 0.044 / 0.046 / 0.058 | 4,465 / 5,010 / 4,974 / 5,073 / 4,645 / 4,702 / 4,306 |
+
+The ground start (`slice.luau`), the same way, native resolution:
+
+| build | mean FLIP, frame to next | pixels above 0.5 |
+|---|---|---|
+| before | 0.017 / 0.022 / 0.018 | 2,655 / 2,897 / 2,414 |
+| after | 0.013 / 0.017 / 0.014 | 1,902 / 492 / 1,209 |
+
+The readout's numbers (fps, frame times) change every frame too: a few hundred to a few thousand of the pixels above
+0.5 are its text.
 
 Suspects taken out one at a time (temporary switches, not committed), the scene still (wind off) and TAA off, so
 only per-frame noise is left:

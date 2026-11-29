@@ -811,6 +811,7 @@ UniverseModule::UniverseModule(World& world) {
         .member(&FlightAssist::drag_area, "drag_area")
         .member(&FlightAssist::landing_braking, "landing_braking")
         .member(&FlightAssist::touchdown_speed, "touchdown_speed")
+        .member(&FlightAssist::landing_tau, "landing_tau")
         .member(&FlightAssist::tau_near, "tau_near")
         .member(&FlightAssist::tau_cruise, "tau_cruise")
         .member(&FlightAssist::v_floor, "v_floor")

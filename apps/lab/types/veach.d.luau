@@ -450,6 +450,12 @@ export type TerrainMaterialsDemo = {
 	dig_x: number,
 	dig_z: number,
 }
+export type TimeWarp = {
+	requested: number,
+	limit: number,
+	limited_by: string,
+	rate: number,
+}
 export type quat = {
 	x: number,
 	y: number,
@@ -557,6 +563,7 @@ export type Veach = {
 		read TerrainDescent: Component<TerrainDescent>,
 		read TerrainDescentState: Component<TerrainDescentState>,
 		read TerrainMaterialsDemo: Component<TerrainMaterialsDemo>,
+		read TimeWarp: Component<TimeWarp>,
 		read Transform: Component<Transform>,
 		read TriangleDemo: Component<TriangleDemo>,
 		read UniverseClock: Component<UniverseClock>,

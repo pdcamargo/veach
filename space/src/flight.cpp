@@ -91,7 +91,8 @@ CraftParams FlightAssist::params() const {
             .drag_area = drag_area,
             .boost_acceleration = boost_acceleration,
             .landing_braking = landing_braking,
-            .touchdown_speed = touchdown_speed};
+            .touchdown_speed = touchdown_speed,
+            .landing_tau = landing_tau};
 }
 
 Governor FlightAssist::governor() const {
@@ -141,7 +142,9 @@ FlightCommand fly(const Governor& g, const CraftParams& p, const FlightControls&
         // slows at a (a τ), so the craft itself follows the curve: a keyboard's full stick down lands.
         const double down = -math::dot(target, h.up);
         const double curve = std::sqrt(2.0 * p.landing_braking * std::max(s.height, 0.0));
-        const double limit = std::max(p.touchdown_speed, curve - p.landing_braking * p.assist_tau);
+        const double last_meters = p.landing_tau > 0.0 ? std::max(s.height, 0.0) / p.landing_tau : curve;
+        const double limit =
+            std::max(p.touchdown_speed, std::min(curve - p.landing_braking * p.assist_tau, last_meters));
         if (down > limit) {
             target += h.up * (down - limit);
         }

@@ -100,6 +100,8 @@ struct CraftParams {
     double landing_braking = 0.0;
     /// m/s: the slowest descent the landing limit asks for at the ground.
     double touchdown_speed = 2.0;
+    /// s: the last meters, the landing limit asks for no more than the height over this (an exponential approach).
+    double landing_tau = 1.5;
 };
 
 /// A craft's flight assist as a component (Scriptable; VCH-173's direction): the tunables of the governor and the
@@ -114,6 +116,7 @@ struct FlightAssist {
     double drag_area = 8.0;             ///< m²
     double landing_braking = 20.0;      ///< m/s² (0: off)
     double touchdown_speed = 2.0;       ///< m/s
+    double landing_tau = 1.5;           ///< s
     double tau_near = 5.0;              ///< s, Governor
     double tau_cruise = 7.0;            ///< s
     double v_floor = 100.0;             ///< m/s

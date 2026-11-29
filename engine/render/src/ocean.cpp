@@ -107,8 +107,9 @@ struct OceanConstants {
     std::array<math::vec4, ocean_shore_levels> shore_e1{};
     std::array<math::vec4, ocean_shore_levels> shore_e2{};
     math::vec4 look{1.0f};
+    math::vec4 foam{0.0f};
 };
-static_assert(sizeof(OceanConstants) == 1312);
+static_assert(sizeof(OceanConstants) == 1328);
 static_assert(offsetof(OceanConstants, counts) == 352);
 static_assert(offsetof(OceanConstants, faces) == 480);
 
@@ -181,7 +182,41 @@ double ring_growth(double first, double last, std::uint32_t n) {
     return 0.5 * (lo + hi);
 }
 
+/// The variance of the surface's compression (1 - the displacement's Jacobian, to first order λ k h) over a band's
+/// waves: Σ (λ k)² (|h0(k)|² + |h0(-k)|²), the field being a sum of random phases.
+float compression_variance(const std::vector<OceanWave>& waves, std::uint32_t band, float choppiness) {
+    const auto r = ocean_band_radius.at(band);
+    const auto side = static_cast<std::size_t>(2 * r + 1);
+    if (waves.size() != side * side) {
+        return 0.0f;
+    }
+    const double dk = 6.283185307179586 / band_size_m.at(band);
+    double sum = 0.0;
+    for (std::int32_t iy = -r; iy <= r; ++iy) {
+        for (std::int32_t ix = -r; ix <= r; ++ix) {
+            const math::vec4& h0 = waves[static_cast<std::size_t>(iy + r) * side + static_cast<std::size_t>(ix + r)].h0;
+            const double k2 = (static_cast<double>(ix) * ix + static_cast<double>(iy) * iy) * dk * dk;
+            sum += k2 * (static_cast<double>(math::dot(h0, h0)));
+        }
+    }
+    return static_cast<float>(sum * choppiness * choppiness);
+}
+
 }  // namespace
+
+float ocean_whitecap_coverage(float wind_speed) {
+    // Monahan and O'Muircheartaigh (1980): W = 3.84e-6 U^3.41, U at 10 m; a tenth of the sea at 20 m/s.
+    const float u = std::max(wind_speed, 0.0f);
+    return std::min(3.84e-6f * std::pow(u, 3.41f), 0.25f);
+}
+
+float ocean_upper_quantile(float fraction) {
+    // Abramowitz and Stegun 26.2.23: z with P(Z > z) = fraction for a standard normal Z (within 4.5e-4).
+    const double q = std::clamp(static_cast<double>(fraction), 1e-9, 0.5);
+    const double t = std::sqrt(-2.0 * std::log(q));
+    return static_cast<float>(t - (2.515517 + 0.802853 * t + 0.010328 * t * t) /
+                                      (1.0 + 1.432788 * t + 0.189269 * t * t + 0.001308 * t * t * t));
+}
 
 WaterOptics water_optics(float temperature_c) {
     // Warm seas are clear and blue (little life, little dissolved matter);
@@ -748,6 +783,7 @@ void OceanSurface::Impl::prepare_frame(RenderGraph& graph, const FrameContext& f
 
     // ---- the local sea: the slots of the camera's face as weighted at the
     // camera (visual bands, foam, the shore).
+    std::array<float, 2> compression{};  ///< the local sea's compression variance per canonical band
     {
         const auto& axes = ocean.faces.at(local_face);
         const double m = math::dot(n, axes[0]);
@@ -776,6 +812,11 @@ void OceanSurface::Impl::prepare_frame(RenderGraph& graph, const FrameContext& f
             for (std::size_t k = 0; k < variance.size(); ++k) {
                 variance.at(k) += s.slope_variance.at(k) * w.at(i);
             }
+            if (w.at(i) > 0.0f) {
+                for (std::uint32_t b = 0; b < 2; ++b) {
+                    compression.at(b) += compression_variance(s.waves.at(b), b, ocean.choppiness) * w.at(i);
+                }
+            }
         }
         for (std::size_t i = 0; i < ocean_max_slots; ++i) {
             c.visual_weights.at(i / 4)[static_cast<int>(i % 4)] = w.at(i);
@@ -797,6 +838,16 @@ void OceanSurface::Impl::prepare_frame(RenderGraph& graph, const FrameContext& f
     c.sediment = math::vec4(ocean.optics.sediment * std::max(look.sediment, 0.0f), std::max(look.foam_decay, 0.1f));
     c.look = {std::max(look.foam, 0.0f), std::max(look.surf, 0.0f), std::max(look.swash, 0.0f),
               std::max(look.clarity, 0.05f)};
+    {
+        // Whitecaps (ocean_foam): fresh foam where the surface is compressed more than all but the fraction of it
+        // that breaks at this wind (half of Monahan's coverage; the rest is the foam they leave, decaying). The
+        // long band carries the breaking crests, the short one half as many.
+        const float coverage = ocean_whitecap_coverage(c.local.w) * std::max(look.foam, 0.0f) / 2.0f;
+        const float none = 1e3f;
+        c.foam = {std::sqrt(compression[0]), std::sqrt(compression[1]),
+                  coverage > 1e-6f ? ocean_upper_quantile(coverage) : none,
+                  coverage > 1e-6f ? ocean_upper_quantile(0.5f * coverage) : none};
+    }
     for (std::uint32_t level = 0; level < ocean_shore_levels; ++level) {
         const OceanFrame::Shore& sh = ocean.shore.at(level);
         // Relative to the camera's direction, in double: the shader adds small

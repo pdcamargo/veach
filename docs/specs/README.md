@@ -49,10 +49,12 @@ acceptance criteria (`[area.ACn] ...`) → status Implemented.
 | [Terrain from orbit to the ground: smooth biome borders at any distance, LOD changes without pops](terrain-distance/spec.md) | render, runtime, space | Implemented |
 | [Water foundations: the canonical sea, the transparent stage, the camera medium](water/spec.md) | water, render, space | Implemented (VCH-155 phases 0, 2, 3) |
 | [The visual ocean](visual-ocean/spec.md) | render, water, space | Implemented (VCH-155 phase 5, the shore of phase 9) |
+| [Volumetric clouds and the aurora](clouds/spec.md) | render, space | Implemented (first pass, VCH-186) |
 | [The canonical weather: wind, precipitation, storms and the forecast on every body with air](weather/spec.md) | space, script, runtime, apps | Implemented (phase 1) |
 | [Seas and tides from generation: moons by formation, oceans by cover](seas-and-tides/spec.md) | space | Implemented |
 | [Erosion at generation: regions eroded once, cached, read by the terrain as maps](erosion/spec.md) | procgen, space | Implemented (spike) |
 | [Procedural models: plants, rocks and ground cover from a generator, parameters and a seed; the plant lab](procedural-models/spec.md) | nature, runtime, render, apps | Implemented (prototype, VCH-152) |
+| [Particles: components on the GPU, a CPU path for gameplay](particles/spec.md) | render, runtime, space, apps | Implemented |
 
 Specs of the raytracing-first era (the real-time renderer v0, temporal direct lighting, soft shadows, real-time GI)
 were removed at the reset ([ADR 0001](../adr/0001-reset.md)); they live in the `pathtracer-era` tag.

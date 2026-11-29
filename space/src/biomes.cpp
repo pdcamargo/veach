@@ -312,8 +312,9 @@ Result<BiomeSpec> biome_of(const Where& at, const json& doc) {
                 return at.invalid("every surface slot needs a \"role\" and \"rules\"",
                                   "a role names a terrain layer: grass, cliff, snow... (veach::space::surface_layers)");
             }
-            if (auto ok = only_keys(at, s, "a surface slot",
-                                    {"role", "rules", "palette", "palette_scale", "roughness_scale", "tint"});
+            if (auto ok = only_keys(
+                    at, s, "a surface slot",
+                    {"role", "rules", "palette", "palette_scale", "roughness_scale", "tint", "strata", "rock"});
                 !ok) {
                 return std::unexpected(ok.error());
             }
@@ -335,6 +336,18 @@ Result<BiomeSpec> biome_of(const Where& at, const json& doc) {
             }
             slot.palette_scale = s.value("palette_scale", 1.0f);
             slot.roughness_scale = s.value("roughness_scale", 1.0f);
+            for (const auto& [key, into] : {std::pair{"strata", &slot.strata}, std::pair{"rock", &slot.rock}}) {
+                if (s.contains(key)) {
+                    if (!s[key].is_number() || s[key].get<double>() < 0.0 || s[key].get<double>() > 1.0) {
+                        return at.invalid(std::format("slot '{}': '{}' must be a number from 0 to 1", slot.role, key),
+                                          std::string(key) == "strata"
+                                              ? "how much the body's rock beds paint the slot (an erosion region's "
+                                                "strata colors)"
+                                              : "how much fractured rock shows on the slot's steep faces up close");
+                    }
+                    *into = s[key].get<float>();
+                }
+            }
             if (s.contains("tint")) {
                 const json& t = s["tint"];
                 if (!t.is_array() || t.size() != 3 || !t[0].is_number() || !t[1].is_number() || !t[2].is_number() ||
@@ -544,9 +557,9 @@ Result<std::vector<ErosionRegionSpec>> erosion_of(const Where& at, const json& v
                               "for example {\"id\": \"canyon\", \"at\": \"space:desert/canyons\"}: centered where that "
                               "feature changes the ground most");
         }
-        if (auto ok = only_keys(
-                at, r, "an erosion region",
-                {"id", "at", "size", "nodes", "blend", "input", "exclude", "avoid", "erosion", "strata", "detail"});
+        if (auto ok = only_keys(at, r, "an erosion region",
+                                {"id", "at", "size", "nodes", "blend", "input", "exclude", "avoid", "inland",
+                                 "max_latitude", "seek", "erosion", "strata", "detail"});
             !ok) {
             return std::unexpected(ok.error());
         }
@@ -581,6 +594,32 @@ Result<std::vector<ErosionRegionSpec>> erosion_of(const Where& at, const json& v
                                   "the grid's side; generation time grows with its square");
             }
             e.nodes = r["nodes"].get<std::uint32_t>();
+        }
+        if (r.contains("inland")) {
+            const json& inland = r["inland"];
+            if (!inland.is_object() || inland.size() != 1 || !inland.contains("relief") ||
+                !inland["relief"].is_number() || !(inland["relief"].get<double>() >= 0.0)) {
+                return at.invalid(std::format("erosion region '{}': 'inland' must be like {{\"relief\": 8}}", e.id),
+                                  "how far from the sea the region's center must be, in reliefs (0: anywhere dry)");
+            }
+            e.inland = inland["relief"].get<double>();
+        }
+        if (r.contains("seek")) {
+            if (!r["seek"].is_string() || (r["seek"] != "point" && r["seek"] != "area")) {
+                return at.invalid(std::format("erosion region '{}': 'seek' must be \"point\" or \"area\"", e.id),
+                                  "point: centered where the feature changes the ground most; area: where it changes "
+                                  "the most ground over the region's square");
+            }
+            e.seek_area = r["seek"] == "area";
+        }
+        if (r.contains("max_latitude")) {
+            const json& m = r["max_latitude"];
+            if (!m.is_number() || !(m.get<double>() > 0.0 && m.get<double>() <= 90.0)) {
+                return at.invalid(
+                    std::format("erosion region '{}': 'max_latitude' must be a number over 0 up to 90", e.id),
+                    "the farthest from the equator its center may be, in degrees");
+            }
+            e.max_latitude = m.get<double>();
         }
         if (r.contains("blend")) {
             if (!r["blend"].is_number() || !(r["blend"].get<double>() > 0.0 && r["blend"].get<double>() <= 0.4)) {

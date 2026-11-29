@@ -26,11 +26,20 @@
 //            w 1 if the fields come from the field map
 //        [2] x, y far weights from/to (pixel footprint, m), z field map size (texels)
 //        [3] x field 0's low end, y its range, z field 1's low end, w its range (the map's 8 bits span them)
+//        [4] the strata (ADR 0122): x the first bed's base (m above the datum), y a bed's height (m), z beds (0: none),
+//            w how many beds above debris shows
+//        [5] x, y the slope from which ground is bare rock (its own bed) rather than debris, z debris lightness
+//        [6] rock detail: x joint block width (m), y their height over width, z ledge spacing (m), w block tilt
+//        [7] x, y the slope from which a face is rock, z crack darkness
+// Rows 7 to 9, the strata's beds (when z above is not 0): per bed k, [k] of row 7 its soft color and where its hard
+// part starts (a share of the bed), of row 8 its hard color, of row 9 the sum of the colors of the beds below it, each
+// weighted by its share of the bed (row 9 has one more texel: the sum of them all).
 // Each slot's row: [0] near tile m, far tile m, array layer, mode (0 scanned color, 1 palette color)
 //           [1] mean color of the scan (linear rgb; a palette slot repaints it), mean luminance of the scan
 //           [2] palette color (linear rgb), palette detail contrast
 //           [3] mean roughness, roughness scale, mean height, normal strength
-//           [4] x far rules (up to 4), then each rule's five texels from [5]: windows over altitude, slope,
+//           [4] x far rules (up to 4), y how much the strata paint it, z how much fractured rock it shows; then
+//               each rule's five texels from [5]: windows over altitude, slope,
 //               field 0, field 1 (lo0, lo1, hi0, hi1), and x its strength (its depth window at 0 folded in)
 
 import veach.material;
@@ -281,6 +290,187 @@ float terrain_luminance(float3 c) {
     return dot(c, float3(0.2126, 0.7152, 0.0722));
 }
 
+// ---- strata: colored rock beds over altitude (ADR 0122) --------------------------------------------------------
+
+/// The beds' colors summed from the column's base up to u (in beds): the running sum below bed floor(u), then its
+/// soft part and its hard part up to u. Below the column bed 0 goes on, above it the last bed.
+float3 terrain_strata_integral(Texture2D<float4> table, float u, float count) {
+    const int g = int(terrain_slots);
+    const int k = int(clamp(floor(u), 0.0, count - 1.0));
+    const float4 soft = table.Load(int3(k, g + 1, 0));
+    const float3 hard = table.Load(int3(k, g + 2, 0)).rgb;
+    const float3 mean = soft.rgb * soft.w + hard * (1.0 - soft.w);
+    if (u <= 0.0) {
+        return mean * u;
+    }
+    if (u >= count) {
+        return table.Load(int3(int(count), g + 3, 0)).rgb + mean * (u - count);
+    }
+    const float f = u - float(k);
+    return table.Load(int3(k, g + 3, 0)).rgb + soft.rgb * min(f, soft.w) + hard * max(f - soft.w, 0.0);
+}
+
+/// The mean color of the beds from u0 to u1 (in beds): what a pixel spanning them shows, so bands thinner than a pixel
+/// average instead of shimmering.
+float3 terrain_strata_mean(Texture2D<float4> table, float u0, float u1, float count) {
+    const float width = max(u1 - u0, 1e-3);
+    const float mid = (u0 + u1) * 0.5;
+    return (terrain_strata_integral(table, mid + width * 0.5, count) -
+            terrain_strata_integral(table, mid - width * 0.5, count)) / width;
+}
+
+/// The strata's color at altitude `altitude` (m above the datum), the pixel spanning `spread` m of it: on bare rock
+/// (steeper than the table's bare window) its own bed; on gentler ground the debris of the beds above it, mixed.
+/// False when the surface has no strata.
+bool terrain_strata(MaterialContext c, float altitude, float spread, float slope, out float3 color) {
+    color = float3(0.0, 0.0, 0.0);
+    const Texture2D<float4> table = nonuniform(c.record.normal_texture);
+    const float4 column = table.Load(int3(4, int(terrain_slots), 0));
+    if (column.z < 0.5) {
+        return false;
+    }
+    const float4 debris = table.Load(int3(5, int(terrain_slots), 0));
+    const float u = (altitude - column.x) / column.y;
+    const float du = spread / column.y;
+    const float3 own = terrain_strata_mean(table, u - du * 0.5, u + du * 0.5, column.z);
+    const float3 fallen = terrain_strata_mean(table, u, u + column.w + du, column.z) * debris.z;
+    color = lerp(fallen, own, smoothstep(debris.x, debris.y, slope));
+    return true;
+}
+
+// ---- fractured rock up close ------------------------------------------------------------------------------------
+
+float3 terrain_hash3(int3 p) {
+    const uint3 q = uint3(p);
+    const uint h0 = terrain_hash(q);
+    const uint h1 = terrain_hash(q + uint3(17u, 59u, 113u));
+    const uint h2 = terrain_hash(q + uint3(71u, 3u, 29u));
+    return float3(float(h0 & 0xFFFFu), float(h1 & 0xFFFFu), float(h2 & 0xFFFFu)) / 65535.0;
+}
+
+/// Joint blocks: cells around jittered points in `q` (already squeezed along up, so they stand tall), the nearest
+/// point's cell and the distance (in q) to the plane halfway to the second nearest: the crack.
+struct TerrainCells {
+    int3 cell;
+    float edge;
+};
+
+TerrainCells terrain_cells(float3 q) {
+    const float3 base = floor(q);
+    const int3 b = int3(base);
+    float d1 = 1e9;
+    float d2 = 1e9;
+    float3 p1 = float3(0.0, 0.0, 0.0);
+    float3 p2 = float3(0.0, 0.0, 0.0);
+    int3 c1 = b;
+    for (int z = -1; z <= 1; ++z) {
+        for (int y = -1; y <= 1; ++y) {
+            for (int x = -1; x <= 1; ++x) {
+                const int3 cell = b + int3(x, y, z);
+                const float3 p = float3(cell) + 0.15 + 0.7 * terrain_hash3(cell);
+                const float3 v = p - q;
+                const float d = dot(v, v);
+                if (d < d1) {
+                    d2 = d1;
+                    p2 = p1;
+                    d1 = d;
+                    p1 = p;
+                    c1 = cell;
+                } else if (d < d2) {
+                    d2 = d;
+                    p2 = p;
+                }
+            }
+        }
+    }
+    TerrainCells r;
+    r.cell = c1;
+    const float3 across = p2 - p1;
+    r.edge = dot(q - (p1 + p2) * 0.5, -across) / max(length(across), 1e-4);
+    return r;
+}
+
+struct TerrainRock {
+    float3 bump;  ///< object space, added to the normal
+    float shade;  ///< albedo factor
+};
+
+/// One step of a face's bedding: `rise` (m along up) in courses `height` apart (varied by `warp`), the course index,
+/// how far into it the point is (0 to 1), and the step's slope where it meets the next course (d depth / d height,
+/// each course recessed by its own depth up to `depth` m).
+struct TerrainCourse {
+    int index;
+    float f;
+    float step;  ///< d(depth)/d(height) at the point
+    float lip;   ///< 0 to 1: the shadowed joint between two courses
+    float shade; ///< the course's own brightness, around 0
+};
+
+TerrainCourse terrain_course(float rise, float height, float warp, float depth, int salt) {
+    const float a = rise / height + warp;
+    const float k = floor(a);
+    TerrainCourse c;
+    c.index = int(k);
+    c.f = a - k;
+    const float here = terrain_hash3(int3(c.index, salt, 13)).x;
+    const float next = terrain_hash3(int3(c.index + 1, salt, 13)).x;
+    const float t = smoothstep(0.86, 1.0, c.f);
+    c.step = (next - here) * depth * 6.0 * t * (1.0 - t) / (0.14 * height);
+    c.lip = 4.0 * t * (1.0 - t);
+    c.shade = here - 0.5;
+    return c;
+}
+
+/// Fractured rock on a steep face, as sandstone and limestone cliffs break: vertical joints (prisms around jittered
+/// points across the bedding) crossed by the bedding's courses make blocks, each turned its own way, dark cracks along
+/// the joints and shadowed lips where the courses step; a finer set of joints and laminae inside each block. `q` is
+/// the body-frame position (wrapped), `n` the face's normal, `footprint` the pixel's size (m): each scale fades out as
+/// it nears a pixel. shape: x joint spacing, y course height (in joint spacings), z lamina spacing, w block tilt.
+TerrainRock terrain_rock(float3 q, float3 up, float3 n, float footprint, float4 shape, float crack) {
+    TerrainRock r;
+    r.bump = float3(0.0, 0.0, 0.0);
+    r.shade = 1.0;
+    const float rise = dot(q, up);
+    const float3 across = q - up * rise;  // joints are vertical: cells of the position across the bedding
+    const float warp = 0.3 * terrain_value_noise(q, 32.0);
+    // Blocks: vertical joints `shape.x` apart crossed by the bedding's courses, each block turned its own way; the
+    // joints and bedding planes gape dark here and there.
+    const float block_fade = 1.0 - smoothstep(0.03 * shape.x, 0.15 * shape.x, footprint);
+    if (block_fade > 0.0) {
+        const float course_m = shape.x * shape.y;
+        const TerrainCourse course = terrain_course(rise, course_m, warp, course_m * 0.08, 3);
+        const TerrainCells cells = terrain_cells(across / shape.x);
+        const int3 block = cells.cell + int3(0, course.index * 131, 0);
+        const float3 tilt = terrain_hash3(block + int3(911, 0, 0)) * 2.0 - 1.0;
+        r.bump += ((tilt - n * dot(tilt, n)) * shape.w + up * clamp(course.step, -1.5, 1.5)) * block_fade;
+        const float open = smoothstep(0.0, 0.5, terrain_value_noise(q + 91.0, 8.0));
+        const float joint = 1.0 - smoothstep(0.0, 0.02, cells.edge);
+        r.shade *= 1.0 - crack * open * max(joint, course.lip * 0.6) * block_fade;
+        r.shade *= 1.0 + ((terrain_hash3(block).x - 0.5) * 0.2 + course.shade * 0.1) * block_fade;
+    }
+    // Fracture faces inside a block: irregular cells a fifth of a block across, each a facet of its own (no lines).
+    const float facet_m = shape.x * 0.22;
+    const float facet_fade = 1.0 - smoothstep(0.04 * facet_m, 0.2 * facet_m, footprint);
+    if (facet_fade > 0.0) {
+        const TerrainCells cells = terrain_cells(q / facet_m + 37.0);
+        const float3 tilt = terrain_hash3(cells.cell + int3(911, 0, 0)) * 2.0 - 1.0;
+        r.bump += (tilt - n * dot(tilt, n)) * shape.w * 0.5 * facet_fade;
+        r.shade *= 1.0 + (terrain_hash3(cells.cell).x - 0.5) * 0.08 * facet_fade;
+    }
+    // Laminae: thin beds inside a course, each recessed a little; their edges catch the light.
+    const float lamina_fade = 1.0 - smoothstep(0.08 * shape.z, 0.4 * shape.z, footprint);
+    if (lamina_fade > 0.0) {
+        const TerrainCourse lamina = terrain_course(rise, shape.z, warp * 2.5, shape.z * 0.06, 4);
+        r.bump += up * clamp(lamina.step, -1.0, 1.0) * lamina_fade;
+        r.shade *= 1.0 + lamina.shade * 0.08 * lamina_fade;
+    }
+    // Desert varnish: dark streaks down the face where water ran, long and thin.
+    const float streak = terrain_value_noise(across + up * (rise * 0.05), 4.0) * 0.6 +
+                         terrain_value_noise(across + up * (rise * 0.08), 1.0) * 0.4;
+    r.shade *= 1.0 - 0.28 * smoothstep(0.15, 0.7, streak) * (1.0 - smoothstep(0.1, 0.6, footprint));
+    return r;
+}
+
 struct TerrainMaterial : IMaterial {
     override float4 evalBaseColor(MaterialContext c) { return float4(1.0, 1.0, 1.0, 1.0); }  // always opaque
 
@@ -320,6 +510,22 @@ struct TerrainMaterial : IMaterial {
         projection = max(projection - 0.08, 0.0);
         projection /= max(projection.x + projection.y + projection.z, 1e-6);
 
+        // Where the pixel is on the body (radial or flat): its altitude to within the chunk origin's float error
+        // (constant over a chunk; the chunk's own offsets are exact), up, and the slope of the ground.
+        const float4 shape = nonuniform(c.record.normal_texture).Load(int3(1, int(terrain_slots), 0));
+        const float3 chunk = s.material_wraps * terrain_period + s.material_origin;
+        float3 up = float3(0.0, 1.0, 0.0);
+        float altitude = chunk.y + s.object_position.y - shape.x;
+        if (uint(shape.z + 0.5) == 1) {
+            const float r = length(chunk);
+            up = chunk / max(r, 1e-3);
+            altitude = r - shape.x + dot(s.object_position, up);
+        }
+        const float slope = 1.0 - dot(normalize(s.object_normal), up);
+        const float altitude_spread = abs(dot(s.object_dx, up)) + abs(dot(s.object_dy, up));
+        float3 strata_color = float3(0.0, 0.0, 0.0);
+        const bool strata = terrain_strata(c, altitude, altitude_spread, slope, strata_color);
+
         // The macro variation, in the body's frame (wrapped at terrain_period).
         const float3 macro_p = s.object_position + s.material_origin;
         const float macro = terrain_value_noise(macro_p, 128.0) * 0.55 + terrain_value_noise(macro_p, 2048.0) * 0.45;
@@ -330,6 +536,7 @@ struct TerrainMaterial : IMaterial {
         float roughness[terrain_slots];
         float ao[terrain_slots];
         float3 bump[terrain_slots];
+        float rock_share[terrain_slots];
         float best = -1e9;
         float detail = 0.0;  ///< how much of the layers' textures the pixel sees (0: only their means, far away)
         for (uint k = 0; k < terrain_slots; ++k) {
@@ -338,6 +545,7 @@ struct TerrainMaterial : IMaterial {
             roughness[k] = 1.0;
             ao[k] = 1.0;
             bump[k] = float3(0.0, 0.0, 0.0);
+            rock_share[k] = 0.0;
             weights[k] = k < count ? max(weights[k], 0.0) : 0.0;
             if (weights[k] < 0.004) {
                 weights[k] = 0.0;
@@ -382,11 +590,17 @@ struct TerrainMaterial : IMaterial {
                     b = lerp(b, near.bump + far.bump * 0.35, near_w);
                 }
             }
+            const float4 options = nonuniform(c.record.normal_texture).Load(int3(4, int(k), 0));
+            const float shade = clamp(pow(max(terrain_luminance(color) / mean_luminance, 0.0), row.r2.w), 0.2, 3.0);
             if (palette) {
                 // The scan's light and shade, the palette's color (the opt-in procedural albedo).
-                const float detail = pow(max(terrain_luminance(color) / mean_luminance, 0.0), row.r2.w);
-                color = row.r2.rgb * clamp(detail, 0.2, 3.0);
+                color = row.r2.rgb * shade;
             }
+            if (strata && options.y > 0.0) {
+                // The rock beds' color, with the scan's light and shade.
+                color = lerp(color, strata_color * shade, options.y);
+            }
+            rock_share[k] = options.z;
             albedo[k] = color;
             height[k] = h;
             roughness[k] = r;
@@ -416,6 +630,7 @@ struct TerrainMaterial : IMaterial {
         float out_roughness = 0.0;
         float out_ao = 0.0;
         float3 out_bump = float3(0.0, 0.0, 0.0);
+        float out_rock = 0.0;
         const float norm = total > 0.0 ? 1.0 / total : 0.0;
         for (uint k = 0; k < terrain_slots; ++k) {
             const float w = weights[k] * norm;
@@ -423,6 +638,20 @@ struct TerrainMaterial : IMaterial {
             out_roughness += roughness[k] * w;
             out_ao += ao[k] * w;
             out_bump += bump[k] * w;
+            out_rock += rock_share[k] * w;
+        }
+        // Fractured rock on steep faces up close: joint blocks, cracks, ledges (TerrainSurfaceDesc::rock).
+        if (out_rock > 0.0 && filtered) {
+            const Texture2D<float4> table = nonuniform(c.record.normal_texture);
+            const float4 rock_shape = table.Load(int3(6, int(terrain_slots), 0));
+            const float4 rock_faces = table.Load(int3(7, int(terrain_slots), 0));
+            const float face = out_rock * smoothstep(rock_faces.x, rock_faces.y, slope);
+            if (face > 0.0 && footprint < 0.4 * rock_shape.x) {
+                const TerrainRock rock = terrain_rock(s.object_position + s.material_origin, up,
+                                                      normalize(s.object_normal), footprint, rock_shape, rock_faces.z);
+                out_bump += rock.bump * face;
+                out_albedo *= lerp(1.0, rock.shade, face);
+            }
         }
         if (total <= 0.0) {
             out_albedo = float3(0.5, 0.5, 0.5);

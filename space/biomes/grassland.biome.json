@@ -30,6 +30,7 @@
     {
       "role": "cliff",
       "palette": "rock",
+      "rock": 0.8,
       "rules": [
         { "slope": { "above": [0.16, 0.3] }, "depth": "surface" },
         { "depth": { "above": [1.8, 3.0] }, "strength": 4 }

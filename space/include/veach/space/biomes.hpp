@@ -72,6 +72,11 @@ struct SlotSpec {
     /// Linear RGB this slot is painted on every body, scanned or palette (the scan's light and shade in this color):
     /// red canyon walls on a scanned planet. Unset: the body's colors.
     std::optional<math::vec3> tint;
+    /// 0 to 1: how much the body's rock beds paint this slot (an erosion region's strata colors, ADR 0122): canyon
+    /// walls banded by bed, debris colored by the beds above it.
+    float strata = 0.0f;
+    /// 0 to 1: fractured rock (joint blocks, cracks, ledges) on this slot's steep faces up close.
+    float rock = 0.0f;
 };
 
 /// What a scatter set places (VCH-159, ADR 0123): a procedural model (a nature preset and/or generator with its
@@ -178,6 +183,15 @@ struct ErosionRegionSpec {
     /// Features the region's place should keep clear of ("<owner>/<feature id>"): it is centered where `at` changes
     /// the ground most less what these change there.
     std::vector<std::string> avoid;
+    /// How far from the sea the region's center must be, in reliefs (ADR 0122): canyon country inland, whose rivers
+    /// leave through the region's border rather than drown in the sea. 0: anywhere on dry ground.
+    double inland = 0.0;
+    /// The farthest from the equator the region's center may be, degrees (90: anywhere): canyon country under a high
+    /// sun, not in a polar winter.
+    double max_latitude = 90.0;
+    /// Where in the feature to center: false, where it changes the ground most (one point); true, where it changes the
+    /// most ground over the region's square (canyon country rather than its deepest gorge).
+    bool seek_area = false;
     nlohmann::json erosion = nlohmann::json::object();  ///< rates (docs/guides/biomes.md#erosion)
     nlohmann::json strata = nlohmann::json::object();   ///< the rock column
     nlohmann::json detail = nlohmann::json::object();   ///< fine beds and joints over the eroded ground

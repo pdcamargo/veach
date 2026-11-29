@@ -129,4 +129,8 @@ An ADR records one decision: the context, what we chose, what it costs, and what
 | 0116 | [The visual ocean: optics from where the water is, the shore from the terrain near the camera, surf and swash on depth, detail by footprint](0116-visual-ocean.md) | Accepted |
 | 0117 | [Procedural plants grow parametric skeletons; rocks are star-shaped solids; both are canonical models cached per key](0117-procedural-nature-parametric-skeletons.md) | Accepted |
 | 0118 | [Terrain reads erosion simulated once at generation and cached; field programs read generated maps](0118-terrain-from-generated-erosion-maps.md) | Accepted |
+| 0119 | [Particles are components simulated per emitter on the GPU, with a CPU path in the fixed step](0119-particles.md) | Accepted |
+| 0120 | [Amendments to the visual ocean: Cox and Munk's Gaussian glint, ripples near the camera, whitecaps by coverage, a refracted path and caustics](0120-ocean-look-amendments.md) | Accepted |
+| 0121 | [Volumetric clouds in a shell around the sky's planet, from the canonical weather; the aurora in the same march](0121-volumetric-clouds-and-aurora.md) | Accepted |
+| 0122 | [Terrain shows its rock beds and broken rock; canyon country is inland, its side canyons carved by multiple-flow erosion](0122-rock-beds-broken-rock-and-inland-canyon-country.md) | Accepted |
 | 0123 | [The scatter is data placed canonically per cell and drawn in tiers; entities only on demand](0123-scatter-as-data-in-tiers.md) | Accepted |

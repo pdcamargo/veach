@@ -459,7 +459,8 @@ The M1 tier needs 2D cloud layers and fewer ocean bands (08-renderer §6).
 
 Spikes before features (AGENTS.md). Each phase lists what it depends on.
 
-Status (2026-11-28): phase 5 and the shore of phase 9 are built ([ADR 0116](../adr/0116-visual-ocean.md),
+Status (2026-11-29): phase 7's clouds are built ([ADR 0121](../adr/0121-volumetric-clouds-and-aurora.md),
+[spec](../specs/clouds/spec.md), [findings](spikes/clouds/README.md)). Phase 5 and the shore of phase 9 are built ([ADR 0116](../adr/0116-visual-ocean.md),
 [spec](../specs/visual-ocean/spec.md), [findings](spikes/visual-ocean/README.md)). Phases 0, 2 and 3 are built
 ([ADR 0110](../adr/0110-canonical-water-foundations.md),
 [spec](../specs/water/spec.md), [findings](spikes/water/README.md)); the cube-face chart was chosen over per-cell charts.

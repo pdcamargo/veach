@@ -1,0 +1,267 @@
+// The weather in the particles (veach/space/weather_particles.hpp, ADR 0119).
+
+#include <veach/space/weather_particles.hpp>
+
+#include <veach/space/universe.hpp>
+#include <veach/space/weather_module.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <optional>
+
+namespace veach::space {
+
+namespace {
+
+/// Where a point of a frame is on a body: the body, and the pose of the frame in the body's fixed frame.
+struct BodyPlace {
+    const RealizedBody* body = nullptr;
+    FramePose fixed_from_frame;
+};
+
+std::optional<BodyPlace> place_of(const World& world, const UniverseWorld& universe, Entity frame) {
+    if (!universe.ready()) {
+        return std::nullopt;
+    }
+    // The nearest frame up the tree that belongs to a body.
+    for (Entity f = frame; f;) {
+        if (const RealizedBody* b = universe.body_of_frame(f.id())) {
+            Result<FramePose> pose = frame_pose(world, frame, universe.fixed_frame(b->index));
+            if (!pose) {
+                return std::nullopt;
+            }
+            return BodyPlace{b, *pose};
+        }
+        f = frame_of(world, f);
+    }
+    return std::nullopt;
+}
+
+/// The canonical wind at a point of any frame (ADR 0112), in that frame's axes: the air's velocity there, so in an
+/// inertial frame the air turns with its body.
+class ParticleWeatherWind final : public WindSampler {
+public:
+    ParticleWeatherWind(const UniverseWorld& universe, Weather& weather) : universe_(&universe), weather_(&weather) {}
+
+    [[nodiscard]] math::dvec3 wind_at(const World& world, Entity frame, const math::dvec3& position) const override {
+        const std::optional<BodyPlace> place = place_of(world, *universe_, frame);
+        if (!place || !place->body->atmosphere) {
+            return math::dvec3(0.0);
+        }
+        const math::dvec3 p = place->fixed_from_frame.point(position);
+        const double r = math::length(p);
+        if (r <= 0.0) {
+            return math::dvec3(0.0);
+        }
+        const double height = std::max(r - weather_->ground_radius(place->body->index, p), 0.0);
+        const WeatherModel::Air air = weather_->air(place->body->index, p, height, universe_->tick());
+        if (air.density <= 0.0) {
+            return math::dvec3(0.0);
+        }
+        // The air at p moves at `wind` in the body frame; seen from `frame`, with the body frame's own motion.
+        return place->fixed_from_frame.inverse().velocity_of(p, air.wind);
+    }
+
+private:
+    const UniverseWorld* universe_;
+    Weather* weather_;
+};
+
+enum class Falling : std::uint8_t { none, rain, snow, dust, ash };
+
+Falling falling_of(const std::string& kind) {
+    if (kind == "rain") {
+        return Falling::rain;
+    }
+    if (kind == "snow") {
+        return Falling::snow;
+    }
+    if (kind == "dust") {
+        return Falling::dust;
+    }
+    if (kind == "ash") {
+        return Falling::ash;
+    }
+    return Falling::none;
+}
+
+const char* name_of(Falling f) {
+    switch (f) {
+        case Falling::rain: return "rain";
+        case Falling::snow: return "snow";
+        case Falling::dust: return "dust";
+        case Falling::ash: return "ash";
+        case Falling::none: break;
+    }
+    return "none";
+}
+
+/// The look and the forces of what falls; the terminal speed (m/s) its drag gives under 1 g.
+void style(Falling f, ParticleEmitter& e, ParticleForces& forces, ParticleLook& look) {
+    e.axes = ParticleAxes::up;
+    e.shape = ParticleShape::box;
+    e.wrap = true;
+    e.spread = 0.0f;
+    e.inherit_velocity = 0.0f;
+    forces = {};
+    look = {};
+    look.shadows = true;
+    look.lit = 1.0f;
+    look.softness = 0.0f;
+    look.sort = false;  // thousands of small particles of one color: their order does not show
+    switch (f) {
+        case Falling::rain:
+            forces.drag = 1.4f;  // terminal 7 m/s
+            e.velocity = {0.0f, -7.0f, 0.0f};
+            e.speed_jitter = 0.15f;
+            e.lifetime = 3.0f;
+            look.facing = ParticleFacing::velocity;
+            look.size_start = look.size_mid = look.size_end = 0.008f;
+            look.color_start = look.color_mid = look.color_end = {0.7f, 0.75f, 0.8f};
+            look.alpha_start = look.alpha_mid = look.alpha_end = 0.25f;
+            look.stretch = 0.03f;
+            break;
+        case Falling::snow:
+            forces.drag = 8.0f;  // terminal 1.2 m/s
+            forces.turbulence = 1.5f;
+            forces.turbulence_scale = 3.0f;
+            e.velocity = {0.0f, -1.2f, 0.0f};
+            e.speed_jitter = 0.3f;
+            e.lifetime = 10.0f;
+            look.size_start = look.size_mid = look.size_end = 0.02f;
+            look.size_jitter = 0.4f;
+            look.color_start = look.color_mid = look.color_end = {0.9f, 0.92f, 0.95f};
+            look.alpha_start = 0.0f;
+            look.alpha_mid = look.alpha_end = 0.85f;
+            look.mid = 0.05f;
+            look.hardness = 0.4f;
+            break;
+        case Falling::ash:
+            forces.drag = 6.0f;
+            forces.turbulence = 1.0f;
+            forces.turbulence_scale = 4.0f;
+            e.velocity = {0.0f, -1.5f, 0.0f};
+            e.lifetime = 10.0f;
+            look.size_start = look.size_mid = look.size_end = 0.03f;
+            look.size_jitter = 0.5f;
+            look.color_start = look.color_mid = look.color_end = {0.12f, 0.11f, 0.1f};
+            look.alpha_start = 0.0f;
+            look.alpha_mid = look.alpha_end = 0.9f;
+            look.mid = 0.05f;
+            break;
+        case Falling::dust:
+            forces.gravity = 0.05f;  // suspended: the wind carries it
+            forces.drag = 3.0f;
+            forces.turbulence = 2.0f;
+            forces.turbulence_scale = 6.0f;
+            e.velocity = {0.0f, 0.0f, 0.0f};
+            e.lifetime = 8.0f;
+            look.size_start = 0.3f;
+            look.size_mid = 0.6f;
+            look.size_end = 0.8f;
+            look.size_jitter = 0.4f;
+            look.color_start = look.color_mid = look.color_end = {0.62f, 0.5f, 0.36f};
+            look.alpha_start = 0.0f;
+            look.alpha_mid = 0.12f;
+            look.alpha_end = 0.0f;
+            look.mid = 0.4f;
+            look.softness = 1.0f;
+            look.sort = true;
+            break;
+        case Falling::none: break;
+    }
+}
+
+}  // namespace
+
+WeatherParticlesModule::WeatherParticlesModule(World& world) {
+    world.module<WeatherParticlesModule>();
+    world.component<WeatherParticles>()
+        .member(&WeatherParticles::rain_rate, "rain_rate")
+        .member(&WeatherParticles::snow_rate, "snow_rate")
+        .member(&WeatherParticles::airborne_rate, "airborne_rate")
+        .member(&WeatherParticles::max_rate, "max_rate")
+        .member(&WeatherParticles::override_mm_h, "override_mm_h")
+        .member(&WeatherParticles::override_kind, "override_kind")
+        .member(&WeatherParticles::kind, "kind")
+        .add<Scriptable>();
+
+    Services& registry = services(world);
+    const auto* universe = registry.find<UniverseWorld>();
+    auto* weather = registry.find<Weather>();
+    if (universe == nullptr || weather == nullptr) {
+        return;
+    }
+    if (auto* particles = registry.find<ParticleSystem>()) {
+        particles->set_wind(std::make_shared<ParticleWeatherWind>(*universe, *weather));
+    }
+
+    world.system<WeatherParticles, const FrameTransform>("WeatherParticlesStep")
+        .kind<phase::PostSimulation>()
+        .each([universe, weather](Iter& it, std::size_t row, WeatherParticles& wp, const FrameTransform& pose) {
+            Entity e = it.entity(row);
+            if (!e.has<ParticleEmitter>()) {
+                return;
+            }
+            const World w = it.world();
+            Falling falling = Falling::none;
+            double amount = 0.0;  // mm/h, or the airborne share
+            if (wp.override_mm_h >= 0.0) {
+                falling = falling_of(wp.override_kind);
+                amount = wp.override_mm_h;
+            } else if (const auto place = place_of(w, *universe, frame_of(w, e))) {
+                const math::dvec3 p = place->fixed_from_frame.point(pose.translation);
+                const double height = std::max(math::length(p) - weather->ground_radius(place->body->index, p), 0.0);
+                const WeatherSample s = weather->sample(place->body->index, p, height, universe->tick());
+                switch (s.precipitation_kind) {
+                    case Precipitation::rain:
+                    case Precipitation::sleet:
+                    case Precipitation::acid_rain:
+                    case Precipitation::methane_rain:
+                        falling = Falling::rain;
+                        amount = s.precipitation;
+                        break;
+                    case Precipitation::snow:
+                    case Precipitation::methane_snow:
+                    case Precipitation::carbon_dioxide_snow:
+                        falling = Falling::snow;
+                        amount = s.precipitation;
+                        break;
+                    case Precipitation::none:
+                        if (s.airborne_kind != Airborne::none && s.airborne > 0.0) {
+                            falling = s.airborne_kind == Airborne::ash ? Falling::ash : Falling::dust;
+                            amount = s.airborne;
+                        }
+                        break;
+                }
+            }
+            double rate = 0.0;
+            switch (falling) {
+                case Falling::rain: rate = amount * wp.rain_rate; break;
+                case Falling::snow: rate = amount * wp.snow_rate; break;
+                case Falling::dust:
+                case Falling::ash: rate = amount * wp.airborne_rate; break;
+                case Falling::none: break;
+            }
+            ParticleEmitter emitter = e.get<ParticleEmitter>();
+            const std::string kind = name_of(falling);
+            bool changed = kind != wp.kind;
+            if (changed) {
+                ParticleForces forces;
+                ParticleLook look;
+                style(falling, emitter, forces, look);
+                e.set<ParticleForces>(forces);
+                e.set<ParticleLook>(look);
+                wp.kind = kind;
+            }
+            const auto clamped = static_cast<float>(std::clamp(rate, 0.0, wp.max_rate));
+            changed = changed || emitter.rate != clamped || emitter.enabled != (falling != Falling::none);
+            emitter.rate = clamped;
+            emitter.enabled = falling != Falling::none;
+            if (changed) {
+                e.set<ParticleEmitter>(emitter);
+            }
+        });
+}
+
+}  // namespace veach::space

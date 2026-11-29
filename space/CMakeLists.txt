@@ -11,6 +11,7 @@ add_library(veach_space STATIC
     "${CMAKE_CURRENT_BINARY_DIR}/builtin_biomes.cpp"
     src/backdrop.cpp      # VCH-133: the system's space backdrop
     src/clock.cpp
+    src/clouds.cpp        # VCH-186: the clouds from the canonical weather
     src/erosion.cpp       # VCH-175: erosion regions at generation, cached (ADR 0118)
     src/flight.cpp        # VCH-115: governor, handoff bands, assisted flight
     src/mcp_tools.cpp
@@ -26,7 +27,8 @@ add_library(veach_space STATIC
     src/universe.cpp      # VCH-115: UniverseModule
     src/sim_cells.cpp     # VCH-154: the sim-cell grid (ADR 0057)
     src/weather.cpp       # VCH-154: the canonical weather
-    src/weather_module.cpp) # VCH-154: the weather service, its MCP tools and Luau functions
+    src/weather_module.cpp # VCH-154: the weather service, its MCP tools and Luau functions
+    src/weather_particles.cpp) # VCH-174: the wind and precipitation in the particles (ADR 0119)
 add_library(veach::space ALIAS veach_space)
 
 # The built-in biomes, planet types and hooks (space/biomes/), compiled in: every app has them without files.

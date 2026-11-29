@@ -1251,6 +1251,15 @@ struct PlanetTerrain::Impl {
     double mean_c = 0.0;
     double radius = 0.0;
     double sea_m = 0.0;  ///< altitude 0 (the surface rules see meters above the radius)
+    /// The colored beds of the first eroded region whose strata have colors (ADR 0122): the surface paints them.
+    struct Strata {
+        detail::Beds beds;
+        std::uint64_t seed = 0;  ///< the beds node's: each bed's cliff share
+        detail::StrataColors colors;
+        math::dvec3 center{0.0};  ///< the region's center direction
+        double size_m = 0.0;
+    };
+    std::optional<Strata> strata;
 };
 
 namespace {
@@ -1673,6 +1682,20 @@ Result<std::shared_ptr<const PlanetTerrain>> build_terrain(const StarSystem& sys
                 return std::unexpected(beds.error());
             }
             const std::string id = detail::beds_node(*r.spec);
+            if (!impl->strata) {
+                auto colors = detail::strata_colors_of(*r.spec, *type);
+                if (!colors) {
+                    return std::unexpected(colors.error());
+                }
+                if (!colors->formations.empty()) {
+                    const auto& at = r.map->chart().center;
+                    impl->strata = PlanetTerrain::Impl::Strata{.beds = *beds,
+                                                               .seed = hash(body.terrain_seed, hash_id(id)),
+                                                               .colors = std::move(*colors),
+                                                               .center = {at[0], at[1], at[2]},
+                                                               .size_m = r.info.size_m};
+                }
+            }
             const std::string surface = g.add(id + "_surface", unfinished, delta);
             g.node(id, "veach:strata@1", {{"x", surface}},
                    {{"thickness", beds->thickness_m},
@@ -1974,6 +1997,77 @@ double PlanetTerrain::radius_m() const {
     return impl_->radius;
 }
 
+namespace {
+
+/// The surface's rock beds from a region's strata and colors (ADR 0122).
+TerrainStrata strata_column(const PlanetTerrain& terrain, const PlanetTerrain::Impl::Strata& st) {
+    // The plateau: the ground most of the region stands below (its 90th percentile), on a grid over the region. The
+    // first formation's top is there; the formations follow down, bed by bed, the list repeating.
+    const math::dvec3 up = math::normalize(st.center);
+    const math::dvec3 east = math::normalize(
+        math::cross(std::fabs(up.y) < 0.99 ? math::dvec3(0.0, 1.0, 0.0) : math::dvec3(1.0, 0.0, 0.0), up));
+    const math::dvec3 north = math::cross(up, east);
+    constexpr int grid = 48;
+    std::vector<math::dvec3> positions;
+    positions.reserve(grid * grid);
+    for (int j = 0; j < grid; ++j) {
+        for (int i = 0; i < grid; ++i) {
+            const double x = ((i + 0.5) / grid - 0.5) * 0.8 * st.size_m;
+            const double y = ((j + 0.5) / grid - 0.5) * 0.8 * st.size_m;
+            positions.push_back(math::normalize(up * terrain.impl_->radius + east * x + north * y) *
+                                terrain.impl_->radius);
+        }
+    }
+    std::vector<double> heights;
+    for (const TerrainPoint& p : terrain.query(positions)) {
+        heights.push_back(p.height_m);
+    }
+    std::sort(heights.begin(), heights.end());
+    const double plateau = heights[heights.size() * 9 / 10];
+    const double t = st.beds.thickness_m;
+    const auto top = static_cast<std::int64_t>(std::floor(plateau / t));
+    constexpr std::int64_t below = 96;
+    constexpr std::int64_t above = 6;
+    TerrainStrata out;
+    out.thickness_m = t;
+    out.bottom_m = static_cast<double>(top - below) * t;
+    // Beds from the top down: formation runs drawn by hash of the run's index, each bed's brightness by its own.
+    std::vector<TerrainBed> down;
+    std::uint64_t run = 0;
+    std::size_t formation = 0;
+    const auto& list = st.colors.formations;
+    while (down.size() < static_cast<std::size_t>(below + 1)) {
+        const auto& f = list[formation];
+        const std::uint64_t h = hash(st.seed, hash_id("space:strata.run"), run);
+        const int beds = f.beds[0] + static_cast<int>(h % static_cast<std::uint64_t>(f.beds[1] - f.beds[0] + 1));
+        for (int b = 0; b < beds; ++b) {
+            down.push_back({.soft = f.color, .hard = f.color, .hard_from = 0.0f});
+        }
+        ++run;
+        formation = (formation + 1) % list.size();
+    }
+    down.resize(static_cast<std::size_t>(below + 1));
+    out.beds.resize(static_cast<std::size_t>(below + 1 + above));
+    for (std::int64_t k = top - below; k <= top + above; ++k) {
+        const auto i = static_cast<std::size_t>(k - (top - below));
+        TerrainBed bed = k <= top ? down[static_cast<std::size_t>(top - k)] : down.front();
+        // The bed's cliff share, as veach:strata@1 draws it: on the laid-down ground its soft part is the bench at
+        // its base, `bench` of the soft share high.
+        const std::uint64_t h = hash(st.seed, static_cast<std::uint64_t>(k));
+        const double c = st.beds.cliff[0] +
+                         (st.beds.cliff[1] - st.beds.cliff[0]) * (static_cast<double>(h >> 40) * (1.0 / 16777216.0));
+        bed.hard_from = static_cast<float>(st.beds.bench * (1.0 - c));
+        const std::uint64_t v = hash(st.seed, hash_id("space:strata.vary"), static_cast<std::uint64_t>(k));
+        const float shade = 1.0f + st.colors.vary * (2.0f * static_cast<float>(v >> 40) * (1.0f / 16777216.0f) - 1.0f);
+        bed.hard *= shade;
+        bed.soft = bed.hard * st.colors.soft;
+        out.beds[i] = bed;
+    }
+    return out;
+}
+
+}  // namespace
+
 Result<TerrainSurfaceDesc> PlanetTerrain::surface(const TerrainLayerLibrary& library, bool palette) const {
     const Impl& m = *impl_;
     // Every biome's slots, one per role (in first-use order); a slot's rules are its biome's, inside the biome's
@@ -2030,11 +2124,16 @@ Result<TerrainSurfaceDesc> PlanetTerrain::surface(const TerrainLayerLibrary& lib
                               .palette = s.spec.tint ? *s.spec.tint
                                                      : (color != m.palette.end() ? color->second : math::vec3(0.5f)) *
                                                            s.spec.palette_scale,
-                              .roughness_scale = s.spec.roughness_scale});
+                              .roughness_scale = s.spec.roughness_scale,
+                              .strata = s.spec.strata,
+                              .rock = s.spec.rock});
     }
     desc.up = TerrainUp::radial;
     desc.datum_m = m.radius;
     desc.field_map_height_m = m.relief;  // far terrain's field map (ADR 0104): its two shells a relief apart
+    if (m.strata) {
+        desc.strata = strata_column(*this, *m.strata);
+    }
     auto climate = m.climate;
     desc.fields = [climate](std::span<const math::dvec3> positions, std::span<std::array<float, 2>> out) {
         const procgen::Lattice lattice{.spacing_m = 0.5, .origin_m = {0.0, 0.0, 0.0}};

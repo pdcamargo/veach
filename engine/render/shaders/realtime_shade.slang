@@ -177,6 +177,8 @@ float4 surface_pixel(SkyFrame sky, uint kind, uint2 visible_id, float2 pixel, fl
                 if (all(irradiance <= 0.0)) {
                     continue;
                 }
+            } else if (veach_scene.lights[i].kind == light_directional && sky.cloud_center.w > 0.0) {
+                irradiance *= cloud_light(sky, hit.surface.position, origin, l).x;  // the clouds' shadow
             }
             // The one seam for shadows: the share of this light its shadow map lets through (1 if it casts none).
             float shadow = light_shadow(shadows, i, hit.surface.position, facing, l, cos_l,

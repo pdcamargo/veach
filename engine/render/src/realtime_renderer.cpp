@@ -1370,7 +1370,9 @@ void RealtimeRenderer::record(RenderGraph& graph, const FrameContext& frame, con
             stage.opaque_radiance = copy;
             stage.opaque_depth = copy_depth;
         }
-        for (RenderFeature* feature : frame.features) {
+        std::vector<RenderFeature*> ordered(frame.features.begin(), frame.features.end());
+        std::ranges::stable_sort(ordered, {}, [](const RenderFeature* f) { return f->transparent_order(); });
+        for (RenderFeature* feature : ordered) {
             feature->record_transparent(graph, frame, stage);
         }
     }
@@ -1519,6 +1521,12 @@ void RealtimeRenderer::record(RenderGraph& graph, const FrameContext& frame, con
                 ctx.cmd.set_parameters(composite);
                 ctx.cmd.dispatch((composite.size[0] + 7) / 8, (composite.size[1] + 7) / 8);
             });
+    }
+
+    // ---- the clouds (docs/specs/clouds/spec.md): over the backdrop and the sky, after temporal AA (they keep their
+    // own history), before bloom and metering.
+    if (scene.composite_sky) {
+        scene.composite_sky(graph, image, depth, exposure_state);
     }
 
     // ---- bloom (docs/specs/bloom/spec.md): the glow of the image as shown, the backdrop included, before the display

@@ -28,6 +28,8 @@
       "role": "sandstone",
       "palette": "rock",
       "tint": [0.3, 0.085, 0.03],
+      "strata": 1,
+      "rock": 1,
       "rules": [
         {
           "slope": { "above": [0.12, 0.22] },

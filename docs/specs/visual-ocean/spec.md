@@ -10,7 +10,8 @@ What the sea looks like on top of the canonical waves ([water](../water/spec.md)
 the sky and the sun, shows what is under it through absorbing, scattering water whose color comes from where it is,
 foams where waves fold and break, and meets the land without a line: depth fade, surf that follows the depth contours,
 swash running up the beach and back, wet sand. Only what can be seen is drawn. Decisions:
-[ADR 0116](../../adr/0116-visual-ocean.md).
+[ADR 0116](../../adr/0116-visual-ocean.md), amended by [ADR 0120](../../adr/0120-ocean-look-amendments.md) (round 2:
+the glint, ripples, whitecaps, the refracted path, caustics).
 
 ## Motivation
 
@@ -23,19 +24,25 @@ players cannot see; and the drawn surface never disagrees with the one ships flo
 
 - The long waves MUST stay the canonical band (water.AC10) wherever the water is deeper than the surf zone; the shore
   MAY change them only where the water is shallower than 1.6 × the local breaking depth (1.3 Hs), where waves break.
-- The surface MUST reflect the sky by Fresnel (F0 = 0.02), mirror directions kept above the horizon, and the sun with a
-  GGX lobe whose roughness is the slope variance the drawn waves leave out (Cox and Munk's total less the bands drawn
-  at this pixel), so the glint widens with distance and from orbit.
+- The surface MUST reflect the sky by Fresnel (F0 = 0.02), mirror directions kept above the horizon, and the sun with
+  Cox and Munk's Gaussian slope distribution (anisotropic along the wind) whose variance is what the drawn waves leave
+  out (their total less the bands drawn at this pixel), so the glint widens with distance and from orbit and leaves
+  dark water beside its path.
+- Near the camera, where a pixel can show them, ripples shorter than the shortest band MUST carry most of that
+  variance as drawn slopes, so the sun breaks into glints there, not a haze.
 - The surface MUST show the opaque image behind it, refracted by its normal, attenuated by absorption and scattering
-  along the water's path and the bottom's depth, and add the water's own color (Gordon's R = 0.33 b_b / (a + b_b)
+  along the water's refracted path and the bottom's depth, and add the water's own color (Gordon's R = 0.33 b_b / (a + b_b)
   of the light from above) as the path deepens; thin water at the shoreline is then transparent: no line where water
   meets land.
 - The water's optics MUST come from where it is: the sea's temperature (clear blue warm seas, greener temperate, darker
   polar ones), sediment in the shallows and the surf.
 - Short waves (λ 0.4 to 5.3 m) MUST be drawn from the same spectrum and draws as the canonical ones (visual tier), fade
   where a pixel is wider than they are, and become roughness.
-- Foam MUST appear where the surface folds (the displacement's Jacobian), persist and decay over seconds, drift with the
-  water, and be stable under temporal AA (it is in the waves' grid space, not screen space).
+- Foam MUST appear on the most compressed crests (the displacement's Jacobian), covering as much of the sea as
+  whitecaps do at the wind (Monahan: none in a light air, about 1 % at 10 m/s, a tenth at 20 m/s), persist and decay
+  over seconds, thinning into lace and, in strong winds, streaks along the wind, drift with the water, and be stable
+  under temporal AA (it is in the waves' grid space, not screen space).
+- Shallow water MUST show the sun focused on its bottom by the waves above (caustics).
 - Over shallow ground the waves MUST shoal and break into surf whose crests follow the depth contours with along-shore
   variation, foam on breaking crests and in the whitewater behind them; on the beach the swash MUST run up and drain
   back with a foam edge, cover the sand with a thin sheet, and leave wet, darker, glossy sand; nowhere a straight edge.
@@ -88,16 +95,19 @@ sea:set(c.OceanBody, { radius = 50000, wind_speed = 11, wind_heading = 200, seed
 - **visual_ocean.AC7** — The canonical band is unchanged: water.AC10 still holds.
 - **visual_ocean.AC8** — GPU time is measured at a beach and on open sea (2560 × 1440, M5 Max).
 - **visual_ocean.AC9** — Home's sea reads the weather's wind 10 m up (`WeatherWind`), the same bits as the weather.
+- **visual_ocean.AC10** — Whitecaps follow Monahan's coverage with the wind (none at 3 m/s, about 1 % at 10 m/s, a
+  tenth at 20 m/s), placed by the compression's upper quantile in standard deviations.
 
 ## Out of scope
 
 Underwater (fog, Snell's window, the waterline on the lens: phase 6), screen-space reflections of the land in the
-water, sun shadow maps on the water, caustics, wakes and iWave ripples, the hull clip mask, lakes and rivers (drainage),
+water, sun shadow maps on the water, caustics from the long waves (only band 3 and the ripples focus light), spindrift
+and spray (particles), wakes and iWave ripples, the hull clip mask, lakes and rivers (drainage),
 the canonical layer knowing the shore (shoaling in queries: phase 4). All VCH-155.
 
 ## Links
 
-- ADRs: [0116](../../adr/0116-visual-ocean.md), [0110](../../adr/0110-canonical-water-foundations.md),
+- ADRs: [0116](../../adr/0116-visual-ocean.md), [0120](../../adr/0120-ocean-look-amendments.md), [0110](../../adr/0110-canonical-water-foundations.md),
   [0113](../../adr/0113-features-are-reusable-components.md), [0105](../../adr/0105-design-target-m5-max-120-fps.md)
 - Spec: [water](../water/spec.md); guide: [water](../../guides/water.md); findings:
   [spikes/visual-ocean](../../research/spikes/visual-ocean/README.md)

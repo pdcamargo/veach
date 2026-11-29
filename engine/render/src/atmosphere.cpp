@@ -92,6 +92,13 @@ struct alignas(16) SkyFrame {
     std::array<math::vec4, max_reflected_lights>
         reflector_light{};                                         ///< xyz = (2/3) albedo x its sun (lux), w = air top
     std::array<math::vec4, max_reflected_lights> reflector_sun{};  ///< xyz from the body toward its sun
+    // The clouds' shadow map (CloudShadowInfo, veach/atmosphere.slang's cloud_light). cloud_center.w = 0: none.
+    math::vec4 cloud_center{0.0f};
+    math::vec4 cloud_u{0.0f};
+    math::vec4 cloud_v{0.0f};
+    math::vec4 cloud_up{0.0f};
+    rhi::DescriptorHandle cloud_shadow;
+    std::array<std::uint32_t, 2> cloud_pad{};
 };
 static_assert(offsetof(SkyFrame, inverse_view_projection) == 128);
 static_assert(offsetof(SkyFrame, transmittance) == 192);
@@ -111,7 +118,9 @@ static_assert(offsetof(SkyFrame, occlusion) == 720);
 static_assert(offsetof(SkyFrame, occluder_count) == 736);
 static_assert(offsetof(SkyFrame, reflector_center) == 752);
 static_assert(offsetof(SkyFrame, reflector_sun) == 816);
-static_assert(sizeof(SkyFrame) == 848);
+static_assert(offsetof(SkyFrame, cloud_center) == 848);
+static_assert(offsetof(SkyFrame, cloud_shadow) == 912);
+static_assert(sizeof(SkyFrame) == 928);
 
 /// The faintest luminance the backdrop's boost is measured against (nits): a quarter of the Milky Way's band. A lit
 /// sky hides the boost by how much brighter it is than the backdrop's band (veach/backdrop.slang's backdrop_gain);
@@ -532,7 +541,8 @@ void fill_planet(SkyFrame& f, const PlanetSky& p) {
 
 }  // namespace
 
-SkyResources AtmosphereRenderer::record(RenderGraph& graph, const ResolvedSky& sky, const RenderView& view) {
+SkyResources AtmosphereRenderer::record(RenderGraph& graph, const ResolvedSky& sky, const RenderView& view,
+                                        const CloudShadowInfo* clouds) {
     VEACH_ZONE("AtmosphereRenderer::record");
     Impl& s = *impl_;
     s.release_frame_buffers();  // last frame's: their submission is made, so destroy() waits for the GPU
@@ -574,6 +584,13 @@ SkyResources AtmosphereRenderer::record(RenderGraph& graph, const ResolvedSky& s
     }
     f.occlusion = math::vec4(std::clamp(view.sky_visibility.visibility, 0.0f, 1.0f),
                              std::max(view.sky_visibility.reach, 0.0f) * 0.001f, 0.0f, 0.0f);
+    if (clouds != nullptr && clouds->active && clouds->extent_m > 0.0f) {
+        f.cloud_center = math::vec4(clouds->center, clouds->extent_m);
+        f.cloud_u = math::vec4(clouds->u, std::clamp(clouds->strength, 0.0f, 1.0f));
+        f.cloud_v = math::vec4(clouds->v, clouds->far_extent_m);
+        f.cloud_up = math::vec4(clouds->up, 0.0f);
+        f.cloud_shadow = clouds->map;
+    }
 
     // Only a physical sky reads (and builds) the medium's tables.
     const AtmosphereLutCache::Slot slot =

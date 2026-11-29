@@ -210,6 +210,9 @@
               "palette"
             ]
           },
+          "cover": {
+            "type": "boolean"
+          },
           "density": {
             "minimum": 0,
             "type": "number"
@@ -301,6 +304,10 @@
             },
             "minItems": 1,
             "type": "array"
+          },
+          "patch_m": {
+            "exclusiveMinimum": 0,
+            "type": "number"
           },
           "rules": {
             "items": {
@@ -471,6 +478,11 @@
           "palette_scale": {
             "type": "number"
           },
+          "rock": {
+            "maximum": 1,
+            "minimum": 0,
+            "type": "number"
+          },
           "role": {
             "type": "string"
           },
@@ -612,6 +624,11 @@
             },
             "minItems": 1,
             "type": "array"
+          },
+          "strata": {
+            "maximum": 1,
+            "minimum": 0,
+            "type": "number"
           },
           "tint": {
             "items": {

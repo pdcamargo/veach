@@ -1,5 +1,9 @@
 # Erosion at generation: findings (VCH-175)
 
+The next round (colored beds, broken rock, the canyon inland, side canyons from the solver) is
+[spikes/terrain-look](../terrain-look/README.md) ([ADR 0122](../../../adr/0122-rock-beds-broken-rock-and-inland-canyon-country.md)):
+the canyon below is no longer where it was.
+
 [ADR 0118](../../../adr/0118-terrain-from-generated-erosion-maps.md), [spec](../../../specs/erosion/spec.md), guide:
 [biomes](../../../guides/biomes.md#erosion). The owner approved the spike on 2026-11-28 after three noise-only rounds
 ([biomes findings](../biomes/README.md)) stayed soft against the Grand Canyon references

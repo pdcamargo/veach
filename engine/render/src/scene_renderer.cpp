@@ -7,6 +7,7 @@
 #include <veach/core/suggest.hpp>
 
 #include "atmosphere.hpp"
+#include "clouds_renderer.hpp"
 #include "gpu_cull.hpp"
 #include "gpu_scene.hpp"
 #include "instance_batches.hpp"
@@ -156,6 +157,7 @@ struct SceneRenderer::Impl {
     std::unique_ptr<GpuScene> gpu_scene;         ///< the instances both renderers read
     std::vector<MaterialRecord> last_materials;  ///< the frame before's, to tell a still scene (cached shadows)
     AtmosphereRenderer atmosphere;               ///< ADR 0038
+    CloudRenderer clouds;                        ///< docs/specs/clouds/spec.md
     bool warned_no_sky = false;
     rhi::SamplerHandle sampler;
     std::map<std::uint32_t, rhi::SamplerHandle> anisotropic;  ///< by max_anisotropy (MaterialAsset)
@@ -655,6 +657,9 @@ Result<> SceneRenderer::prepare(rhi::Device& device) {
     s.display_pipeline = *display;
     if (auto atmosphere = s.atmosphere.prepare(device); !atmosphere) {
         return atmosphere;
+    }
+    if (auto clouds = s.clouds.prepare(device); !clouds) {
+        return clouds;
     }
     if (auto realtime = s.realtime.prepare(device, s.shaders, static_cast<std::uint32_t>(s.kinds.size())); !realtime) {
         return realtime;
@@ -1181,9 +1186,19 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
                   "set a constant one.");
         s.warned_no_sky = true;
     }
-    const SkyResources sky = s.atmosphere.record(graph, resolved_sky, *view);
+    // The clouds' shadow map first: the sky's frame tells the shading where it is (docs/specs/clouds/spec.md).
+    std::optional<GraphResource> cloud_shadow;
+    const CloudShadowInfo clouds =
+        photo ? CloudShadowInfo{} : s.clouds.record_shadow(graph, frame, *view, cloud_shadow);
+    SkyResources sky = s.atmosphere.record(graph, resolved_sky, *view, clouds.active ? &clouds : nullptr);
     if (!sky.read) {
         return;
+    }
+    if (cloud_shadow) {
+        sky.read = [read = sky.read, shadow = *cloud_shadow](PassBuilder& b) {
+            read(b);
+            b.read(shadow);
+        };
     }
 
     if (!photo) {
@@ -1193,19 +1208,29 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
                            (materials.empty() || std::memcmp(materials.data(), s.last_materials.data(),
                                                              materials.size() * sizeof(MaterialRecord)) == 0);
         s.last_materials = materials;
-        const RealtimeScene realtime{.read_meshes = read_meshes,
-                                     .read_geometry = read_geometry,
-                                     .instances = instance_data,
-                                     .instance_count = static_cast<std::uint32_t>(instances.size()) + gpu_records,
-                                     .task_count = task_count,
-                                     .list_capacity = list_capacity,
-                                     .materials = material_buffer,
-                                     .lights = light_buffer,
-                                     .light_count = static_cast<std::uint32_t>(lights.size()),
-                                     .sky = sky.frame,
-                                     .read_sky = sky.read,
-                                     .still = still,
-                                     .blends = blends};
+        RealtimeScene realtime{.read_meshes = read_meshes,
+                               .read_geometry = read_geometry,
+                               .instances = instance_data,
+                               .instance_count = static_cast<std::uint32_t>(instances.size()) + gpu_records,
+                               .task_count = task_count,
+                               .list_capacity = list_capacity,
+                               .materials = material_buffer,
+                               .lights = light_buffer,
+                               .light_count = static_cast<std::uint32_t>(lights.size()),
+                               .sky = sky.frame,
+                               .read_sky = sky.read,
+                               .still = still,
+                               .blends = blends};
+        if (clouds.active) {
+            realtime.composite_sky = [&s, sky](RenderGraph& g, GraphResource image, GraphResource depth,
+                                               std::optional<GraphResource> exposure) {
+                s.clouds.record_composite(g, {.image = image,
+                                              .depth = depth,
+                                              .exposure_state = exposure,
+                                              .sky = sky.frame,
+                                              .read_sky = sky.read});
+            };
+        }
         s.realtime.record(graph, frame, *view, realtime);
         return;
     }

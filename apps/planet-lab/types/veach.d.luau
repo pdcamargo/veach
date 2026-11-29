@@ -108,6 +108,15 @@ export type AmbientOcclusion = {
 export type AntiAliasing = {
 	temporal: boolean,
 }
+export type Aurora = {
+	enabled: boolean,
+	intensity: number,
+	activity: number,
+	oval_latitude: number,
+	speed: number,
+	green: vector,
+	red: vector,
+}
 export type Bloom = {
 	intensity: number,
 	radius: number,
@@ -141,6 +150,24 @@ export type CelestialFrame = {
 	index: number,
 	body_fixed: boolean,
 	radius: number,
+}
+export type Clouds = {
+	enabled: boolean,
+	coverage: number,
+	coverage_bias: number,
+	kind: number,
+	precipitation: number,
+	base: number,
+	thickness: number,
+	density: number,
+	shape_scale: number,
+	cirrus: number,
+	wind_speed: number,
+	wind_heading: number,
+	shadows: boolean,
+	shadow_strength: number,
+	evolution: number,
+	quality: number,
 }
 export type DarkAdaptationMode = "limited" | "full"
 export type DarkAdaptation = {
@@ -181,6 +208,72 @@ export type OceanLook = {
 export type Orrery = {
 	system: string,
 	scale: number,
+}
+export type ParticleBurst = {
+	count: number,
+}
+export type ParticleCollide = "none" | "bounce" | "stick" | "die"
+export type ParticleCollision = {
+	mode: ParticleCollide,
+	restitution: number,
+	friction: number,
+	thickness: number,
+}
+export type ParticleSimulation = "gpu" | "cpu"
+export type ParticleShape = "point" | "sphere" | "box" | "disc"
+export type ParticleAxes = "entity" | "frame" | "up"
+export type ParticleEmitter = {
+	enabled: boolean,
+	simulation: ParticleSimulation,
+	capacity: number,
+	rate: number,
+	shape: ParticleShape,
+	axes: ParticleAxes,
+	extent: vector,
+	velocity: vector,
+	spread: number,
+	speed_jitter: number,
+	inherit_velocity: number,
+	lifetime: number,
+	lifetime_jitter: number,
+	wrap: boolean,
+	seed: number,
+}
+export type ParticleForces = {
+	gravity: number,
+	acceleration: vector,
+	drag: number,
+	wind: number,
+	turbulence: number,
+	turbulence_scale: number,
+}
+export type ParticleBlend = "alpha" | "additive"
+export type ParticleFacing = "camera" | "velocity"
+export type ParticleLook = {
+	blend: ParticleBlend,
+	facing: ParticleFacing,
+	size_start: number,
+	size_mid: number,
+	size_end: number,
+	size_jitter: number,
+	color_start: vector,
+	color_mid: vector,
+	color_end: vector,
+	alpha_start: number,
+	alpha_mid: number,
+	alpha_end: number,
+	mid: number,
+	emissive: number,
+	lit: number,
+	shadows: boolean,
+	softness: number,
+	stretch: number,
+	hardness: number,
+	sort: boolean,
+}
+export type ParticleStats = {
+	alive: number,
+	spawned: number,
 }
 export type PhotoMode = {
 	samples_per_frame: number,
@@ -362,6 +455,15 @@ export type UniverseClock = {
 	tick: number,
 	rate: number,
 }
+export type WeatherParticles = {
+	rain_rate: number,
+	snow_rate: number,
+	airborne_rate: number,
+	max_rate: number,
+	override_mm_h: number,
+	override_kind: string,
+	kind: string,
+}
 export type WindStub = {
 	speed: number,
 	heading: number,
@@ -411,15 +513,23 @@ export type Veach = {
 	read components: {
 		read AmbientOcclusion: Component<AmbientOcclusion>,
 		read AntiAliasing: Component<AntiAliasing>,
+		read Aurora: Component<Aurora>,
 		read Bloom: Component<Bloom>,
 		read Camera: Component<Camera>,
 		read CelestialBody: Component<CelestialBody>,
 		read CelestialFrame: Component<CelestialFrame>,
+		read Clouds: Component<Clouds>,
 		read DarkAdaptation: Component<DarkAdaptation>,
 		read DirectionalLight: Component<DirectionalLight>,
 		read FrameSpin: Component<FrameSpin>,
 		read OceanLook: Component<OceanLook>,
 		read Orrery: Component<Orrery>,
+		read ParticleBurst: Component<ParticleBurst>,
+		read ParticleCollision: Component<ParticleCollision>,
+		read ParticleEmitter: Component<ParticleEmitter>,
+		read ParticleForces: Component<ParticleForces>,
+		read ParticleLook: Component<ParticleLook>,
+		read ParticleStats: Component<ParticleStats>,
 		read PhotoMode: Component<PhotoMode>,
 		read PhysicsBody: Component<PhysicsBody>,
 		read PhysicsScene: Component<PhysicsScene>,
@@ -442,6 +552,7 @@ export type Veach = {
 		read Transform: Component<Transform>,
 		read Universe: Component<Universe>,
 		read UniverseClock: Component<UniverseClock>,
+		read WeatherParticles: Component<WeatherParticles>,
 		read WindStub: Component<WindStub>,
 		read Window: Component<Window>,
 	},

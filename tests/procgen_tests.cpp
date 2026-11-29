@@ -813,7 +813,7 @@ TEST_CASE("[procgen.AC16] a program specialized to a box gives the same outputs 
     HashStream pick = HashStream::make(16, "procgen.specialize", 0);
     for (int k = 0; k < 60; ++k) {
         const pg::LatticePoint c{pick.range(-120'000, 120'000), pick.range(-120'000, 120'000), 120'000};
-        const std::int64_t step = 1 << pick.range(0, 6);
+        const std::int64_t step = std::int64_t{1} << pick.range(0, 6);
         const pg::LatticeBox box{
             .first = {c[0] - 16 * step, c[1] - 16 * step, c[2] - 16 * step}, .step = step, .count = {33, 33, 33}};
         const double radius = std::sqrt(3.0) * 16.0 * static_cast<double>(step) * lod0.spacing_m;

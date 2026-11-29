@@ -547,8 +547,10 @@ if(VEACH_LEAK_CHECK)
         message(FATAL_ERROR "VEACH_LEAK_CHECK needs macOS and no VEACH_SANITIZE (use the 'leaks' preset)")
     endif()
     set(_leak_check sh "${PROJECT_SOURCE_DIR}/tools/scripts/leak-check.sh")
-    # Without the end-to-end slice replays, which alone take most of the time under `leaks`.
-    add_test(NAME "leaks: unit tests" COMMAND ${_leak_check} $<TARGET_FILE:veach-tests> "--test-case-exclude=*the slice at s =*")
+    # Without the end-to-end slice replays and the canonical terrain suites (as the asan test preset), which take most
+    # of the time under `leaks`; the debug gate and Windows run them.
+    add_test(NAME "leaks: unit tests" COMMAND ${_leak_check} $<TARGET_FILE:veach-tests>
+        "--test-case-exclude=*the slice at s =*,*biomes.AC*,*water.AC9*,*backdrop.AC6*,*sp13.AC3*")
     # The whole unit suite under `leaks`: 115 s on CI's runner before the frames and procgen tests joined; past 600 s
     # once the scatter tests joined.
     set_tests_properties("leaks: unit tests" PROPERTIES TIMEOUT 1200)

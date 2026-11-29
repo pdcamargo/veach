@@ -5,6 +5,7 @@ veach_add_engine_library(render
         src/backdrop.cpp
         src/bloom.cpp
         src/gpu_scene.cpp
+        src/instance_batches.cpp
         src/mesh_store.cpp
         src/ocean.cpp
         src/realtime_renderer.cpp
@@ -42,6 +43,9 @@ veach_add_shader(veach_render "${CMAKE_CURRENT_BINARY_DIR}/generated/realtime_sh
 veach_add_shader(veach_render shaders/gpu_cull.slang
     ENTRIES cull_reset:compute cull_instances:compute cull_meshlets:compute cull_recheck_meshlets:compute
             cull_args:compute
+    INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/shaders/default_materials")
+# Instance batches: the scatter's instances to GPU-scene records every frame (instance_batches.cpp, VCH-159).
+veach_add_shader(veach_render shaders/instance_batches.slang ENTRIES batch_expand:compute
     INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/shaders/default_materials")
 veach_add_shader(veach_render shaders/hiz.slang ENTRIES hiz_reduce:compute)
 veach_add_shader(veach_render shaders/shadow_pyramids.slang

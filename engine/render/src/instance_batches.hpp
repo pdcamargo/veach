@@ -1,0 +1,105 @@
+#pragma once
+
+// Instance batches on the GPU (render::InstanceBatch, VCH-159): each batch's instances in a buffer of their own,
+// uploaded once, and the compute pass that turns them into GPU-scene records every frame
+// (shaders/instance_batches.slang). The scene renderer builds the per-frame headers and templates.
+
+#include <veach/core/error.hpp>
+#include <veach/render/render_graph.hpp>
+#include <veach/render/renderer.hpp>
+#include <veach/rhi/shader.hpp>
+
+#include "veach_render_shaders.hpp"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <unordered_map>
+#include <vector>
+
+namespace veach::render {
+
+/// Mirrors BatchHeader in shaders/instance_batches.slang: one per batch per frame.
+struct BatchHeader {
+    std::array<math::vec4, 3> world{};     ///< rows: render space from batch space
+    std::array<math::vec4, 3> previous{};  ///< last frame's, in this frame's render space
+    rhi::DescriptorHandle instances;
+    std::uint32_t count = 0;
+    std::uint32_t record_base = 0;  ///< first record in the GPU scene; two per instance
+    std::uint32_t first_group = 0;
+    std::uint32_t lod_template = 0;
+    std::uint32_t lod_first = 0;
+    std::uint32_t lod_last = 0;
+    math::vec4 lod_end_lo{0.0f};
+    math::vec4 lod_end_hi{0.0f};
+    float visible_from = 0.0f;
+    float visible_to = 0.0f;
+    float band = 0.0f;
+    float wind_response = 0.0f;
+    float wind_reach = 0.0f;
+    float wind_phase = 0.0f;
+    float blend_m = 0.0f;
+    float pad1 = 0.0f;
+};
+static_assert(sizeof(BatchHeader) == 192);
+static_assert(offsetof(BatchHeader, instances) == 96);
+static_assert(offsetof(BatchHeader, lod_end_lo) == 128);
+
+/// Mirrors BatchExpandParams.
+struct alignas(16) BatchExpandParams {
+    rhi::DescriptorHandle headers;
+    rhi::DescriptorHandle group_batch;
+    rhi::DescriptorHandle templates;
+    rhi::DescriptorHandle records;
+    math::vec4 camera{0.0f};
+    math::vec4 wind{0.0f};
+    math::vec4 wind_before{0.0f};
+    std::uint32_t group_count = 0;
+    std::uint32_t pad0 = 0;
+    std::uint32_t pad1 = 0;
+    std::uint32_t pad2 = 0;
+};
+static_assert(rhi::parameters_match<BatchExpandParams>(
+    veach_render_shaders::layout::instance_batches,
+    {VEACH_PARAM(BatchExpandParams, headers), VEACH_PARAM(BatchExpandParams, group_batch),
+     VEACH_PARAM(BatchExpandParams, templates), VEACH_PARAM(BatchExpandParams, records),
+     VEACH_PARAM(BatchExpandParams, camera), VEACH_PARAM(BatchExpandParams, wind),
+     VEACH_PARAM(BatchExpandParams, wind_before), VEACH_PARAM(BatchExpandParams, group_count),
+     VEACH_PARAM(BatchExpandParams, pad0), VEACH_PARAM(BatchExpandParams, pad1),
+     VEACH_PARAM(BatchExpandParams, pad2)}));
+
+class BatchExpander {
+public:
+    BatchExpander() = default;
+    ~BatchExpander();
+    BatchExpander(const BatchExpander&) = delete;
+    BatchExpander& operator=(const BatchExpander&) = delete;
+    BatchExpander(BatchExpander&&) = delete;
+    BatchExpander& operator=(BatchExpander&&) = delete;
+
+    [[nodiscard]] Result<> prepare(rhi::Device& device);
+    /// The buffer of `data`'s instances: uploaded the first frame a batch names it, kept while batches do. Invalid on
+    /// failure (logged).
+    [[nodiscard]] rhi::BufferHandle buffer(const std::shared_ptr<const BatchData>& data, std::uint64_t frame);
+    /// Frees the buffers no batch named this frame (retired through the frame model: frames in flight keep them).
+    void sweep(std::uint64_t frame);
+    /// Every instance buffer in use, for the graph's residency group.
+    [[nodiscard]] std::vector<rhi::ResourceRef> resident() const;
+    /// Records the expansion: `params`' buffers bound, `group_count` thread groups, writing `records`.
+    void record(RenderGraph& graph, GraphResource records, const std::function<void(PassBuilder&)>& reads,
+                const BatchExpandParams& params);
+
+private:
+    struct Entry {
+        std::weak_ptr<const BatchData> data;
+        rhi::BufferHandle buffer;
+        std::uint64_t used = 0;
+    };
+    rhi::Device* device_ = nullptr;
+    rhi::PipelineHandle pipeline_;
+    std::unordered_map<const BatchData*, Entry> entries_;
+};
+
+}  // namespace veach::render

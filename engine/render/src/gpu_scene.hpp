@@ -33,8 +33,11 @@ public:
     /// previous_object_to_world from the same entity's record last frame (its current transform when there is none,
     /// or when render space changed frame), uploads the records that differ from last frame's, and returns the buffer
     /// as a graph resource that later passes read in shader_read. Invalid on failure (logged).
+    /// `gpu_records` more records follow the CPU's: a pass of this frame writes them on the GPU (instance batches);
+    /// a scene with any is never still.
     [[nodiscard]] GraphResource update(RenderGraph& graph, UploadRing& ring, std::vector<InstanceRecord>& records,
-                                       std::span<const std::uint64_t> entities, const RenderSpace& space);
+                                       std::span<const std::uint64_t> entities, const RenderSpace& space,
+                                       std::uint32_t gpu_records = 0);
 
     [[nodiscard]] rhi::BufferHandle buffer() const { return buffer_; }
     /// Bytes the last update() uploaded (0 for a frame where nothing changed).

@@ -8,7 +8,7 @@ import veach.material;
 import veach.materials_generated;  // evaluateSurface(kind, c), evaluateAlpha(kind, c)
 import veach.random;
 
-/// Mirrors render::InstanceRecord: 256 bytes per instance, in the GPU scene's persistent buffer (ADR 0093).
+/// Mirrors render::InstanceRecord: 304 bytes per instance, in the GPU scene's persistent buffer (ADR 0093).
 struct InstanceRecord {
     DescriptorHandle<StructuredBuffer<float>> vertices;  ///< 12 floats per vertex: position, normal, tangent, uv
     DescriptorHandle<StructuredBuffer<uint>> indices;
@@ -35,6 +35,13 @@ struct InstanceRecord {
     float material_origin_y;
     float material_origin_z;
     float dissolve;  ///< MeshDraw::dissolve: 0 whole, (0, 1] appearing, [-1, 0) disappearing
+    /// Wind (VCH-181, sway_position): per vertex, up to three float4s of the branches it moves with (ADR 0117's branch
+    /// hierarchy: origin, packed length, phase and kind; RuntimeMesh::deform). Invalid: the whole mesh bends by height.
+    DescriptorHandle<StructuredBuffer<float4>> deform;
+    float sway_height;  ///< object space: the height the bend is measured against; 0: rigid (no wind)
+    float blend_m;      ///< MeshDraw::blend_m: the MeshBlend seam width in meters (VCH-177); 0: no blending
+    float4 wind;         ///< object space: the wind (m/s, times the draw's response); w: its phase time in seconds
+    float4 wind_before;  ///< the same, last frame (motion vectors)
 };
 
 /// MeshDraw::material_wraps as floats (whole periods, small integers: exact).
@@ -62,6 +69,7 @@ bool dissolve_covers(float dissolve, float2 pixel, uint frame) {
 
 static const uint instance_has_alpha = 1;     ///< some slot is alpha-masked or blended
 static const uint instance_cone_culling = 2;  ///< uniform scale, not mirrored: normal cones hold in render space
+static const uint instance_has_deform = 4;    ///< `deform` holds per-vertex branch data (wind, VCH-181)
 
 static const uint light_directional = 0;
 static const uint light_point = 1;
@@ -135,13 +143,76 @@ uint slot_of(InstanceRecord inst, uint primitive) {
     return nonuniform(inst.slots)[primitive];
 }
 
-Corner fetch(InstanceRecord inst, uint vertex) {
+// ---- wind (VCH-181): plants bend in the visibility pass, the shadow casters and the shading's reconstruction alike,
+// all through fetch(), so every pass sees the same bent triangle. Only the position moves (normals keep their rest
+// direction: the bend is small). Frequencies are whole multiples of 2 pi / 600 s, so a phase time wrapped to 600 s
+// never jumps (render::wind_period_s).
+
+static const float wind_omega = 6.283185307179586 / 600.0;
+
+/// Where object-space point `p` (vertex `vertex`) is in `wind` (object-space m/s times the draw's response; w: phase
+/// time in seconds). The whole plant leans with the wind and sways around the lean as gusts come and go, growing with
+/// the square of the height; with per-vertex branch data (ADR 0117's hierarchy, RuntimeMesh::deform: up to three
+/// branches from the first level down) each branch also bends about its own origin, its children carried along (a
+/// child's vertices are evaluated against every ancestor's bend, so they stay attached), and leaves flutter.
+float3 sway_position(InstanceRecord inst, uint vertex, float3 p, float4 wind) {
+    const float height = inst.sway_height;
+    const float speed = length(wind.xyz);
+    if (height <= 0.0 || speed < 1e-3) {
+        return p;
+    }
+    const float3 dir = wind.xyz / speed;
+    const float t = wind.w;
+    // Drag grows with the square of the speed and saturates: a plant leans further in a gale, never flat.
+    const float push = speed * speed / (speed * speed + 80.0);
+    const float gust = 0.7 + 0.22 * sin(t * wind_omega * 76.0) + 0.08 * sin(t * wind_omega * 191.0 + 1.3);
+    const float h = max(p.y, 0.0) / height;
+    const float lean = 0.14 * push * gust * h * h;
+    float3 q = p + dir * (lean * height);
+    q.y -= 0.5 * lean * lean * height;  // a lean keeps the plant's length, roughly
+    if ((inst.flags & instance_has_deform) == 0) {
+        return q;
+    }
+    const float3 across = normalize(float3(-dir.z, 0.0, dir.x) + float3(1e-4, 0.0, 0.0));
+    for (uint k = 0; k < 3; ++k) {
+        const float4 b = nonuniform(inst.deform)[vertex * 3 + k];
+        const uint packed = asuint(b.w);
+        const float reach = float(packed & 0xFFFFu) * 0.01;  // the branch's length, object space
+        if (reach <= 0.0) {
+            continue;
+        }
+        const float phase = float((packed >> 16) & 0xFFu) * (6.283185307179586 / 256.0);
+        const uint kind = packed >> 24;  // 1 to 3: a branch of that level; 4: a leaf
+        const float r = saturate(length(p - b.xyz) / reach);
+        if (kind >= 4) {
+            const float flutter = sin(t * wind_omega * 1150.0 + phase) + 0.5 * sin(t * wind_omega * 1730.0 + 1.7 * phase);
+            q += (across * 0.7 + float3(0.0, 0.5, 0.0)) * (0.07 * reach * push * (0.4 + gust) * r * flutter);
+            continue;
+        }
+        const float stiff = 1.0 / (1.0 + 0.35 * float(kind - 1));
+        const float s = 0.65 * sin(t * wind_omega * (210.0 + 40.0 * float(kind)) + phase) +
+                        0.35 * sin(t * wind_omega * 530.0 + 2.1 * phase);
+        const float amount = 0.1 * reach * push * r * r / stiff;
+        q += dir * (amount * (0.55 + 0.45 * s * gust)) + across * (0.35 * amount * s) + float3(0.0, 0.25 * amount * s, 0.0);
+    }
+    return q;
+}
+
+/// A vertex as the mesh stores it, at rest (no wind).
+Corner fetch_rest(InstanceRecord inst, uint vertex) {
     const uint b = vertex * 12;
     Corner c;
     c.position = float3(vertex_float(inst, b), vertex_float(inst, b + 1), vertex_float(inst, b + 2));
     c.normal = float3(vertex_float(inst, b + 3), vertex_float(inst, b + 4), vertex_float(inst, b + 5));
     c.tangent = float4(vertex_float(inst, b + 6), vertex_float(inst, b + 7), vertex_float(inst, b + 8), vertex_float(inst, b + 9));
     c.uv = float2(vertex_float(inst, b + 10), vertex_float(inst, b + 11));
+    return c;
+}
+
+/// A vertex where it is this frame: bent by the wind (sway_position).
+Corner fetch(InstanceRecord inst, uint vertex) {
+    Corner c = fetch_rest(inst, vertex);
+    c.position = sway_position(inst, vertex, c.position, inst.wind);
     return c;
 }
 

@@ -123,9 +123,9 @@ float4 surface_pixel(SkyFrame sky, uint kind, uint2 visible_id, float2 pixel, fl
     const float3 p2 = to_world(inst.object_to_world, corners[2], 1.0);
     TriangleHit hit = surface_of(inst, tri, inside_triangle(plane_barycentrics(origin, direction, p0, p1, p2)), origin);
     // UV gradients from the neighboring pixels' rays on the same plane (no quad derivatives in compute).
-    const float2 uv0 = fetch(inst, tri.vertices.x).uv;
-    const float2 uv1 = fetch(inst, tri.vertices.y).uv;
-    const float2 uv2 = fetch(inst, tri.vertices.z).uv;
+    const float2 uv0 = fetch_rest(inst, tri.vertices.x).uv;
+    const float2 uv1 = fetch_rest(inst, tri.vertices.y).uv;
+    const float2 uv2 = fetch_rest(inst, tri.vertices.z).uv;
     const float2 bx = plane_barycentrics(origin, camera_ray(pixel + float2(1.0, 0.0)), p0, p1, p2);
     const float2 by = plane_barycentrics(origin, camera_ray(pixel + float2(0.0, 1.0)), p0, p1, p2);
     hit.surface.uv_dx = uv0 * (1.0 - bx.x - bx.y) + uv1 * bx.x + uv2 * bx.y - hit.surface.uv;

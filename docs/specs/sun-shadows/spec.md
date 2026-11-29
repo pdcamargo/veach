@@ -37,6 +37,9 @@ renderer pass (VCH-142).
 - The last two cascades (of three or four) MUST be kept from frame to frame while nothing in the scene, the render
   frame or the lights changed since the frame before and their map still covers the slice they serve: drawn whole
   once, with spheres 1.125 times their slice's (always, so their texels never change size), then not drawn again.
+  While something moves (swaying trees, a craft) or the light turns by less than 0.05 degrees, they MAY still be kept
+  for a few frames (one for the third of four, three for the last; VCH-170), so a far cascade is drawn every other or
+  every fourth frame in a scene that never stops moving.
 - Casters between a cascade and the light MUST cast even when they lie beyond its near plane.
 - Acne and peter-panning MUST be held off by a slope-scaled raster bias on the casters and a normal offset and a
   constant bias on the receivers, sized in texels of each cascade.
@@ -101,8 +104,8 @@ const float shadow = light_shadow(shadows, i, position, facing, l, cos_l, view_d
   box whose shadow falls on floor the roof hides from the camera, are not drawn into the cascade; the image is the
   frame's before the culling knew of them.
 - **shadows.AC9** — On the GPU: in a still scene the third cascade is drawn by its receivers on the first frame, whole
-  on the second, then not at all, with the image unchanged; a box that moves has it drawn again until the scene is
-  still for a frame, then kept again.
+  on the second, then not at all, with the image unchanged; a box that moves has it drawn again within a frame
+  (kept at most one frame while the scene moves), then kept again once the scene is still.
 
 ## Out of scope
 

@@ -412,9 +412,11 @@ TEST_CASE("[shadows.AC9] a still scene keeps its far cascades until something mo
 
         mover.set(Transform{{25.0, 3.0, 10.0}, math::quat(1.0f, 0.0f, 0.0f, 0.0f), math::vec3(6.0f)});
         capture();
-        CHECK(drawn() > 0);  // something moved: drawn again
-        capture();           // its motion settles (last frame's transform)
-        capture();           // still again: drawn whole
+        const auto after_move = drawn();
+        capture();                        // its motion settles (last frame's transform)
+        CHECK(after_move + drawn() > 0);  // something moved: drawn again within a frame (kept at most one, VCH-170)
+        capture();                        // still again: drawn whole
+        capture();
         capture();
         CHECK(drawn() == 0);
         device->wait_idle();

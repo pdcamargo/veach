@@ -249,6 +249,8 @@ struct ShadowRenderer::Impl {
     /// A cached cascade (the far ones): the fit its map and occluder pyramid were last drawn whole with.
     struct Cached {
         CascadeFit fit;
+        math::vec3 toward{0.0f};  ///< the light it was drawn for
+        std::uint32_t age = 0;    ///< frames it has been kept while the scene moved
         bool valid = false;
     };
     std::array<Cached, max_shadowed_lights * max_shadow_cascades> cached{};
@@ -620,10 +622,14 @@ ShadowRenderer::Output ShadowRenderer::record(RenderGraph& graph, const FrameCon
     for (std::uint32_t light = 0; light < lights.size(); ++light) {
         towards.at(light) = -frame.world.lights.at(lights[light]).direction;
     }
-    const bool stable = !env_is_one("VEACH_SHADOW_NO_CACHE") && scene.still && s.last.valid &&
-                        s.last.space_frame == frame.world.space.frame && s.last.origin == origin &&
-                        s.last.lights == lights && s.last.towards == towards && s.last.resolution == resolution &&
-                        s.last.cascade_count == cascade_count && s.last.distance == settings.distance;
+    // While the scene moves (swaying trees, the craft) or the sun turns a little, a far cascade is still kept for a
+    // few frames (VCH-170): its casters are far away, and redrawing the last cascade every frame cost about 1 ms at
+    // 1440p in the slice. The view (render frame and origin, lights, resolution) must be the same.
+    static const bool no_cache = env_is_one("VEACH_SHADOW_NO_CACHE");
+    const bool same_view = !no_cache && s.last.valid && s.last.space_frame == frame.world.space.frame &&
+                           s.last.origin == origin && s.last.lights == lights && s.last.resolution == resolution &&
+                           s.last.cascade_count == cascade_count && s.last.distance == settings.distance;
+    const bool stable = same_view && scene.still && s.last.towards == towards;
     s.last = {.space_frame = frame.world.space.frame,
               .origin = origin,
               .lights = lights,
@@ -648,7 +654,11 @@ ShadowRenderer::Output ShadowRenderer::record(RenderGraph& graph, const FrameCon
                                                cacheable ? cache_radius_scale : 1.0f);
             Impl::Cached& cache = s.cached.at(layer);
             bool reuse = false;
-            if (cacheable && stable && cache.valid) {
+            // Kept: indefinitely while everything is still; up to a few frames while the scene moves, for as long as
+            // the light turned less than a twentieth of a degree since the map was drawn.
+            const std::uint32_t max_age = c + 1 == cascade_count ? 3u : 1u;
+            const bool young = same_view && cache.age < max_age && math::dot(toward, cache.toward) > 0.9999996f;
+            if (cacheable && (stable || young) && cache.valid) {
                 // The slice's own sphere, and as far as its lookups reach, inside the cached map.
                 const CascadeFit need =
                     fit_cascade(view, origin, toward, near, splits.at(c), resolution, settings.distance);
@@ -663,11 +673,12 @@ ShadowRenderer::Output ShadowRenderer::record(RenderGraph& graph, const FrameCon
                                          .scale = math::vec4(used.texel, used.depth_range, used.radius, 0.0f)};
             if (reuse) {
                 stats.shadow_meshlets_drawn.at(layer) = 0;  // its map and occluder pyramid stay as they are
+                cache.age = stable ? cache.age : cache.age + 1;
                 continue;
             }
             // Drawn whole (without the receivers) when it will be kept.
-            const bool whole = cacheable && stable;
-            cache = {.fit = fit, .valid = whole};
+            const bool whole = cacheable && same_view;
+            cache = {.fit = fit, .toward = toward, .age = 0, .valid = whole};
             // Phase 1's occluders: last frame's map of this layer, its view moved into this frame's render space.
             Impl::Previous& previous = s.previous.at(layer);
             const bool occlude = occlusion && pyramids_kept && previous.valid;

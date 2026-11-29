@@ -313,6 +313,15 @@ struct CloudRenderer::Impl {
     bool baked = false;
     rhi::TextureHandle shadow;
     bool shadow_written = false;
+    /// The shadow map is drawn every other frame (VCH-170: 1.6 ms at 1440p); the frame between keeps the last one
+    /// with the frame of reference it was drawn in (the same render origin only). VEACH_CLOUDS_SHADOW_EVERY_FRAME=1
+    /// draws it every frame.
+    bool shadow_held = false;
+    std::uint64_t shadow_space = 0;
+    math::dvec3 shadow_origin{0.0};
+    math::vec4 shadow_center_g{0.0f}, shadow_u_g{0.0f}, shadow_v_g{0.0f};
+    CloudShadowInfo shadow_info;
+    bool shadow_every_frame = env_is_one("VEACH_CLOUDS_SHADOW_EVERY_FRAME");
     /// A weather map's two textures (or, without the map, placeholders of one
     /// texel: zero weather).
     struct Map {
@@ -764,6 +773,13 @@ CloudShadowInfo CloudRenderer::record_shadow(RenderGraph& graph, const FrameCont
     g.shadow_center = math::vec4(math::vec3(footpoint), static_cast<float>(near_extent));
     g.shadow_u = math::vec4(math::vec3(e1), static_cast<float>(extent));
     g.shadow_v = math::vec4(math::vec3(e2), 0.0f);
+    const bool hold_shadow = s.shadow_written && !s.shadow_held && !s.shadow_every_frame &&
+                             s.shadow_space == space.frame && s.shadow_origin == space.origin;
+    if (hold_shadow) {
+        g.shadow_center = s.shadow_center_g;
+        g.shadow_u = s.shadow_u_g;
+        g.shadow_v = s.shadow_v_g;
+    }
     // The formations crossfade over 40 minutes and back; cells boil upward at 0.4
     // m/s (times s_a).
     const double evolve_period = 2.0 * 40.0 * 60.0 / std::max(static_cast<double>(look.evolution), 1e-3);
@@ -912,6 +928,13 @@ CloudShadowInfo CloudRenderer::record_shadow(RenderGraph& graph, const FrameCont
         graph.import(s.shadow, "clouds shadow map",
                      s.shadow_written ? rhi::ResourceState::shader_read : rhi::ResourceState::undefined,
                      rhi::ResourceState::shader_read);
+    now.active = true;
+    if (hold_shadow) {
+        s.shadow_held = true;
+        shadow_read = shadow;
+        return s.shadow_info;
+    }
+    s.shadow_held = false;
     s.shadow_written = true;
     graph.add_compute_pass(
         "clouds: shadow map",
@@ -943,6 +966,12 @@ CloudShadowInfo CloudRenderer::record_shadow(RenderGraph& graph, const FrameCont
     info.far_extent_m = static_cast<float>(extent);
     info.strength = look.shadows ? std::clamp(look.shadow_strength, 0.0f, 1.0f) : 0.0f;
     info.map = device.descriptor(s.shadow);
+    s.shadow_info = info;
+    s.shadow_space = space.frame;
+    s.shadow_origin = space.origin;
+    s.shadow_center_g = g.shadow_center;
+    s.shadow_u_g = g.shadow_u;
+    s.shadow_v_g = g.shadow_v;
     return info;
 }
 

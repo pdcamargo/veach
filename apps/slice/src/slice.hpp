@@ -49,6 +49,8 @@ struct SliceReadout {
     double latitude = 0.0, longitude = 0.0;             ///< degrees
     double local_solar_time = 0.0;                      ///< hours
     double sun_elevation = 0.0;                         ///< degrees
+    double wind = 0.0;                                  ///< the canonical wind at the craft, m/s (with gusts)
+    double air_density = 0.0;                           ///< kg/m³ at the craft
     bool engine = false;
     bool landed = false;
     double walked = 0.0;     ///< on foot: m from where the character got out

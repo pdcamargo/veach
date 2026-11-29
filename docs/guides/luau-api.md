@@ -221,6 +221,21 @@ pilot:set(veach.components.Transform, { translation = veach.position(0, 1.8, 0),
 
 Logs under category `script`. Anything logged at `error` makes the process exit with code 1.
 
+### `veach.call(name: string, arguments: { [string]: any }?) -> any`
+
+Calls a read-only query a module registered (`veach/script/script_functions.hpp`): the same functions agents call as
+MCP tools, with the same arguments and results. Arguments are a table (strings for 64-bit values such as ticks, ADR
+0046); the result comes back as a table. An unknown name is `script.unknown_function` with a did-you-mean.
+
+In apps with a universe (`UniverseModule`), the space toolbox's weather ([guide](weather.md)):
+
+```luau
+local w = veach.call("weather_at", { latitude = 12.5, longitude = -40, height = 10 })
+veach.log.info(`{w.condition}: wind {w.wind.speed} m/s from {w.wind.from_deg}, {w.precipitation_mm_h} mm/h`)
+local f = veach.call("forecast", { latitude = 12.5, longitude = -40, count = 8, step_hours = 3 })
+local systems = veach.call("weather_systems", {})
+```
+
 ### `veach.time`
 
 | Function | Returns |

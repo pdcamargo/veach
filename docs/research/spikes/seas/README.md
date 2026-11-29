@@ -1,6 +1,6 @@
-# Seas and tides from generation (VCH-170)
+# Seas and tides from generation (VCH-175)
 
-Date: 2026-11-28. Decisions: [ADR 0112](../../../adr/0112-moons-by-formation-and-seas-by-cover.md); spec:
+Date: 2026-11-28. Decisions: [ADR 0114](../../../adr/0114-moons-by-formation-and-seas-by-cover.md); spec:
 [seas and tides](../../../specs/seas-and-tides/spec.md). Follows the water spike's findings 3 and 4
 ([spikes/water](../water/README.md)).
 

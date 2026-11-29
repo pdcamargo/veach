@@ -78,6 +78,11 @@ double cruise_limit(const Governor& g, const CraftParams& p, double altitude, do
     return std::min(g.cruise_cap(height), entry + std::max(altitude - top, 0.0) / g.tau_cruise);
 }
 
+math::dvec3 drag_force(const CraftParams& p, double density, const math::dvec3& velocity, const math::dvec3& wind) {
+    const math::dvec3 air = velocity - wind;  // the craft's motion through the air
+    return air * (-0.5 * density * p.drag_area * length(air));
+}
+
 FlightCommand fly(const Governor& g, const CraftParams& p, const FlightControls& c, const FlightState& s, double top) {
     FlightCommand out;
     out.engine = c.engine > 0.5;

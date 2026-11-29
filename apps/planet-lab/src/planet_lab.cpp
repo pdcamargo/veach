@@ -3,6 +3,7 @@
 #include "planet_lab.hpp"
 #include "planet_lab_shaders.hpp"
 #include "planet_lab_shaders_materials.hpp"
+#include "weather_overlay.hpp"
 
 #include <veach/core/dmath.hpp>
 #include <veach/core/env.hpp>
@@ -100,6 +101,7 @@ veach::Entity first_with(veach::World& world) {
 
 struct Lab {
     veach::Entity camera;
+    WeatherOverlay overlay;
     std::string applied;  ///< the switches the terrain was last built with
     std::uint64_t generation = 0;
     std::string error;
@@ -153,6 +155,16 @@ struct Lab {
         cam.heading += ((down("lab_turn_right") ? 1.0 : 0.0) - (down("lab_turn_left") ? 1.0 : 0.0)) * 1.5;
         cam.pitch = std::clamp(
             cam.pitch + ((down("lab_pitch_up") ? 1.0 : 0.0) - (down("lab_pitch_down") ? 1.0 : 0.0)) * 1.0, -90.0, 45.0);
+        if (veach::action_pressed(world, "lab_weather")) {
+            lab.weather = next_weather_mode(lab.weather);
+            veach::log::info("planet-lab", "weather overlay: {}", lab.weather.empty() ? "off" : lab.weather);
+        }
+        if (veach::action_pressed(world, "lab_weather_back")) {
+            lab.weather_hours -= 6.0;
+        }
+        if (veach::action_pressed(world, "lab_weather_ahead")) {
+            lab.weather_hours += 6.0;
+        }
         if (veach::action_pressed(world, "lab_orbit")) {
             cam.altitude = 2.2 * radius;
             cam.pitch = -90.0;
@@ -287,8 +299,25 @@ struct Lab {
                                     .rotation = math::quat(math::normalize(math::quat_cast(math::dmat3(x, y, z))))});
     }
 
-    void publish(veach::World& world, veach::Entity at, const PlanetCamera& cam, const vs::UniverseWorld& u) {
+    /// The tick of the weather shown: the universe's, plus the lab's offset.
+    static std::int64_t weather_tick(const PlanetLab& lab, const vs::UniverseWorld& u) {
+        const auto offset = static_cast<std::int64_t>(std::llround(lab.weather_hours * 3600.0 * 60.0));
+        return std::clamp<std::int64_t>(u.tick() + offset, 0, vs::tick_limit - 1);
+    }
+
+    void publish(veach::World& world, veach::Entity at, const PlanetLab& lab, const PlanetCamera& cam,
+                 const vs::UniverseWorld& u) {
         PlanetLabReadout r;
+        if (auto* weather = veach::services(world).find<vs::Weather>()) {
+            const std::int64_t tick = weather_tick(lab, u);
+            const dvec3 up = up_at(cam.latitude, cam.longitude);
+            const vs::WeatherSample s =
+                weather->sample(u.home().index, up * (u.home().radius + ground + 10.0), 10.0, tick);
+            r.weather = std::string(vs::condition(s));
+            r.wind = std::sqrt(math::dot(s.wind_10m, s.wind_10m));
+            r.precipitation = s.precipitation;
+            r.weather_tick = std::to_string(tick);
+        }
         const auto* biomes = veach::services(world).find<vs::Biomes>();
         r.generation = biomes != nullptr ? static_cast<std::int64_t>(biomes->generation()) : 0;
         r.error = error.empty() && biomes != nullptr && biomes->error() ? biomes->error()->message : error;
@@ -352,6 +381,8 @@ PlanetLabModule::PlanetLabModule(veach::World& world) {
         .member(&PlanetLab::disabled_features, "disabled_features")
         .member(&PlanetLab::live, "live")
         .member(&PlanetLab::hour, "hour")
+        .member(&PlanetLab::weather, "weather")
+        .member(&PlanetLab::weather_hours, "weather_hours")
         .add<veach::Scriptable>();
     world.component<PlanetCamera>()
         .member(&PlanetCamera::latitude, "latitude")
@@ -369,6 +400,10 @@ PlanetLabModule::PlanetLabModule(veach::World& world) {
         .member(&PlanetLabReadout::sea_m, "sea_m")
         .member(&PlanetLabReadout::temperature_c, "temperature_c")
         .member(&PlanetLabReadout::moisture, "moisture")
+        .member(&PlanetLabReadout::weather, "weather")
+        .member(&PlanetLabReadout::wind, "wind")
+        .member(&PlanetLabReadout::precipitation, "precipitation")
+        .member(&PlanetLabReadout::weather_tick, "weather_tick")
         .member(&PlanetLabReadout::terrain_hash, "terrain_hash")
         .member(&PlanetLabReadout::generation, "generation")
         .member(&PlanetLabReadout::error, "error")
@@ -386,7 +421,10 @@ PlanetLabModule::PlanetLabModule(veach::World& world) {
                                                                                          {"lab_down", K::f},
                                                                                          {"lab_pitch_up", K::up},
                                                                                          {"lab_pitch_down", K::down},
-                                                                                         {"lab_orbit", K::o}}) {
+                                                                                         {"lab_orbit", K::o},
+                                                                                         {"lab_weather", K::v},
+                                                                                         {"lab_weather_back", K::n},
+                                                                                         {"lab_weather_ahead", K::m}}) {
         veach::bind_action(world, name, key);
     }
     constexpr std::array<K, 9> digits{K::digit1, K::digit2, K::digit3, K::digit4, K::digit5,
@@ -426,7 +464,8 @@ PlanetLabModule::PlanetLabModule(veach::World& world) {
         const PlanetCamera cam_before = cam;
         lab->controls(w, settings, cam, *u);
         if (settings.disabled_biomes != before.disabled_biomes ||
-            settings.disabled_features != before.disabled_features) {
+            settings.disabled_features != before.disabled_features || settings.weather != before.weather ||
+            settings.weather_hours != before.weather_hours) {
             lab_entity.set(settings);
         }
         if (std::memcmp(&cam, &cam_before, sizeof(PlanetCamera)) != 0) {
@@ -435,7 +474,10 @@ PlanetLabModule::PlanetLabModule(veach::World& world) {
         lab->rebuild(w, settings, *u);
         Lab::hold_sun(w, settings, cam, *u);
         lab->place_camera(w, cam, *u);
-        lab->publish(w, lab_entity, cam, *u);
+        if (auto* weather = veach::services(w).find<vs::Weather>()) {
+            lab->overlay.update(w, settings.weather, Lab::weather_tick(settings, *u), *u, *weather);
+        }
+        lab->publish(w, lab_entity, settings, cam, *u);
     });
 }
 

@@ -241,7 +241,7 @@ TEST_CASE("[reflected.AC5] the slice on the null RHI gives the renderer every bo
         CHECK(std::abs(math::length(b.sun_direction) - 1.0f) < 1e-4f);
     }
     // A moon in its planet's shadow is dark (the ice giant's inner moons, close and in its orbital plane, often are:
-    // S1 v2, ADR 0112); every other body is lit.
+    // S1 v2, ADR 0114); every other body is lit.
     CHECK(dark <= 1);
     REQUIRE(w.sky.reflected.size() == render::max_reflected_lights);
     CHECK(w.sky.reflected.front().sky_planet);

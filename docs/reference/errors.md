@@ -210,6 +210,22 @@ A value written from Luau does not match the field's type, or names a field that
 
 The field type cannot be represented in Luau (arrays, maps, opaque types other than strings). Script component fields may be boolean, number, string or vector.
 
+## script.unknown_function
+
+**veach.call() named a script function no module registered.**
+
+`veach.call(name, args)` reaches functions modules register in the `ScriptFunctions` service (`weather_at`,
+`forecast`, `weather_systems` in apps with a universe). The hint suggests the closest name or lists the registered
+ones; an app without the module that provides a function doesn't have it.
+
+## script.invalid_function
+
+**A module registered a script function with a bad or taken name, or no handler.**
+
+`ScriptFunctions::add` refuses names that are not 1-64 characters of `A-Z a-z 0-9 _ .`, names already registered,
+and functions without a handler. Rename it (prefixed with the module's area if it could clash) or register it from
+one module only. Guide: [extending](../guides/extending.md#k-an-mcp-tool).
+
 ## procgen.budget_exceeded
 
 **A generator hook ran past its safepoint, wall-clock or memory budget.**

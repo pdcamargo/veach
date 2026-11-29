@@ -1,4 +1,4 @@
-# 0112: Moons by how they form (S1 v2); seas by the share of the surface they cover, and altitude above sea level
+# 0114: Moons by how they form (S1 v2); seas by the share of the surface they cover, and altitude above sea level
 
 Date: 2026-11-28
 
@@ -35,6 +35,11 @@ was measured from the radius, not from the sea.
    - *Regular satellites of giants*: 2-5 (gas) or 1-5 (ice) sharing ~2 × 10^-4 or 10^-4 of the planet, from 2-4
      Roche radii outward at 11 + Exp(7) mutual Hill radii, to 0.06 Hill radii.
    - At most six moons a planet; moons keep 11 mutual Hill radii apart (validation: 10).
+   - These numbers are the defaults of `space::gen::MoonSettings`, a genesis creator setting in G0 like the
+     habitability bias ([0113](0113-features-are-reusable-components.md)): the impact chances, the impact moon's
+     median mass ratio, the planets' tidal Q range, the small-moon chance and the giants' satellite shares. C++ sets
+     `UniverseRecord::moons` (`UniverseConfig::moons`); Luau and MCP set the `Universe` component's `moon_*`
+     fields; MCP's `generate_system` takes `moons`. Out-of-range values are `universe.settings_invalid`.
 2. **A version reseeds only the models it changes.** v2's star, disc, planets, spins and angles keep v1's seed
    (`stage_seed(..., "space:system", 1)`); its moons draw from v2's. A new moon model never moves a planet. S1 v1
    stays runnable side by side (`generate_system(ctx, 1)`, the registry's `Stages::system_v1`) with its committed
@@ -64,6 +69,7 @@ was measured from the radius, not from the sea.
   0.53 m (median), 1.5 m (90th), 4.1 m (99th), at most 8.8 m; S1 v1 gave 91 m at the 90th percentile. 84 % of
   habitable planets are locked to their star (M dwarfs): their star's bulge stands still and they keep no impact moon.
   The slice's home keeps its moon (0.48 % of its mass, now at 53 radii): 0.31 m.
+- G0's hash covers the moon settings, so its value changed once; the defaults keep S1's records as calibrated.
 - Every universe generated from now on has new moons (and new stage hashes); planets, stars and terrain stay as they
   were. The slice's committed hashes moved: its stage and realization hashes (moons), its terrain and landing (seas).
 - Bodies of a type with a cover get their level from 6,144 evaluations of the planet features when their terrain is

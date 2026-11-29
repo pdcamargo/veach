@@ -144,7 +144,7 @@ TEST_CASE("[biomes.AC3] terrain with features is canonical: committed shape hash
         std::uint64_t terrain, density;
     };
     // Regenerate only on purpose (a feature kind, a built-in biome or a node changed: a version bump).
-    // Changed on purpose: the temperate seas (ADR 0112).
+    // Changed on purpose: the temperate seas (ADR 0114).
     constexpr Expected expected[] = {{0.01, 0xc397725d2e6d7344ULL, 0x2b666c6b4527c508ULL},
                                      {1.0, 0x1106e80821805cb6ULL, 0x2607be7ca4b91b80ULL}};
     for (const Expected& e : expected) {
@@ -493,7 +493,7 @@ TEST_CASE(
         for (int j = 0; j < 40; ++j) {
             const math::dvec3 n = direction(13.2 + 0.025 * i, -170.4 + 0.035 * j);
             const vs::TerrainPoint p = t->query(n * home.radius);
-            // Since the temperate seas (ADR 0112) this patch is under the sea: the seabed adds nothing, the
+            // Since the temperate seas (ADR 0114) this patch is under the sea: the seabed adds nothing, the
             // grassland's caves run on under it.
             if (p.biome != "space:grassland" && p.biome != "space:seabed") {
                 continue;

@@ -21,6 +21,7 @@
 #include <veach/space/sun.hpp>
 #include <veach/space/surface.hpp>
 #include <veach/space/universe.hpp>
+#include <veach/space/weather_module.hpp>
 
 #include <algorithm>
 #include <array>
@@ -151,6 +152,7 @@ public:
         started_ = true;
         universe_ = &u;
         home_ = &u.home();
+        weather_ = &veach::services(world).get<vs::Weather>();
         density_ = u.density(home_->index);
         terrain_ = u.terrain(home_->index);
         if (density_ == nullptr || terrain_ == nullptr) {
@@ -379,7 +381,7 @@ private:
 
     /// The flattest of 60 candidate points at 20° to 40° north (the field's slope over ±30 m), on land.
     void choose_site() {
-        // On land (the ground at least 10 m over the sea's still level, ADR 0112), in daylight (the sun at least 20
+        // On land (the ground at least 10 m over the sea's still level, ADR 0114), in daylight (the sun at least 20
         // degrees up at the start) if any candidate is; the flattest of those.
         const auto planet = universe_->planet(home_->index);
         const std::optional<double> sea = planet ? vs::sea_level_radius(*home_, *planet) : std::nullopt;
@@ -595,15 +597,20 @@ private:
                                     .height = height,
                                     .gravity = vs::gravity(*home_, kb.r)};
         command_ = vs::fly(governor_, params_, fc, state, top_);
+        // The air's drag against the canonical wind (ADR 0059; VCH-154): a force on the craft, not part of the
+        // assist's command, so gusts buffet it and a steady wind drifts it by what the assist leaves.
+        air_ = weather_->air(home_->index, kb.r, height, universe_->tick());
+        const dvec3 drag = vs::drag_force(params_, air_.density, kb.v, air_.wind);
         if (command_.engine && command_.cruise && craft_scene_ == vs::FlightScene::free_flight) {
             // The cruise drive is kinematic: the scene moves with the commanded velocity, the craft rests in it.
             const Kin target = from_body(craft_frame_, {kb.r, command_.velocity}, o);
             physics_->set_origin(flight_, craft_kin().r, target.v);
             physics_->set_linear_velocity(craft_, dvec3(0.0));
-        } else if (command_.engine) {
-            const dvec3 a =
-                craft_frame_ == vs::FlightFrame::inertial ? o.to_system(command_.acceleration) : command_.acceleration;
-            physics_->add_force(craft_, a * craft_mass);
+        } else {
+            const dvec3 force = (command_.engine ? command_.acceleration * craft_mass : dvec3(0.0)) + drag;
+            if (force != dvec3(0.0)) {
+                physics_->add_force(craft_, craft_frame_ == vs::FlightFrame::inertial ? o.to_system(force) : force);
+            }
         }
         physics_->set_rotation(
             craft_, craft_frame_ == vs::FlightFrame::inertial ? quat_of(o) * heading_.rotation() : heading_.rotation());
@@ -1019,6 +1026,8 @@ private:
         r.longitude = sun.longitude / deg;
         r.local_solar_time = sun.local_solar_time;
         r.sun_elevation = sun.elevation / deg;
+        r.wind = length(air_.wind);
+        r.air_density = air_.density;
         if (on_foot_) {
             r.walked = length(k.r - exit_point_);
             r.depth = digs_ > 0 ? dig_ground_ - length(k.r) : ground - length(k.r);
@@ -1181,6 +1190,7 @@ private:
     bool started_ = false;
     vs::UniverseWorld* universe_ = nullptr;
     const vs::RealizedBody* home_ = nullptr;
+    vs::Weather* weather_ = nullptr;
     std::shared_ptr<const vx::ProgramDensity> density_;
     vx::TerrainBody* terrain_ = nullptr;
     ph::PhysicsWorld* physics_ = nullptr;
@@ -1205,6 +1215,7 @@ private:
     vs::FlightScene craft_scene_ = vs::FlightScene::free_flight;
     vs::Heading heading_;
     vs::FlightCommand command_;
+    vs::WeatherModel::Air air_;  ///< the air at the craft this step (canonical weather)
     Controls controls_;
     bool last_exit_ = false, last_dig_ = false;
     bool landed_ = false;
@@ -1313,6 +1324,8 @@ SliceModule::SliceModule(veach::World& world) {
         .member(&SliceReadout::longitude, "longitude")
         .member(&SliceReadout::local_solar_time, "local_solar_time")
         .member(&SliceReadout::sun_elevation, "sun_elevation")
+        .member(&SliceReadout::wind, "wind")
+        .member(&SliceReadout::air_density, "air_density")
         .member(&SliceReadout::engine, "engine")
         .member(&SliceReadout::landed, "landed")
         .member(&SliceReadout::walked, "walked")

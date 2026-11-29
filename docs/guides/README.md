@@ -10,6 +10,7 @@
 - [procgen.md](procgen.md) — field graphs (JSON and the Luau builder), generator hooks and generation stages in `engine/procgen`.
 - [physics.md](physics.md) — scenes per frame, bodies, characters, the gravity hook and terrain collider installs in `engine/physics`.
 - [biomes.md](biomes.md) — planet types, biomes and terrain features as data and Luau, the planet lab, and the planet MCP tools.
+- [weather.md](weather.md) — the canonical weather of every body with air: reading it from Luau, MCP and C++, what makes it, and the planet lab's overlay.
 - [space-realization.md](space-realization.md) — the space toolbox: a universe from a seed and scale settings, `UniverseModule`, flight policy, and running the first slice.
 - [voxel-terrain.md](voxel-terrain.md) — terrain bodies in `engine/voxel`: density from field programs, streaming, edits, colliders, and `TerrainModule`.
 - [rendering.md](rendering.md) — render features, shaders (Slang), the render graph, screenshots and golden images.

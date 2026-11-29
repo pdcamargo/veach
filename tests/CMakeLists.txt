@@ -40,6 +40,7 @@ add_executable(veach-tests
     space_gen_tests.cpp
     space_realization_tests.cpp  # VCH-115: the realization layer
     biome_tests.cpp  # VCH-158: biomes and terrain features
+    weather_tests.cpp  # VCH-154: the canonical weather
     slice_tests.cpp  # VCH-115: the first slice, end to end (links the slice app's module)
     mcp_tools_tests.cpp
     space_tests.cpp

@@ -3,7 +3,7 @@
 // veach: canonical
 // A body's sea from generation (docs/specs/water/spec.md, ADR 0110): the engine's canonical sea (veach/water/ocean.hpp)
 // filled from the toolbox's records. Mean sea level from the planet type (ADR 0103's `sea_level`: a fraction of the
-// relief above the radius, or a share of the surface below it drawn per body, ADR 0112), the ocean mask from the
+// relief above the radius, or a share of the surface below it drawn per body, ADR 0114), the ocean mask from the
 // terrain below it, and tides from the rails with real heights in meters at every scale (ADR 0106): the raisers'
 // directions and timing come from the scaled orbits and spin, their amplitude from the physical masses, radius and
 // distances, times the creator's multiplier.
@@ -36,7 +36,7 @@ struct SeaSettings {
     double min_ocean_fraction = 0.002;  ///< a region below sea level smaller than this share of the sphere is a basin
 };
 
-/// Mean sea level from the body's center (radius + the terrain's sea level, ADR 0112); nullopt when the planet type
+/// Mean sea level from the body's center (radius + the terrain's sea level, ADR 0114); nullopt when the planet type
 /// has none. A frozen sea has a level too (the biomes' ice lies on it).
 [[nodiscard]] std::optional<double> sea_level_radius(const RealizedBody& body, const PlanetTerrain& terrain);
 

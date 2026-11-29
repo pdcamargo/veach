@@ -13,7 +13,8 @@ build/debug/apps/planet-lab/veach-planet-lab --mcp --headless --rhi metal   # th
 ```
 
 Keys: W/S/A/D move over the ground (speed follows the altitude), Q/E turn, R/F up and down, the arrows pitch, O jumps
-to orbit, 1-9 switch the planet type's biomes (in blend order), F1-F9 its features. Edit a file in `biomes/` and the
+to orbit, 1-9 switch the planet type's biomes (in blend order), F1-F9 its features, V cycles the weather overlay and
+N/M move the weather shown 6 hours back and ahead ([weather guide](weather.md#seeing-it)). Edit a file in `biomes/` and the
 planet rebuilds within a second (the window rescans the folder; `live = false` on `PlanetLab` stops that).
 
 The same over MCP (the components are the lab's whole state):
@@ -153,7 +154,7 @@ The highest-priority type whose `when` holds claims a body (`atmosphere` kinds, 
 `temperature_k` [lo, hi)); a type without `when` claims whatever is left. The climate: temperature is the body's mean
 (plus `greenhouse_k`, clamped to `mean_c`) + `equator_c` − `pole_drop_c` sin² latitude − `lapse_c` × altitude ±
 `wobble_c`; moisture is a continental noise, a little drier up high, times `moisture_scale` plus `moisture_bias`.
-`sea_level` sets the body's sea ([ADR 0112](../adr/0112-moons-by-formation-and-seas-by-cover.md)): a fraction of the
+`sea_level` sets the body's sea ([ADR 0114](../adr/0114-moons-by-formation-and-seas-by-cover.md)): a fraction of the
 relief above the radius (`0.28`), or `{"cover": [lo, hi]}`, the share of the surface under it, drawn per body (the
 mean of two uniform draws, so middle values are common) and found from the planet features' heights; add
 `"frozen": true` for ice instead of water (the biomes shape the ice: the cold type's `space:sea_ice`). Altitude is

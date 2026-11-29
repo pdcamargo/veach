@@ -30,6 +30,8 @@ so the generator's moons must be plausible; oceans are what makes an Earth-like 
 - Coasts MUST be tied to the sea level: sand and flattened ground on both sides of the waterline.
 - A frozen sea MUST make no liquid water; its ground MUST be flat ice at the level.
 - The slice's landing site MUST be on land.
+- The moon model's numbers MUST be creator settings (C++, Luau, MCP), with the calibrated model as defaults
+  ([ADR 0113](../../adr/0113-features-are-reusable-components.md)).
 
 ## API sketch
 
@@ -61,6 +63,9 @@ bool ice = terrain->sea_frozen();
 - **seas.AC4** — Arid: a cover in [0.04, 0.15] and an ocean of 1-15 %; cold: a frozen level, no liquid sea, every
   point under it on flat ice; airless: no sea.
 - **seas.AC5** — The slice lands at least 5 m above home's sea level, and home has a sea.
+- **seas.AC6** — The moon model's settings are creator data: at impact chance 0 no rocky planet has an impact moon,
+  at 1 more than twice the default count; a higher tidal Q leaves moons closer (larger tides); out-of-range settings
+  are rejected in C++ and by MCP's `generate_system`.
 
 ## Out of scope
 
@@ -75,9 +80,9 @@ None.
 
 ## Links
 
-- ADRs: [0112](../../adr/0112-moons-by-formation-and-seas-by-cover.md), [0110](../../adr/0110-canonical-water-foundations.md),
+- ADRs: [0114](../../adr/0114-moons-by-formation-and-seas-by-cover.md), [0110](../../adr/0110-canonical-water-foundations.md),
   [0106](../../adr/0106-water-and-weather-owner-decisions.md), [0103](../../adr/0103-biomes-and-terrain-features.md),
   [0055](../../adr/0055-universe-identity-and-versioning.md)
-- Backlog: VCH-170
+- Backlog: VCH-175
 - Guides: [biomes](../../guides/biomes.md), [water](../../guides/water.md)
 - Findings: [spikes/seas](../../research/spikes/seas/README.md)

@@ -43,6 +43,7 @@ add_executable(veach-tests
     weather_tests.cpp  # VCH-154: the canonical weather
     slice_tests.cpp  # VCH-115: the first slice, end to end (links the slice app's module)
     mcp_tools_tests.cpp
+    nature_tests.cpp  # VCH-152: procedural plants, rocks and grass
     space_tests.cpp
     transform_tests.cpp
     voxel_tests.cpp

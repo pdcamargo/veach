@@ -140,6 +140,17 @@ add_test(NAME "generated: apps/planet-lab/types/veach.d.luau is up to date"
     COMMAND "${CMAKE_COMMAND}" -DCOMMAND=$<TARGET_FILE:veach-planet-lab> -DOUT=${CMAKE_CURRENT_BINARY_DIR}/planet-lab.d.luau
             -DCOMMITTED=${PROJECT_SOURCE_DIR}/apps/planet-lab/types/veach.d.luau
             -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_lab_types.cmake")
+# The plant lab's (engine + nature + plant lab modules): veach-plant-lab --write-types apps/plant-lab/types/veach.d.luau.
+add_test(NAME "generated: apps/plant-lab/types/veach.d.luau is up to date"
+    COMMAND "${CMAKE_COMMAND}" -DCOMMAND=$<TARGET_FILE:veach-plant-lab> -DOUT=${CMAKE_CURRENT_BINARY_DIR}/plant-lab.d.luau
+            -DCOMMITTED=${PROJECT_SOURCE_DIR}/apps/plant-lab/types/veach.d.luau
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_lab_types.cmake")
+# nature.AC5: the plant lab starts headless on the null RHI and generates every specimen of its default file.
+add_test(NAME "plant lab: starts and generates every specimen"
+    COMMAND veach-plant-lab --frames 3 --headless)
+set_tests_properties("plant lab: starts and generates every specimen" PROPERTIES
+    PASS_REGULAR_EXPRESSION "26 specimens from specimens.json"
+    FAIL_REGULAR_EXPRESSION "\\] error ")
 # biomes.AC10: the planet lab starts headless on the null RHI, lowers the slice planet's biomes and rebuilds it when
 # a switch changes (the script turns the volcanoes off on frame 1).
 add_test(NAME "planet lab: starts, lowers the biomes and rebuilds on a switch"

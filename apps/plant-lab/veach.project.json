@@ -1,0 +1,10 @@
+{
+  "$schema": "../../schemas/veach.project.schema.json",
+  "name": "veach-plant-lab",
+  "script": "scripts/plant_lab.luau",
+  "window": {
+    "title": "Veach: plant lab",
+    "width": 2560,
+    "height": 1440
+  }
+}

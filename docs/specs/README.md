@@ -48,6 +48,7 @@ acceptance criteria (`[area.ACn] ...`) → status Implemented.
 | [Biomes and terrain features, and the planet lab](biomes/spec.md) | space, procgen, voxel, apps | Implemented (phase 1) |
 | [Terrain from orbit to the ground: smooth biome borders at any distance, LOD changes without pops](terrain-distance/spec.md) | render, runtime, space | Implemented |
 | [Water foundations: the canonical sea, the transparent stage, the camera medium](water/spec.md) | water, render, space | Implemented (VCH-155 phases 0, 2, 3) |
+| [The visual ocean](visual-ocean/spec.md) | render, water, space | Implemented (VCH-155 phase 5, the shore of phase 9) |
 | [The canonical weather: wind, precipitation, storms and the forecast on every body with air](weather/spec.md) | space, script, runtime, apps | Implemented (phase 1) |
 | [Seas and tides from generation: moons by formation, oceans by cover](seas-and-tides/spec.md) | space | Implemented |
 

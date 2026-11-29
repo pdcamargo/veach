@@ -19,6 +19,8 @@ namespace veach {
 namespace {
 
 constexpr double half_pi = 1.5707963267948966192313216916398;
+/// Higher than any crest of the canonical band (its Hs is 6.7 m at 20 m/s, about 15 m at the 40 m/s cap).
+constexpr double max_wave_height_m = 30.0;
 
 // The GPU evaluates the canonical bands as veach::water defines them.
 static_assert(render::ocean_band_grid[0] == water::canonical_bands[0].grid);
@@ -105,8 +107,15 @@ render::OceanFrame OceanFrames::build(const water::Ocean& ocean, const OceanView
         }
     };
     touch(n);
+    // Waves are drawn only where a pixel can show them: within 8 km, or the camera's height, of the footpoint (at
+    // most a few sea-state cells at any scale); from higher than 30 km only the footpoint's sea state (its slopes are
+    // the glint's roughness). The rest of the rings is the same sea without the waves' displacement.
+    const double wave_reach = std::min(reach, std::max(8000.0, f.camera_height_m) / d.radius_m);
     for (const double fraction : {0.25, 0.5, 1.0}) {
-        const double theta = std::min(reach * fraction, 3.0);
+        if (f.camera_height_m > 30000.0) {
+            break;
+        }
+        const double theta = std::min(wave_reach * fraction, 3.0);
         for (int k = 0; k < 48; ++k) {
             const double phi = 6.283185307179586 * k / 48.0;
             touch(n * std::cos(theta) + (e1 * std::cos(phi) + e2 * std::sin(phi)) * std::sin(theta));
@@ -231,6 +240,13 @@ bool water_in_reach(const water::Ocean& ocean, const math::dvec3& camera_body_fi
 void apply_camera_medium(const water::Ocean& ocean, const math::dvec3& camera_body_fixed, std::int64_t tick,
                          std::uint64_t body_frame, render::RenderView::CameraMedium& medium) {
     if (medium.kind == Medium::interior) {
+        return;
+    }
+    // Well above the still level no wave reaches the camera: the waves' grids (a few per sea state at the point, every
+    // tick) are not evaluated for nothing.
+    const double distance = std::sqrt(math::dot(camera_body_fixed, camera_body_fixed));
+    if (distance <= 0.0 ||
+        distance - ocean.desc().radius_m - ocean.tide_at(camera_body_fixed / distance, tick) > max_wave_height_m) {
         return;
     }
     const std::optional<double> height = ocean.height_at(camera_body_fixed, tick);

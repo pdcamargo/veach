@@ -29,6 +29,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <csignal>
 #include <cstdio>
 #include <format>
@@ -451,6 +452,11 @@ bool Engine::frame() {
         const double now = clock::now_seconds();
         frame_delta = std::min(now - last_frame_time_, 0.25);
         last_frame_time_ = now;
+        // A frame within a millisecond of the step is one step: the display's vsync jitters frame times by a little,
+        // and an accumulator fed the raw times turns that into frames of none and two steps (a visible stutter).
+        if (std::abs(frame_delta - fixed_delta_seconds) < 0.001) {
+            frame_delta = fixed_delta_seconds;
+        }
         steps = fixed_.advance(frame_delta);
     }
     // Recordings name the primary window 0: the platform's own window ids differ between runs and backends.
@@ -566,9 +572,14 @@ bool Engine::frame() {
     frame_stats_.gpu_ms = device_ ? device_->last_frame_gpu_ms() : 0.0;
 
     if (!unpaced) {
-        // Nothing presents yet, so pace the loop ourselves instead of spinning a core.
+        // At most one frame per fixed step (the simulation has no interpolation: more frames would repeat images).
+        // The OS oversleeps by up to a few milliseconds (18.7 ms frames on an M5 Max, VCH-170), and every late frame
+        // feeds the step accumulator: sleep to 2 ms before the frame is due, then yield until it is.
         const double next = last_frame_time_ + fixed_delta_seconds;
-        std::this_thread::sleep_for(std::chrono::duration<double>(std::max(0.0, next - clock::now_seconds())));
+        std::this_thread::sleep_for(std::chrono::duration<double>(std::max(0.0, next - 0.002 - clock::now_seconds())));
+        while (clock::now_seconds() < next) {
+            std::this_thread::yield();
+        }
     }
 
     if (project.frames > 0 && frame_ >= project.frames) {
@@ -632,6 +643,7 @@ void Engine::shutdown() {
         return;
     }
     VEACH_ZONE("Engine::shutdown");
+    frame_csv_.reset();  // VEACH_FRAME_CSV complete before anything slow
     if (started_) {
         run_phase(PhaseId::shutdown, 0.0);
         started_ = false;

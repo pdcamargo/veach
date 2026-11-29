@@ -127,7 +127,9 @@ private:
 
     std::vector<Step> steps_;  ///< Completed init steps; unwound in reverse by shutdown().
     bool started_ = false;
-    FixedTimestep fixed_;
+    /// At most four steps a frame: past that a slow frame drops the backlog rather than making the next one slower
+    /// (VCH-170: eight steps of terrain colliders after a 100 ms frame made a 400 ms one).
+    FixedTimestep fixed_{fixed_delta_seconds, 4};
     std::uint64_t frame_ = 0;
     std::uint64_t fixed_steps_ = 0;
     double last_frame_time_ = 0.0;

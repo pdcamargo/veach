@@ -154,3 +154,25 @@ the trees' sway phase rounding; no visible change). Goldens are unchanged (fast 
 3. The scene renderer still writes two records per scattered instance and rebuilds headers per batch every frame
    (VCH-191); headless low flight, which waits for its streaming, is 70 ms a frame.
 4. 90 to 120 fps needs render interpolation of the fixed 60 Hz simulation (VCH-194) before any frame budget matters.
+
+## Collisions with the scatter (VCH-197)
+
+From VCH-197 on, the craft and the pilot collide with trunks, boulders and large rocks
+([ADR 0127](../../../adr/0127-scatter-colliders-follow-the-simulated-bodies.md)): each fixed step in the surface
+scene, `ScatterBodies::update_colliders` finds the `collides` instances within 30 m of each body's path over the next
+second, places the cells it needs that the stream has not, and adds or removes static bodies. The slice times the
+call itself (wall clock, statistics only) and logs it at each benchmark phase (`scatter colliders: ...`).
+
+The `flight` route, release, headless, 2026-11-29, **under a load of 42 from other engineers' builds** (bench.sh
+waited its 1,800 s and ran anyway): the frame table of that run is not comparable with the tables above, so it is
+not repeated here, and no on/off frame comparison was taken (`VEACH_SLICE_SCATTER_COLLISION=0` turns the colliders
+off for one on an idle machine).
+
+| What | Measured |
+|---|---|
+| `update_colliders` per fixed step, steady (ground, low flight at 80 m, descent, landing) | 0.11 ms on average (6,966 steps) |
+| Its first call at the ground start | 1.28 s: 8 cells placed on the spot and the first models of the trees and rocks generated (VCH-196's hitch, moved into the first step) |
+| Colliders at once | up to 18 |
+
+So the steady cost is about 0.7 % of a 16.7 ms frame; the hitch is the first step's, where the loading screen
+work puts it. Physics with the extra static bodies is in the step's physics time and was not separated.

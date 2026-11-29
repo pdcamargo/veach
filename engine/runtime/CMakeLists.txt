@@ -6,6 +6,7 @@ veach_add_engine_library(runtime
         src/mcp_server.cpp
         src/mcp_tools.cpp
         src/ocean.cpp
+        src/particles.cpp
         src/physics_tools.cpp
         src/replay.cpp
         src/terrain.cpp

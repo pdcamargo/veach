@@ -515,7 +515,38 @@ Result<PlanetTypeSpec> planet_of(const Where& at, const json& doc) {
                           "the cave band below the surface, meters (500 by default)");
     }
     if (doc.contains("sea_level") && !doc["sea_level"].is_null()) {
-        t.sea_level = doc["sea_level"].get<double>();
+        const json& v = doc["sea_level"];
+        const char* hint =
+            "a fraction of the relief above the radius (\"sea_level\": 0.28), or the share of the "
+            "surface below it, drawn per body: {\"cover\": [0.35, 0.75]} (\"frozen\": true for ice)";
+        SeaLevelSpec sea;
+        if (v.is_number()) {
+            sea.fraction = v.get<double>();
+        } else if (v.is_object()) {
+            if (auto ok = only_keys(at, v, "a sea level", {"cover", "frozen"}); !ok) {
+                return std::unexpected(ok.error());
+            }
+            if (!v.contains("cover")) {
+                return at.invalid("'sea_level' has no 'cover'", hint);
+            }
+            auto p = pair_of(at, v["cover"], "sea_level.cover");
+            if (!p) {
+                return std::unexpected(p.error());
+            }
+            if (!((*p)[0] >= 0.0 && (*p)[0] <= (*p)[1] && (*p)[1] <= 1.0)) {
+                return at.invalid("'sea_level.cover' must be [lo, hi] with 0 <= lo <= hi <= 1", hint);
+            }
+            sea.cover = *p;
+            if (v.contains("frozen")) {
+                if (!v["frozen"].is_boolean()) {
+                    return at.invalid("'sea_level.frozen' must be true or false", hint);
+                }
+                sea.frozen = v["frozen"].get<bool>();
+            }
+        } else {
+            return at.invalid("'sea_level' must be a number, an object or null", hint);
+        }
+        t.sea_level = sea;
     }
     for (const auto& [key, into] :
          {std::pair<std::string_view, std::vector<FeatureSpec>*>{"features", &t.features}, {"finish", &t.finish}}) {

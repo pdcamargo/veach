@@ -155,7 +155,12 @@ Result<> make_terrain(World& world, UniverseWorld& u, const RealizedBody& b, con
     u.planets_[b.index] = planet;
     // The body's sea, when its planet type has a sea level (ocean.hpp): the mask from this terrain.
     u.oceans_.erase(b.index);
-    if (planet != nullptr && planet->type().sea_level) {
+    if (planet != nullptr && planet->sea_level_m() && planet->sea_frozen()) {
+        log::info("space", "{}: sea level {:.1f} m above the radius, frozen (no liquid sea){}", b.name,
+                  *planet->sea_level_m(),
+                  planet->sea_cover() ? std::format(", drawn to cover {:.1f} %", 100.0 * *planet->sea_cover()) : "");
+    }
+    if (planet != nullptr && planet->sea_level_m() && !planet->sea_frozen()) {
         const auto wind = u.winds_.find(b.index);
         auto ocean = body_ocean(u.system_, b, *planet, wind != u.winds_.end() ? wind->second : nullptr,
                                 {.tide_multiplier = u.tide_multiplier_}, services(world).find<JobSystem>());
@@ -169,13 +174,15 @@ Result<> make_terrain(World& world, UniverseWorld& u, const RealizedBody& b, con
                            : static_cast<double>(
                                  ground[static_cast<std::size_t>(p * static_cast<double>(ground.size() - 1))]);
             };
-            log::info("space",
-                      "{}: sea level {:.1f} m above the radius, ocean {:.1f} % of the surface ({} cells), {} basin "
-                      "cells stay dry; the ground's 10th, 50th and 90th percentiles {:.0f}, {:.0f}, {:.0f} m above sea "
-                      "level; mask {:016x}",
-                      b.name, ocean->desc().radius_m - b.radius,
-                      100.0 * mask.ocean_cells / static_cast<double>(mask.kind.size()), mask.ocean_cells,
-                      mask.basin_cells, percentile(0.1), percentile(0.5), percentile(0.9), mask.hash());
+            log::info(
+                "space",
+                "{}: sea level {:.1f} m above the radius{}, ocean {:.1f} % of the surface ({} cells), {} basin "
+                "cells stay dry; the ground's 10th, 50th and 90th percentiles {:.0f}, {:.0f}, {:.0f} m above sea "
+                "level; mask {:016x}",
+                b.name, ocean->desc().radius_m - b.radius,
+                planet->sea_cover() ? std::format(" (drawn to cover {:.1f} %)", 100.0 * *planet->sea_cover()) : "",
+                100.0 * mask.ocean_cells / static_cast<double>(mask.kind.size()), mask.ocean_cells, mask.basin_cells,
+                percentile(0.1), percentile(0.5), percentile(0.9), mask.hash());
             // A few coasts (an ocean cell beside land) for the planet lab's camera, at debug level.
             int coasts = 0;
             for (std::size_t c = 0; c < mask.kind.size() && coasts < 4; c += 997) {

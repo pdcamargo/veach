@@ -33,12 +33,12 @@ double physical_mass(const StarSystem& s, std::uint32_t index) {
 
 }  // namespace
 
-std::optional<double> sea_level_radius(const RealizedBody& body, const PlanetTypeSpec& type) {
-    if (!type.sea_level) {
+std::optional<double> sea_level_radius(const RealizedBody& body, const PlanetTerrain& terrain) {
+    const std::optional<double> above = terrain.sea_level_m();
+    if (!above) {
         return std::nullopt;
     }
-    // biome_terrain.cpp's relief: what altitude fractions are of.
-    return body.radius + *type.sea_level * std::max(body.relief, 1.0);
+    return body.radius + *above;
 }
 
 OrbitalTide::OrbitalTide(std::shared_ptr<const StarSystem> system, std::uint32_t body, double multiplier)
@@ -98,8 +98,8 @@ std::shared_ptr<const water::Ocean> body_ocean(const std::shared_ptr<const StarS
                                                const RealizedBody& body, const PlanetTerrain& terrain,
                                                std::shared_ptr<const water::WindField> wind,
                                                const SeaSettings& settings, JobSystem* jobs) {
-    const std::optional<double> radius = sea_level_radius(body, terrain.type());
-    if (!radius) {
+    const std::optional<double> radius = sea_level_radius(body, terrain);
+    if (!radius || terrain.sea_frozen()) {
         return nullptr;
     }
     water::OceanDesc d;

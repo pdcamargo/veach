@@ -164,9 +164,35 @@
       "type": "integer"
     },
     "sea_level": {
-      "type": [
-        "number",
-        "null"
+      "oneOf": [
+        {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "cover": {
+              "items": {
+                "maximum": 1,
+                "minimum": 0,
+                "type": "number"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "frozen": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "cover"
+          ],
+          "type": "object"
+        }
       ]
     },
     "veach_planet": {

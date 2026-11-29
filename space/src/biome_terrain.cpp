@@ -11,6 +11,7 @@
 #include <veach/core/suggest.hpp>
 #include <veach/procgen/sandbox.hpp>
 #include <veach/space/realization.hpp>
+#include <veach/water/ocean.hpp>
 
 #include <algorithm>
 #include <bit>
@@ -163,6 +164,7 @@ bool restricts(const TerrainWindow& w) {
 struct Ctx {
     double relief = 1.0;        ///< m, realized
     double relief_scale = 1.0;  ///< s_p^relief_exponent: planet_m heights to meters
+    double sea_m = 0.0;         ///< the sea level above the radius (0 without a sea, and for planet features)
     std::string where;          ///< for errors: "<file> (<owner>) feature '<id>'"
 };
 
@@ -717,7 +719,14 @@ Result<Lowered> lower_feature(Builder& g, const Ctx& ctx, const FeatureSpec& f, 
         return Lowered{g.add(s + "sum", base, delta), delta, {}};
     }
     if (f.kind == "space:flats@1") {
-        VEACH_TRY(level, height(ctx, params, "level", {{"relief", 0.0}}));
+        // A level may also be an altitude, {"altitude": f}: f × relief above the sea level (ADR 0112), so beaches
+        // and frozen seas follow each body's sea.
+        const bool at_altitude = params.contains("level") && params["level"].is_object() &&
+                                 params["level"].size() == 1 && params["level"].contains("altitude") &&
+                                 params["level"]["altitude"].is_number();
+        VEACH_TRY(level, at_altitude
+                             ? Result<double>(ctx.sea_m + params["level"]["altitude"].get<double>() * ctx.relief)
+                             : height(ctx, params, "level", {{"relief", 0.0}}));
         VEACH_TRY(strength, number(ctx, params, "strength", 0.7, 0.0, 1.0));
         VEACH_TRY(reach, height(ctx, params, "reach", {{"relief", 0.1}}));
         // strength × (level - height), toward the level, by at most `reach` (which keeps the range, and so the
@@ -893,6 +902,59 @@ TerrainWindow scaled(const TerrainWindow& w, float k) {
     return {s(w.lo0), s(w.lo1), s(w.hi0), s(w.hi1)};
 }
 
+TerrainWindow offset(const TerrainWindow& w, float d) {
+    const auto o = [d](float v) {
+        return v == big || v == -big ? v : v + d;
+    };
+    return {o(w.lo0), o(w.lo1), o(w.hi0), o(w.hi1)};
+}
+
+/// The level under which `cover` of the sphere's area lies: the planet features' height `base` evaluated at the
+/// centers of 32 × 32 equal-angle cells per cube face, each weighted by its solid angle (canonical: + - * / and a
+/// sort with the cell index breaking ties).
+double sea_level_for_cover(const procgen::FieldProgram& base, double radius, double cover) {
+    const std::vector<math::dvec3> directions = water::ocean_mask_directions(32);
+    const procgen::Lattice lattice{.spacing_m = 0.5, .origin_m = {0.0, 0.0, 0.0}};
+    std::vector<procgen::LatticePoint> points;
+    std::vector<double> weights;
+    points.reserve(directions.size());
+    weights.reserve(directions.size());
+    double total = 0.0;
+    for (const math::dvec3& d : directions) {
+        const math::dvec3 p = d * radius;
+        points.push_back({static_cast<std::int64_t>(std::floor(p.x / 0.5 + 0.5)),
+                          static_cast<std::int64_t>(std::floor(p.y / 0.5 + 0.5)),
+                          static_cast<std::int64_t>(std::floor(p.z / 0.5 + 0.5))});
+        // dΩ = (1 + u²)(1 + v²) / (1 + u² + v²)^(3/2) dα dβ for the face's u = tan α, v = tan β; on the unit
+        // sphere (1 + u² + v²)^(-1/2) is the major component.
+        const double ax = std::fabs(d.x), ay = std::fabs(d.y), az = std::fabs(d.z);
+        const double major = std::max({ax, ay, az});
+        const double u = (ax == major ? ay : ax) / major;
+        const double v = (az == major ? ay : az) / major;
+        const double w = (1.0 + u * u) * (1.0 + v * v) * major * major * major;
+        weights.push_back(w);
+        total += w;
+    }
+    std::vector<float> heights(points.size());
+    procgen::evaluate(base, lattice, points, heights);
+    std::vector<std::uint32_t> order(points.size());
+    for (std::size_t i = 0; i < order.size(); ++i) {
+        order[i] = static_cast<std::uint32_t>(i);
+    }
+    std::ranges::sort(order, [&](std::uint32_t x, std::uint32_t y) {
+        return heights[x] != heights[y] ? heights[x] < heights[y] : x < y;
+    });
+    const double target = cover * total;
+    double below = 0.0;
+    for (const std::uint32_t i : order) {
+        below += weights[i];
+        if (below >= target) {
+            return heights[i];
+        }
+    }
+    return heights[order.back()];
+}
+
 }  // namespace
 
 std::span<const FeatureKindInfo> feature_kinds() {
@@ -919,6 +981,7 @@ struct PlanetTerrain::Impl {
     std::string body_name;
     double mean_c = 0.0;
     double radius = 0.0;
+    double sea_m = 0.0;  ///< altitude 0 (the surface rules see meters above the radius)
 };
 
 Result<std::shared_ptr<const PlanetTerrain>> planet_terrain(const StarSystem& system, const RealizedBody& body,
@@ -1044,6 +1107,41 @@ Result<std::shared_ptr<const PlanetTerrain>> planet_terrain(const StarSystem& sy
     }
     const std::string h0 = h;
 
+    // The sea level (ADR 0112): a fixed fraction of the relief, or the level under which the body's drawn share of
+    // the sphere lies (the planet features' height, which altitude is measured from: the biomes come after).
+    double sea_m = 0.0;
+    if (type->sea_level) {
+        const SeaLevelSpec& sea = *type->sea_level;
+        if (sea.cover) {
+            const std::uint64_t key = hash(body.terrain_seed, hash_id("space:sea_cover"));
+            const double u = 0.5 * (unit_double(hash(key, 0)) + unit_double(hash(key, 1)));
+            const double cover = (*sea.cover)[0] + ((*sea.cover)[1] - (*sea.cover)[0]) * u;
+            const json base_graph = {
+                {"veach_graph", 1},
+                {"id", "sea level"},
+                {"inputs", {{"p", "p_planet"}, {"q", "p_local"}, {"ps", "sphere_planet"}, {"qs", "sphere_local"}}},
+                {"nodes", g.nodes},
+                {"outputs", {{"base", h0}}}};
+            auto graph = procgen::parse_field_graph(base_graph.dump(), std::format("{} sea level", type->id));
+            if (!graph) {
+                return std::unexpected(graph.error());
+            }
+            auto program = procgen::compile(*graph, {.seed = body.terrain_seed,
+                                                     .radius_planet_m = body.radius / system.scale.s_p,
+                                                     .planet_m_per_m = 1.0 / system.scale.s_p});
+            if (!program) {
+                return std::unexpected(program.error());
+            }
+            sea_m = sea_level_for_cover(*program, body.radius, cover);
+            out->sea_cover_ = cover;
+        } else {
+            sea_m = sea.fraction.value_or(0.0) * relief;
+        }
+        out->sea_level_m_ = sea_m;
+    }
+    ctx.sea_m = sea_m;
+    impl->sea_m = sea_m;
+
     // The climate from the planet features' height (latitude: the spin axis is +Y).
     const ClimateSpec& c = type->climate;
     double mean_c = detail::mean_temperature_k(system, body) - 273.15 + c.greenhouse_k;
@@ -1052,7 +1150,7 @@ Result<std::shared_ptr<const PlanetTerrain>> planet_terrain(const StarSystem& sy
     }
     impl->mean_c = mean_c;
     g.mul("climate/lat2", g.lat, g.lat);
-    const std::string altitude = g.remap("climate/altitude", h0, 0.0, relief, 0.0, 1.0);
+    const std::string altitude = g.remap("climate/altitude", h0, sea_m, sea_m + relief, 0.0, 1.0);
     g.clamp("climate/alt", altitude, -0.3, 1.5);
     g.fbm("climate/wet", "p", {{"planet_m", 1800000}}, 4);
     g.fbm("climate/wet_fine", "p", {{"planet_m", 220000}}, 3, 0.5, 0.35);
@@ -1350,8 +1448,9 @@ Result<TerrainSurfaceDesc> PlanetTerrain::surface(const TerrainLayerLibrary& lib
                 it = slots.end() - 1;
             }
             for (TerrainRule r : s.rules) {
-                r.altitude = scaled(r.altitude, static_cast<float>(m.relief));
-                r.altitude = intersect(r.altitude, scaled(b.envelope.altitude, static_cast<float>(m.relief)));
+                r.altitude = offset(scaled(r.altitude, static_cast<float>(m.relief)), static_cast<float>(m.sea_m));
+                r.altitude = intersect(r.altitude, offset(scaled(b.envelope.altitude, static_cast<float>(m.relief)),
+                                                          static_cast<float>(m.sea_m)));
                 r.field0 = intersect(r.field0, b.envelope.temperature);
                 r.field1 = intersect(r.field1, b.envelope.moisture);
                 it->rules.push_back(r);

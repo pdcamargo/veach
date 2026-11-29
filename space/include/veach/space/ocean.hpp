@@ -21,6 +21,7 @@
 #include <veach/space/realization.hpp>
 #include <veach/water/ocean.hpp>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -98,6 +99,10 @@ public:
                 const math::dvec3& camera_body_fixed, JobSystem* jobs, render::OceanFrame& frame);
 
     static constexpr std::array<double, render::ocean_shore_levels> extents_m{1024.0, 16384.0};
+    /// A bake runs in the background (a loading screen waits for it, ADR 0127).
+    [[nodiscard]] bool baking() const {
+        return std::ranges::any_of(levels_, [](const Level& l) { return l.pending != nullptr; });
+    }
 
 private:
     struct Bake {

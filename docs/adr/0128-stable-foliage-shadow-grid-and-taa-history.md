@@ -1,4 +1,4 @@
-# 0127: Stable foliage: the shadow texel grid anchored near the camera, TAA history kept for still and thin surfaces
+# 0128: Stable foliage: the shadow texel grid anchored near the camera, TAA history kept for still and thin surfaces
 
 Date: 2026-11-29
 
@@ -6,7 +6,7 @@ Date: 2026-11-29
 
 Accepted. Amends [0095](0095-sun-shadows.md) (where a cascade's texel grid is fixed) and
 [0097](0097-temporal-aa-as-built.md) (decisions 2 and 3: when history is rejected, how it is clipped). Backlog
-VCH-197; specs: [sun shadows](../specs/sun-shadows/spec.md) (`shadows.AC10`), [temporal AA](../specs/temporal-aa/spec.md)
+VCH-199; specs: [sun shadows](../specs/sun-shadows/spec.md) (`shadows.AC10`), [temporal AA](../specs/temporal-aa/spec.md)
 (`taa.AC6`); images: [render scale findings](../research/spikes/render-scale/README.md#the-blinking-dots).
 
 ## Context

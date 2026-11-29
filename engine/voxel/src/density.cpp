@@ -89,6 +89,12 @@ Result<std::shared_ptr<const ProgramDensity>> ProgramDensity::make(procgen::Fiel
                           std::format("classify_depth is {}; it must be 0 to 7", settings.classify_depth),
                           "6 is the default: half-cell pieces at the box's level.");
     }
+    if (settings.classify_budget < 0) {
+        return make_error(
+            ErrorCode::voxel_density_invalid,
+            std::format("classify_budget is {}; it must be 0 (no limit) or more", settings.classify_budget),
+            "0 (no limit) is the default.");
+    }
     auto made = std::make_shared<ProgramDensity>(std::move(program), std::move(settings),
                                                  static_cast<std::size_t>(density), material);
     made->cave_index_ = cave;
@@ -284,17 +290,44 @@ BoxClass ProgramDensity::classify_shallow(const LatticeBox& box) const {
     return classify_to(box, std::min(settings_.classify_depth, 1));
 }
 
+namespace {
+
+/// ProgramDensitySettings::classify_budget as a count (0: no limit).
+std::int64_t budget_of(int budget) {
+    return budget > 0 ? budget : std::numeric_limits<std::int64_t>::max();
+}
+
+}  // namespace
+
 BoxClass ProgramDensity::classify_to(const LatticeBox& box, int depth) const {
     std::array<std::int64_t, 3> lo{}, hi{};
     for (std::size_t a = 0; a < 3; ++a) {
         lo[a] = box.lo[a] * fine;
         hi[a] = box.hi[a] * fine;
     }
-    return classify_fine(lo, hi, depth);
+    procgen::RangeCache cache;  // one global pass and one per box size for the whole recursion
+    if (!settings_.specialize || depth == 0) {
+        std::int64_t left = budget_of(settings_.classify_budget);
+        return classify_fine(lo, hi, depth, program_, cache, left);
+    }
+    // The program as this box sees it (VCH-168): the recursion evaluates only what can matter inside it.
+    const std::array<std::int64_t, 3> c = center_of(lo, hi);
+    double r2 = 0.0;
+    for (std::size_t a = 0; a < 3; ++a) {
+        const double r = static_cast<double>(std::max(c[a] - lo[a], hi[a] - c[a])) * (lod0_cell_meters / fine);
+        r2 += r * r;
+    }
+    const procgen::FieldProgram local = procgen::specialize(program_, fine_lattice, {c[0], c[1], c[2]}, std::sqrt(r2));
+    std::int64_t left = budget_of(settings_.classify_budget);
+    return classify_fine(lo, hi, depth, local, cache, left);
 }
 
 BoxClass ProgramDensity::classify_fine(const std::array<std::int64_t, 3>& lo, const std::array<std::int64_t, 3>& hi,
-                                       int depth) const {
+                                       int depth, const procgen::FieldProgram& program, procgen::RangeCache& cache,
+                                       std::int64_t& left) const {
+    if (--left < 0) {
+        return BoxClass::surface;  // out of budget: only sampling can tell
+    }
     constexpr double unit = lod0_cell_meters / static_cast<double>(fine);
     std::array<double, 3> mlo{}, mhi{};
     for (std::size_t a = 0; a < 3; ++a) {
@@ -310,7 +343,7 @@ BoxClass ProgramDensity::classify_fine(const std::array<std::int64_t, 3>& lo, co
         r2 += r * r;
     }
     const std::vector<procgen::FieldRange> ranges =
-        procgen::lattice_range(program_, fine_lattice, {c[0], c[1], c[2]}, std::sqrt(r2));
+        procgen::lattice_range(program, fine_lattice, {c[0], c[1], c[2]}, std::sqrt(r2), cache);
     const procgen::FieldRange& v = ranges[density_index_];
     const Range shape = shape_range(mlo, mhi);
     const double s = settings_.density_scale;
@@ -349,7 +382,7 @@ BoxClass ProgramDensity::classify_fine(const std::array<std::int64_t, 3>& lo, co
             clo[a] = upper ? c[a] : lo[a];
             chi[a] = upper ? hi[a] : c[a];
         }
-        const BoxClass cc = classify_fine(clo, chi, depth - 1);
+        const BoxClass cc = classify_fine(clo, chi, depth - 1, program, cache, left);
         if (cc == BoxClass::surface) {
             return cc;
         }

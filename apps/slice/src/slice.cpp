@@ -150,6 +150,22 @@ class Game {
 public:
     [[nodiscard]] bool started() const { return started_; }
 
+    /// A loading check: the LoadingScreen waits until the colliders the last step asked for (under the craft and the
+    /// pilot) are meshed. None asked (in orbit, in flight): ready.
+    [[nodiscard]] veach::LoadingProgress collider_progress() const {
+        veach::LoadingProgress p;
+        if (!started_ || terrain_ == nullptr || last_probes_.empty()) {
+            return p;
+        }
+        const auto [needed, ready] = terrain_->colliders_ready(last_probes_);
+        p.ready = ready >= needed;
+        p.fraction = needed > 0 ? static_cast<double>(ready) / static_cast<double>(needed) : 1.0;
+        if (!p.ready) {
+            p.detail = std::format("{} / {} pieces", ready, needed);
+        }
+        return p;
+    }
+
     /// Builds the scene once the universe is realized: the landing site, the physics scenes, the craft in orbit.
     void start(veach::World world, const Slice& options) {
         auto& u = veach::services(world).get<vs::UniverseWorld>();
@@ -273,7 +289,7 @@ public:
         craft_entity_.set(vs::Boardable{.occupied = true});
         pilot_entity_ = world.entity("pilot");
         camera_ = world.entity("camera").child_of(inertial_).set(veach::Camera{.near_plane = 0.3f, .active = true});
-        // Dynamic resolution (ADR 0128): hold 60 fps of GPU time, from 75% of the output, between 50% and 100%
+        // Dynamic resolution (ADR 0129): hold 60 fps of GPU time, from 75% of the output, between 50% and 100%
         // (75% at most on a 2x Retina window: RenderScale::max_pixels_per_point).
         if (!camera_.has<veach::RenderScale>()) {
             camera_.set(veach::RenderScale{.mode = veach::RenderScaleMode::dynamic,
@@ -299,6 +315,16 @@ public:
             }
         }
         write_entities(world);
+        // A window shows the loading screen until the ground around the site is in (ADR 0127): the craft is held on
+        // the spot meanwhile. Headless runs stream synchronously and never show it (their hashes are unchanged).
+        const veach::Platform* platform = veach::services(world).find<veach::Platform>();
+        if (platform != nullptr && platform->backend() != veach::PlatformBackend::headless) {
+            const vs::UniverseWorld::LocalSun here = u.local_sun(home_->index, site_, u.tick());
+            veach::begin_loading(world, std::format("VEACH  -  the first slice\n\n{} {:.1f}°{} {:.1f}°{}",
+                                                    on_ground ? "Landing at" : "Into orbit over",
+                                                    std::abs(here.latitude / deg), here.latitude >= 0.0 ? "N" : "S",
+                                                    std::abs(here.longitude / deg), here.longitude >= 0.0 ? "E" : "W"));
+        }
         const vs::UniverseWorld::LocalSun sun = u.local_sun(home_->index, site_, u.tick());
         veach::log::info("slice",
                          "landing site on {} at {:.3f}°{} {:.3f}°{}, ground {:.1f} m above the radius, local solar "
@@ -1151,6 +1177,7 @@ private:
         const vx::ColliderStats s =
             terrain_->update_colliders(probes, static_cast<std::uint64_t>(physics_->tick()), jobs);
         collider_installs_ += s.installed;
+        last_probes_ = std::move(probes);
     }
 
     // ---- Input -----------------------------------------------------------------------------------------------
@@ -2256,6 +2283,7 @@ private:
     std::int64_t steps_ = 0;
     std::int64_t start_tick_ = 0;
     std::uint32_t handoffs_ = 0, recenters_ = 0, collider_installs_ = 0;
+    std::vector<vx::ColliderProbe> last_probes_;  ///< what the last step's colliders were asked for (a loading check)
     std::string last_mode_;
 
     veach::Entity craft_entity_, pilot_entity_, camera_;
@@ -2412,6 +2440,16 @@ SliceModule::SliceModule(veach::World& world) {
     }
 
     auto game = std::make_shared<Game>();
+    // In a window, a loading screen from the first frame: the planet's genesis, then the ground around the site (the
+    // start re-arms it once the site is known). Headless runs never get one.
+    auto* registry = veach::find_services(world);
+    const veach::Platform* platform = registry != nullptr ? registry->find<veach::Platform>() : nullptr;
+    if (platform != nullptr && platform->backend() != veach::PlatformBackend::headless) {
+        veach::begin_loading(world, "VEACH  -  the first slice");
+    }
+    if (auto* checks = registry != nullptr ? registry->find<veach::LoadingChecks>() : nullptr) {
+        checks->add("slice colliders", "Landing pad", [game](veach::World&) { return game->collider_progress(); });
+    }
     // The slice lives on an entity named "slice", made here if the script did not set Slice: immediate(), it creates
     // entities and physics scenes.
     world.system("SliceStep").kind<veach::phase::Simulation>().immediate().run([game](veach::Iter& it) {

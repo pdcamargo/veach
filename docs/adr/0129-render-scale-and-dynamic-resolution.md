@@ -1,4 +1,4 @@
-# 0128: Render scale with temporal upsampling, and dynamic resolution
+# 0129: Render scale with temporal upsampling, and dynamic resolution
 
 Date: 2026-11-29
 
@@ -8,7 +8,7 @@ Accepted. Supersedes the "native resolution, always; no TAAU" part of
 [0061](0061-temporal-accumulation-no-upscaling.md) (its no to MetalFX, FSR, DLSS, XeSS and ML reconstruction stands).
 Amends [0097](0097-temporal-aa-as-built.md) (the resolve upsamples) and [0064](0064-quality-presets.md) (a render
 scale exists, temporal, on every preset). Spec: [render scale](../specs/render-scale/spec.md); findings:
-[render scale](../research/spikes/render-scale/README.md). Backlog VCH-198, from VCH-195.
+[render scale](../research/spikes/render-scale/README.md). Backlog VCH-200, from VCH-195.
 
 ## Context
 
@@ -34,7 +34,7 @@ frame's samples, which a spatial upsample cannot.
    floor(center x scale + jitter); this frame's value is the 3x3 samples around it weighed by their distance from the
    pixel's center in output pixels (Blackman-Harris's Gaussian fit, as UE4's TAAU), and it enters the history weighed
    by how near the nearest sample lands (its kernel weight), so detail between the two resolutions builds up over the
-   jitter. Neighborhood clipping, rejection and the history (at the output's size) are ADR 0097's and 0127's. The
+   jitter. Neighborhood clipping, rejection and the history (at the output's size) are ADR 0097's and 0128's. The
    resolve also writes the nearest sample's depth at the output's size, for the clouds' composite. Shading scales its
    texture gradients by the render scale (a mip bias of log2(scale)) so textures are filtered for output pixels.
    At scale 1 the resolve is the native one, unchanged (the temporal golden passes).

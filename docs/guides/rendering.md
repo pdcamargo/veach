@@ -357,11 +357,11 @@ renders the goldens with it on WARP, so non-portable Slang fails CI either way.
      by frame) for culling, the visibility pass and shading only; `RenderView`'s matrices stay unjittered, and motion
      vectors leave the jitter out. Each pixel blends with its history, reprojected, clipped to its neighborhood, and
      dropped where another surface (by `InstanceRecord::id` and depth) was there, unless this one is in front of it or
-     neither moved (thin foliage the jitter samples in turn keeps its history, ADR 0127); the displayed image is sharpened a
+     neither moved (thin foliage the jitter samples in turn keeps its history, ADR 0128); the displayed image is sharpened a
      little where it moves. A camera turns it off with `AntiAliasing { temporal = false }`, every camera with
      `VEACH_DISABLE_TAA=1`. A feature that reconstructs positions from `depth` uses
      `render::jittered_view_projection(view.view_projection, view.jitter, width, height)`.
-     **Render scale** ([spec](../specs/render-scale/spec.md), [ADR 0128](../adr/0128-render-scale-and-dynamic-resolution.md)):
+     **Render scale** ([spec](../specs/render-scale/spec.md), [ADR 0129](../adr/0129-render-scale-and-dynamic-resolution.md)):
      a camera's `RenderScale { mode, scale, min_scale, max_scale, target_ms, max_pixels_per_point }` shades
      everything before the resolve at `RenderView::render_width` x `render_height` (the jitter is in those pixels) and
      the resolve upsamples to the output with its history; the passes after it and the overlays run at the output's
@@ -393,7 +393,7 @@ renders the goldens with it on WARP, so non-portable Slang fails CI either way.
   how many cascades (`cascades`, 1 to 4, each a quarter of the next) and their size (`resolution`, default 2048).
   Each cascade is the bounding sphere of its slice of the frustum, snapped to its texels in the render frame,
   on a grid anchored at the render origin rounded to 256 m (no shimmer as the camera moves, render space changes cell
-  or the sun turns with a planet, [ADR 0127](../adr/0127-stable-foliage-shadow-grid-and-taa-history.md)), culled by `gpu_cull.slang` with `cull_shadow_view` (no
+  or the sun turns with a planet, [ADR 0128](../adr/0128-stable-foliage-shadow-grid-and-taa-history.md)), culled by `gpu_cull.slang` with `cull_shadow_view` (no
   normal cones; casters must be big enough and their shadow must reach the camera's slice) into its own draw lists,
   and drawn depth-only into a layer of one `depth32_float` 2D array (`shadow_vs_opaque`, `shadow_vs`,
   `shadow_fs_masked` in `realtime_visibility.slang`). Culling also drops casters that shadow none of this frame's

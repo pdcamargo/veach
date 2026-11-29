@@ -146,7 +146,7 @@ struct RenderView {
     math::vec2 jitter{0.0f};  ///< internal pixels (+x right, +y down), within half a pixel of the center; 0 without TAA
     /// The camera's RenderScale (or the defaults). Renderer::render resolves it into `render_scale`, `render_width` and
     /// `render_height` before features record: the internal resolution the real-time renderer shades at, upsampled to
-    /// width x height by temporal AA (ADR 0128). Without temporal AA or with photo mode it is the output's.
+    /// width x height by temporal AA (ADR 0129). Without temporal AA or with photo mode it is the output's.
     RenderScale render_scale_settings;
     float render_scale = 1.0f;
     std::uint32_t render_width = 0;  ///< 0 until resolved: then width
@@ -165,7 +165,7 @@ struct RenderView {
 /// a pixel. Indexed by the frame counter, never by time, so a recording replays to the same images.
 [[nodiscard]] math::vec2 taa_jitter(std::uint64_t frame, std::uint32_t period = 8);
 /// The jitter sequence's length at a render scale: 8 at native resolution, 16 below it (each output pixel needs more
-/// sample positions when fewer pixels are shaded, ADR 0128).
+/// sample positions when fewer pixels are shaded, ADR 0129).
 [[nodiscard]] std::uint32_t taa_jitter_period(float render_scale);
 
 /// The internal resolution at `scale` of a width x height output: each side rounded to the nearest pixel, at least 1
@@ -176,7 +176,7 @@ struct RenderView {
 /// (dynamic) or 1, capped at max_pixels_per_point / pixels_per_point, never below the lowest.
 [[nodiscard]] float render_scale_cap(const RenderScale& settings, float pixels_per_point);
 
-/// Dynamic resolution's controller (ADR 0128), one per camera, fed the GPU time of each finished frame. After a change
+/// Dynamic resolution's controller (ADR 0129), one per camera, fed the GPU time of each finished frame. After a change
 /// it discards the samples of frames still in flight, then takes the median of the next few; over the target it steps
 /// down, under 80% of it it steps up (more slowly), in between it holds. A step aims at 92% of the target assuming the
 /// GPU time follows the pixel count, at most 10% down or 5% up, quantized to 2.5%.
@@ -549,7 +549,7 @@ public:
     [[nodiscard]] const std::string& last_graph() const { return last_graph_; }
     /// Milliseconds the last render() spent blocked on the GPU: a free frame slot and the next drawable.
     [[nodiscard]] double last_wait_ms() const { return last_wait_ms_; }
-    /// The primary view's render scale in the last render() (RenderScale, ADR 0128).
+    /// The primary view's render scale in the last render() (RenderScale, ADR 0129).
     [[nodiscard]] const RenderScaleStatus& render_scale_status() const { return render_scale_status_; }
 
 private:

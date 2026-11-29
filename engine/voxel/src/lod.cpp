@@ -221,6 +221,7 @@ std::vector<ChunkSlot> LodSelector::select(std::span<const std::array<double, 3>
     // Deferring: a node whose children are not classified yet stays a leaf this time, and they go to the next
     // prefetch; the selection reaches the same one a few updates later, without the caller waiting on classification.
     bool waited = false;
+    std::uint32_t waits = 0;
     const auto wait = [&](const ChunkKey& k) {
         if (!defer) {
             return false;
@@ -236,6 +237,7 @@ std::vector<ChunkSlot> LodSelector::select(std::span<const std::array<double, 3>
             }
         }
         waited = waited || unknown;
+        waits += unknown ? 1 : 0;
         return unknown;
     };
     interior_.clear();
@@ -262,6 +264,7 @@ std::vector<ChunkSlot> LodSelector::select(std::span<const std::array<double, 3>
     std::ranges::sort(out);
     // Hysteresis makes a selection depend on the one before: only a fixed point may be returned again.
     reusable_ = !waited && interior_ == was_interior_;
+    last_waits_ = waits;
     was_interior_ = interior_;
     last_viewers_.assign(viewers.begin(), viewers.end());
     last_lambda_ = lambda;

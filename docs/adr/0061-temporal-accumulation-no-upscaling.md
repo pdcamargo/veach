@@ -5,7 +5,7 @@ Date: 2026-11-27
 ## Status
 
 Accepted. "Native resolution, always" (no temporal upsampling) is superseded by
-[0128](0128-render-scale-and-dynamic-resolution.md); the rest stands.
+[0129](0129-render-scale-and-dynamic-resolution.md); the rest stands.
 
 ## Context
 

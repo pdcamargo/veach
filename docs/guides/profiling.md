@@ -126,3 +126,13 @@ tools/scripts/slice_bench.py                                  # headless, build/
 tools/scripts/slice_bench.py --window --scenes flight,coast   # windowed (2560x1440, paced by the display)
 tools/scripts/slice_bench.py --report --out build/slice-bench # summarize CSVs again
 ```
+
+## Time to playable (loading screens)
+
+A loading screen ([spec](../specs/loading-screen/spec.md)) logs what it waits for every 2 s and `ready in <s>` when it
+is done. `VEACH_LOADING_QUIT=n` quits once the nth loading screen has faded out, and `VEACH_LOADING_SHOTS=dir` writes
+the screen 2 s in (`loading-<n>.png`) and the first frame after it (`ready-<n>.png`): together, one windowed run per
+bookmark measures its time to playable and shows what the player sees then. `VEACH_TERRAIN_TRACE=1` logs every
+terrain body's streaming numbers twice a second (target, drawn, missing and deferred chunks, the classification
+prefetch, the CPU time spent sampling and meshing). The cold start of a bookmark is the same run with
+`apps/slice/.veach/cache` removed. Findings: [loading](../research/spikes/loading/README.md).

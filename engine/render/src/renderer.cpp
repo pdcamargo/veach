@@ -1089,8 +1089,16 @@ RenderModule::RenderModule(World& world) {
         .member(&ScreenText::opacity, "opacity")
         .member(&ScreenText::background, "background")
         .member(&ScreenText::visible, "visible")
+        .member(&ScreenText::layer, "layer")
         .add<Scriptable>()
         .add<DisplayOnly>();  // a HUD's text may carry the frame time: never part of the replayed state
+    world.component<ScreenFill>()
+        .member(&ScreenFill::color, "color")
+        .member(&ScreenFill::opacity, "opacity")
+        .member(&ScreenFill::layer, "layer")
+        .member(&ScreenFill::visible, "visible")
+        .add<Scriptable>()
+        .add<DisplayOnly>();
     Services* registry = find_services(world);  // none in a bare world (tests that drive a Renderer by hand)
     if (auto* renderer = registry != nullptr ? registry->find<Renderer>() : nullptr) {
         renderer->add_extractor("screen_text", extract_screen_text);

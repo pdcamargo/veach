@@ -11,6 +11,9 @@
 #include <veach/core/jobs.hpp>
 #include <veach/ecs/frames.hpp>
 #include <veach/physics/module.hpp>
+#include <veach/platform/clock.hpp>
+#include <veach/platform/platform.hpp>
+#include <veach/runtime/loading.hpp>
 #include <veach/runtime/scatter.hpp>
 #include <veach/runtime/terrain.hpp>
 #include <veach/space/atmosphere.hpp>
@@ -129,8 +132,26 @@ std::shared_ptr<const BiomeCatalog> catalog_of(const World& world) {
     return builtin;
 }
 
+/// The options with the world's jobs and the project's erosion cache (ADR 0118) filled in.
+TerrainOptions with_world(const World& world, const TerrainOptions& options) {
+    // Erosion regions (ADR 0118) run on the world's jobs and are cached in the project's generated-data cache:
+    // generated once per seed and generator version, read back on every later run.
+    TerrainOptions with = options;
+    if (with.jobs == nullptr) {
+        with.jobs = services(world).find<JobSystem>();
+    }
+    if (with.erosion_cache.empty()) {
+        if (const auto* assets = services(world).find<AssetServer>()) {
+            with.erosion_cache = assets->root() / ".veach" / "cache" / "erosion";
+        }
+    }
+    return with;
+}
+
 /// A body's terrain (legacy graphs or its biomes), its TerrainBody, and its surface when there is a renderer.
-Result<> make_terrain(World& world, UniverseWorld& u, const RealizedBody& b, const TerrainOptions& options) {
+/// `generated`: its planet terrain generated already (genesis on jobs), else it is generated here.
+Result<> make_terrain(World& world, UniverseWorld& u, const RealizedBody& b, const TerrainOptions& options,
+                      std::shared_ptr<const PlanetTerrain> generated = nullptr) {
     const StarSystem& system = u.system();
     std::shared_ptr<const voxel::ProgramDensity> density;
     std::shared_ptr<const PlanetTerrain> planet;
@@ -146,22 +167,15 @@ Result<> make_terrain(World& world, UniverseWorld& u, const RealizedBody& b, con
             return make_error(ErrorCode::biome_invalid, "the built-in biomes did not load",
                               "this is a toolbox bug: the log has the built-in catalog's error");
         }
-        // Erosion regions (ADR 0118) run on the world's jobs and are cached in the project's generated-data cache:
-        // generated once per seed and generator version, read back on every later run.
-        TerrainOptions with = options;
-        if (with.jobs == nullptr) {
-            with.jobs = services(world).find<JobSystem>();
-        }
-        if (with.erosion_cache.empty()) {
-            if (const auto* assets = services(world).find<AssetServer>()) {
-                with.erosion_cache = assets->root() / ".veach" / "cache" / "erosion";
+        if (generated != nullptr) {
+            planet = std::move(generated);
+        } else {
+            auto made = planet_terrain(system, b, *catalog, with_world(world, options));
+            if (!made) {
+                return std::unexpected(made.error());
             }
+            planet = *made;
         }
-        auto made = planet_terrain(system, b, *catalog, with);
-        if (!made) {
-            return std::unexpected(made.error());
-        }
-        planet = *made;
         density = planet->density();
     }
     TerrainLook look;
@@ -263,6 +277,20 @@ Result<> make_terrain(World& world, UniverseWorld& u, const RealizedBody& b, con
     voxel::TerrainSettings ts;
     ts.octree = voxel::OctreeBounds::around_origin(density->max_extent() + 16.0);
     ts.lambda = 4.0;
+    // A window keeps the ground's box classes in the project's generated-data cache (ADR 0127): a start at a place
+    // visited before skips the classification (seconds over steep, eroded ground). Keyed by the terrain and how it is
+    // classified; headless runs (tests, goldens) never read it.
+    const Platform* platform = services(world).find<Platform>();
+    const auto* assets = services(world).find<AssetServer>();
+    if (planet != nullptr && assets != nullptr && platform != nullptr &&
+        platform->backend() != PlatformBackend::headless) {
+        const voxel::ProgramDensitySettings& d = density->settings();
+        ts.class_cache_key =
+            hash(planet->terrain_hash(), hash_id("veach:voxel.classes@1"), static_cast<std::uint64_t>(d.classify_depth),
+                 static_cast<std::uint64_t>(d.classify_budget));
+        ts.class_cache =
+            assets->root() / ".veach" / "cache" / "classes" / std::format("{}-{:016x}.bin", b.name, ts.class_cache_key);
+    }
     auto terrain = std::make_shared<voxel::TerrainBody>(density, ts);
     u.terrains_[b.index] = terrain;
     if (auto* bodies = services(world).find<TerrainBodies>()) {
@@ -277,8 +305,46 @@ Result<> make_terrain(World& world, UniverseWorld& u, const RealizedBody& b, con
     return {};
 }
 
+/// The bodies that get terrain: home and its solid moons.
+bool gets_terrain(const RealizedBody& b, const RealizedBody& home) {
+    return b.solid && (b.index == home.index || b.parent == home.index);
+}
+
+/// The options a body's terrain is built with at genesis.
+TerrainOptions genesis_options(const RealizedBody& b, const RealizedBody& home, const Universe& settings) {
+    TerrainOptions options;
+    if (b.index == home.index) {
+        options.planet_type = settings.planet_type;
+    }
+    return options;
+}
+
+}  // namespace
+
+struct UniverseWorld::Genesis {
+    Entity universe;
+    Universe settings;
+    std::string key;
+    std::shared_ptr<const StarSystem> system;
+    const RealizedBody* home = nullptr;
+    SurfaceColors colors = SurfaceColors::automatic;
+    std::vector<std::uint32_t> bodies;  ///< the bodies being generated, and their results in the same slots
+    std::vector<Result<std::shared_ptr<const PlanetTerrain>>> made;
+    double started = 0.0;
+    std::unique_ptr<TaskGroup> group;  ///< last: destroyed (waited for) first
+};
+
+namespace {
+
+void finish_build(World& world, Entity e, UniverseWorld& u, const Universe& settings, const std::string& key,
+                  SurfaceColors colors, std::shared_ptr<const StarSystem> system, const RealizedBody* home,
+                  const UniverseWorld::Genesis* genesis);
+
 void build(World& world, Entity e, UniverseWorld& u, const Universe& settings) {
     const std::string key = key_of(settings);
+    if (u.genesis_ && u.genesis_->key == key) {
+        return;  // set again while its genesis runs
+    }
     if (u.ready()) {
         if (u.key_ != key) {
             log::error("space", Error{ErrorCode::universe_settings_invalid,
@@ -314,6 +380,53 @@ void build(World& world, Entity e, UniverseWorld& u, const Universe& settings) {
                                   "first potentially habitable planet."});
         return;
     }
+    // A window keeps drawing (and pumping events) while the bodies' terrains generate on jobs: a cold start erodes
+    // canyon regions for tens of seconds (ADR 0127). Headless runs, servers and tests build here, as before.
+    const Platform* platform = services(world).find<Platform>();
+    auto* jobs = services(world).find<JobSystem>();
+    auto* holds = services(world).find<SimulationHolds>();
+    const bool windowed = platform != nullptr && platform->backend() != PlatformBackend::headless;
+    if (windowed && jobs != nullptr && holds != nullptr && settings.terrain != "legacy") {
+        const auto catalog = catalog_of(world);
+        if (catalog != nullptr) {
+            auto g = std::make_shared<UniverseWorld::Genesis>();
+            g->universe = e;
+            g->settings = settings;
+            g->key = key;
+            g->system = system;
+            g->home = home;
+            g->colors = *parsed_colors;
+            for (const RealizedBody& b : system->bodies) {
+                if (gets_terrain(b, *home)) {
+                    g->bodies.push_back(b.index);
+                }
+            }
+            g->made.assign(g->bodies.size(), std::unexpected(Error{}));
+            g->started = clock::now_seconds();
+            g->group = std::make_unique<TaskGroup>(*jobs, JobPriority::background);
+            UniverseWorld::Genesis* raw = g.get();
+            for (std::size_t i = 0; i < raw->bodies.size(); ++i) {
+                const RealizedBody& b = raw->system->bodies.at(raw->bodies[i]);
+                TerrainOptions options = with_world(world, genesis_options(b, *home, settings));
+                raw->group->run("universe: genesis", [raw, i, &b, catalog, options = std::move(options)] {
+                    raw->made[i] = planet_terrain(*raw->system, b, *catalog, options);
+                });
+            }
+            u.genesis_ = std::move(g);
+            holds->hold("universe genesis");
+            log::info("space", "universe {} system {}: generating {} bod{} on jobs", settings.seed, settings.system,
+                      u.genesis_->bodies.size(), u.genesis_->bodies.size() == 1 ? "y" : "ies");
+            return;
+        }
+    }
+    finish_build(world, e, u, settings, key, *parsed_colors, system, home, nullptr);
+}
+
+/// The rest of the build, from the realized system: entities, frames, terrain (generated here, or by `genesis`),
+/// gravity.
+void finish_build(World& world, Entity e, UniverseWorld& u, const Universe& settings, const std::string& key,
+                  SurfaceColors colors, std::shared_ptr<const StarSystem> system, const RealizedBody* home,
+                  const UniverseWorld::Genesis* genesis) {
     u.system_ = system;
     u.tide_multiplier_ = settings.tide;
     // A WindStub holds home's sea steady; without one the weather's wind takes over (WeatherModule) and the sea is calm
@@ -358,7 +471,7 @@ void build(World& world, Entity e, UniverseWorld& u, const Universe& settings) {
     // Terrain on home and its moons, in their body-fixed frames, each with its surface (surface.hpp, biomes.hpp): the
     // game's layer library (the TerrainLayers service) or the toolbox's procedural one. Only with a renderer: a
     // server streams the shapes alone.
-    u.colors_ = *parsed_colors;
+    u.colors_ = colors;
     u.legacy_terrain_ = settings.terrain == "legacy";
     if (services(world).find<render::MeshStore>() != nullptr) {
         if (const auto* layers = services(world).find<TerrainLayers>(); layers != nullptr && layers->library) {
@@ -370,14 +483,26 @@ void build(World& world, Entity e, UniverseWorld& u, const Universe& settings) {
         }
     }
     for (const RealizedBody& b : system->bodies) {
-        if (!b.solid || (b.index != home->index && b.parent != home->index)) {
+        if (!gets_terrain(b, *home)) {
             continue;
         }
-        TerrainOptions options;
-        if (b.index == home->index) {
-            options.planet_type = settings.planet_type;
+        std::shared_ptr<const PlanetTerrain> generated;
+        if (genesis != nullptr) {
+            for (std::size_t i = 0; i < genesis->bodies.size(); ++i) {
+                if (genesis->bodies[i] != b.index) {
+                    continue;
+                }
+                if (!genesis->made[i]) {
+                    log::error("space", genesis->made[i].error());
+                } else {
+                    generated = *genesis->made[i];
+                }
+            }
+            if (generated == nullptr) {
+                continue;  // its error is logged
+            }
         }
-        if (auto made = make_terrain(world, u, b, options); !made) {
+        if (auto made = make_terrain(world, u, b, genesis_options(b, *home, settings), generated); !made) {
             log::error("space", made.error());
         }
     }
@@ -836,6 +961,34 @@ UniverseModule::UniverseModule(World& world) {
         World w = e.world();
         build(w, e, *state, u);
     });
+    // A genesis on jobs (windowed runs): the rest of the build once its bodies are generated, before any step.
+    world.system("UniverseGenesis").kind<phase::Input>().immediate().run([state](Iter& it) {
+        if (!state->genesis_ || !state->genesis_->group->done()) {
+            return;
+        }
+        World w = it.world();
+        std::shared_ptr<UniverseWorld::Genesis> g = std::move(state->genesis_);
+        g->group->wait();
+        log::info("space", "universe {} system {}: generated in {:.1f} s", g->settings.seed, g->settings.system,
+                  clock::now_seconds() - g->started);
+        if (g->universe.is_alive()) {
+            finish_build(w, g->universe, *state, g->settings, g->key, g->colors, g->system, g->home, g.get());
+        }
+        if (auto* holds = services(w).find<SimulationHolds>()) {
+            holds->release("universe genesis");
+        }
+    });
+    if (auto* checks = services(world).find<LoadingChecks>()) {
+        checks->add("universe", "Planet", [state](World&) {
+            LoadingProgress p;
+            if (state->building()) {
+                p.ready = false;
+                p.fraction = 0.0;
+                p.detail = "generating the ground (the first start of a seed erodes its canyons; cached after)";
+            }
+            return p;
+        });
+    }
 
     // The pose source (ADR 0085 decision 5): one tick per fixed step, or the rails warp's rate with a TimeWarp
     // (ADR 0047, ADR 0125: the game holds its warp's limit at 1 while its player's bodies need real time), every body
@@ -916,6 +1069,27 @@ UniverseModule::UniverseModule(World& world) {
         renderer->add_extractor("universe_clouds", [state, clouds](const World& w, render::RenderWorld& out) {
             extract_clouds(w, *state, *clouds, out);
         });
+        // A loading screen waits for the weather maps and the shore around the camera (ADR 0127).
+        if (auto* checks = services(world).find<LoadingChecks>()) {
+            checks->add("clouds", "Clouds", [clouds](World&) {
+                LoadingProgress p;
+                if (clouds->cube_build || clouds->local_build) {
+                    p.ready = false;
+                    p.fraction = 0.5;
+                    p.detail = "the weather maps";
+                }
+                return p;
+            });
+            checks->add("shore", "Shore", [extraction](World&) {
+                LoadingProgress p;
+                if (extraction->shores.baking()) {
+                    p.ready = false;
+                    p.fraction = 0.5;
+                    p.detail = "the ground under the sea";
+                }
+                return p;
+            });
+        }
     }
 }
 

@@ -120,7 +120,7 @@ enum class RenderScaleMode : std::uint8_t {
 };
 
 /// On a camera entity: the real-time renderer shades the scene at a share of the output resolution and temporal AA
-/// upsamples it to the output with its jittered history (ADR 0128, docs/specs/render-scale/spec.md); everything after
+/// upsamples it to the output with its jittered history (ADR 0129, docs/specs/render-scale/spec.md); everything after
 /// the resolve (the space backdrop, the clouds' composite, bloom, the display transform) and the overlays (the HUD's
 /// text) stay at the output's resolution. `scale` is per axis: 0.75 shades 56% of the pixels. Dynamic mode adjusts it
 /// to the GPU's frame time, in steps of 2.5%, with a dead band and a settling time so it does not pump; it adapts only

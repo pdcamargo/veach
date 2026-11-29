@@ -164,6 +164,11 @@ public:
     std::vector<Pose> poses_;
     std::vector<math::dvec3> albedos_;  ///< by body index (albedo())
     std::string key_;                   ///< the settings it was built from
+    /// Genesis on background jobs (a windowed run: a cold start erodes for seconds; ADR 0127): the bodies' terrains
+    /// being generated before the rest of the build runs. Null when none is. The simulation holds meanwhile.
+    struct Genesis;
+    std::shared_ptr<Genesis> genesis_;
+    [[nodiscard]] bool building() const { return genesis_ != nullptr; }
 };
 
 /// The renderer's atmosphere medium (kilometers) from a realized record (meters).

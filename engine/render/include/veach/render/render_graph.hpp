@@ -82,7 +82,7 @@ private:
 };
 
 /// Keeps transient textures alive across frames, reused by description. A texture no frame acquired for
-/// `keep_frames` frames is destroyed: sizes that come and go (dynamic resolution, ADR 0128) do not pile up.
+/// `keep_frames` frames is destroyed: sizes that come and go (dynamic resolution, ADR 0129) do not pile up.
 class TransientPool {
 public:
     explicit TransientPool(rhi::Device& device) : device_(device) {}

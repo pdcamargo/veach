@@ -18,8 +18,13 @@ build/release/apps/slice/veach-slice --window                                   
 build/release/apps/slice/veach-slice --window --script scripts/slice_coast.luau   # a bookmark (below)
 ```
 
-The first start of a seed builds its planet and erodes its canyon regions (cached under `.veach/cache` afterwards),
-so it takes longer than the next ones. Esc or closing the window quits. The rock, bark and leaf scans come from
+A loading screen covers the start ([spec](../specs/loading-screen/spec.md)): the title, where you land, a bar and what
+is still loading (the planet, the ground, trees and rocks, the clouds, the landing pad). Nothing moves behind it: the
+craft is held on the spot until the ground around it is in, then the cover fades and the far ground keeps sharpening
+for a few seconds. The first start of a seed builds its planet and erodes its canyon regions, and the first start at a
+place works out where its ground is; both are cached under `apps/slice/.veach/cache` afterwards, so later starts are
+quicker ([times per bookmark](../research/spikes/loading/README.md)). The window keeps responding the whole time; Esc
+or closing the window quits. The rock, bark and leaf scans come from
 `local-assets/` next to the repository; without it the ground and trees use their procedural looks.
 
 `s` is the scale. At s = 0.1 the planet is a tenth of a real one (a 637 km radius, 31 km of air): quick to fly

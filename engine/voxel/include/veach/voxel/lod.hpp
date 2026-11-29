@@ -87,9 +87,13 @@ public:
     /// Forgets every cached class.
     void clear_classes();
     [[nodiscard]] std::size_t cached_classes() const { return classes_.size() + fresh_.size(); }
+    /// The merged classes (what a prefetch may read): for a cache on disk.
+    [[nodiscard]] const ChunkClasses& classes() const { return classes_; }
     [[nodiscard]] const OctreeBounds& bounds() const { return bounds_; }
     /// Chunks classified so far by the classifier (not from the cache; a prefetch's not counted).
     [[nodiscard]] std::uint64_t classified() const { return classified_; }
+    /// Nodes the last select() left unsplit while their children wait on a prefetch (0 when not deferring: final).
+    [[nodiscard]] std::uint32_t last_waits() const { return last_waits_; }
 
 private:
     void classify_missing(std::span<const ChunkKey> keys, const ChunkClassifier& classify);
@@ -109,6 +113,7 @@ private:
     bool reusable_ = false;
     std::vector<ChunkKey> deferred_;  ///< children whose classes selections waited for
     std::unordered_set<ChunkKey, ChunkKeyHash> deferred_set_;
+    std::uint32_t last_waits_ = 0;
 };
 
 /// The child `i` (0..7, bit a for axis a) of a node at level > 0.

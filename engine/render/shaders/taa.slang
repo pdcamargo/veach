@@ -10,7 +10,7 @@
 //   or by the depth last frame's camera would have seen it at) is disoccluded and starts over. Jitter moves every edge
 //   by up to a pixel between frames, so the surface an edge pixel shows alternates: a neighbor's match keeps it;
 //   so does a surface in front of what was there (something thin came into view), and a pixel that does not move over
-//   history that did not either (ADR 0127: thin foliage the jitter samples in turn must not start over);
+//   history that did not either (ADR 0128: thin foliage the jitter samples in turn must not start over);
 // - clipped toward this frame's 3x3 neighborhood in YCoCg (variance clipping inside the min/max box, wider for a
 //   still pixel), so what the reprojection got wrong cannot ghost;
 // - blended in Karis's luminance-compressed space, c / (1 + luma), so one bright sample cannot dominate. The weight of
@@ -29,7 +29,7 @@ import veach.scene;
 
 static const uint taa_history_valid = 1u;     ///< flags: the history is last frame's, at this size and camera
 static const uint taa_auto_exposure = 2u;     ///< flags: the exposure ratio is state[0].y / state[0].z (exposure.slang)
-static const uint taa_upsample = 4u;  ///< flags: the input is smaller than the output (RenderScale, ADR 0128)
+static const uint taa_upsample = 4u;  ///< flags: the input is smaller than the output (RenderScale, ADR 0129)
 static const uint no_geometry = 0xFFFFFFFFu;  ///< the visibility buffer's clear value
 static const uint id_mask = 0x00FFFFFFu;      ///< meta.x: the surface id in the low 24 bits, samples above
 static const uint moving_bit = 0x80000000u;   ///< meta.x: the pixel moved still_pixels or more that frame
@@ -38,7 +38,7 @@ static const uint forward_surface = 0x80000000u;  ///< visibility.x of a forward
 static const uint max_samples = 127u;
 static const float fp16_max = 65504.0;
 static const float sky_depth = 3.0e38;  ///< the linear depth the history keeps for the sky
-// ADR 0127, tuned at the slice's meadow by frame-to-frame FLIP: a surface in front of its history keeps it while it moves
+// ADR 0128, tuned at the slice's meadow by frame-to-frame FLIP: a surface in front of its history keeps it while it moves
 // under front_pixels a frame; a pixel moving under still_pixels over history that did too keeps it; a still pixel
 // clips to still_gamma standard deviations (a moving one to clip_gamma).
 static const float front_pixels = 8.0;
@@ -159,7 +159,7 @@ groupshared float tile_depth[10][10];
 void taa_resolve(uint3 id: SV_DispatchThreadID, uint3 group: SV_GroupID, uint index: SV_GroupIndex) {
     const int2 last = int2(params.size) - 1;
     const int2 last_in = int2(params.input_size) - 1;
-    // Upsampling (ADR 0128): the input's sample nearest an output pixel's center is the one at floor(center * scale
+    // Upsampling (ADR 0129): the input's sample nearest an output pixel's center is the one at floor(center * scale
     // + jitter), the sample of input pixel i having been taken at i + 0.5 - jitter. Native: the same pixel.
     const bool upsample = (params.flags & taa_upsample) != 0u;
     const float2 scale = float2(params.input_size) / float2(params.size);

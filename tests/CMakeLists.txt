@@ -8,7 +8,7 @@ add_executable(veach-tests
     gpu_driven_tests.cpp  # VCH-071, VCH-073: indirect work and readback
     gpu_driven_renderer_tests.cpp  # VCH-138: the GPU-driven real-time renderer
     taa_tests.cpp  # VCH-144: temporal anti-aliasing
-    render_scale_tests.cpp  # VCH-198: render scale and dynamic resolution
+    render_scale_tests.cpp  # VCH-200: render scale and dynamic resolution
     ambient_light_tests.cpp  # VCH-140: ambient light and occlusion
     sky_occlusion_tests.cpp  # VCH-141: large-scale sky occlusion
     bloom_tests.cpp  # VCH-148: bloom
@@ -46,6 +46,7 @@ add_executable(veach-tests
     clouds_tests.cpp  # VCH-186: volumetric clouds
     particles_tests.cpp  # VCH-174: particles
     text_overlay_tests.cpp  # VCH-192: the screen-space text overlay
+    loading_tests.cpp  # VCH-197: the loading screen
     slice_tests.cpp  # VCH-115: the first slice, end to end (links the slice app's module)
     mcp_tools_tests.cpp
     nature_tests.cpp  # VCH-152: procedural plants, rocks and grass
@@ -402,7 +403,7 @@ if(APPLE)
     veach_golden_test("golden: particles" particles_puffs particles_puffs metal FRAMES 150)
     # taa.AC3: temporal AA after 24 frames of a turning helmet and a panning camera, in front of the stars.
     veach_golden_test("golden: temporal AA in motion" taa_motion taa_motion metal TAA FRAMES 24)
-    # rscale.AC5: temporal AA upsampling from 75% of the output (RenderScale, ADR 0128): the turning helmet in front of
+    # rscale.AC5: temporal AA upsampling from 75% of the output (RenderScale, ADR 0129): the turning helmet in front of
     # the stars, after 24 frames, matches the native image within a mean FLIP of 0.03 (measured 0.019; a few edge
     # pixels of the turning helmet differ most: 99.9th percentile 0.35, 4 pixels above 0.5), and the screenshot is at
     # the output's size.
@@ -559,8 +560,10 @@ if(VEACH_LEAK_CHECK)
         message(FATAL_ERROR "VEACH_LEAK_CHECK needs macOS and no VEACH_SANITIZE (use the 'leaks' preset)")
     endif()
     set(_leak_check sh "${PROJECT_SOURCE_DIR}/tools/scripts/leak-check.sh")
-    # Without the end-to-end slice replays, which alone take most of the time under `leaks`.
-    add_test(NAME "leaks: unit tests" COMMAND ${_leak_check} $<TARGET_FILE:veach-tests> "--test-case-exclude=*the slice at s =*")
+    # Without the end-to-end slice replays and the canonical terrain suites (as the asan test preset), which take most
+    # of the time under `leaks`; the debug gate and Windows run them.
+    add_test(NAME "leaks: unit tests" COMMAND ${_leak_check} $<TARGET_FILE:veach-tests>
+        "--test-case-exclude=*the slice at s =*,*biomes.AC*,*water.AC9*,*backdrop.AC6*,*sp13.AC3*")
     # The whole unit suite under `leaks`: 115 s on CI's runner before the frames and procgen tests joined; past 600 s
     # once the scatter tests joined.
     set_tests_properties("leaks: unit tests" PROPERTIES TIMEOUT 1200)

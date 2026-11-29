@@ -309,15 +309,66 @@ double strata_at(double x, double t, double c_lo, double c_hi, double bench, std
 
 }  // namespace
 
+struct RangeCache::Data {
+    const FieldProgram* program = nullptr;
+    std::size_t words = 0;
+    std::uint64_t graph_hash = 0;
+    std::vector<Value> global;
+    std::vector<std::pair<double, std::vector<Value>>> varied;  ///< by radius, the most recent last
+};
+
+RangeCache::RangeCache() : data(std::make_unique<Data>()) {}
+RangeCache::~RangeCache() = default;
+RangeCache::RangeCache(RangeCache&&) noexcept = default;
+RangeCache& RangeCache::operator=(RangeCache&&) noexcept = default;
+
 namespace {
+
+/// The global pass and the variation pass at `radius_m`: from the cache when it holds them for this program.
+void passes(const FieldProgram& program, double radius_m, RangeCache::Data* cache, std::vector<Value>& global_out,
+            std::vector<Value>& varied_out, const std::vector<Value>*& global, const std::vector<Value>*& varied) {
+    const double r = std::max(radius_m, 0.0);
+    if (cache == nullptr) {
+        static_cast<void>(pass(program, -1.0, &global_out));
+        static_cast<void>(pass(program, r, &varied_out));
+        global = &global_out;
+        varied = &varied_out;
+        return;
+    }
+    if (cache->program != &program || cache->words != program.words.size() || cache->graph_hash != program.graph_hash) {
+        cache->program = &program;
+        cache->words = program.words.size();
+        cache->graph_hash = program.graph_hash;
+        cache->global.clear();
+        static_cast<void>(pass(program, -1.0, &cache->global));
+        cache->varied.clear();
+    }
+    global = &cache->global;
+    for (const auto& [radius, values] : cache->varied) {
+        if (radius == r) {
+            varied = &values;
+            return;
+        }
+    }
+    constexpr std::size_t kept = 16;  // a recursion's sizes: one per level below the box
+    if (cache->varied.size() >= kept) {
+        cache->varied.erase(cache->varied.begin());
+    }
+    cache->varied.emplace_back(r, std::vector<Value>{});
+    static_cast<void>(pass(program, r, &cache->varied.back().second));
+    varied = &cache->varied.back().second;
+}
 
 /// lattice_range's pass: every op's span (exact values within the radius, and the rounding bound of evaluated ones),
 /// in op order, and the registers at the end.
 std::vector<Span> range_ops(const FieldProgram& program, const Lattice& lattice, const LatticePoint& center,
-                            double radius_m, std::vector<Span>* per_op) {
-    std::vector<Value> global, varied;
-    static_cast<void>(pass(program, -1.0, &global));
-    static_cast<void>(pass(program, std::max(radius_m, 0.0), &varied));
+                            double radius_m, std::vector<Span>* per_op, RangeCache::Data* cache = nullptr) {
+    std::vector<Value> global_own, varied_own;
+    const std::vector<Value>* global_ptr = nullptr;
+    const std::vector<Value>* varied_ptr = nullptr;
+    passes(program, radius_m, cache, global_own, varied_own, global_ptr, varied_ptr);
+    const std::vector<Value>& global = *global_ptr;
+    const std::vector<Value>& varied = *varied_ptr;
     thread_local std::vector<float> at;
     at.resize(global.size());
     trace_point(program, lattice, center, at);
@@ -500,6 +551,17 @@ std::vector<Span> range_ops(const FieldProgram& program, const Lattice& lattice,
 std::vector<FieldRange> lattice_range(const FieldProgram& program, const Lattice& lattice, const LatticePoint& center,
                                       double radius_m) {
     const std::vector<Span> reg = range_ops(program, lattice, center, radius_m, nullptr);
+    std::vector<FieldRange> out;
+    out.reserve(program.outputs.size());
+    for (const FieldOutput& o : program.outputs) {
+        out.push_back({reg[o.reg].lo, reg[o.reg].hi, reg[o.reg].e});
+    }
+    return out;
+}
+
+std::vector<FieldRange> lattice_range(const FieldProgram& program, const Lattice& lattice, const LatticePoint& center,
+                                      double radius_m, RangeCache& cache) {
+    const std::vector<Span> reg = range_ops(program, lattice, center, radius_m, nullptr, cache.data.get());
     std::vector<FieldRange> out;
     out.reserve(program.outputs.size());
     for (const FieldOutput& o : program.outputs) {

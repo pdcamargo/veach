@@ -654,7 +654,7 @@ json McpServer::call_tool(std::string_view name, const json& arguments) {
                     {"frame", timings.frame},
                     {"passes", passes},
                     {"photo_mode_samples", photo_mode_samples()}};
-        // The primary view's internal resolution (RenderScale, ADR 0128).
+        // The primary view's internal resolution (RenderScale, ADR 0129).
         const render::RenderScaleStatus& scale = engine_.services().get<render::Renderer>().render_scale_status();
         out["render_scale"] = {{"mode", scale.mode == RenderScaleMode::dynamic ? "dynamic" : "fixed"},
                                {"scale", scale.scale},

@@ -33,7 +33,7 @@ coverage kept in the RHI as the fallback. Without it the image aliases visibly (
   camera would have seen the surface at, so disocclusions and teleports start over instead of ghosting.
 - It MUST keep the history of a surface in front of what its history texel showed (something thin came into view)
   and of a pixel that does not move over history that did not either (jitter alone changed what it shows), so thin
-  foliage does not start over every few frames ([ADR 0127](../../adr/0127-stable-foliage-shadow-grid-and-taa-history.md));
+  foliage does not start over every few frames ([ADR 0128](../../adr/0128-stable-foliage-shadow-grid-and-taa-history.md));
   a still pixel clips to a wider box than a moving one.
 - It MUST survive the render origin moving by 64 m (the history is in screen space; last frame's matrices and
   transforms are moved into this frame's render space).
@@ -83,11 +83,11 @@ VEACH_DISABLE_TAA=1 veach-lab ...   # every camera without TAA (the goldens)
 - **taa.AC6** — At the slice's meadow bookmark (frame 600, 2560 x 1440), two consecutive frames differ by at most a
   mean FLIP of 0.06 with under 5,000 pixels above 0.5 (it was 0.083 and about 12,000: grass and leaves blinking on
   dark dots), and the image is the same as before; measured in the
-  [render scale findings](../../research/spikes/render-scale/README.md#the-blinking-dots) (VCH-197).
+  [render scale findings](../../research/spikes/render-scale/README.md#the-blinking-dots) (VCH-199).
 
 ## Out of scope
 
-- Upscaling: the [render scale](../render-scale/spec.md) spec ([ADR 0128](../../adr/0128-render-scale-and-dynamic-resolution.md)) builds temporal upsampling on this resolve.
+- Upscaling: the [render scale](../render-scale/spec.md) spec ([ADR 0129](../../adr/0129-render-scale-and-dynamic-resolution.md)) builds temporal upsampling on this resolve.
 - Folding the sharpening into the display pass (0.08 ms at 1080p), packing the history ids smaller, and a per-material
   "reactive" mask for transparency and particles when those exist: VCH-145.
 - GTAO's temporal filter and cloud reprojection reuse the same motion vectors and blackboard; they come with those

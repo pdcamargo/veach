@@ -30,7 +30,9 @@
 #include <veach/voxel/voxel.hpp>
 
 #include <array>
+#include <atomic>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
@@ -75,7 +77,11 @@ using ChunkPayload = std::function<std::shared_ptr<const void>(const ChunkRecord
 
 struct TerrainSettings {
     OctreeBounds octree;
-    double lambda = 4.0;      ///< ADR 0053's LOD ratio (a quality setting: 4 on M1-class, 6 on M3 Pro-class)
+    double lambda = 4.0;  ///< ADR 0053's LOD ratio (a quality setting: 4 on M1-class, 6 on M3 Pro-class)
+    /// The LOD ratio while a loading screen is up (set_loading): fewer chunks to wait for (about the square of the
+    /// ratio), the viewer's own ground at LOD0 all the same; the full one comes back in the background once playing
+    /// (ADR 0079 rule 3's recovery). 0: the full one.
+    double loading_lambda = 2.0;
     double hysteresis = 0.1;  ///< merge beyond lambda * (1 + hysteresis) child edges
     TerrainStreamingBudget budget;
     /// Jobs run across frames: update() launches them and the next update() collects them. False: update() waits
@@ -88,6 +94,12 @@ struct TerrainSettings {
     double collider_reach_m = 32.0;
     double collider_lookahead_s = 0.25;
     std::uint32_t collider_delay_ticks = 2;
+    /// A file of the source's box classes (ADR 0127): read when the body is made, written back by stop() with what it
+    /// classified since. A box's class is a pure function of its key and the source, so the file changes how long a
+    /// selection takes, never what it selects. `class_cache_key` names the source: a file made for another is
+    /// ignored (and replaced). Empty: no file.
+    std::filesystem::path class_cache;
+    std::uint64_t class_cache_key = 0;
 };
 
 /// One update's numbers (not canonical: times are wall clock).
@@ -105,10 +117,22 @@ struct StreamStats {
     std::uint32_t stale = 0;       ///< updates since the drawn set last matched the selection
     std::uint32_t classified = 0;  ///< boxes classified (not cached) by this update's selection
     double lambda = 0.0;           ///< the effective lambda used
+    double full_lambda = 0.0;      ///< what the effective lambda aims for: TerrainSettings::lambda (loading_lambda)
+    std::uint32_t missing = 0;     ///< selection entries not meshed yet (in flight or not launched)
+    std::uint32_t deferred = 0;    ///< splits the selection waits on a classification for (windowed runs)
+    bool prefetching = false;      ///< a classification prefetch is in flight
+    double prefetch_ms = 0.0;      ///< how long the last finished prefetch ran (wall clock)
+    std::uint32_t prefetched = 0;  ///< boxes the last finished prefetch classified
     double select_ms = 0.0;
     double update_ms = 0.0;  ///< on the calling thread, waiting for last update's jobs included
     double sample_ms = 0.0;  ///< summed over collected jobs (CPU time)
     double mesh_ms = 0.0;
+
+    /// The selection is final and all drawn: no hole, every split it wants classified and meshed, at the full lambda
+    /// (a loading screen's terrain check, veach/runtime/loading.hpp).
+    [[nodiscard]] bool settled() const {
+        return drawn > 0 && stale == 0 && missing == 0 && deferred == 0 && !prefetching && lambda >= full_lambda;
+    }
 };
 
 /// A dynamic body that needs terrain colliders around it, body-local.
@@ -178,10 +202,21 @@ public:
     StreamStats update(JobSystem& jobs);
     /// Finishes the jobs in flight and collects their results (before an edit, a save or teardown).
     void wait();
+    /// Teardown: cancels the classification prefetch (its classes are dropped: a cache) and finishes the rest. A
+    /// prefetch over steep, eroded ground can run for seconds; quitting does not wait for it.
+    void stop();
     /// True (the default): an update waits for the chunk jobs the last one launched, so what is drawn after n updates
     /// never depends on timing (headless runs, tests). False: it takes the finished ones and leaves the rest in flight,
     /// so a frame never waits on streaming (windowed runs, VCH-170).
     void set_wait_for_jobs(bool wait) { wait_for_jobs_ = wait; }
+    /// While a loading screen is up (true): the effective lambda is TerrainSettings::loading_lambda (never lowered
+    /// further: frames do not matter behind the cover), and four times the budget's chunk jobs launch per update and
+    /// stay in flight. After it, the lambda recovers to the full one as the stream keeps up. Changes how fast the
+    /// selection completes and what it holds, never how a chunk is meshed.
+    void set_loading(bool loading) { loading_ = loading; }
+    /// The LOD0 chunks colliders for these probes need (as update_colliders would ask), and how many of them are
+    /// meshed or classified empty or solid already (by an earlier update_colliders or a prefetch). A loading check.
+    [[nodiscard]] std::pair<std::uint32_t, std::uint32_t> colliders_ready(std::span<const ColliderProbe> probes) const;
 
     /// The last complete selection, by key.
     [[nodiscard]] std::span<const ChunkRef> drawn() const { return drawn_; }
@@ -239,7 +274,8 @@ private:
     void collect(StreamStats* stats, bool all);
     void launch(std::vector<ChunkSlot> slots, JobSystem& jobs);
     void run_job(Job& job, IsoMesher& mesher, bool payload = true) const;
-    void classify(std::span<const ChunkKey> keys, std::span<BoxClass> out, JobSystem& jobs) const;
+    void classify(std::span<const ChunkKey> keys, std::span<BoxClass> out, JobSystem& jobs,
+                  const std::atomic<bool>* cancel = nullptr) const;
     [[nodiscard]] BoxClass classify_key(const ChunkKey& key) const;
     void invalidate(const LatticeBox& box);
     [[nodiscard]] IsoMesher& mesher(std::size_t thread);
@@ -273,8 +309,14 @@ private:
     std::vector<Batch> batches_;
     std::unordered_set<ChunkSlot, ChunkSlotHash> pending_;  ///< slots in flight
     bool wait_for_jobs_ = true;
+    bool loading_ = false;
+    double last_prefetch_ms_ = 0.0;
+    std::uint32_t last_prefetched_ = 0;
     bool dirty_ = true;  ///< an edit or a collected job since the last full update: no shortcut
     std::unique_ptr<Prefetch> prefetch_;
+    std::size_t loaded_classes_ = 0;  ///< read from TerrainSettings::class_cache
+    void load_classes();
+    void save_classes();
     /// The previous update's viewers: their motion leads the prefetch.
     std::vector<std::array<double, 3>> led_viewers_;
     std::vector<std::array<double, 3>> prefetched_;  ///< the viewers the last prefetch was made for

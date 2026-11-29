@@ -54,7 +54,7 @@ struct ShadeParams {
     DescriptorHandle<StructuredBuffer<SkyOcclusionFrame>> sky_occlusion;
     /// With shade_contact_shadows: the share of `contact_light` the depth buffer lets through (contact_shadows.slang).
     DescriptorHandle<Texture2D<float>> contact_shadows;
-    /// The render scale (ADR 0128): texture gradients shrink by it, so textures are filtered for the output's pixels
+    /// The render scale (ADR 0129): texture gradients shrink by it, so textures are filtered for the output's pixels
     /// (a mip bias of log2(scale)); temporal AA's upsampling resolves the detail. 1 at native resolution.
     float gradient_scale;
     float pad0;

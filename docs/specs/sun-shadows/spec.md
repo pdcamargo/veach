@@ -110,7 +110,7 @@ const float shadow = light_shadow(shadows, i, position, facing, l, cos_l, view_d
   turning by a planet's spin (6.6e-7 rad a frame at the slice's meadow, render origin 640 km from the frame's)
   slides the grid against a point near the camera by under 0.05 texel over eight frames. Anchored at the frame's
   origin it slid by a random fraction every frame and every thin caster's shadow re-rasterized: the blinking dark
-  dots on the slice's grass and leaves (VCH-197).
+  dots on the slice's grass and leaves (VCH-199).
 
 ## Out of scope
 

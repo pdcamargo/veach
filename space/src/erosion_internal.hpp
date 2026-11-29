@@ -28,6 +28,21 @@ struct Beds {
     double bench = 0.2;             ///< the soft part's slope share (veach:strata@1's bench)
 };
 [[nodiscard]] Result<Beds> beds_of(const ErosionRegionSpec& spec, const PlanetTypeSpec& type, double relief);
+
+/// The colors of a region's beds (its "strata": {"colors": ...}, ADR 0119): formations from the plateau down, each a
+/// run of beds of one color, the list repeating below. Display data: not part of the erosion's cache key.
+struct StrataColors {
+    struct Formation {
+        math::vec3 color{0.5f};         ///< linear
+        std::array<int, 2> beds{1, 1};  ///< how many beds, drawn per run
+    };
+    std::vector<Formation> formations;  ///< empty: the region's beds have no colors
+    float soft = 0.85f;                 ///< the soft part of a bed (under its cliff) is this much darker
+    float vary = 0.08f;                 ///< each bed's brightness varies by up to this, either way
+};
+[[nodiscard]] Result<StrataColors> strata_colors_of(const ErosionRegionSpec& spec, const PlanetTypeSpec& type);
+/// The region's strata without their colors: what the erosion and the terrain's shape depend on.
+[[nodiscard]] nlohmann::json strata_shape(const ErosionRegionSpec& spec);
 [[nodiscard]] inline std::string beds_node(const ErosionRegionSpec& spec) {
     return "erosion/" + spec.id + "/beds";
 }

@@ -2,7 +2,7 @@
   "$schema": "../../schemas/biome.schema.json",
   "veach_biome": 1,
   "id": "space:highlands",
-  "version": 3,
+  "version": 4,
   "name": "Rocky highlands",
   "description": "High ground: bare rock above the grass line (the cliffs' layer, so the desert's red sandstone fits in six).",
   "envelope": { "priority": 30, "altitude": { "above": [0.12, 0.28] } },
@@ -11,6 +11,7 @@
       "role": "cliff",
       "palette": "rock",
       "palette_scale": 1.3,
+      "rock": 0.8,
       "rules": [{ "altitude": { "above": [0.12, 0.28] }, "slope": { "below": [0.22, 0.32] }, "depth": "surface", "strength": 1.3 }]
     }
   ]

@@ -34,10 +34,10 @@ struct Expected {
 // planet's terrain comes from its biomes), VCH-160 (its landforms and caves; the autopilot also lands at rest on
 // uneven ground), VCH-154 (the craft feels the canonical wind's drag), VCH-160 phase 3 (canyon systems and
 // mountain chains), VCH-176 (home has seas; the site is on land), VCH-175 (erosion regions: the weather and the ocean
-// mask read the eroded heights).
+// mask read the eroded heights), VCH-185 (the canyon region moved inland: the weather and the ocean mask again).
 constexpr Expected expected[] = {
-    {0.01, "scripts/slice_s0.01.luau", 0xc729ade926c412fbULL, 0x021d2fd507bf4822ULL},
-    {1.0, "scripts/slice_s1.luau", 0x4cf412ceee48180eULL, 0xe005bcd950d2840fULL},
+    {0.01, "scripts/slice_s0.01.luau", 0xf7ebbdb49504b9d1ULL, 0xb34a416a42313798ULL},
+    {1.0, "scripts/slice_s1.luau", 0x2e6b2a6c34d5c7abULL, 0xb002c009c2a37e13ULL},
 };
 
 std::string hex(std::uint64_t v) {

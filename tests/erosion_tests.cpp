@@ -9,9 +9,12 @@
 #include <veach/procgen/erosion.hpp>
 #include <veach/procgen/field_graph.hpp>
 #include <veach/procgen/field_map.hpp>
+#include <veach/runtime/terrain_surface.hpp>
 #include <veach/space/biomes.hpp>
 #include <veach/space/gen/address.hpp>
+#include <veach/space/ocean.hpp>
 #include <veach/space/realization.hpp>
+#include <veach/space/surface.hpp>
 
 #include <doctest/doctest.h>
 
@@ -316,4 +319,170 @@ TEST_CASE("[erosion.AC5] a planet type's erosion region: eroded once, cached on 
     MESSAGE("map " << hex(info.map_hash) << ", terrain " << hex((*eroded)->terrain_hash()));
     CHECK(hex(info.map_hash) == "0x343f80392b9877e2");
     CHECK(hex((*eroded)->terrain_hash()) == "0x47862abdd377c37c");
+}
+
+namespace {
+
+/// A plane falling 3 % toward the grid's west edge, with hashed roughness: sheetwash runs straight down it.
+std::vector<float> tilted_plane(std::uint32_t n, double cell_m) {
+    std::vector<float> h(std::size_t{n} * n);
+    for (std::uint32_t j = 0; j < n; ++j) {
+        for (std::uint32_t i = 0; i < n; ++i) {
+            const double rough = static_cast<double>(hash(11u, std::uint64_t{j} * n + i) >> 40) / 16777216.0;
+            h[std::size_t{j} * n + i] = static_cast<float>(100.0 + 0.03 * i * cell_m + 0.5 * rough);
+        }
+    }
+    return h;
+}
+
+/// Channels across the middle column: nodes lower than both their north and south neighbors by a meter or more.
+int channels_across(const pg::ErosionResult& r, std::uint32_t n) {
+    int count = 0;
+    const std::uint32_t i = n / 2;
+    for (std::uint32_t j = 2; j + 2 < n; ++j) {
+        const float here = r.height[std::size_t{j} * n + i];
+        const float north = r.height[std::size_t{j - 1} * n + i];
+        const float south = r.height[std::size_t{j + 1} * n + i];
+        if (here + 1.0f <= north && here + 1.0f <= south) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+}  // namespace
+
+TEST_CASE("[erosion.AC6] multiple flow and creep: the same bits on any thread count, a few channels, not a comb") {
+    constexpr std::uint32_t n = 96;
+    const std::vector<float> input = tilted_plane(n, 20.0);
+    pg::ErosionSettings s;
+    s.width = n;
+    s.height = n;
+    s.cell_m = 20.0;
+    s.iterations = 80;
+    s.incision = 0.02;
+    s.channel_area_m2 = 10.0 * 400.0;
+    s.roughness_m = 0.5;
+    s.seed = 42;
+    auto d8 = pg::erode(input, s);
+    REQUIRE(d8.has_value());
+
+    s.multiple_flow = true;
+    s.diffusion = 0.08;
+    s.diffusion_slope = 0.3;
+    auto alone = pg::erode(input, s);
+    REQUIRE(alone.has_value());
+    JobSystem four(4);
+    JobSystem all(0);
+    auto with_four = pg::erode(input, s, &four);
+    auto with_all = pg::erode(input, s, &all);
+    REQUIRE(with_four.has_value());
+    REQUIRE(with_all.has_value());
+    const std::uint64_t h = pg::erosion_hash(*alone);
+    CHECK(pg::erosion_hash(*with_four) == h);
+    CHECK(pg::erosion_hash(*with_all) == h);
+
+    // Water spreads and creep fills the small rills: fewer channels cross the slope than D8's parallel comb.
+    const int comb = channels_across(*d8, n);
+    const int few = channels_across(*alone, n);
+    MESSAGE("channels across the middle: d8 " << comb << ", multiple flow and creep " << few << "; hash " << hex(h));
+    CHECK(few * 2 <= comb);
+    CHECK(few >= 1);
+    CHECK(hex(h) == "0xdbefc713b3889a76");
+
+    // Creep past its stable limit is refused.
+    s.diffusion = 0.2;
+    auto unstable = pg::erode(input, s);
+    REQUIRE_FALSE(unstable.has_value());
+    CHECK(unstable.error().code == ErrorCode::procgen_erosion_invalid);
+}
+
+TEST_CASE("[erosion.AC7] canyon country inland: placed away from the sea, its colored beds paint the surface") {
+    // A small region of the desert's canyons, inland and under 45 degrees, its beds in three formations.
+    constexpr std::string_view planet = R"({
+      "veach_planet": 1, "id": "test:inland", "extends": "space:temperate", "priority": 100,
+      "erosion": { "regions": [ {
+        "id": "canyon", "at": "space:desert/canyons", "size": { "relief": 6 }, "nodes": 64,
+        "inland": { "relief": 6 }, "max_latitude": 45, "seek": "area",
+        "input": { "space:desert/canyons": { "kind": "space:canyons@3", "params": { "profile": "valley", "forks": 0 } } },
+        "exclude": ["detail"],
+        "erosion": { "iterations": 20, "incision": 0.02, "routing": "mfd", "diffusion": 0.1 },
+        "strata": { "thickness": 0.05, "cliff": [0.3, 0.5], "colors": { "formations": [
+          { "color": [0.9, 0.85, 0.75], "beds": [1, 1] },
+          { "color": [0.7, 0.3, 0.2], "beds": [2, 3] },
+          { "color": [0.5, 0.5, 0.45], "beds": [1, 2] } ], "vary": 0 } }
+      } ] }
+    })";
+    const std::vector<vs::BiomeFile> files{{.path = "biomes/inland.planet.json", .text = std::string(planet)}};
+    auto catalog = vs::build_biome_catalog(files);
+    REQUIRE_MESSAGE(catalog.has_value(), (catalog ? std::string() : catalog.error().message));
+    const std::uint64_t address = ::space::gen::parse_system_address("S:1000400100008000")->value;
+    auto system = vs::realize({.seed = 42, .system = address, .scale = 0.1});
+    REQUIRE(system.has_value());
+    const vs::RealizedBody& home = *system->home();
+    const test::TempProject dir("erosion-inland");
+    JobSystem jobs(0);
+    vs::TerrainOptions options{.planet_type = "test:inland"};
+    options.erosion_cache = dir.path();
+    options.jobs = &jobs;
+    auto terrain = vs::planet_terrain(*system, home, *catalog, options);
+    REQUIRE_MESSAGE(terrain.has_value(), (terrain ? std::string() : terrain.error().message));
+    REQUIRE((*terrain)->erosion_regions().size() == 1);
+    const vs::ErosionRegionInfo info = (*terrain)->erosion_regions()[0];
+    CHECK(std::fabs(info.latitude_deg) <= 45.0);
+
+    // No open sea within the inland distance (a dry basin below sea level is land): the ocean mask on rings around.
+    const double relief = std::max(home.relief, 1.0);
+    const double lat = info.latitude_deg * 3.141592653589793 / 180.0;
+    const double lon = info.longitude_deg * 3.141592653589793 / 180.0;
+    const math::dvec3 up{std::cos(lat) * std::cos(lon), std::sin(lat), -std::cos(lat) * std::sin(lon)};
+    const math::dvec3 east{-std::sin(lon), 0.0, -std::cos(lon)};
+    const math::dvec3 north = math::cross(up, east);
+    std::vector<math::dvec3> ring;
+    for (int k = 0; k < 36; ++k) {
+        const double t = k * 3.141592653589793 / 18.0;
+        const double d = 6.0 * relief * (0.5 + 0.5 * (k % 2));
+        ring.push_back(math::normalize(up * home.radius + east * (d * std::cos(t)) + north * (d * std::sin(t))) *
+                       home.radius);
+    }
+    const auto sea = (*terrain)->sea_level_m();
+    REQUIRE(sea.has_value());
+    const water::OceanMask mask = vs::ocean_mask(**terrain, home, home.radius + *sea, {}, &jobs);
+    for (const math::dvec3& p : ring) {
+        CHECK(mask.kind[mask.cell_of(p)] != water::OceanMask::ocean);
+    }
+
+    // The surface's beds: the region's, colored from the plateau down; the desert's walls take them.
+    auto library = load_terrain_library(vs::surface_layers(), {}, jobs);
+    REQUIRE(library.has_value());
+    auto surface = (*terrain)->surface(**library, false);
+    REQUIRE_MESSAGE(surface.has_value(), (surface ? std::string() : surface.error().message));
+    const TerrainStrata& strata = surface->strata;
+    CHECK(strata.thickness_m == doctest::Approx(0.05 * relief));
+    REQUIRE(strata.beds.size() > 20);
+    int white = 0, red = 0;
+    for (const TerrainBed& bed : strata.beds) {
+        CHECK(bed.hard_from >= 0.0f);
+        CHECK(bed.hard_from < 0.5f);
+        white += bed.hard.x > 0.6f && bed.hard.z > 0.4f ? 1 : 0;
+        red += bed.hard.x > 0.3f && bed.hard.z < 0.1f ? 1 : 0;
+    }
+    CHECK(white > 0);
+    CHECK(red > white);
+    bool painted = false;
+    for (const TerrainSlot& slot : surface->slots) {
+        painted = painted || (slot.strata == 1.0f && slot.rock == 1.0f);
+    }
+    CHECK(painted);
+
+    // Bad colors are refused with the region named.
+    std::string bad(planet);
+    bad.replace(bad.find("[0.9, 0.85, 0.75]"), 17, "[2, 0.85, 0.75]");
+    const std::vector<vs::BiomeFile> bad_files{{.path = "biomes/inland.planet.json", .text = bad}};
+    auto refused_catalog = vs::build_biome_catalog(bad_files);
+    REQUIRE(refused_catalog.has_value());
+    auto refused = vs::planet_terrain(*system, home, *refused_catalog, options);
+    REQUIRE_FALSE(refused.has_value());
+    CHECK(refused.error().code == ErrorCode::biome_invalid);
+    CHECK(refused.error().message.find("canyon") != std::string::npos);
 }

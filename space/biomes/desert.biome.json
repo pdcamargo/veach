@@ -2,7 +2,7 @@
   "$schema": "../../schemas/biome.schema.json",
   "veach_biome": 1,
   "id": "space:desert",
-  "version": 3,
+  "version": 4,
   "name": "Desert",
   "description": "Where a temperate world is dry and warm: sand on the plateaus, canyon systems with layered red walls broken along joints, side canyons and amphitheaters, buttes and temples, caves opening in the canyon walls.",
   "envelope": { "priority": 10, "temperature": { "above": [1, 5] }, "moisture": { "below": [0.2, 0.3] } },
@@ -28,6 +28,8 @@
       "role": "sandstone",
       "palette": "rock",
       "tint": [0.3, 0.085, 0.03],
+      "strata": 1,
+      "rock": 1,
       "rules": [
         {
           "slope": { "above": [0.12, 0.22] },

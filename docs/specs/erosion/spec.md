@@ -1,6 +1,6 @@
 # Erosion at generation
 
-**Status:** Implemented (spike VCH-175)
+**Status:** Implemented (spike VCH-175; inland canyon country and multiple-flow side canyons, VCH-185)
 **Area:** procgen, space
 **Owner:** dev lead (the owner approved the spike, 2026-11-28)
 
@@ -27,6 +27,10 @@ canonical and a pure function of position.
 - Outside its regions, the terrain MUST equal the terrain without erosion, sample for sample.
 - Erosion MUST be data (a planet type's `erosion` block), reachable from C++, Luau biome files and the planet MCP
   tools like every feature (ADR 0113).
+- A region SHOULD be able to keep its center away from open sea (`inland`) and out of high latitudes, so canyon
+  country is dry (ADR 0121).
+- The solver SHOULD offer drainage that does not follow the grid's directions and hillslope creep, so side canyons are
+  few and deep rather than a comb of rills; both canonical.
 
 ## API sketch
 
@@ -68,12 +72,18 @@ for (const auto& region : terrain->erosion_regions()) { /* name, place, size, co
 - **erosion.AC5** — A planet type's region is generated once, written to the cache directory, read back with the same
   terrain hash; switched off it is the noise terrain; outside the region heights are unchanged; map and terrain hashes
   are committed.
+- **erosion.AC6** — Multiple-flow drainage with creep gives the same bits alone, on 4 threads and on every thread (hash
+  committed) and at most half as many channels across a tilted plane as D8; creep past 0.15 fails with
+  `procgen.erosion_invalid`.
+- **erosion.AC7** — A region with `inland`, `max_latitude` and `"seek": "area"` is centered under that latitude with no
+  open sea on rings out to the inland distance; its `strata.colors` become the surface's beds (white and red ones,
+  bench shares under a half) and the slots that ask take them; bad colors fail with `biome.invalid` naming the region.
 
 ## Out of scope
 
 - A whole-planet coarse erosion map (continental drainage): after rivers and lakes need it (VCH-155, VCH-185).
-- Side-canyon networks from the solver alone, inland placement, regions on other planet types: VCH-185.
-- A color per bed (red and white bands seen from afar): VCH-146.
+- Regions on other planet types, beds that differ between regions or tilt: VCH-185.
+- Rivers on canyon floors: VCH-155.
 - The GPU field evaluator reading maps as textures (VCH-185).
 - Eviction and budgets for the cache: VCH-153.
 
@@ -83,7 +93,7 @@ None.
 
 ## Links
 
-- ADRs: [0118](../../adr/0118-terrain-from-generated-erosion-maps.md), [0114](../../adr/0114-canyon-systems-mountain-chains-and-chunk-programs.md), [0108](../../adr/0108-landforms-on-the-sphere-and-local-box-ranges.md), [0053](../../adr/0053-terrain-density-field.md)
+- ADRs: [0118](../../adr/0118-terrain-from-generated-erosion-maps.md), [0121](../../adr/0121-rock-beds-broken-rock-and-inland-canyon-country.md), [0114](../../adr/0114-canyon-systems-mountain-chains-and-chunk-programs.md), [0108](../../adr/0108-landforms-on-the-sphere-and-local-box-ranges.md), [0053](../../adr/0053-terrain-density-field.md)
 - Backlog: VCH-175, VCH-185, VCH-153, VCH-146, VCH-155
 - Guides: [biomes](../../guides/biomes.md#erosion), [procgen](../../guides/procgen.md)
-- Findings: [spikes/erosion](../../research/spikes/erosion/README.md)
+- Findings: [spikes/erosion](../../research/spikes/erosion/README.md), [spikes/terrain-look](../../research/spikes/terrain-look/README.md)

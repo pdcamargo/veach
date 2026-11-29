@@ -578,7 +578,9 @@ json biome_schema() {
                  {{"type", "array"},
                   {"items", {{"type", "number"}, {"minimum", 0}}},
                   {"minItems", 3},
-                  {"maxItems", 3}}}}},
+                  {"maxItems", 3}}},
+                {"strata", {{"type", "number"}, {"minimum", 0}, {"maximum", 1}}},
+                {"rock", {{"type", "number"}, {"minimum", 0}, {"maximum", 1}}}}},
               {"required", {"role", "rules"}},
               {"additionalProperties", false}}}}},
           {"scatter",
@@ -642,9 +644,10 @@ json planet_type_schema() {
     json erosion_props = json::object();
     for (const char* key : {"iterations", "incision", "weathering", "weathering_slope", "talus_rate", "talus_steps",
                             "sediment_talus", "sediment_erodibility", "sediment_decay", "shield", "channel",
-                            "roughness", "flood_every", "drainage_every"}) {
+                            "roughness", "flood_every", "drainage_every", "diffusion", "diffusion_slope"}) {
         erosion_props[key] = number;
     }
+    erosion_props["routing"] = {{"enum", {"mfd", "d8"}}};
     erosion_props["uplift"] = relief;
     erosion_props["rock"] = rock;
     const json region = {
@@ -665,6 +668,9 @@ json planet_type_schema() {
               {"additionalProperties", false}}}}},
           {"exclude", {{"type", "array"}, {"items", {{"type", "string"}}}}},
           {"avoid", {{"type", "array"}, {"items", {{"type", "string"}}}}},
+          {"inland", relief},
+          {"max_latitude", {{"type", "number"}, {"exclusiveMinimum", 0}, {"maximum", 90}}},
+          {"seek", {{"enum", {"point", "area"}}}},
           {"erosion", {{"type", "object"}, {"properties", erosion_props}, {"additionalProperties", false}}},
           {"strata",
            {{"type", "object"},
@@ -673,7 +679,30 @@ json planet_type_schema() {
               {"cliff", {{"type", "array"}, {"items", number}, {"minItems", 2}, {"maxItems", 2}}},
               {"bench", number},
               {"hard", rock},
-              {"soft", rock}}},
+              {"soft", rock},
+              {"colors",
+               {{"type", "object"},
+                {"properties",
+                 {{"formations",
+                   {{"type", "array"},
+                    {"items",
+                     {{"type", "object"},
+                      {"properties",
+                       {{"color",
+                         {{"type", "array"},
+                          {"items", {{"type", "number"}, {"minimum", 0}, {"maximum", 1}}},
+                          {"minItems", 3},
+                          {"maxItems", 3}}},
+                        {"beds",
+                         {{"type", "array"},
+                          {"items", {{"type", "integer"}, {"minimum", 1}, {"maximum", 64}}},
+                          {"minItems", 2},
+                          {"maxItems", 2}}}}},
+                      {"required", {"color"}},
+                      {"additionalProperties", false}}}}},
+                  {"soft", number},
+                  {"vary", number}}},
+                {"additionalProperties", false}}}}},
             {"additionalProperties", false}}},
           {"detail",
            {{"type", "object"},

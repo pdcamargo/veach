@@ -22,6 +22,7 @@
 #include <veach/space/surface.hpp>
 #include <veach/space/universe.hpp>
 #include <veach/space/weather_module.hpp>
+#include <veach/space/weather_particles.hpp>
 
 #include <algorithm>
 #include <array>
@@ -288,6 +289,7 @@ public:
     /// PostSimulation, after the physics step and the universe's poses (the end of the step).
     void publish(veach::World world, veach::Entity e) {
         write_entities(world);
+        effects(world);
         SliceReadout r = readout();
         if (landed_ && landed_since_ >= 0 && steps_ - landed_since_ == 120 && landing_hash_ == 0) {
             landing_hash_ = hash();
@@ -758,6 +760,266 @@ private:
         sky_.reach += (open.reach - sky_.reach) * alpha;
         return sky_;
     }
+
+    // ---- Effects: the engine's particle components, composed (ADR 0113, 0116) ----------------------------------
+    // The exhaust follows the thrust, the streaks of speed grow with the dynamic pressure, the weather falls around
+    // the camera, the touchdown blows dust, every dig throws debris, dust and sparks. Visual only: never hashed.
+
+    void effects(veach::World world) {
+        if (!exhaust_) {
+            make_effects(world);
+        }
+        const vs::Orientation o = orientation();
+        // The exhaust: opposite the commanded acceleration, in the craft's frame, as strong as the thrust.
+        auto exhaust = exhaust_.get<veach::ParticleEmitter>();
+        const bool firing = command_.engine && !on_foot_ && length(command_.acceleration) > 0.01;
+        exhaust.enabled = firing;
+        if (firing) {
+            dvec3 away = -unit(command_.acceleration);
+            if (craft_frame_ == vs::FlightFrame::inertial) {
+                away = o.to_system(away);
+            }
+            const double g = length(vs::gravity(*home_, craft_body().r));
+            exhaust.velocity = math::vec3(away * 45.0);
+            exhaust.rate =
+                static_cast<float>(600.0 + 1400.0 * std::min(length(command_.acceleration) / std::max(g, 1.0), 2.0));
+        }
+        exhaust_.set(exhaust);
+
+        // The streaks of speed: air rushing past at entry, by the dynamic pressure on the craft.
+        const Kin kb = craft_body();
+        const double airspeed = length(kb.v - air_.wind);
+        const double q = 0.5 * air_.density * airspeed * airspeed;
+        auto streaks = streaks_.get<veach::ParticleEmitter>();
+        streaks.rate = on_foot_ ? 0.0f : static_cast<float>(std::clamp((q - 200.0) / 4000.0, 0.0, 1.0) * 6000.0);
+        streaks.enabled = streaks.rate > 0.0f;
+        streaks_.set(streaks);
+
+        // The touchdown: a ring of dust where the craft sat down.
+        if (landed_ && !touched_down_) {
+            touched_down_ = true;
+            const dvec3 n = unit(kb.r);
+            touchdown_.set(veach::Transform{.translation = n * craft_ground_});
+            touchdown_.set(veach::ParticleBurst{.count = 900});
+        }
+        // The dig: each new brush op throws debris, dust and sparks from the hole.
+        if (digs_ != effect_digs_) {
+            effect_digs_ = digs_;
+            const dvec3 at = unit(dig_center_) * dig_ground_;
+            for (veach::Entity e : {dig_debris_, dig_dust_, dig_sparks_}) {
+                e.set(veach::Transform{.translation = at});
+            }
+            dig_debris_.set(veach::ParticleBurst{.count = 260});
+            dig_dust_.set(veach::ParticleBurst{.count = 160});
+            dig_sparks_.set(veach::ParticleBurst{.count = 90});
+        }
+    }
+
+    void make_effects(veach::World world) {
+        exhaust_ = world.entity("exhaust").child_of(craft_entity_);
+        exhaust_.set(veach::Transform{.translation = {0.0, -craft_half.y, 0.0}});
+        exhaust_.set(veach::ParticleEmitter{.enabled = false,
+                                            .capacity = 4000,
+                                            .rate = 0.0f,
+                                            .shape = veach::ParticleShape::disc,
+                                            .axes = veach::ParticleAxes::frame,
+                                            .extent = math::vec3(0.6f),
+                                            .velocity = {0.0f, -45.0f, 0.0f},
+                                            .spread = 0.12f,
+                                            .speed_jitter = 0.25f,
+                                            .inherit_velocity = 1.0f,
+                                            .lifetime = 0.45f,
+                                            .lifetime_jitter = 0.3f,
+                                            .seed = 11});
+        exhaust_.set(
+            veach::ParticleForces{.gravity = 0.0f, .drag = 2.0f, .turbulence = 6.0f, .turbulence_scale = 1.5f});
+        exhaust_.set(
+            veach::ParticleCollision{.mode = veach::ParticleCollide::bounce, .restitution = 0.2f, .friction = 0.1f});
+        exhaust_.set(veach::ParticleLook{.blend = veach::ParticleBlend::additive,
+                                         .size_start = 0.5f,
+                                         .size_mid = 0.9f,
+                                         .size_end = 1.6f,
+                                         .color_start = {0.75f, 0.85f, 1.0f},
+                                         .color_mid = {1.0f, 0.65f, 0.35f},
+                                         .color_end = {0.4f, 0.25f, 0.2f},
+                                         .alpha_start = 0.9f,
+                                         .alpha_mid = 0.35f,
+                                         .alpha_end = 0.0f,
+                                         .mid = 0.25f,
+                                         .emissive = 30000.0f,
+                                         .lit = 0.0f,
+                                         .shadows = false,
+                                         .softness = 0.5f});
+
+        // Around the camera: the streaks of speed and the weather.
+        streaks_ = world.entity("speed_streaks").child_of(camera_);
+        streaks_.set(veach::Transform{});
+        streaks_.set(veach::ParticleEmitter{.enabled = false,
+                                            .capacity = 16000,
+                                            .rate = 0.0f,
+                                            .shape = veach::ParticleShape::box,
+                                            .axes = veach::ParticleAxes::frame,
+                                            .extent = math::vec3(40.0f),
+                                            .lifetime = 1.5f,
+                                            .lifetime_jitter = 0.3f,
+                                            .wrap = true,
+                                            .seed = 12});
+        // They hang in the air (all drag, no weight), so the craft's motion through it draws them out.
+        streaks_.set(veach::ParticleForces{.gravity = 0.0f, .drag = 30.0f});
+        streaks_.set(veach::ParticleLook{.blend = veach::ParticleBlend::additive,
+                                         .facing = veach::ParticleFacing::velocity,
+                                         .size_start = 0.05f,
+                                         .size_mid = 0.05f,
+                                         .size_end = 0.05f,
+                                         .color_start = {0.85f, 0.9f, 1.0f},
+                                         .color_mid = {0.85f, 0.9f, 1.0f},
+                                         .color_end = {0.85f, 0.9f, 1.0f},
+                                         .alpha_start = 0.0f,
+                                         .alpha_mid = 0.5f,
+                                         .alpha_end = 0.0f,
+                                         .mid = 0.3f,
+                                         .emissive = 0.0f,
+                                         .lit = 1.0f,
+                                         .shadows = false,
+                                         .softness = 0.0f,
+                                         .stretch = 0.012f,
+                                         .sort = false});
+        weather_effect_ = world.entity("weather").child_of(camera_);
+        weather_effect_.set(veach::Transform{});
+        weather_effect_.set(veach::ParticleEmitter{.capacity = 60000,
+                                                   .shape = veach::ParticleShape::box,
+                                                   .extent = {14.0f, 9.0f, 14.0f},
+                                                   .wrap = true,
+                                                   .seed = 13});
+        weather_effect_.set(veach::ParticleCollision{.mode = veach::ParticleCollide::die});
+        vs::WeatherParticles weather;
+        // VEACH_SLICE_WEATHER=kind:amount (rain:4, snow:2, dust:0.6, ash:0.5) replaces the weather at the camera.
+        if (const auto forced = veach::env("VEACH_SLICE_WEATHER")) {
+            const std::size_t colon = forced->find(':');
+            weather.override_kind = forced->substr(0, colon);
+            weather.override_mm_h =
+                colon == std::string::npos ? 2.0 : std::strtod(forced->c_str() + colon + 1, nullptr);
+        }
+        weather_effect_.set(weather);
+
+        // The touchdown's dust, and the dig's debris, dust and sparks, in the body-fixed frame.
+        const veach::ParticleLook dust_look{.size_start = 0.6f,
+                                            .size_mid = 1.6f,
+                                            .size_end = 2.6f,
+                                            .size_jitter = 0.4f,
+                                            .color_start = {0.55f, 0.47f, 0.38f},
+                                            .color_mid = {0.55f, 0.47f, 0.38f},
+                                            .color_end = {0.5f, 0.45f, 0.4f},
+                                            .alpha_start = 0.0f,
+                                            .alpha_mid = 0.35f,
+                                            .alpha_end = 0.0f,
+                                            .mid = 0.15f,
+                                            .softness = 1.0f};
+        touchdown_ = world.entity("touchdown_dust").child_of(fixed_);
+        touchdown_.set(veach::Transform{});
+        touchdown_.set(veach::ParticleEmitter{.enabled = false,
+                                              .capacity = 2000,
+                                              .shape = veach::ParticleShape::disc,
+                                              .axes = veach::ParticleAxes::up,
+                                              .extent = math::vec3(3.0f),
+                                              .velocity = {0.0f, 4.0f, 0.0f},
+                                              .spread = 1.4f,
+                                              .speed_jitter = 0.6f,
+                                              .lifetime = 4.0f,
+                                              .lifetime_jitter = 0.4f,
+                                              .seed = 14});
+        touchdown_.set(
+            veach::ParticleForces{.gravity = 0.1f, .drag = 0.8f, .turbulence = 0.6f, .turbulence_scale = 4.0f});
+        auto touchdown_look = dust_look;
+        touchdown_look.alpha_mid = 0.5f;
+        touchdown_.set(touchdown_look);
+        dig_dust_ = world.entity("dig_dust").child_of(fixed_);
+        dig_dust_.set(veach::Transform{});
+        dig_dust_.set(veach::ParticleEmitter{.enabled = false,
+                                             .capacity = 1000,
+                                             .shape = veach::ParticleShape::sphere,
+                                             .axes = veach::ParticleAxes::up,
+                                             .extent = math::vec3(1.2f),
+                                             .velocity = {0.0f, 1.5f, 0.0f},
+                                             .spread = 0.8f,
+                                             .speed_jitter = 0.5f,
+                                             .lifetime = 3.5f,
+                                             .lifetime_jitter = 0.3f,
+                                             .seed = 15});
+        dig_dust_.set(
+            veach::ParticleForces{.gravity = 0.1f, .drag = 1.0f, .turbulence = 0.5f, .turbulence_scale = 3.0f});
+        auto dig_dust_look = dust_look;
+        dig_dust_look.size_start = 0.3f;
+        dig_dust_look.size_mid = 0.8f;
+        dig_dust_look.size_end = 1.4f;
+        dig_dust_.set(dig_dust_look);
+        dig_debris_ = world.entity("dig_debris").child_of(fixed_);
+        dig_debris_.set(veach::Transform{});
+        dig_debris_.set(veach::ParticleEmitter{.enabled = false,
+                                               .capacity = 2000,
+                                               .shape = veach::ParticleShape::sphere,
+                                               .axes = veach::ParticleAxes::up,
+                                               .extent = math::vec3(0.8f),
+                                               .velocity = {0.0f, 5.0f, 0.0f},
+                                               .spread = 0.7f,
+                                               .speed_jitter = 0.5f,
+                                               .lifetime = 3.0f,
+                                               .lifetime_jitter = 0.3f,
+                                               .seed = 16});
+        dig_debris_.set(veach::ParticleCollision{
+            .mode = veach::ParticleCollide::bounce, .restitution = 0.25f, .friction = 0.5f, .thickness = 0.4f});
+        dig_debris_.set(veach::ParticleLook{.size_start = 0.09f,
+                                            .size_mid = 0.09f,
+                                            .size_end = 0.09f,
+                                            .size_jitter = 0.6f,
+                                            .color_start = {0.32f, 0.24f, 0.17f},
+                                            .color_mid = {0.32f, 0.24f, 0.17f},
+                                            .color_end = {0.32f, 0.24f, 0.17f},
+                                            .alpha_start = 1.0f,
+                                            .alpha_mid = 1.0f,
+                                            .alpha_end = 0.0f,
+                                            .mid = 0.85f,
+                                            .softness = 0.05f,
+                                            .hardness = 0.8f});
+        dig_sparks_ = world.entity("dig_sparks").child_of(fixed_);
+        dig_sparks_.set(veach::Transform{});
+        dig_sparks_.set(veach::ParticleEmitter{.enabled = false,
+                                               .capacity = 1000,
+                                               .shape = veach::ParticleShape::sphere,
+                                               .axes = veach::ParticleAxes::up,
+                                               .extent = math::vec3(0.4f),
+                                               .velocity = {0.0f, 7.0f, 0.0f},
+                                               .spread = 0.9f,
+                                               .speed_jitter = 0.5f,
+                                               .lifetime = 1.2f,
+                                               .lifetime_jitter = 0.4f,
+                                               .seed = 17});
+        dig_sparks_.set(veach::ParticleCollision{
+            .mode = veach::ParticleCollide::bounce, .restitution = 0.4f, .friction = 0.3f, .thickness = 0.4f});
+        dig_sparks_.set(veach::ParticleLook{.blend = veach::ParticleBlend::additive,
+                                            .facing = veach::ParticleFacing::velocity,
+                                            .size_start = 0.03f,
+                                            .size_mid = 0.025f,
+                                            .size_end = 0.02f,
+                                            .color_start = {1.0f, 0.75f, 0.4f},
+                                            .color_mid = {1.0f, 0.5f, 0.2f},
+                                            .color_end = {0.8f, 0.25f, 0.08f},
+                                            .alpha_start = 1.0f,
+                                            .alpha_mid = 1.0f,
+                                            .alpha_end = 0.0f,
+                                            .mid = 0.5f,
+                                            .emissive = 40000.0f,
+                                            .lit = 0.0f,
+                                            .shadows = false,
+                                            .softness = 0.0f,
+                                            .stretch = 0.03f,
+                                            .hardness = 0.9f,
+                                            .sort = false});
+    }
+
+    veach::Entity exhaust_, streaks_, weather_effect_, touchdown_, dig_dust_, dig_debris_, dig_sparks_;
+    bool touched_down_ = false;
+    std::uint32_t effect_digs_ = 0;
 
     // ---- The demo's extra views, after the landing and the dig (VEACH_SLICE_SHOTS only) ------------------------
 

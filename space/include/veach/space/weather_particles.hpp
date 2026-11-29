@@ -24,7 +24,7 @@ namespace veach::space {
 /// Drives the entity's ParticleEmitter from the weather at the entity. Scriptable.
 struct WeatherParticles {
     double rain_rate = 2500.0;      ///< particles per second per mm/h of rain (or sleet)
-    double snow_rate = 1500.0;      ///< per mm/h (liquid equivalent) of snow
+    double snow_rate = 4000.0;      ///< per mm/h (liquid equivalent) of snow
     double airborne_rate = 3000.0;  ///< particles per second with the air full of dust or ash (airborne = 1)
     double max_rate = 40000.0;      ///< the most per second
     /// Demos and tests: >= 0 replaces the weather's precipitation (mm/h), with `override_kind` ("rain", "snow",

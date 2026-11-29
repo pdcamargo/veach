@@ -118,10 +118,12 @@ void style(Falling f, ParticleEmitter& e, ParticleForces& forces, ParticleLook& 
             e.speed_jitter = 0.15f;
             e.lifetime = 3.0f;
             look.facing = ParticleFacing::velocity;
-            look.size_start = look.size_mid = look.size_end = 0.008f;
-            look.color_start = look.color_mid = look.color_end = {0.7f, 0.75f, 0.8f};
-            look.alpha_start = look.alpha_mid = look.alpha_end = 0.25f;
-            look.stretch = 0.03f;
+            // Streaks a pixel or two wide and a third of a meter long (a camera's exposure of falling drops): thinner
+            // and fainter ones vanished under a bright sky. Drops mirror the sky: lighter than the ground.
+            look.size_start = look.size_mid = look.size_end = 0.013f;
+            look.color_start = look.color_mid = look.color_end = {0.85f, 0.88f, 0.92f};
+            look.alpha_start = look.alpha_mid = look.alpha_end = 0.4f;
+            look.stretch = 0.05f;
             break;
         case Falling::snow:
             forces.drag = 8.0f;  // terminal 1.2 m/s
@@ -130,7 +132,7 @@ void style(Falling f, ParticleEmitter& e, ParticleForces& forces, ParticleLook& 
             e.velocity = {0.0f, -1.2f, 0.0f};
             e.speed_jitter = 0.3f;
             e.lifetime = 10.0f;
-            look.size_start = look.size_mid = look.size_end = 0.02f;
+            look.size_start = look.size_mid = look.size_end = 0.028f;  // flakes a few pixels wide: visible
             look.size_jitter = 0.4f;
             look.color_start = look.color_mid = look.color_end = {0.9f, 0.92f, 0.95f};
             look.alpha_start = 0.0f;

@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <format>
 #include <memory>
 #include <unordered_map>
@@ -90,6 +91,9 @@ struct Loading {
     /// VEACH_LOADING_SHOTS=dir: the screen 2 s in (loading-<n>.png) and the first frame after it (ready-<n>.png).
     std::string shots;
     std::uint32_t shot = 0;
+    /// VEACH_LOADING_QUIT=n: quit once the nth loading screen has faded out (time-to-playable measurements).
+    std::uint32_t quit_after = 0;
+    std::uint32_t finished = 0;
 };
 
 std::string hold_name(Entity e) {
@@ -135,6 +139,9 @@ LoadingModule::LoadingModule(World& world) {
     const Platform* platform = registry->find<Platform>();
     state->headless = platform == nullptr || platform->backend() == PlatformBackend::headless;
     state->shots = env("VEACH_LOADING_SHOTS").value_or("");
+    if (const auto quit = env("VEACH_LOADING_QUIT")) {
+        state->quit_after = static_cast<std::uint32_t>(std::strtoul(quit->c_str(), nullptr, 10));
+    }
 
     // The hold follows the component at once: a game that starts loading in a step holds the frame's next step.
     world.observer<const LoadingScreen>("LoadingHold").event(flecs::OnSet).each([](Entity e, const LoadingScreen& s) {
@@ -265,6 +272,9 @@ LoadingModule::LoadingModule(World& world) {
                     if (auto* renderer = services(w).find<render::Renderer>()) {
                         renderer->request_screenshot(std::format("{}/ready-{}.png", state->shots, state->shot++));
                     }
+                }
+                if (state->quit_after > 0 && ++state->finished >= state->quit_after) {
+                    w.quit();
                 }
                 e.remove<LoadingScreen>();  // done: the observer releases the hold and drops the state
                 continue;

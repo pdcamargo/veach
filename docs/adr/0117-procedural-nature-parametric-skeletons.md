@@ -69,7 +69,7 @@ wind; LODs and impostors.
   save. Parameters are a public API: changing what one does is a generator version bump.
 - Leaves and grass are alpha-tested cards: cheap in triangles but they cost masked fragments in the visibility buffer
   (SP-16 measured it). Bulk scenes depend on LOD selection (VCH-139) and impostors (VCH-180).
-- Generation runs on the calling thread today (a few to 30 ms per tree, under 15 ms per rock); the scatter needs it on
+- Generation runs on the calling thread today (1 to 37 ms per tree, 3 to 13 ms per rock at the default resolution); the scatter needs it on
   jobs and on disk (VCH-153).
 - Rocks cannot overhang until VCH-182; crystal clusters are bumps on the solid, not facetted prisms.
 - Presets that name scans look different on machines without them; tests hash the generated meshes, not the textures.

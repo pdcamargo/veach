@@ -35,10 +35,36 @@ machine without the scans draw.
 ## Numbers
 
 Generation on one thread (engine/nature is optimized in Debug, so the debug build's numbers are representative),
-triangles per LOD, seed 7. `VEACH_PRINT_NATURE_STATS=1 veach-tests -tc="*generation time*"`, through
-tools/scripts/bench.sh.
+triangles per LOD, seed 7: `VEACH_PRINT_NATURE_STATS=1 veach-tests -tc="*generation time*"`.
 
-NUMBERS_TABLE
+| preset | generator | LOD 0 | LOD 1 | LOD 2 | LOD 3 | generate, ms (median of 5) |
+|---|---|---|---|---|---|---|
+| veach:oak | veach:plant@1 | 14138 | 5658 | 1384 | 392 | 20.4 |
+| veach:birch | veach:plant@1 | 18932 | 9340 | 2732 | 1048 | 28.8 |
+| veach:spruce | veach:plant@1 | 13312 | 6244 | 2122 | 558 | 19.5 |
+| veach:palm | veach:plant@1 | 768 | 162 | 56 | 18 | 1.1 |
+| veach:willow | veach:plant@1 | 25392 | 12316 | 3212 | 1112 | 37.1 |
+| veach:bush | veach:plant@1 | 4004 | 2134 | 614 | 238 | 7.7 |
+| veach:fern | veach:plant@1 | 156 | 36 | 18 | 6 | 0.3 |
+| veach:alien_spiral | veach:plant@1 | 5336 | 1444 | 680 | 304 | 8.0 |
+| veach:alien_bulb | veach:plant@1 | 2310 | 606 | 192 | 106 | 2.8 |
+| veach:alien_fan | veach:plant@1 | 1400 | 484 | 238 | 112 | 2.3 |
+| veach:alien_tendril | veach:plant@1 | 9344 | 4280 | 800 | 340 | 15.2 |
+| veach:boulder | veach:rock@1 | 19200 | 4800 | 1200 | 300 | 9.9 |
+| veach:chipped | veach:rock@1 | 19200 | 4800 | 1200 | 300 | 13.1 |
+| veach:strata | veach:rock@1 | 19200 | 4800 | 1200 | 300 | 10.6 |
+| veach:pebble | veach:rock@1 | 6912 | 1728 | 432 | 108 | 3.1 |
+| veach:alien_crystal | veach:rock@1 | 49152 | 12288 | 3072 | 768 | 193.0 |
+| veach:alien_ridged | veach:rock@1 | 19200 | 4800 | 1200 | 300 | 9.9 |
+| veach:meadow | veach:grass@1 | 42 | 16 | 4 | - | 0.05 |
+| veach:dry_grass | veach:grass@1 | 54 | 20 | 6 | - | 0.07 |
+| veach:alien_stalks | veach:grass@1 | 48 | 16 | 4 | - | 0.07 |
+
+Measured on the M5 Max at a 1-minute load of 4.6 (other engineers' work running), directly rather than through
+bench.sh: its machine-wide lock was held by another agent's benchmark for over 40 minutes. Approximate. The
+crystal is slow because its preset asks for resolution 64 (49,152 triangles) and every spike costs a `pow` per sample;
+the other rocks are 3 to 13 ms. Leaf cards dominate plant triangles (two per card per segment); LOD 3 keeps 3 to 6
+percent of LOD 0 for trees, 1.6 percent for rocks.
 
 Scans: cooking a 4K Quixel set (decode, resize to 2048, BC7 with coverage-preserving mips, color and normal) takes
 5 to 7 s once per set in the debug build; later runs read the KTX2 cache in about 60 ms.

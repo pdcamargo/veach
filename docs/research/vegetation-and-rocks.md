@@ -171,9 +171,10 @@ the model key plus the renderer's bake version.
 - `apps/plant-lab`: rows of specimens from a JSON file that rebuild on save, an orbit camera, ground and ground cover,
   sun shadows and TAA. The next task (VCH-163) grows it into the full tool.
 
-Numbers and screenshots: [findings](spikes/vegetation/README.md). The short version: trees generate in 1 to 33 ms
-and have 0.7k to 22k triangles at LOD 0 (LOD 3 is 5 to 15 percent of that); rocks 2 to 15 ms (the 64-resolution
-crystal 250 ms) at 19k triangles; a grass clump is 42-48 triangles and generates in 0.1 ms.
+Numbers and screenshots: [findings](spikes/vegetation/README.md). The short version (approximate, a loaded
+machine): trees generate in 1 to 37 ms on one thread with 0.8k to 25k triangles at LOD 0 and 3 to 6 percent of that
+at LOD 3; rocks in 3 to 13 ms at 19,200 triangles (the 64-resolution crystal 193 ms); a grass clump is 42 to 54
+triangles and generates in under 0.1 ms.
 
 ## 6. Open items
 

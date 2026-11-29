@@ -230,7 +230,10 @@ void ground_orbit_ground(const char* script) {
     };
     const slice::Controls idle;
 
-    // On the ground at the start: landed, engine off.
+    // On the ground at the start: landed, engine off (it drops half a meter and settles first).
+    for (int i = 0; i < 120; ++i) {
+        step(idle);
+    }
     until(idle, [](const slice::SliceReadout& s) { return s.landed; }, 600, "landed at the start");
     CHECK(r.mode == "landed");
     const double top = r.top;
@@ -263,6 +266,8 @@ void ground_orbit_ground(const char* script) {
     }
     std::int64_t tick = r.tick;
     step(idle);
+    INFO("warp " << r.warp << " of " << r.warp_requested << " held by '" << r.warp_limited_by << "', mode " << r.mode
+                 << " in " << r.scene << ", speed " << r.speed << " m/s, height " << r.height << " m");
     CHECK(r.warp == 10'000);
     CHECK(r.tick - tick == 10'000);
     slice::Controls hover;

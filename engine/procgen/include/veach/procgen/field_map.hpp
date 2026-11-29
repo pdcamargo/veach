@@ -1,6 +1,6 @@
 #pragma once
 
-// Field maps (VCH-175, docs/adr/0115-terrain-from-generated-erosion-maps.md): gridded data on a patch of a body's
+// Field maps (VCH-175, docs/adr/0116-terrain-from-generated-erosion-maps.md): gridded data on a patch of a body's
 // sphere that a field program reads through veach:map@1. A generator computes the data once (an erosion simulation,
 // for one), keeps it in a cache, and every sample of the program reads it back the same way on every machine:
 // a field program stays a pure function of position given its maps (ADR 0074 rule 1).

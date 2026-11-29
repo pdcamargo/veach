@@ -270,7 +270,7 @@ stage and asking again re-runs it.
 
 **An erosion run's grid or settings are out of range: too few nodes, a wrong count, unsorted strata.**
 
-`veach::procgen::erode` ([ADR 0115](../adr/0115-terrain-from-generated-erosion-maps.md)) refused its input before
+`veach::procgen::erode` ([ADR 0116](../adr/0116-terrain-from-generated-erosion-maps.md)) refused its input before
 running. The message names what: fewer than 5 x 5 nodes or a height count that is not width x height, a height that
 is not finite, a negative rate, `uplift` or `held` with a value count other than one per node, or strata not sorted
 by `bottom_m`. For a planet type's `erosion` block the same checks surface as `biome.invalid` naming the region.
@@ -279,7 +279,7 @@ by `bottom_m`. For a planet type's `erosion` block the same checks surface as `b
 
 **A field map is malformed, or a cached one is unreadable: a degenerate chart, a wrong size, a ragged border.**
 
-A field map (`veach/procgen/field_map.hpp`, read by `veach:map@1` nodes, [ADR 0115](../adr/0115-terrain-from-generated-erosion-maps.md))
+A field map (`veach/procgen/field_map.hpp`, read by `veach:map@1` nodes, [ADR 0116](../adr/0116-terrain-from-generated-erosion-maps.md))
 was refused. The message names the problem: a chart whose cell or size is zero or whose axes are not orthonormal, a
 channel whose value count is not width x height, a value that is not finite, or a channel whose outer two rings of
 nodes are not all its `outside` value (a map must fade into the program around it; taper the data to the outside

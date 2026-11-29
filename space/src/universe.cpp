@@ -38,9 +38,12 @@ math::dquat quat_of(const Orientation& o) {
 }
 
 std::string key_of(const Universe& u) {
-    return std::format("{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}", u.seed, u.system, u.scale, u.orbit_scale,
-                       u.atmosphere_exponent, u.relief_exponent, u.gravity, u.day, u.habitability_bias, u.home,
-                       u.start_tick, u.surface_colors, u.terrain, u.planet_type, u.tide);
+    return std::format("{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}", u.seed, u.system,
+                       u.scale, u.orbit_scale, u.atmosphere_exponent, u.relief_exponent, u.gravity, u.day,
+                       u.habitability_bias, u.home, u.start_tick, u.surface_colors, u.terrain, u.planet_type, u.tide,
+                       u.moon_impact_chance, u.moon_small_impact_chance, u.moon_impact_mass_ratio, u.moon_tidal_q_min,
+                       u.moon_tidal_q_max, u.moon_small_chance, u.moon_gas_giant_satellites,
+                       u.moon_ice_giant_satellites);
 }
 
 Result<UniverseConfig> config_of(const Universe& u) {
@@ -65,6 +68,18 @@ Result<UniverseConfig> config_of(const Universe& u) {
     c.gravity_multiplier = u.gravity;
     c.day_multiplier = u.day;
     c.habitability_bias = u.habitability_bias;
+    c.moons = {.impact_chance = u.moon_impact_chance,
+               .small_impact_chance = u.moon_small_impact_chance,
+               .impact_mass_ratio = u.moon_impact_mass_ratio,
+               .tidal_q_min = u.moon_tidal_q_min,
+               .tidal_q_max = u.moon_tidal_q_max,
+               .small_moon_chance = u.moon_small_chance,
+               .gas_giant_satellites = u.moon_gas_giant_satellites,
+               .ice_giant_satellites = u.moon_ice_giant_satellites};
+    if (auto ok = sg::check_moon_settings(c.moons); !ok) {
+        return std::unexpected(
+            Error{ErrorCode::universe_settings_invalid, "Universe: " + ok.error().message, ok.error().hint});
+    }
     return c;
 }
 
@@ -122,7 +137,7 @@ Result<> make_terrain(World& world, UniverseWorld& u, const RealizedBody& b, con
             return make_error(ErrorCode::biome_invalid, "the built-in biomes did not load",
                               "this is a toolbox bug: the log has the built-in catalog's error");
         }
-        // Erosion regions (ADR 0115) run on the world's jobs and are cached in the project's generated-data cache:
+        // Erosion regions (ADR 0116) run on the world's jobs and are cached in the project's generated-data cache:
         // generated once per seed and generator version, read back on every later run.
         TerrainOptions with = options;
         if (with.jobs == nullptr) {
@@ -168,7 +183,12 @@ Result<> make_terrain(World& world, UniverseWorld& u, const RealizedBody& b, con
     u.planets_[b.index] = planet;
     // The body's sea, when its planet type has a sea level (ocean.hpp): the mask from this terrain.
     u.oceans_.erase(b.index);
-    if (planet != nullptr && planet->type().sea_level) {
+    if (planet != nullptr && planet->sea_level_m() && planet->sea_frozen()) {
+        log::info("space", "{}: sea level {:.1f} m above the radius, frozen (no liquid sea){}", b.name,
+                  *planet->sea_level_m(),
+                  planet->sea_cover() ? std::format(", drawn to cover {:.1f} %", 100.0 * *planet->sea_cover()) : "");
+    }
+    if (planet != nullptr && planet->sea_level_m() && !planet->sea_frozen()) {
         const auto wind = u.winds_.find(b.index);
         auto ocean = body_ocean(u.system_, b, *planet, wind != u.winds_.end() ? wind->second : nullptr,
                                 {.tide_multiplier = u.tide_multiplier_}, services(world).find<JobSystem>());
@@ -182,13 +202,15 @@ Result<> make_terrain(World& world, UniverseWorld& u, const RealizedBody& b, con
                            : static_cast<double>(
                                  ground[static_cast<std::size_t>(p * static_cast<double>(ground.size() - 1))]);
             };
-            log::info("space",
-                      "{}: sea level {:.1f} m above the radius, ocean {:.1f} % of the surface ({} cells), {} basin "
-                      "cells stay dry; the ground's 10th, 50th and 90th percentiles {:.0f}, {:.0f}, {:.0f} m above sea "
-                      "level; mask {:016x}",
-                      b.name, ocean->desc().radius_m - b.radius,
-                      100.0 * mask.ocean_cells / static_cast<double>(mask.kind.size()), mask.ocean_cells,
-                      mask.basin_cells, percentile(0.1), percentile(0.5), percentile(0.9), mask.hash());
+            log::info(
+                "space",
+                "{}: sea level {:.1f} m above the radius{}, ocean {:.1f} % of the surface ({} cells), {} basin "
+                "cells stay dry; the ground's 10th, 50th and 90th percentiles {:.0f}, {:.0f}, {:.0f} m above sea "
+                "level; mask {:016x}",
+                b.name, ocean->desc().radius_m - b.radius,
+                planet->sea_cover() ? std::format(" (drawn to cover {:.1f} %)", 100.0 * *planet->sea_cover()) : "",
+                100.0 * mask.ocean_cells / static_cast<double>(mask.kind.size()), mask.ocean_cells, mask.basin_cells,
+                percentile(0.1), percentile(0.5), percentile(0.9), mask.hash());
             // A few coasts (an ocean cell beside land) for the planet lab's camera, at debug level.
             int coasts = 0;
             for (std::size_t c = 0; c < mask.kind.size() && coasts < 4; c += 997) {
@@ -713,6 +735,14 @@ UniverseModule::UniverseModule(World& world) {
         .member(&Universe::terrain, "terrain")
         .member(&Universe::planet_type, "planet_type")
         .member(&Universe::tide, "tide")
+        .member(&Universe::moon_impact_chance, "moon_impact_chance")
+        .member(&Universe::moon_small_impact_chance, "moon_small_impact_chance")
+        .member(&Universe::moon_impact_mass_ratio, "moon_impact_mass_ratio")
+        .member(&Universe::moon_tidal_q_min, "moon_tidal_q_min")
+        .member(&Universe::moon_tidal_q_max, "moon_tidal_q_max")
+        .member(&Universe::moon_small_chance, "moon_small_chance")
+        .member(&Universe::moon_gas_giant_satellites, "moon_gas_giant_satellites")
+        .member(&Universe::moon_ice_giant_satellites, "moon_ice_giant_satellites")
         .add<Scriptable>();
     world.component<WindStub>()
         .member(&WindStub::speed, "speed")

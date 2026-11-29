@@ -2,16 +2,16 @@
   "$schema": "../../schemas/biome.schema.json",
   "veach_biome": 1,
   "id": "space:salt_flats",
-  "version": 1,
+  "version": 2,
   "name": "Salt flats",
-  "description": "The lowest basins of an arid world, flattened and white with salt.",
-  "envelope": { "priority": 20, "altitude": { "below": [0.02, 0.06] } },
-  "features": [{ "id": "flats", "kind": "space:flats@1", "params": { "level": { "relief": 0.015 }, "strength": 0.85 } }],
+  "description": "The shores of an arid world's small seas and the floors of its dry basins near sea level, flattened and white with salt.",
+  "envelope": { "priority": 20, "altitude": { "above": [-0.04, -0.015], "below": [0.02, 0.05] } },
+  "features": [{ "id": "flats", "kind": "space:flats@1", "params": { "level": { "altitude": 0.004 }, "strength": 0.85 } }],
   "surface": [
     {
       "role": "salt",
       "palette": "salt",
-      "rules": [{ "altitude": { "below": [0.02, 0.06] }, "slope": { "below": [0.08, 0.16] }, "depth": "surface", "strength": 2.5 }]
+      "rules": [{ "altitude": { "above": [-0.03, -0.01], "below": [0.02, 0.05] }, "slope": { "below": [0.08, 0.16] }, "depth": "surface", "strength": 2.5 }]
     }
   ]
 }

@@ -9,7 +9,7 @@
 // reloads them, and its MCP tools query the result.
 //
 //   planet type   which bodies it claims (`when`), its climate, its planet-wide features (the shape of the planetary
-//                 band: continents, the meter band, volcanoes...), its biomes, sea level (a seam, oceans later)
+//                 band: continents, the meter band, volcanoes...), its biomes, its sea level (altitude is above it)
 //   biome         where it is (an envelope over temperature, moisture, altitude and an optional noise patch, and a
 //                 priority), its terrain features, its surface layers and rules (ADR 0098), its scatter sets
 //                 (declared now, placed by the scatter engine later)
@@ -137,7 +137,7 @@ struct ClimateSpec {
     double moisture_bias = 0.0;
 };
 
-/// A region of a planet type eroded once when the body is generated (VCH-175, ADR 0115): a square of ground around a
+/// A region of a planet type eroded once when the body is generated (VCH-175, ADR 0116): a square of ground around a
 /// feature, its rivers, weathering and collapse simulated over rock layers (veach/procgen/erosion.hpp), cached on
 /// disk per seed and generator version, read back by the terrain as maps (veach:map@1). Lengths follow the body's
 /// relief, so the landform keeps its proportions at every scale. docs/guides/biomes.md#erosion.
@@ -158,6 +158,16 @@ struct ErosionRegionSpec {
     nlohmann::json detail = nlohmann::json::object();   ///< fine beds and joints over the eroded ground
 };
 
+/// A planet type's sea (ADR 0110, 0115): `"sea_level": 0.28` is a fixed level, a fraction of the relief above the
+/// radius; `"sea_level": {"cover": [0.35, 0.75]}` draws each body's share of the surface below the level (the mean of
+/// two uniform draws: middle values are common, the ends rare) and finds the level under that share of its ground.
+/// `"frozen": true` makes it ice, not water: the biomes shape the ice and no liquid sea is made.
+struct SeaLevelSpec {
+    std::optional<double> fraction;              ///< of the relief above the radius
+    std::optional<std::array<double, 2>> cover;  ///< [lo, hi]: the share of the surface below sea level
+    bool frozen = false;
+};
+
 struct PlanetTypeSpec {
     std::string id;
     std::uint32_t version = 1;
@@ -169,10 +179,10 @@ struct PlanetTypeSpec {
     std::vector<FeatureSpec> features;  ///< planet-wide, in order, before the biomes (what the climate sees)
     std::vector<FeatureSpec> finish;    ///< planet-wide, after the biomes (the meter detail band)
     std::vector<std::string> biomes;
+    std::vector<ErosionRegionSpec> erosion;  ///< regions eroded at generation (ADR 0116)
     std::string colors = "palette";          ///< what "automatic" surface colors are on it: "scanned" or "palette"
     double cave_depth_m = 500.0;             ///< the cave band below the generated surface (ADR 0053)
-    std::optional<double> sea_level;         ///< fraction of the relief; a seam until water exists (VCH-155)
-    std::vector<ErosionRegionSpec> erosion;  ///< regions eroded at generation (ADR 0115)
+    std::optional<SeaLevelSpec> sea_level;   ///< none: no sea, altitude from the radius
     std::string source;
     std::uint64_t content_hash = 0;
 };
@@ -230,7 +240,7 @@ using HookReader = std::function<Result<std::string>(const std::string& biome_pa
 
 // ---- a body's terrain from its planet type ------------------------------------------------------------------------
 
-/// An eroded region of a body's terrain (ADR 0115): where it is and what it cost.
+/// An eroded region of a body's terrain (ADR 0116): where it is and what it cost.
 struct ErosionRegionInfo {
     std::string name;  ///< "<planet type id>/erosion.<region id>"
     double latitude_deg = 0.0;
@@ -252,7 +262,7 @@ struct TerrainOptions {
     /// Also erosion regions, as "<planet type id>/erosion.<region id>" (the region's ground is then the noise's).
     std::set<std::string, std::less<>> disabled_features;
     std::string planet_type;  ///< force this type; empty: BiomeCatalog::select
-    /// Where eroded regions are cached (ADR 0115): one file per region, keyed by everything it is made from. Empty:
+    /// Where eroded regions are cached (ADR 0116): one file per region, keyed by everything it is made from. Empty:
     /// only in memory (a region generated once per process).
     std::filesystem::path erosion_cache;
     JobSystem* jobs = nullptr;  ///< runs region erosion and sampling in parallel (the same bits without)
@@ -267,7 +277,7 @@ struct TerrainOptions {
 struct TerrainPoint {
     double base_height_m = 0.0;  ///< after the planet features (what climate and envelopes see)
     double height_m = 0.0;       ///< the generated ground above the radius (without caves)
-    double altitude = 0.0;       ///< base height / relief
+    double altitude = 0.0;       ///< (base height - sea level) / relief: 0 at the shore (ADR 0115)
     double temperature_c = 0.0;
     double moisture = 0.0;
     struct Weight {
@@ -307,10 +317,17 @@ public:
     /// The body's surface (ADR 0098) from its biomes' slots: at most six roles over every biome, found in
     /// `library` (biome.invalid with a hint if more). `palette` paints the palette colors.
     [[nodiscard]] Result<TerrainSurfaceDesc> surface(const TerrainLayerLibrary& library, bool palette) const;
-    /// The regions eroded at generation (ADR 0115), in the planet type's order; empty when it has none.
+    /// The regions eroded at generation (ADR 0116), in the planet type's order; empty when it has none.
     [[nodiscard]] std::span<const ErosionRegionInfo> erosion_regions() const { return erosion_; }
     /// Whether "automatic" colors are palettes on this body (its type's `colors`).
     [[nodiscard]] bool palette_by_default() const { return type_.colors != "scanned"; }
+    /// The body's sea level in meters above the radius (its type's `sea_level`, ADR 0115): what altitude is measured
+    /// from. Nullopt: the type has no sea (altitude from the radius).
+    [[nodiscard]] std::optional<double> sea_level_m() const { return sea_level_m_; }
+    /// The share of the surface the level was drawn to have below it (`"cover"`), or nullopt for a fixed level.
+    [[nodiscard]] std::optional<double> sea_cover() const { return sea_cover_; }
+    /// Whether the sea is ice (no liquid water: ocean.hpp makes none).
+    [[nodiscard]] bool sea_frozen() const { return type_.sea_level && type_.sea_level->frozen; }
 
     struct Impl;
     [[nodiscard]] static TerrainPoint point_of(const Impl& m, std::map<std::string, double, std::less<>>& values);
@@ -322,6 +339,8 @@ public:
     std::shared_ptr<const voxel::ProgramDensity> density_;
     std::string graph_json_;
     std::uint64_t terrain_hash_ = 0;
+    std::optional<double> sea_level_m_;
+    std::optional<double> sea_cover_;
 };
 
 /// Lowers the body's planet type (selected or forced) and biomes into its terrain. Runs the biomes' hooks (in the

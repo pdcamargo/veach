@@ -1,6 +1,6 @@
 #pragma once
 
-// Erosion regions of a body's terrain (ADR 0115; biome_terrain.cpp builds the terrain around them).
+// Erosion regions of a body's terrain (ADR 0116; biome_terrain.cpp builds the terrain around them).
 
 #include <veach/procgen/field_map.hpp>
 #include <veach/space/biomes.hpp>

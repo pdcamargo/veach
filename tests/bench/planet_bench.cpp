@@ -8,7 +8,7 @@
 //
 //   build/release/tests/veach-bench-planet mouths  [--scale S] (--find F | --lat D --lon D) [--size-km K] [--res N]
 //
-// All take [--cache DIR] (the erosion cache, ADR 0115) and [--erosion-out PREFIX] (each region generated this run as
+// All take [--cache DIR] (the erosion cache, ADR 0116) and [--erosion-out PREFIX] (each region generated this run as
 // PNGs: input and eroded ground, sediment, drainage, and a profile).
 //
 // All take [--type PLANET_TYPE] [--disable owner/feature,...] [--biomes DIR] (a folder of biome files layered over the

@@ -1,5 +1,5 @@
 // veach: canonical (every map made here, its center and its cache key; the timings and the log are not)
-// Erosion regions (ADR 0115, erosion_internal.hpp): find each region's place on the input terrain, sample the
+// Erosion regions (ADR 0116, erosion_internal.hpp): find each region's place on the input terrain, sample the
 // ground there, erode it over a rock column (veach/procgen/erosion.hpp), and keep the result as a field map, in
 // memory and on disk, keyed by everything it is made from.
 
@@ -359,7 +359,10 @@ Result<std::vector<ErodedRegion>> erode_regions(const StarSystem& system, const 
             cache = std::filesystem::path(*dir) / "erosion";
         }
     }
-    const double sea_m = type.sea_level ? *type.sea_level * relief : -std::numeric_limits<double>::infinity();
+    // The body's sea level (ADR 0115: drawn from the planet features alone, so the same for the input and the final
+    // terrain); none: no sea.
+    const std::optional<double> sea_level = input.sea_level_m();
+    const double sea_m = sea_level ? *sea_level : -std::numeric_limits<double>::infinity();
     // Rivers end at the sea: where the ground is below sea level and the ocean mask (on the input ground) has ocean.
     // A basin below sea level but cut off from the ocean is dry land.
     std::shared_ptr<const water::OceanMask> ocean;
@@ -429,7 +432,7 @@ Result<std::vector<ErodedRegion>> erode_regions(const StarSystem& system, const 
             }
             const std::vector<float> ground = input.heights(positions, options.jobs);
             std::vector<std::uint8_t> held(ground.size(), 0);
-            if (type.sea_level) {
+            if (sea_level && !input.sea_frozen()) {
                 if (ocean == nullptr) {
                     ocean = std::make_shared<const water::OceanMask>(
                         ocean_mask(input, body, body.radius + sea_m, {}, options.jobs));

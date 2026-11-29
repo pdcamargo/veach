@@ -339,6 +339,14 @@ export type Universe = {
 	terrain: string,
 	planet_type: string,
 	tide: number,
+	moon_impact_chance: number,
+	moon_small_impact_chance: number,
+	moon_impact_mass_ratio: number,
+	moon_tidal_q_min: number,
+	moon_tidal_q_max: number,
+	moon_small_chance: number,
+	moon_gas_giant_satellites: number,
+	moon_ice_giant_satellites: number,
 }
 export type UniverseClock = {
 	tick: number,

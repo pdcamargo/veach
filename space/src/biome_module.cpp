@@ -629,7 +629,7 @@ json planet_type_schema() {
         climate_props[key] = {{"type", "number"}};
     }
     climate_props["mean_c"] = {{"type", "array"}, {"items", {{"type", "number"}}}, {"minItems", 2}, {"maxItems", 2}};
-    // Erosion regions (ADR 0115, docs/guides/biomes.md#erosion): the rates, strata and detail are checked when a body's
+    // Erosion regions (ADR 0116, docs/guides/biomes.md#erosion): the rates, strata and detail are checked when a body's
     // terrain is built, with the region named; the schema lists their fields.
     const json number = {{"type", "number"}};
     const json relief = {{"type", "object"},
@@ -692,7 +692,19 @@ json planet_type_schema() {
               {"climate", {{"type", "object"}, {"properties", climate_props}, {"additionalProperties", false}}},
               {"colors", {{"enum", {"scanned", "palette"}}}},
               {"cave_depth_m", {{"type", "number"}, {"exclusiveMinimum", 0}}},
-              {"sea_level", {{"type", {"number", "null"}}}},
+              {"sea_level",
+               {{"oneOf",
+                 {{{"type", {"number", "null"}}},
+                  {{"type", "object"},
+                   {"properties",
+                    {{"cover",
+                      {{"type", "array"},
+                       {"items", {{"type", "number"}, {"minimum", 0}, {"maximum", 1}}},
+                       {"minItems", 2},
+                       {"maxItems", 2}}},
+                     {"frozen", {{"type", "boolean"}}}}},
+                   {"required", {"cover"}},
+                   {"additionalProperties", false}}}}}},
               {"features", feature_schema()},
               {"finish", feature_schema()},
               {"biomes", {{"type", "array"}, {"items", {{"type", "string"}}}, {"minItems", 1}}},

@@ -49,6 +49,7 @@ acceptance criteria (`[area.ACn] ...`) → status Implemented.
 | [Terrain from orbit to the ground: smooth biome borders at any distance, LOD changes without pops](terrain-distance/spec.md) | render, runtime, space | Implemented |
 | [Water foundations: the canonical sea, the transparent stage, the camera medium](water/spec.md) | water, render, space | Implemented (VCH-155 phases 0, 2, 3) |
 | [The canonical weather: wind, precipitation, storms and the forecast on every body with air](weather/spec.md) | space, script, runtime, apps | Implemented (phase 1) |
+| [Seas and tides from generation: moons by formation, oceans by cover](seas-and-tides/spec.md) | space | Implemented |
 
 Specs of the raytracing-first era (the real-time renderer v0, temporal direct lighting, soft shadows, real-time GI)
 were removed at the reset ([ADR 0001](../adr/0001-reset.md)); they live in the `pathtracer-era` tag.

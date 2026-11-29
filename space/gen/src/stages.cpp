@@ -12,6 +12,11 @@ std::uint64_t stage_hash(const UniverseRecord& r) {
     pg::RecordHasher h(universe_stage_id, universe_stage_version);
     h.add(r.seed);
     h.add_double(r.habitability_bias);
+    const MoonSettings& m = r.moons;
+    for (const double x : {m.impact_chance, m.small_impact_chance, m.impact_mass_ratio, m.tidal_q_min, m.tidal_q_max,
+                           m.small_moon_chance, m.gas_giant_satellites, m.ice_giant_satellites}) {
+        h.add_double(x);
+    }
     return h.value();
 }
 
@@ -39,6 +44,16 @@ veach::Result<Stages> register_stages(pg::StageRegistry& registry, const Univers
     if (!system) {
         return std::unexpected(system.error());
     }
+    // S1 v1 side by side (ADR 0055): what universes generated with it read. Choosing it per epoch is VCH-094.
+    auto system_v1 = registry.add<SystemRecord>(
+        {.id = std::string(system_stage_id), .version = 1}, HashSystem{&stage_hash},
+        [](const pg::StageContext& ctx, const UniverseRecord& u) {
+            return generate_system(StageContext{&u, SystemAddress{ctx.address}}, 1);
+        },
+        pg::from(*universe, pg::root_address));
+    if (!system_v1) {
+        return std::unexpected(system_v1.error());
+    }
     auto bodies = registry.add<BodyPhysicsSet>(
         {.id = std::string(body_physics_stage_id), .version = body_physics_stage_version}, HashBodies{&stage_hash},
         [](const pg::StageContext& ctx, const UniverseRecord& u, const SystemRecord& s) {
@@ -57,7 +72,7 @@ veach::Result<Stages> register_stages(pg::StageRegistry& registry, const Univers
     if (!atmospheres) {
         return std::unexpected(atmospheres.error());
     }
-    return Stages{*universe, *system, *bodies, *atmospheres};
+    return Stages{*universe, *system, *bodies, *atmospheres, *system_v1};
 }
 
 }  // namespace space::gen

@@ -70,7 +70,7 @@ over the built-ins).
 
 - **Windows** are `{"above": [from, to]}` (rises from 0 to 1), `{"below": [from, to]}` (falls to 0), or both.
 - **The envelope** says where the biome is: temperature (C), moisture (0 to 1), altitude (a fraction of the body's
-  relief, from the planet features' height), and optionally `"patch": {"wavelength": {"planet_m": 500000},
+  relief above its sea level, or above its radius without a sea, from the planet features' height), and optionally `"patch": {"wavelength": {"planet_m": 500000},
   "above": [0.1, 0.3]}` for scattered regions. Biomes blend in priority order: each adds its features' change of the
   ground times its mask, so a higher priority wins where it is full. A biome with no envelope is everywhere (the
   base).
@@ -103,7 +103,7 @@ over the built-ins).
 | `space:escarpments@1` | cliff lines with layered faces; a high threshold leaves mesas and buttes | `wavelength`, `octaves`, `threshold`, `height`, `edge`, `layers`, `cliff` |
 | `space:mesas@1` | stepped table-tops where a noise is high | `wavelength`, `octaves`, `threshold`, `height`, `steps`, `sharpness` |
 | `space:dunes@1` | ridged waves | `wavelength`, `octaves`, `height` |
-| `space:flats@1` | ground pulled toward a level: beaches, salt pans, swamps | `level`, `strength`, `reach` |
+| `space:flats@1` | ground pulled toward a level: beaches, salt pans, swamps, sea ice; `level` may be an altitude, `{"altitude": 0}` (the sea level) | `level`, `strength`, `reach` |
 | `space:caves@2` | cave systems: passages and chambers on rock-bed levels, opening where a slope, valley or canyon wall cuts a level | `cell`, `chance`, `radius` (the systems), `spacing` (between levels), `height`, `width`, `wavelength`, `undulation`, `chambers`, `chamber_height` |
 | `space:caves@1` | phase 1's tunnels anywhere in the band (superseded: the band cannot be proven solid) | `wavelength`, `octaves`, `width`, `size` |
 | `space:graph@1` | your own field-graph nodes ([procgen guide](procgen.md)) | `nodes`, `output` |
@@ -151,7 +151,7 @@ flat ground.
   "veach_planet": 1, "id": "space:temperate", "version": 1, "priority": 30,
   "when": [{ "habitable": true }, { "atmosphere": ["space:atmosphere.temperate"] }],
   "climate": { "greenhouse_k": 33, "mean_c": [14, 24] },
-  "colors": "scanned", "cave_depth_m": 500, "sea_level": 0.02,
+  "colors": "scanned", "cave_depth_m": 500, "sea_level": { "cover": [0.35, 0.75] },
   "features": [{ "id": "continents", "kind": "space:continents@1" }, { "id": "volcanoes", "kind": "space:volcanoes@1" }],
   "finish": [{ "id": "detail", "kind": "space:detail@1" }],
   "biomes": ["space:grassland", "space:desert", "space:coast", "space:highlands", "space:snowfields"]
@@ -162,9 +162,14 @@ The highest-priority type whose `when` holds claims a body (`atmosphere` kinds, 
 `temperature_k` [lo, hi)); a type without `when` claims whatever is left. The climate: temperature is the body's mean
 (plus `greenhouse_k`, clamped to `mean_c`) + `equator_c` − `pole_drop_c` sin² latitude − `lapse_c` × altitude ±
 `wobble_c`; moisture is a continental noise, a little drier up high, times `moisture_scale` plus `moisture_bias`.
-`sea_level` (a fraction of the relief above the radius) sets the body's sea: the ocean is the ground below it that
-reaches the open sea, a cut-off hollow below it stays dry (nothing floods, ADR 0106). The built-in temperate type's
-ground is almost all above its 0.02: see the [water guide](water.md) for a planet type with seas.
+`sea_level` sets the body's sea ([ADR 0115](../adr/0115-moons-by-formation-and-seas-by-cover.md)): a fraction of the
+relief above the radius (`0.28`), or `{"cover": [lo, hi]}`, the share of the surface under it, drawn per body (the
+mean of two uniform draws, so middle values are common) and found from the planet features' heights; add
+`"frozen": true` for ice instead of water (the biomes shape the ice: the cold type's `space:sea_ice`). Altitude is
+measured from it, so 0 is the shore on every body: the coast biome's beaches and shelves sit at 0 whatever the level.
+The ocean is the ground below it that reaches the open sea; a cut-off hollow below it stays dry (nothing floods, ADR
+0106). The built-ins: temperate a third to three quarters of the surface, arid a twentieth to a sixth, cold a sixth to
+almost half (frozen), airless none. The [water guide](water.md) covers the sea itself.
 
 ## Override, extend, add
 

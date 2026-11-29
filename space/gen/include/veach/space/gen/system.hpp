@@ -7,6 +7,7 @@
 // Physics, formulae and sources: docs/research/spikes/sp-05-system-statistics.md and the comments in system.cpp.
 // Kinds are stable string ids (ADR 0051: registries by id, never enums).
 
+#include <veach/core/error.hpp>
 #include <veach/space/gen/address.hpp>
 
 #include <cstdint>
@@ -16,7 +17,8 @@
 namespace space::gen {
 
 inline constexpr std::string_view system_stage_id = "space:system";
-inline constexpr std::uint32_t system_stage_version = 1;
+/// 2: moons by how they form, tides like real ones (ADR 0115). 1 stays runnable: generate_system(ctx, 1).
+inline constexpr std::uint32_t system_stage_version = 2;
 inline constexpr std::string_view body_physics_stage_id = "space:body.physics";
 inline constexpr std::uint32_t body_physics_stage_version = 1;
 
@@ -39,6 +41,24 @@ inline constexpr double jupiter_mass = 1.89813e27;    ///< kg
 inline constexpr double pi = 3.14159265358979323846;
 }  // namespace si
 
+/// The creator's settings for S1 v2's moons (genesis creator settings like the habitability bias; ADR 0115). The
+/// defaults are the calibrated model: tides of 0.1 to a few meters on habitable worlds. Set from C++ here, from Luau
+/// and MCP on the `Universe` component (veach/space/universe.hpp, its `moon_*` fields) and in generate_system.
+struct MoonSettings {
+    double impact_chance = 0.4;          ///< a giant-impact moon, for solid planets of at least half an Earth mass
+    double small_impact_chance = 0.15;   ///< the same below half an Earth mass
+    double impact_mass_ratio = 0.007;    ///< its median mass over its planet's (lognormal, σ_ln = 0.7)
+    double tidal_q_min = 15.0;           ///< the planets' tidal Q, log-uniform in [min, max]: a lower Q pushes moons
+    double tidal_q_max = 80.0;           ///< out faster (smaller tides)
+    double small_moon_chance = 0.35;     ///< a solid planet's first small captured moon (half of those get a second)
+    double gas_giant_satellites = 2e-4;  ///< a gas giant's regular satellites' share of its mass, in all (median)
+    double ice_giant_satellites = 1e-4;  ///< an ice giant's
+};
+
+/// universe.settings_invalid naming the setting when a chance is outside [0, 1], a share outside (0, 0.1] or the
+/// tidal Q range is not 0 < min <= max.
+[[nodiscard]] veach::Result<> check_moon_settings(const MoonSettings& m);
+
 /// G0 `space:universe`: the part of the universe record these stages read. Creator settings from the genesis are
 /// generation inputs; scale factors are not (they live in the realization layer).
 struct UniverseRecord {
@@ -46,6 +66,7 @@ struct UniverseRecord {
     /// Probability that a system with a usable habitable zone gets one Earth-sized planet drawn inside it
     /// (research 03 §11.1; ADR 0066: habitable planets common). 0 is physical sampling only.
     double habitability_bias = 0.5;
+    MoonSettings moons;  ///< S1 v2's moon model (v1 ignores it)
 };
 
 /// What a stage sees: its ancestors and its own address. There is no scale field, on purpose (ADR 0049, 0051).
@@ -97,6 +118,7 @@ struct BodyRecord {
 /// S1 `space:system`.
 struct SystemRecord {
     SystemAddress address;
+    std::uint32_t version = system_stage_version;  ///< the S1 version that made it (its hash starts from it)
     StarRecord star;
     double disk_inner_m = 0;
     double disk_outer_m = 0;
@@ -123,7 +145,8 @@ struct BodyPhysics {
     std::string_view temperature_class;  ///< SpaceEngine's: "frigid" "cold" "cool" "temperate" "warm" "hot" "torrid"
 };
 
-SystemRecord generate_system(const StageContext& ctx);
+/// `version` 1 or 2 (ADR 0055: released versions stay runnable side by side); records carry it.
+SystemRecord generate_system(const StageContext& ctx, std::uint32_t version = system_stage_version);
 BodyPhysics derive_body_physics(const StageContext& ctx, const SystemRecord& system, std::uint32_t body);
 std::vector<BodyPhysics> derive_all_body_physics(const StageContext& ctx, const SystemRecord& system);
 

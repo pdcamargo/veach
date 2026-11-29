@@ -61,6 +61,15 @@ struct Universe {
     std::string planet_type;
     /// The tides' height multiplier (ADR 0106): tides keep their real heights in meters at every scale, times this.
     double tide = 1.0;
+    // The generator's moons (space::gen::MoonSettings, ADR 0115): genesis, like the habitability bias.
+    double moon_impact_chance = 0.4;         ///< a giant-impact moon, solid planets of at least half an Earth mass
+    double moon_small_impact_chance = 0.15;  ///< the same below half an Earth mass
+    double moon_impact_mass_ratio = 0.007;   ///< its median mass over its planet's
+    double moon_tidal_q_min = 15.0;          ///< the planets' tidal Q, log-uniform: lower pushes moons out faster
+    double moon_tidal_q_max = 80.0;
+    double moon_small_chance = 0.35;          ///< a solid planet's first small captured moon
+    double moon_gas_giant_satellites = 2e-4;  ///< a gas giant's regular satellites' share of its mass
+    double moon_ice_giant_satellites = 1e-4;  ///< an ice giant's
 };
 
 /// The spike's stand-in for the weather core's wind (VCH-154, docs/specs/water/spec.md): on the Universe entity, the

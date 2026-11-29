@@ -47,6 +47,7 @@ struct UniverseConfig {
     double gravity_multiplier = 1.0;   ///< surface gravity × this
     double day_multiplier = 1.0;       ///< sidereal days × this
     double habitability_bias = 0.5;    ///< G0's creator setting (ADR 0066: habitable planets common)
+    ::space::gen::MoonSettings moons;  ///< G0's moon settings (ADR 0115)
 };
 
 /// The scale factors a config realizes at.

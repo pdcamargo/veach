@@ -31,6 +31,7 @@ struct Stages {
     veach::procgen::Stage<SystemRecord> system;          ///< S1, at system addresses
     veach::procgen::Stage<BodyPhysicsSet> body_physics;  ///< B1, at system addresses: every body of the system
     veach::procgen::Stage<AtmosphereSet> atmosphere;     ///< after B1, at system addresses: every body's air
+    veach::procgen::Stage<SystemRecord> system_v1;       ///< S1 version 1 (its moons), kept runnable (ADR 0055)
 };
 
 /// Registers G0, S1, B1 and the atmosphere stage (frozen, canonical). G0's record is `settings` with the runtime's

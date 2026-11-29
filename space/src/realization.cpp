@@ -117,7 +117,8 @@ Result<StarSystem> realize(const UniverseConfig& config) {
 
     // The stages, on the engine's stage runtime. No scale factor goes in.
     procgen::StageRegistry registry;
-    auto stages = sg::register_stages(registry, {.seed = 0, .habitability_bias = config.habitability_bias});
+    auto stages = sg::register_stages(
+        registry, {.seed = 0, .habitability_bias = config.habitability_bias, .moons = config.moons});
     if (!stages) {
         return std::unexpected(stages.error());
     }

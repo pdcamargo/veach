@@ -39,7 +39,7 @@ struct Body {
 /// Earth-like enough for an interesting climate: not tidally locked, tilted over 0.1 rad, T_eq 230-290 K.
 inline Body pick_body() {
     namespace sg = space::gen;
-    static const sg::UniverseRecord universe{42, 0.5};
+    static const sg::UniverseRecord universe{42, 0.5, {}};
     for (std::uint64_t s = 0; s < 4096; ++s) {
         sg::SystemCoords c;
         c.x = 1u << (sg::cell_bits_xz(0) - 1u);

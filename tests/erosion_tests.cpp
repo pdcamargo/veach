@@ -1,4 +1,4 @@
-// Erosion at generation (VCH-175, docs/specs/erosion/spec.md, ADR 0115): the erosion solver, field maps, the
+// Erosion at generation (VCH-175, docs/specs/erosion/spec.md, ADR 0116): the erosion solver, field maps, the
 // veach:map@1 node, and a planet type's erosion regions cached on disk. The hashes were committed from macOS arm64;
 // Windows x64 CI checks them (canonical code, ADR 0043): a changed hash is a version bump, never a test update.
 
@@ -314,6 +314,6 @@ TEST_CASE("[erosion.AC5] a planet type's erosion region: eroded once, cached on 
     CHECK(in_e != in_p);
     CHECK(out_e == out_p);
     MESSAGE("map " << hex(info.map_hash) << ", terrain " << hex((*eroded)->terrain_hash()));
-    CHECK(hex(info.map_hash) == "0xf28265e62b04f268");
-    CHECK(hex((*eroded)->terrain_hash()) == "0x89e6b5d0dbaa330b");
+    CHECK(hex(info.map_hash) == "0x75eaeebb4fbed7ad");
+    CHECK(hex((*eroded)->terrain_hash()) == "0xfd8366f08697e205");
 }

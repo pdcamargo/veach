@@ -18,6 +18,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <bit>
 #include <chrono>
 #include <cmath>
@@ -427,7 +428,7 @@ TEST_CASE("[water.AC9] sea level and the ocean mask come from the planet type an
     REQUIRE(catalog.has_value());
     auto terrain = vs::planet_terrain(*system, home, *catalog, {.planet_type = "test:seas"});
     REQUIRE(terrain.has_value());
-    CHECK(*vs::sea_level_radius(home, (*terrain)->type()) == doctest::Approx(home.radius + 0.28 * home.relief));
+    CHECK(*vs::sea_level_radius(home, **terrain) == doctest::Approx(home.radius + 0.28 * home.relief));
     const auto ocean = vs::body_ocean(system, home, **terrain, nullptr, {.mask_cells = 48});
     REQUIRE(ocean != nullptr);
     const OceanMask& mask = *ocean->desc().mask;
@@ -450,9 +451,140 @@ TEST_CASE("[water.AC9] sea level and the ocean mask come from the planet type an
               .epsilon(1e-5));
     CHECK(ocean->sample(d * home.radius, 0).has_value());
     // A planet type without a sea level has no sea.
-    auto dry = vs::planet_terrain(*system, home, *catalog, {.planet_type = "space:arid"});
+    auto dry = vs::planet_terrain(*system, home, *catalog, {.planet_type = "space:airless"});
     REQUIRE(dry.has_value());
+    CHECK_FALSE((*dry)->sea_level_m().has_value());
     CHECK(vs::body_ocean(system, home, **dry, nullptr, {.mask_cells = 8}) == nullptr);
+}
+
+namespace {
+
+/// The slice's home at s = 0.1 as another body of its kind: the same record, another terrain seed.
+vs::RealizedBody home_with_seed(const vs::StarSystem& system, std::uint64_t k) {
+    vs::RealizedBody body = *system.home();
+    body.terrain_seed = veach::hash(veach::hash_id("seas"), k);
+    return body;
+}
+
+}  // namespace
+
+TEST_CASE("[seas.AC2] Earth-like worlds' seas cover a third to three quarters of the surface, drawn per body") {
+    const auto system = std::make_shared<const vs::StarSystem>(slice_system(0.1));
+    auto catalog = vs::build_biome_catalog({});
+    REQUIRE(catalog.has_value());
+    std::vector<double> shares;
+    std::uint64_t h = veach::hash_id("seas.AC2");
+    for (std::uint64_t k = 0; k < 8; ++k) {
+        const vs::RealizedBody body = home_with_seed(*system, k);
+        auto terrain = vs::planet_terrain(*system, body, *catalog, {.planet_type = "space:temperate"});
+        REQUIRE(terrain.has_value());
+        REQUIRE((*terrain)->sea_cover().has_value());
+        const double cover = *(*terrain)->sea_cover();
+        CHECK(cover >= 0.35);
+        CHECK(cover <= 0.75);
+        const auto ocean = vs::body_ocean(system, body, **terrain, nullptr, {.mask_cells = 48});
+        REQUIRE(ocean != nullptr);
+        const OceanMask& mask = *ocean->desc().mask;
+        const double total = static_cast<double>(mask.kind.size());
+        const double share = mask.ocean_cells / total, basins = mask.basin_cells / total;
+        std::printf(
+            "seas.AC2 body %llu: drawn %.1f %%, ocean %.1f %%, dry basins %.1f %%, sea level %.0f m (%.3f of "
+            "the relief)\n",
+            static_cast<unsigned long long>(k), 100.0 * cover, 100.0 * share, 100.0 * basins,
+            *(*terrain)->sea_level_m(), *(*terrain)->sea_level_m() / body.relief);
+        // The ocean is what was drawn less the cut-off basins (equal-angle cells, area-weighted draw: a few %).
+        CHECK(share + basins == doctest::Approx(cover).epsilon(0.1));
+        CHECK(share > cover - 0.12);
+        shares.push_back(share);
+        h = veach::hash(h, std::bit_cast<std::uint64_t>(*(*terrain)->sea_level_m()), mask.hash());
+    }
+    std::ranges::sort(shares);
+    std::printf("seas.AC2 ocean shares %.2f to %.2f, hash %016llx\n", shares.front(), shares.back(),
+                static_cast<unsigned long long>(h));
+    CHECK(shares.back() - shares.front() > 0.1);  // it varies by body
+    // Regenerate only on purpose: the temperate type, its features, the draw or procgen changed.
+    CHECK(h == 0x3d5a4308a03f8d29ULL);
+}
+
+TEST_CASE("[seas.AC3] altitude is measured from sea level, coasts are sandy and flattened toward it") {
+    const auto system = std::make_shared<const vs::StarSystem>(slice_system(0.1));
+    const vs::RealizedBody& home = *system->home();
+    auto catalog = vs::build_biome_catalog({});
+    REQUIRE(catalog.has_value());
+    auto terrain = vs::planet_terrain(*system, home, *catalog);
+    REQUIRE(terrain.has_value());
+    REQUIRE((*terrain)->type().id == "space:temperate");
+    const double sea = *(*terrain)->sea_level_m();
+    const double relief = home.relief;
+    std::uint32_t shore = 0, coast = 0, deep = 0, seabed = 0;
+    for (const math::dvec3& d : ocean_mask_directions(24)) {
+        const vs::TerrainPoint p = (*terrain)->query(d * home.radius);
+        CHECK(p.altitude == doctest::Approx((p.base_height_m - sea) / relief).epsilon(1e-4).scale(1.0));
+        const auto weight = [&](std::string_view id) {
+            for (const auto& w : p.biomes) {
+                if (w.biome == id) {
+                    return w.weight;
+                }
+            }
+            return 0.0;
+        };
+        if (std::abs(p.altitude) < 0.005 && p.temperature_c > 5.0) {
+            ++shore;
+            coast += weight("space:coast") > 0.5 ? 1u : 0u;
+        }
+        if (p.altitude < -0.05) {
+            ++deep;
+            seabed += weight("space:seabed") > 0.99 ? 1u : 0u;
+        }
+    }
+    std::printf("seas.AC3 %u warm shore points, %u in the coast biome; %u deep, %u seabed\n", shore, coast, deep,
+                seabed);
+    REQUIRE(shore > 10);
+    CHECK(coast > shore * 9 / 10);
+    REQUIRE(deep > 100);
+    CHECK(seabed == deep);
+}
+
+TEST_CASE("[seas.AC4] arid worlds have small seas, cold ones frozen seas of flat ice, airless ones none") {
+    const auto system = std::make_shared<const vs::StarSystem>(slice_system(0.1));
+    const vs::RealizedBody& home = *system->home();
+    auto catalog = vs::build_biome_catalog({});
+    REQUIRE(catalog.has_value());
+
+    auto arid = vs::planet_terrain(*system, home, *catalog, {.planet_type = "space:arid"});
+    REQUIRE(arid.has_value());
+    REQUIRE((*arid)->sea_cover().has_value());
+    CHECK(*(*arid)->sea_cover() >= 0.04);
+    CHECK(*(*arid)->sea_cover() <= 0.15);
+    const auto arid_sea = vs::body_ocean(system, home, **arid, nullptr, {.mask_cells = 48});
+    REQUIRE(arid_sea != nullptr);
+    const double arid_share = arid_sea->desc().mask->ocean_cells / static_cast<double>(6 * 48 * 48);
+    std::printf("seas.AC4 arid: drawn %.1f %%, ocean %.1f %%\n", 100.0 * *(*arid)->sea_cover(), 100.0 * arid_share);
+    CHECK(arid_share > 0.01);
+    CHECK(arid_share < 0.15);
+
+    auto cold = vs::planet_terrain(*system, home, *catalog, {.planet_type = "space:cold"});
+    REQUIRE(cold.has_value());
+    REQUIRE((*cold)->sea_level_m().has_value());
+    CHECK((*cold)->sea_frozen());
+    CHECK(vs::body_ocean(system, home, **cold, nullptr, {.mask_cells = 8}) == nullptr);  // ice, no water
+    const double level = *(*cold)->sea_level_m();
+    std::uint32_t under = 0, flat = 0;
+    for (const math::dvec3& d : ocean_mask_directions(16)) {
+        const vs::TerrainPoint p = (*cold)->query(d * home.radius);
+        if (p.altitude < -0.01) {
+            ++under;
+            // The meter band's detail (30 m) rides on the ice.
+            flat += std::abs(p.height_m - level) < 40.0 ? 1u : 0u;
+        }
+    }
+    std::printf("seas.AC4 cold: sea level %.0f m, %u points under it, %u on the ice\n", level, under, flat);
+    REQUIRE(under > 50);
+    CHECK(flat == under);
+
+    auto airless = vs::planet_terrain(*system, home, *catalog, {.planet_type = "space:airless"});
+    REQUIRE(airless.has_value());
+    CHECK_FALSE((*airless)->sea_level_m().has_value());
 }
 
 TEST_CASE("[water.AC11] the camera's medium: water under the canonical surface, a sealed interior stays dry") {

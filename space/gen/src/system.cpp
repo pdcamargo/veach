@@ -16,6 +16,8 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <format>
+#include <utility>
 
 namespace space::gen {
 
@@ -372,7 +374,10 @@ void finish_body(BodyRecord& b, double central, double age_s, HashStream& spin, 
 
 constexpr std::uint32_t max_planets = 30;  // with at most 6 moons each: 210 bodies, inside the 255 of ADR 0050
 
-void make_moons(const SystemRecord& r, const BodyRecord& planet, std::uint64_t seed, std::vector<BodyRecord>& moons) {
+/// S1 v1's moons, kept runnable for universes generated with it (ADR 0055). Their giant-impact moons sit at 4-13
+/// planet radii: tides of tens of meters on habitable worlds (the water spike's finding 4).
+void make_moons_v1(const SystemRecord& r, const BodyRecord& planet, std::uint64_t seed,
+                   std::vector<BodyRecord>& moons) {
     const std::uint64_t planet_address = r.address.body(planet.index).value;
     HashStream s = HashStream::make(seed, "moons", planet_address);
     const double central = r.star.mass_kg;
@@ -427,6 +432,158 @@ void make_moons(const SystemRecord& r, const BodyRecord& planet, std::uint64_t s
         HashStream spin = HashStream::make(seed, "spins", moon_address);
         HashStream angles = HashStream::make(seed, "orbit_angles", moon_address);
         finish_body(m, planet.mass_kg, r.star.age_s, spin, angles, 0.01);
+        moons.push_back(m);
+    }
+}
+
+// ---- moons, S1 v2 (ADR 0115) ----
+//
+// Satellites by how they form, so tides on habitable worlds come out like real ones (Earth's Moon raises 0.54 m):
+//   - a giant-impact moon (solid planets): about 1 % of the planet, formed just outside the Roche limit and pushed out
+//     by tides over the system's age (Earth's Moon: from a few to 60 planet radii in 4.5 Gyr); lost when it reaches
+//     the edge of the Hill sphere, or when the star has locked the planet's spin (it then spirals in);
+//   - small moons (any planet): captured asteroids or impact debris, 10^-9 to 10^-7 of a solid planet (Phobos and
+//     Deimos), 10^-12 to 10^-9 of a giant (its irregular moons, far out and eccentric);
+//   - regular satellites (giants): formed in the circumplanetary disc, ~10^-4 of the planet in all (Canup & Ward 2006,
+//     unverified), from a few Roche radii out to 0.06 Hill radii (the Galilean moons at 6-26 R_J, Iapetus at 0.05).
+
+constexpr std::size_t max_moons = 6;  // per planet: 30 planets × 7 bodies stays inside ADR 0050's 255
+
+struct MoonDraft {
+    double m = 0, density = 0, a = 0, e = 0, inclination_sigma = 0.01;
+};
+
+/// Tidal recession (Murray & Dermott 1999, unverified): da/dt = 3 (k₂/Q) (m/M) (R/a)⁵ n a, integrated over t from
+/// a₀: (a/R)^(13/2) = (a₀/R)^(13/2) + (39/2) (k₂/Q) (m/M) sqrt(G M / R³) t. With k₂ = 0.3 and Q = 34 it takes Earth's
+/// Moon from a few to 60 radii in 4.5 Gyr (the effective Q that fits the lunar history; today's ocean Q is ~12).
+double tidal_recession(double a0, double m, double planet_mass, double planet_radius, double k2_over_q, double age_s) {
+    const double x0 = a0 / planet_radius;
+    const double n_surface = std::sqrt(si::G * planet_mass / (planet_radius * planet_radius * planet_radius));
+    const double grow = 19.5 * k2_over_q * (m / planet_mass) * n_surface * age_s;
+    return planet_radius * dm::pow(dm::pow(x0, 6.5) + grow, 2.0 / 13.0);
+}
+
+/// True when `d` keeps 11 mutual Hill radii (validation needs 10) from every moon already accepted.
+bool spaced(const MoonDraft& d, const std::vector<MoonDraft>& accepted, double planet_mass) {
+    for (const MoonDraft& o : accepted) {
+        const MoonDraft& lo = o.a < d.a ? o : d;
+        const MoonDraft& hi = o.a < d.a ? d : o;
+        const double gap = hi.a * (1.0 - hi.e) - lo.a * (1.0 + lo.e);
+        if (gap < hill_spacing_generate * mutual_hill_radius_m(lo.m, hi.m, planet_mass, lo.a, hi.a)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void make_moons_v2(const SystemRecord& r, const BodyRecord& planet, std::uint64_t seed, const MoonSettings& ms,
+                   std::vector<BodyRecord>& moons) {
+    const std::uint64_t planet_address = r.address.body(planet.index).value;
+    HashStream s = HashStream::make(seed, "moons", planet_address);
+    const double mp = planet.mass_kg, rp = planet.radius_m;
+    const double hill =
+        planet.orbit.semi_major_axis_m * (1.0 - planet.orbit.eccentricity) * dm::cbrt(mp / (3.0 * r.star.mass_kg));
+    // Apoapsis limits: prograde orbits are stable inside 0.49 (1 - 1.03 e_p) R_H (Domingos et al. 2006); a moon
+    // pushed out by tides is lost beyond about 0.36 R_H (Barnes & O'Brien 2002) (both unverified).
+    const double limit = 0.49 * (1.0 - 1.03 * planet.orbit.eccentricity) * hill;
+    const double tidal_limit = std::min(limit, 0.36 * hill);
+    const bool giant = is_giant(planet.composition);
+    const auto roche = [&](double density) {
+        return std::max(1.5 * rp, roche_limit_m(rp, planet.density_kg_m3, density));
+    };
+    const auto fits = [&](const MoonDraft& d, double outer) {
+        return d.a > 0.0 && d.a * (1.0 + d.e) <= outer && d.a * (1.0 - d.e) >= roche(d.density);
+    };
+    std::vector<MoonDraft> drafts;  // the most massive first: a lighter moon that would crowd one is not made
+    if (giant) {
+        // Regular satellites: 2-5 around a gas giant, 1-5 around an ice giant, sharing ~2 × 10^-4 (gas) or 10^-4
+        // (ice) of the planet (lognormal, σ_ln = 0.5), placed outward from 2-4 Roche radii at 11 + Exp(7) mutual
+        // Hill radii, as the planets are.
+        const bool gas = planet.composition == comp_gas_giant;
+        const auto n = static_cast<std::size_t>(gas ? s.range(2, 5) : s.range(1, 5));
+        const double total =
+            (gas ? ms.gas_giant_satellites : ms.ice_giant_satellites) * dm::exp(0.5 * gaussian(s)) * mp;
+        std::vector<double> weights(n);
+        double sum = 0;
+        for (double& w : weights) {
+            w = 0.1 + exponential(s, 1.0);
+            sum += w;
+        }
+        const double outer = std::min(limit, 0.06 * hill);
+        Draft prev;
+        for (std::size_t k = 0; k < n; ++k) {
+            MoonDraft d;
+            d.m = total * weights[k] / sum;
+            d.density = s.uniform(1800.0, 3500.0);
+            d.e = std::min(rayleigh(s, 0.01), 0.1);
+            d.a = k == 0 ? roche(d.density) * (2.0 + 2.0 * s.next_double()) / (1.0 - d.e)
+                         : place_outward(prev, d.m, d.e, mp, spacing_draw(s));
+            if (!fits(d, outer)) {
+                break;
+            }
+            prev = Draft{d.a, d.e, d.m, {}};
+            drafts.push_back(d);
+        }
+    } else {
+        // (MoonSettings' defaults:) A giant-impact moon for two solid planets in five of at least half an Earth mass
+        // (they grew through giant impacts; smaller ones mostly stayed embryos: 15 %): m/M lognormal with median 0.7 %
+        // (σ_ln = 0.7, clamped to 0.05-3 %; the Moon is 1.23 %), the planet's k₂/Q from Q log-uniform in 15-80. Every
+        // draw is made whether or not the moon survives.
+        const bool impact = s.chance(mp >= 0.5 * si::earth_mass ? ms.impact_chance : ms.small_impact_chance);
+        const double ratio = std::clamp(ms.impact_mass_ratio * dm::exp(0.7 * gaussian(s)), 5e-4, 0.03);
+        const double form = 1.2 + 0.6 * s.next_double();
+        const double q = log_uniform(s, ms.tidal_q_min, ms.tidal_q_max);
+        const double e = std::min(rayleigh(s, 0.03), 0.1);
+        if (impact && !planet.tidally_locked) {
+            MoonDraft d;
+            d.m = ratio * mp;
+            d.density = planet.composition == comp_icy ? 1900.0 : 3300.0;
+            d.e = e;
+            d.inclination_sigma = 0.05;
+            d.a = tidal_recession(roche(d.density) * form, d.m, mp, rp, 0.3 / q, r.star.age_s);
+            if (fits(d, tidal_limit)) {
+                drafts.push_back(d);
+            }
+        }
+    }
+    // Small moons: none to two around a solid planet (35 % one, half of those a second), none to two irregular ones
+    // around a giant.
+    const std::int64_t small = giant ? s.range(0, 2) : (s.chance(ms.small_moon_chance) ? (s.chance(0.5) ? 2 : 1) : 0);
+    for (std::int64_t k = 0; k < small; ++k) {
+        MoonDraft d;
+        d.density = s.uniform(1500.0, 2500.0);
+        if (giant) {
+            d.m = log_uniform(s, 1e-12, 1e-9) * mp;
+            d.e = std::min(rayleigh(s, 0.15), 0.4);
+            d.a = log_uniform(s, 0.1, 0.3) * hill;
+            d.inclination_sigma = 0.3;
+        } else {
+            d.m = log_uniform(s, 1e-9, 1e-7) * mp;
+            d.e = std::min(rayleigh(s, 0.02), 0.1);
+            const double lo = 1.3 * roche(d.density), hi = std::min(0.03 * hill, limit);
+            const double u = s.next_double();
+            d.a = hi > 1.5 * lo ? lo * dm::exp(u * dm::log(hi / lo)) : 0.0;
+            d.inclination_sigma = 0.02;
+        }
+        if (fits(d, limit) && spaced(d, drafts, mp) && drafts.size() < max_moons) {
+            drafts.push_back(d);
+        }
+    }
+    std::ranges::sort(drafts, [](const MoonDraft& x, const MoonDraft& y) { return x.a < y.a; });
+    for (const MoonDraft& d : drafts) {
+        BodyRecord m;
+        m.parent = planet.index;
+        m.mass_kg = d.m;
+        m.density_kg_m3 = d.density;
+        m.composition = d.density < 2500.0 ? comp_icy : comp_rocky;
+        m.radius_m = dm::cbrt(3.0 * m.mass_kg / (4.0 * si::pi * m.density_kg_m3));
+        m.orbit.semi_major_axis_m = d.a;
+        m.orbit.eccentricity = d.e;
+        m.index = static_cast<std::uint32_t>(r.bodies.size() + moons.size() + 1);
+        const std::uint64_t moon_address = r.address.body(m.index).value;
+        HashStream spin = HashStream::make(seed, "spins", moon_address);
+        HashStream angles = HashStream::make(seed, "orbit_angles", moon_address);
+        finish_body(m, mp, r.star.age_s, spin, angles, d.inclination_sigma);
         moons.push_back(m);
     }
 }
@@ -516,6 +673,33 @@ struct Walk {
 
 }  // namespace
 
+veach::Result<> check_moon_settings(const MoonSettings& m) {
+    const auto bad = [](std::string_view name, double v, std::string_view range) -> veach::Result<> {
+        return std::unexpected(veach::Error{veach::ErrorCode::universe_settings_invalid,
+                                            std::format("moon setting {} = {} is outside {}", name, v, range),
+                                            "Leave the moon settings at their defaults for tides like real ones "
+                                            "(docs/adr/0115-moons-by-formation-and-seas-by-cover.md)."});
+    };
+    for (const auto& [name, v] : {std::pair<std::string_view, double>{"impact_chance", m.impact_chance},
+                                  {"small_impact_chance", m.small_impact_chance},
+                                  {"small_moon_chance", m.small_moon_chance}}) {
+        if (!(v >= 0.0 && v <= 1.0)) {
+            return bad(name, v, "[0, 1]");
+        }
+    }
+    for (const auto& [name, v] : {std::pair<std::string_view, double>{"impact_mass_ratio", m.impact_mass_ratio},
+                                  {"gas_giant_satellites", m.gas_giant_satellites},
+                                  {"ice_giant_satellites", m.ice_giant_satellites}}) {
+        if (!(v > 0.0 && v <= 0.1)) {
+            return bad(name, v, "(0, 0.1]");
+        }
+    }
+    if (!(m.tidal_q_min > 0.0 && m.tidal_q_min <= m.tidal_q_max && m.tidal_q_max < 1e12)) {
+        return bad("tidal_q_min", m.tidal_q_min, "0 < tidal_q_min <= tidal_q_max");
+    }
+    return {};
+}
+
 std::uint64_t stage_seed(const StageContext& ctx, std::string_view stage_id, std::uint32_t version) {
     return veach::procgen::stage_seed(ctx.universe->seed, ctx.address.value, stage_id, version);
 }
@@ -528,10 +712,14 @@ double mutual_hill_radius_m(double m1, double m2, double central_mass, double a1
     return dm::cbrt((m1 + m2) / (3.0 * central_mass)) * 0.5 * (a1 + a2);
 }
 
-SystemRecord generate_system(const StageContext& ctx) {
+SystemRecord generate_system(const StageContext& ctx, std::uint32_t version) {
     SystemRecord r;
     r.address = ctx.address;
-    const std::uint64_t seed = stage_seed(ctx, system_stage_id, system_stage_version);
+    r.version = version == 1 ? 1 : 2;
+    // Every draw of v1's models keeps v1's seed (the star, the disc, the planets, their spins and angles); v2's moons
+    // draw from v2's seed (ADR 0115): a version reseeds only the models it changes.
+    const std::uint64_t seed = stage_seed(ctx, system_stage_id, 1);
+    const std::uint64_t moon_seed = stage_seed(ctx, system_stage_id, r.version);
     const std::uint64_t addr = ctx.address.value;
     constexpr double me = si::earth_mass;
 
@@ -640,7 +828,11 @@ SystemRecord generate_system(const StageContext& ctx) {
     }
     std::vector<BodyRecord> moons;
     for (std::uint32_t i = 0; i < r.planet_count; ++i) {
-        make_moons(r, r.bodies[i], seed, moons);
+        if (r.version == 1) {
+            make_moons_v1(r, r.bodies[i], seed, moons);
+        } else {
+            make_moons_v2(r, r.bodies[i], moon_seed, ctx.universe->moons, moons);
+        }
     }
     r.bodies.insert(r.bodies.end(), moons.begin(), moons.end());
     return r;
@@ -715,7 +907,7 @@ std::vector<BodyPhysics> derive_all_body_physics(const StageContext& ctx, const 
 }
 
 std::uint64_t stage_hash(const SystemRecord& r) {
-    veach::procgen::RecordHasher h(system_stage_id, system_stage_version);
+    veach::procgen::RecordHasher h(system_stage_id, r.version);
     h.add(r.address.value);
     const StarRecord& s = r.star;
     h.add_id(s.kind);

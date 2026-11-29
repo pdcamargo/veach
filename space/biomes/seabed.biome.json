@@ -1,0 +1,16 @@
+{
+  "$schema": "../../schemas/biome.schema.json",
+  "veach_biome": 1,
+  "id": "space:seabed",
+  "version": 1,
+  "name": "Seabed",
+  "description": "The ground under the sea, below the coast's sandy shelves: mud, whatever grows on the land above.",
+  "envelope": { "priority": 45, "altitude": { "below": [-0.01, 0.0] } },
+  "surface": [
+    {
+      "role": "soil",
+      "palette": "soil",
+      "rules": [{ "altitude": { "below": [-0.04, -0.02] }, "depth": "surface", "strength": 8 }]
+    }
+  ]
+}

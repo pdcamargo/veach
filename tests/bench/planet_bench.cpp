@@ -556,7 +556,7 @@ void stream(const Args& a) {
         }
         std::printf("specialized samples: %zu of %zu chunks differ from the whole program's\n", differ, drawn.size());
         // What the chunks' specialized programs evaluate, and what specializing costs.
-        double octaves = 0.0, words = 0.0, spec_ms = 0.0;
+        double octaves = 0.0, words = 0.0, spec_ms = 0.0, local_ms = 0.0, whole_ms = 0.0;
         const procgen::Lattice lod0{.spacing_m = voxel::lod0_cell_meters, .origin_m = {0.0, 0.0, 0.0}};
         for (const voxel::ChunkRef& c : drawn) {
             const auto o = voxel::chunk_origin(c->slot.key);
@@ -569,11 +569,26 @@ void stream(const Args& a) {
             spec_ms += now_ms() - t0;
             octaves += local.noise_octaves;
             words += static_cast<double>(local.words.size());
+            // One thread, the chunk's grid evaluated by each program in turn: a busy machine slows both alike.
+            const procgen::LatticeBox grid{
+                .first = {o[0] - s, o[1] - s, o[2] - s},
+                .step = s,
+                .count = {voxel::ChunkSamples::grid_n, voxel::ChunkSamples::grid_n, voxel::ChunkSamples::grid_n}};
+            thread_local std::vector<float> values;
+            values.resize(grid.size() * local.outputs.size());
+            const double t1 = now_ms();
+            procgen::evaluate(local, lod0, grid, values);
+            const double t2 = now_ms();
+            procgen::evaluate(p.density->program(), lod0, grid, values);
+            local_ms += t2 - t1;
+            whole_ms += now_ms() - t2;
         }
         std::printf(
             "specialized programs: %.1f noise octaves and %.0f words per sample on average (whole: %u, %zu), "
             "%.3f ms to specialize a chunk\n",
             octaves / n, words / n, p.density->program().noise_octaves, p.density->program().words.size(), spec_ms / n);
+        std::printf("one thread, a chunk's grid in turn: %.2f ms specialized, %.2f ms whole (%.2f times faster)\n",
+                    local_ms / n, whole_ms / n, whole_ms / local_ms);
     }
 }
 

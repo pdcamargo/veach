@@ -1,6 +1,7 @@
 # Clouds and the aurora
 
-Volumetric clouds and the aurora ([spec](../specs/clouds/spec.md), [ADR 0121](../adr/0121-volumetric-clouds-and-aurora.md)).
+Volumetric clouds and the aurora ([spec](../specs/clouds/spec.md), [ADR 0121](../adr/0121-volumetric-clouds-and-aurora.md),
+[ADR 0123](../adr/0123-clouds-look-round-2.md)).
 
 ## Turning them on
 
@@ -28,7 +29,10 @@ intensity and activity from the star and the body; the component's values win wh
 
 - **The weather.** The toolbox samples the canonical weather (ADR 0112) into a whole-body map and a finer one around
   the camera: cover, kind, rain, storm and heights. Clear weather draws no cloud; rain falls from the darker, thicker
-  columns, which particles and gameplay read from the same weather.
+  columns. The weather's moving systems wind what the clouds show into spirals (a low's shield into a comma, a
+  tropical cyclone's bands into arms): `space::cloud_weather_place`. Rain and snow particles read the same place
+  through `space::weather_under_clouds`, so they fall only under clouds drawn raining and never above their tops;
+  gameplay reads the weather where it is.
 - **The wind** at the clouds' height over the camera carries the shapes, tick by tick (a recording replays it).
 - **Scale.** Heights and widths follow s_a, so a s = 0.01 planet's cumulus are as round as Earth's.
 
@@ -37,11 +41,18 @@ intensity and activity from the star and the body; the component's values win wh
 The march runs at a quarter of the pixels with its own temporal history and is composited after temporal AA and the
 space backdrop, so clouds hide the stars and the aurora and auto-exposure meters them. A two-level shadow map on the
 ground under the camera shadows the sun and moons on everything the real-time renderer shades and dims the sky's
-light under the clouds (`cloud_light` in `veach/atmosphere.slang`). From far away (above 40 to 80 times the cloud
-tops) the layer is a 2D slab with the formations' outlines while a pixel resolves them.
+light under the clouds (`cloud_light` in `veach/atmosphere.slang`). Far pixels read the formations' mips, so clouds
+never alias into speckle. From 6 to 12 times the cloud tops up the layer is 2D: the cover's structure thresholded into
+crisp masses, their relief shaded toward the light, their thickness textured. Rain shafts hang under raining columns.
+Multiple scattering is a sum of octaves: bases and far sides are lit by the sky, thin edges toward the light glow. The
+aurora's light is kept apart from the clouds': neither auto-exposure nor mesopic vision touches it.
 
 ## Debugging
 
-- `VEACH_CLOUDS_DEBUG=weather` draws the weather the clouds read (red cover, green kind, blue rain) instead of them.
+- `VEACH_CLOUDS_DEBUG=weather` draws the weather the clouds read (red cover, green kind, blue rain) instead of them;
+  `cover` the 2D layer's share of cloud as a hue (blue little, green half, red full; whitened where it rains), `raw` the
+  weather's cover, `rain` its rain.
+- `VEACH_CLOUDS_LOG=1` logs the layer's heights and every light the clouds see with its elevation and heading (how to
+  find the moon for a night shot).
 - `render_graph_plan` and `gpu_timings` over MCP show the `clouds:` passes.
 - Screenshots: `apps/lab/scripts/clouds_realtime.luau` (the golden), the planet lab with `PlanetCamera` anywhere.

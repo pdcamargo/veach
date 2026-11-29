@@ -85,7 +85,8 @@ veach_add_shader(veach_render shaders/ocean.slang
     INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/shaders/default_materials")
 # Volumetric clouds and the aurora (docs/specs/clouds/spec.md, clouds.cpp).
 veach_add_shader(veach_render shaders/clouds.slang
-    ENTRIES cloud_noise_shape:compute cloud_noise_detail:compute cloud_noise_formation:compute cloud_shadow:compute
+    ENTRIES cloud_noise_shape:compute cloud_noise_detail:compute cloud_noise_formation:compute cloud_noise_downsample:compute
+            cloud_shadow:compute
     cloud_march:compute cloud_resolve:compute cloud_composite:compute
     INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/shaders/default_materials")
 # Particles: spawn, update, compaction and a counting sort with indirect arguments, then the draw (ADR 0119,

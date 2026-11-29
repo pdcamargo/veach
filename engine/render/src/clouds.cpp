@@ -12,6 +12,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <format>
 #include <span>
 #include <vector>
 
@@ -55,6 +56,7 @@ struct alignas(16) CloudGpu {
     math::vec4 shadow_v{0.0f};
     math::vec4 evolve{0.0f};
     math::vec4 far_layer{0.0f};
+    math::vec4 structure{0.0f};
     std::array<std::uint32_t, 4> size{};
     std::array<std::uint32_t, 4> info{};
 };
@@ -63,8 +65,9 @@ static_assert(offsetof(CloudGpu, center) == 224);
 static_assert(offsetof(CloudGpu, light_dir) == 352);
 static_assert(offsetof(CloudGpu, aurora_pole) == 464);
 static_assert(offsetof(CloudGpu, far_layer) == 592);
-static_assert(offsetof(CloudGpu, size) == 608);
-static_assert(sizeof(CloudGpu) == 640);
+static_assert(offsetof(CloudGpu, structure) == 608);
+static_assert(offsetof(CloudGpu, size) == 624);
+static_assert(sizeof(CloudGpu) == 656);
 
 /// Mirrors CloudParams in shaders/clouds.slang.
 struct alignas(16) CloudParams {
@@ -116,8 +119,11 @@ static_assert(rhi::parameters_match<CloudParams>(veach_render_shaders::layout::c
 constexpr std::uint32_t shape_size = 128;
 constexpr std::uint32_t detail_size = 32;
 constexpr std::uint32_t formation_size = 128;
+/// The formations' mips, down to 4³: what a far pixel sees of them (their mean over its footprint).
+constexpr std::uint32_t formation_mips = 6;
 constexpr std::uint32_t shadow_size = 256;
 constexpr std::uint32_t flag_debug_weather = 1u;
+constexpr std::uint32_t flag_debug_cover = 2u;
 /// The formation field's period at s_a = 1 (m): the shape noise's is an eighth, the detail's a 64th.
 constexpr double formation_period_m = 24000.0;
 
@@ -177,6 +183,13 @@ float cloud_kind(float cover, float type) {
 
 float cloud_rain(float precipitation_mm_h) {
     return static_cast<float>(1.0 - std::exp(-std::max(static_cast<double>(precipitation_mm_h), 0.0) / 3.0));
+}
+
+void cloud_map_axes(const math::dvec3& up, math::dvec3& east, math::dvec3& north) {
+    const math::dvec3 e = math::cross(math::dvec3(0.0, 1.0, 0.0), up);
+    const double l = math::length(e);
+    east = l > 1e-4 ? e / l : math::dvec3(1.0, 0.0, 0.0);
+    north = math::cross(up, east);
 }
 
 math::dvec3 cloud_cube_direction(std::uint32_t face, double s, double t) {
@@ -287,6 +300,7 @@ struct CloudRenderer::Impl {
     rhi::PipelineHandle shape_pipeline;
     rhi::PipelineHandle detail_pipeline;
     rhi::PipelineHandle formation_pipeline;
+    rhi::PipelineHandle downsample_pipeline;
     rhi::PipelineHandle shadow_pipeline;
     rhi::PipelineHandle march_pipeline;
     rhi::PipelineHandle resolve_pipeline;
@@ -346,8 +360,8 @@ struct CloudRenderer::Impl {
         if (device == nullptr) {
             return;
         }
-        for (rhi::PipelineHandle p : {shape_pipeline, detail_pipeline, formation_pipeline, shadow_pipeline,
-                                      march_pipeline, resolve_pipeline, composite_pipeline}) {
+        for (rhi::PipelineHandle p : {shape_pipeline, detail_pipeline, formation_pipeline, downsample_pipeline,
+                                      shadow_pipeline, march_pipeline, resolve_pipeline, composite_pipeline}) {
             if (p.is_valid()) {
                 device->destroy(p);
             }
@@ -430,7 +444,7 @@ struct CloudRenderer::Impl {
                 return std::unexpected(color.error());
             }
             history_color.at(k) = *color;
-            auto distance = device->create_texture({w, h, rhi::Format::r32_float, rw, "clouds history distance"});
+            auto distance = device->create_texture({w, h, rhi::Format::rgba32_float, rw, "clouds history distance"});
             if (!distance) {
                 return std::unexpected(distance.error());
             }
@@ -474,10 +488,11 @@ CloudRenderer::~CloudRenderer() = default;
 Result<> CloudRenderer::prepare(rhi::Device& device) {
     Impl& s = *impl_;
     s.device = &device;
-    const std::array<std::tuple<const char*, rhi::PipelineHandle*, std::array<std::uint32_t, 3>>, 7> entries{{
+    const std::array<std::tuple<const char*, rhi::PipelineHandle*, std::array<std::uint32_t, 3>>, 8> entries{{
         {"cloud_noise_shape", &s.shape_pipeline, {4, 4, 4}},
         {"cloud_noise_detail", &s.detail_pipeline, {4, 4, 4}},
         {"cloud_noise_formation", &s.formation_pipeline, {4, 4, 4}},
+        {"cloud_noise_downsample", &s.downsample_pipeline, {4, 4, 4}},
         {"cloud_shadow", &s.shadow_pipeline, {8, 8, 1}},
         {"cloud_march", &s.march_pipeline, {8, 8, 1}},
         {"cloud_resolve", &s.resolve_pipeline, {8, 8, 1}},
@@ -509,6 +524,7 @@ Result<> CloudRenderer::prepare(rhi::Device& device) {
                                         .format = rhi::Format::rgba8_unorm,
                                         .usage = rw,
                                         .debug_name = name,
+                                        .mip_levels = out == &s.formation ? formation_mips : 1u,
                                         .type = rhi::TextureType::d3,
                                         .depth = n});
         if (!t) {
@@ -574,6 +590,8 @@ std::array<std::vector<std::uint16_t>, 2> pack(const CloudWeatherMap& map) {
         out[0][i * 4 + 3] = to_half(c.storm);
         out[1][i * 4 + 0] = to_half(c.base_m);
         out[1][i * 4 + 1] = to_half(c.top_m);
+        out[1][i * 4 + 2] = to_half(c.flow_east);
+        out[1][i * 4 + 3] = to_half(c.flow_north);
     }
     return out;
 }
@@ -652,6 +670,17 @@ CloudShadowInfo CloudRenderer::record_shadow(RenderGraph& graph, const FrameCont
         lights.push_back({sky.sun_direction, color, weight(sky.sun_direction, color)});
     }
     std::ranges::sort(lights, [](const Light& a, const Light& b) { return a.weight > b.weight; });
+    if (env("VEACH_CLOUDS_LOG")) {
+        const math::vec3 pole = math::vec3(cf->render_from_body[1]);
+        math::vec3 north = pole - up * math::dot(pole, up);
+        north = math::length(north) > 1e-6f ? math::normalize(north) : math::vec3(0.0f, 0.0f, -1.0f);
+        const math::vec3 east = math::cross(north, up);
+        for (const Light& l : lights) {
+            const float el = std::asin(std::clamp(math::dot(l.direction, up), -1.0f, 1.0f)) * 57.2958f;
+            const float az = std::atan2(math::dot(l.direction, east), math::dot(l.direction, north)) * 57.2958f;
+            log::info("render", "clouds: light lum {} elevation {} heading {}", luminance(l.color), el, az);
+        }
+    }
 
     // ---- this frame's record.
     CloudGpu g;
@@ -743,11 +772,31 @@ CloudShadowInfo CloudRenderer::record_shadow(RenderGraph& graph, const FrameCont
                           view.auto_exposure ? 1.0f : 0.0f);
     const float top_alt = std::max(highest, static_cast<float>(1000.0 * hs));
     const float pixel = view.height > 0 ? 2.0f / (view.projection[1][1] * static_cast<float>(view.height)) : 1e-3f;
-    g.far_layer = math::vec4(40.0f * top_alt, 80.0f * top_alt, pixel, 0.0f);
+    g.far_layer = math::vec4(6.0f * top_alt, 12.0f * top_alt, pixel, 0.0f);
+    if (env("VEACH_CLOUDS_LOG")) {
+        log::info("render", "clouds: layer {} .. {} m, altitude {} m, period {} m, far from {} m", lowest, highest,
+                  altitude_m, period, 6.0f * top_alt);
+    }
+    // The cover's structure: octaves of a smooth field from the formations' period up to the body's radius (the
+    // weather's systems are the body's; the formations, the clouds' own size).
+    {
+        const double finest = 1.3 * period;
+        const double coarsest = std::max(1.5 * radius_m, 8.0 * finest);
+        constexpr double ratio = 2.4;
+        const double count = std::clamp(std::floor(std::log(coarsest / finest) / std::log(ratio)) + 1.0, 3.0, 7.0);
+        g.structure = math::vec4(static_cast<float>(finest), static_cast<float>(ratio), static_cast<float>(count),
+                                 static_cast<float>(radius_m));
+    }
     g.size = {now.march_width, now.march_height, view.width, view.height};
     std::uint32_t flags = 0;
     if (const std::optional<std::string> debug = env("VEACH_CLOUDS_DEBUG"); debug && *debug == "weather") {
         flags |= flag_debug_weather;
+    } else if (debug && *debug == "cover") {
+        flags |= flag_debug_cover;
+    } else if (debug && *debug == "rain") {
+        flags |= flag_debug_cover | 4u;
+    } else if (debug && *debug == "raw") {
+        flags |= flag_debug_cover | 8u;
     }
     g.info = {static_cast<std::uint32_t>(frame.world.frame), now.continuous ? 1u : 0u, flags, 2u};
 
@@ -766,12 +815,32 @@ CloudShadowInfo CloudRenderer::record_shadow(RenderGraph& graph, const FrameCont
         for (const auto& [pipeline, target, n, name] :
              {std::tuple{s.shape_pipeline, now.shape, shape_size, "clouds: shape noise"},
               std::tuple{s.detail_pipeline, now.detail, detail_size, "clouds: detail noise"},
-              std::tuple{s.formation_pipeline, now.formation, formation_size, "clouds: formations"}}) {
+              std::tuple{s.formation_pipeline, graph.mips(now.formation, 0), formation_size, "clouds: formations"}}) {
             graph.add_compute_pass(
                 name, [&](PassBuilder& b) { b.write(target, rhi::ResourceState::shader_write); },
                 [pipeline, target, n](PassContext& ctx) {
                     CloudParams p;
-                    p.out_volume = ctx.device.descriptor(ctx.texture(target), rhi::View::storage);
+                    p.out_volume = ctx.device.descriptor(ctx.texture(target), rhi::View::storage, ctx.range(target));
+                    p.extent = {n, n, n, 0};
+                    ctx.cmd.set_pipeline(pipeline);
+                    ctx.cmd.set_parameters(p);
+                    ctx.cmd.dispatch((n + 3) / 4, (n + 3) / 4, (n + 3) / 4);
+                });
+        }
+        for (std::uint32_t level = 1; level < formation_mips; ++level) {
+            const GraphResource source = graph.mips(now.formation, level - 1);
+            const GraphResource target = graph.mips(now.formation, level);
+            const std::uint32_t n = formation_size >> level;
+            graph.add_compute_pass(
+                std::format("clouds: formations mip {}", level),
+                [&](PassBuilder& b) {
+                    b.read(source);
+                    b.write(target, rhi::ResourceState::shader_write);
+                },
+                [pipeline = s.downsample_pipeline, source, target, n](PassContext& ctx) {
+                    CloudParams p;
+                    p.formation = ctx.device.descriptor(ctx.texture(source), rhi::View::read, ctx.range(source));
+                    p.out_volume = ctx.device.descriptor(ctx.texture(target), rhi::View::storage, ctx.range(target));
                     p.extent = {n, n, n, 0};
                     ctx.cmd.set_pipeline(pipeline);
                     ctx.cmd.set_parameters(p);
@@ -904,8 +973,8 @@ void CloudRenderer::record_composite(RenderGraph& graph, const CloudCompositeInp
     constexpr rhi::TextureUsage rw = rhi::TextureUsage::storage | rhi::TextureUsage::sampled;
     const GraphResource march =
         graph.create_texture({now.march_width, now.march_height, rhi::Format::rgba16_float, rw, "clouds march"});
-    const GraphResource march_distance =
-        graph.create_texture({now.march_width, now.march_height, rhi::Format::r32_float, rw, "clouds march distance"});
+    const GraphResource march_distance = graph.create_texture(
+        {now.march_width, now.march_height, rhi::Format::rgba32_float, rw, "clouds march distance"});
     const std::array<std::uint32_t, 2> low{now.march_width, now.march_height};
     const std::array<std::uint32_t, 2> full{now.width, now.height};
     const std::optional<GraphResource> exposure = in.exposure_state;

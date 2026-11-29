@@ -1387,6 +1387,8 @@ SliceModule::SliceModule(veach::World& world) {
 void import_modules(veach::Engine& engine) {
     engine.import<veach::PhysicsModule>();          // scenes per frame, the gravity hook (VCH-113)
     engine.import<veach::TerrainModule>();          // voxel terrain, streamed and drawn (VCH-114)
+    engine.import<veach::NatureModule>();           // procedural plants and rocks (ADR 0117)
+    engine.import<veach::ScatterModule>();          // biomes' scatter sets on the ground (VCH-159)
     engine.import<veach::space::UniverseModule>();  // the realized universe: frames, terrain, gravity, sky
     engine.import<veach::space::SpaceMcpModule>();  // orrery_state and generate_system over MCP
     engine.import<SliceModule>();                   // the craft, the pilot, the dig

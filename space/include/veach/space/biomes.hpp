@@ -74,20 +74,38 @@ struct SlotSpec {
     std::optional<math::vec3> tint;
 };
 
-/// What a scatter set places: a handmade model (an asset path or id) or a procedural generator (an id and its
-/// parameters; VCH-152), placed by the same rules. Declared now, consumed by the scatter engine (VCH-159).
+/// What a scatter set places (VCH-159, ADR 0119): a procedural model (a nature preset and/or generator with its
+/// parameters, ADR 0117) or a handmade one (an asset path or id), placed by the same rules.
 struct ScatterItem {
-    std::string model;      ///< asset path or id; empty for a generator
-    std::string generator;  ///< "space:plant@1"; empty for a model
-    nlohmann::json params = nlohmann::json::object();
+    std::string model;                                 ///< asset path or id; empty for a procedural model
+    std::string preset;                                ///< "veach:oak" (veach::nature::presets())
+    std::string generator;                             ///< "veach:plant@1"; empty: the preset's
+    nlohmann::json params = nlohmann::json::object();  ///< merged over the preset's
     double weight = 1.0;
-    std::array<double, 2> size_m{1.0, 1.0};
-    bool collides = false;  ///< authoritative (canonical, CPU) placement when true; visual-only otherwise
+    std::array<double, 2> size_m{1.0, 1.0};  ///< the model's largest extent is scaled into this range
+    std::uint32_t variants = 3;              ///< seeds of the model a planet shares (a forest is a handful of meshes)
+    double align = 0.0;                      ///< 0 upright, 1 along the ground's normal
+    double sink_m = 0.0;                     ///< how far below the ground the model's origin goes
+    bool collides = false;                   ///< promoted near players with a collider (trees, boulders)
+    bool harvestable = false;                ///< can be removed for good (a canonical edit)
+    double wind = 1.0;                       ///< sway response: 0 rigid, 1 a tree, more for bushes and flowers
+    double blend_m = 0.0;                    ///< MeshBlend seam width at its base (rocks, trunks)
+    double draw_m = 0.0;  ///< drawn out to this distance (small things); 0: the scatter's mid distance
 };
 
 struct ScatterSpec {
     std::string id;
-    double density = 0.0;  ///< instances per square meter where the rules give 1
+    double density = 0.0;    ///< instances per square meter where the rules give 1
+    double spacing_m = 4.0;  ///< about the closest two instances come
+    /// Clusters (forests and clearings, scree, groves): a smooth noise patch of this wavelength (0: none), covering
+    /// `cluster_cover` of the land with `cluster_edge` softness; `cluster_floor` of the density stays outside them.
+    double cluster_m = 0.0;
+    double cluster_cover = 0.5;
+    double cluster_edge = 0.15;
+    double cluster_floor = 0.0;
+    /// Which bodies grow it, by how their surface is drawn: "any", "scanned" (Earth-like) or "palette" (alien
+    /// colors get alien flora).
+    std::string colors = "any";
     std::vector<TerrainRule> rules;
     std::vector<ScatterItem> items;
 };
@@ -320,6 +338,16 @@ public:
     /// The body's surface (ADR 0098) from its biomes' slots: at most six roles over every biome, found in
     /// `library` (biome.invalid with a hint if more). `palette` paints the palette colors.
     [[nodiscard]] Result<TerrainSurfaceDesc> surface(const TerrainLayerLibrary& library, bool palette) const;
+    /// Every biome's scatter sets (VCH-159) with their rules as the surface reads its slots': altitude in meters above
+    /// the radius, inside the biome's envelope. In biome order, then set order.
+    struct ScatterSet {
+        std::string biome;  ///< its biome's id
+        const ScatterSpec* spec = nullptr;
+        std::vector<TerrainRule> rules;  ///< empty: everywhere in the biome
+    };
+    [[nodiscard]] std::vector<ScatterSet> scatter_sets() const;
+    /// The body's radius, the datum heights are measured from.
+    [[nodiscard]] double radius_m() const;
     /// The regions eroded at generation (ADR 0118), in the planet type's order; empty when it has none.
     [[nodiscard]] std::span<const ErosionRegionInfo> erosion_regions() const { return erosion_; }
     /// Whether "automatic" colors are palettes on this body (its type's `colors`).

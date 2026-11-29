@@ -123,6 +123,12 @@ export type Camera = {
 	shutter: number,
 	iso: number,
 }
+export type ContactShadows = {
+	enabled: boolean,
+	length_m: number,
+	thickness_m: number,
+	intensity: number,
+}
 export type DarkAdaptationMode = "limited" | "full"
 export type DarkAdaptation = {
 	mode: DarkAdaptationMode,
@@ -148,6 +154,9 @@ export type FrameSpin = {
 	tilt: dquat,
 	rate: number,
 	phase: number,
+}
+export type MeshBlend = {
+	width_m: number,
 }
 export type OceanLook = {
 	foam: number,
@@ -227,6 +236,9 @@ export type SunShadows = {
 	cascades: number,
 	resolution: number,
 }
+export type Sway = {
+	response: number,
+}
 export type quat = {
 	x: number,
 	y: number,
@@ -285,9 +297,11 @@ export type Veach = {
 		read AntiAliasing: Component<AntiAliasing>,
 		read Bloom: Component<Bloom>,
 		read Camera: Component<Camera>,
+		read ContactShadows: Component<ContactShadows>,
 		read DarkAdaptation: Component<DarkAdaptation>,
 		read DirectionalLight: Component<DirectionalLight>,
 		read FrameSpin: Component<FrameSpin>,
+		read MeshBlend: Component<MeshBlend>,
 		read OceanLook: Component<OceanLook>,
 		read PhotoMode: Component<PhotoMode>,
 		read PointLight: Component<PointLight>,
@@ -300,6 +314,7 @@ export type Veach = {
 		read SpaceBackdrop: Component<SpaceBackdrop>,
 		read SpotLight: Component<SpotLight>,
 		read SunShadows: Component<SunShadows>,
+		read Sway: Component<Sway>,
 		read Transform: Component<Transform>,
 		read Window: Component<Window>,
 	},

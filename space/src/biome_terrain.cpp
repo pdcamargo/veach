@@ -1949,6 +1949,31 @@ TerrainPoint PlanetTerrain::point_of(const Impl& m, std::map<std::string, double
     return out;
 }
 
+std::vector<PlanetTerrain::ScatterSet> PlanetTerrain::scatter_sets() const {
+    const Impl& m = *impl_;
+    std::vector<ScatterSet> out;
+    for (const BiomeSpec& b : biomes_) {
+        for (const ScatterSpec& s : b.scatter) {
+            ScatterSet set{.biome = b.id, .spec = &s, .rules = {}};
+            const std::vector<TerrainRule> rules = s.rules.empty() ? std::vector<TerrainRule>{TerrainRule{}} : s.rules;
+            for (TerrainRule r : rules) {
+                r.altitude = offset(scaled(r.altitude, static_cast<float>(m.relief)), static_cast<float>(m.sea_m));
+                r.altitude = intersect(r.altitude, offset(scaled(b.envelope.altitude, static_cast<float>(m.relief)),
+                                                          static_cast<float>(m.sea_m)));
+                r.field0 = intersect(r.field0, b.envelope.temperature);
+                r.field1 = intersect(r.field1, b.envelope.moisture);
+                set.rules.push_back(r);
+            }
+            out.push_back(std::move(set));
+        }
+    }
+    return out;
+}
+
+double PlanetTerrain::radius_m() const {
+    return impl_->radius;
+}
+
 Result<TerrainSurfaceDesc> PlanetTerrain::surface(const TerrainLayerLibrary& library, bool palette) const {
     const Impl& m = *impl_;
     // Every biome's slots, one per role (in first-use order); a slot's rules are its biome's, inside the biome's

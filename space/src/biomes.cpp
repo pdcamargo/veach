@@ -356,10 +356,46 @@ Result<BiomeSpec> biome_of(const Where& at, const json& doc) {
             if (!s.is_object() || !s.contains("id") || !s["id"].is_string() || !s.contains("items")) {
                 return at.invalid("every scatter set needs an \"id\" and \"items\"");
             }
-            if (auto ok = only_keys(at, s, "a scatter set", {"id", "density", "rules", "items"}); !ok) {
+            if (auto ok = only_keys(at, s, "a scatter set",
+                                    {"id", "density", "spacing_m", "cluster", "colors", "rules", "items"});
+                !ok) {
                 return std::unexpected(ok.error());
             }
-            ScatterSpec set{.id = s["id"].get<std::string>(), .density = s.value("density", 0.0)};
+            ScatterSpec set{.id = s["id"].get<std::string>(),
+                            .density = s.value("density", 0.0),
+                            .spacing_m = s.value("spacing_m", 4.0)};
+            if (set.density < 0.0 || set.spacing_m <= 0.0) {
+                return at.invalid(std::format("scatter set '{}': 'density' must be 0 or more and 'spacing_m' more "
+                                              "than 0",
+                                              set.id),
+                                  "density is instances per square meter (a forest: 0.02 to 0.05); spacing_m is about "
+                                  "the closest two come (a tree's crown radius)");
+            }
+            set.colors = s.value("colors", "any");
+            if (set.colors != "any" && set.colors != "scanned" && set.colors != "palette") {
+                return at.invalid(
+                    std::format("scatter set '{}': 'colors' is \"any\", \"scanned\" or \"palette\"", set.id),
+                    "\"palette\" grows it only on bodies drawn in palette colors (alien flora), "
+                    "\"scanned\" only on Earth-like ones");
+            }
+            if (s.contains("cluster")) {
+                const json& c = s["cluster"];
+                if (auto ok = only_keys(at, c, "a scatter cluster", {"wavelength_m", "cover", "edge", "floor"}); !ok) {
+                    return std::unexpected(ok.error());
+                }
+                set.cluster_m = c.value("wavelength_m", 0.0);
+                set.cluster_cover = c.value("cover", 0.5);
+                set.cluster_edge = c.value("edge", 0.15);
+                set.cluster_floor = c.value("floor", 0.0);
+                if (set.cluster_m < 0.0 || set.cluster_cover < 0.0 || set.cluster_cover > 1.0 ||
+                    set.cluster_edge <= 0.0 || set.cluster_floor < 0.0 || set.cluster_floor > 1.0) {
+                    return at.invalid(
+                        std::format("scatter set '{}': a cluster's wavelength_m is 0 or more, cover and "
+                                    "floor 0 to 1, edge more than 0",
+                                    set.id),
+                        "a forest: {\"wavelength_m\": 600, \"cover\": 0.55, \"edge\": 0.12, \"floor\": 0.05}");
+                }
+            }
             if (s.contains("rules")) {
                 auto rules = rules_of(at, s["rules"]);
                 if (!rules) {
@@ -372,18 +408,36 @@ Result<BiomeSpec> biome_of(const Where& at, const json& doc) {
             }
             for (const json& i : s["items"]) {
                 if (auto ok = only_keys(at, i, "a scatter item",
-                                        {"model", "generator", "params", "weight", "size_m", "collides"});
+                                        {"model", "preset", "generator", "params", "weight", "size_m", "variants",
+                                         "align", "sink_m", "collides", "harvestable", "wind", "blend_m", "draw_m"});
                     !ok) {
                     return std::unexpected(ok.error());
                 }
                 ScatterItem item;
                 item.model = i.value("model", "");
+                item.preset = i.value("preset", "");
                 item.generator = i.value("generator", "");
-                if (item.model.empty() == item.generator.empty()) {
+                const bool procedural = !item.preset.empty() || !item.generator.empty();
+                if (item.model.empty() == !procedural) {
                     return at.invalid(
-                        std::format("scatter set '{}': an item is a \"model\" or a \"generator\"", set.id),
-                        "a model is a handmade asset (path or id); a generator is a procedural one "
-                        "with its params (VCH-152), placed by the same rules");
+                        std::format("scatter set '{}': an item is a \"model\" or a procedural one (\"preset\" and/or "
+                                    "\"generator\")",
+                                    set.id),
+                        "a model is a handmade asset (path or id); a procedural one is a nature preset (\"veach:oak\") "
+                        "or generator (\"veach:plant@1\") with its params (ADR 0117), placed by the same rules");
+                }
+                item.variants = i.value("variants", 3u);
+                item.align = i.value("align", 0.0);
+                item.sink_m = i.value("sink_m", 0.0);
+                item.harvestable = i.value("harvestable", false);
+                item.wind = i.value("wind", 1.0);
+                item.blend_m = i.value("blend_m", 0.0);
+                item.draw_m = i.value("draw_m", 0.0);
+                if (item.variants < 1 || item.variants > 64 || item.align < 0.0 || item.align > 1.0) {
+                    return at.invalid(
+                        std::format("scatter set '{}': an item's variants is 1 to 64 and align 0 to 1", set.id),
+                        "variants: how many seeds of the model a planet shares (3 to 6); align: 0 "
+                        "upright (trees), 1 along the ground (rocks)");
                 }
                 if (i.contains("params")) {
                     item.params = i["params"];

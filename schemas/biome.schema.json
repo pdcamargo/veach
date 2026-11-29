@@ -179,6 +179,37 @@
       "items": {
         "additionalProperties": false,
         "properties": {
+          "cluster": {
+            "additionalProperties": false,
+            "properties": {
+              "cover": {
+                "maximum": 1,
+                "minimum": 0,
+                "type": "number"
+              },
+              "edge": {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              "floor": {
+                "maximum": 1,
+                "minimum": 0,
+                "type": "number"
+              },
+              "wavelength_m": {
+                "minimum": 0,
+                "type": "number"
+              }
+            },
+            "type": "object"
+          },
+          "colors": {
+            "enum": [
+              "any",
+              "scanned",
+              "palette"
+            ]
+          },
           "density": {
             "minimum": 0,
             "type": "number"
@@ -189,10 +220,15 @@
           "items": {
             "items": {
               "additionalProperties": false,
-              "oneOf": [
+              "anyOf": [
                 {
                   "required": [
                     "model"
+                  ]
+                },
+                {
+                  "required": [
+                    "preset"
                   ]
                 },
                 {
@@ -202,12 +238,28 @@
                 }
               ],
               "properties": {
+                "align": {
+                  "maximum": 1,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "blend_m": {
+                  "minimum": 0,
+                  "type": "number"
+                },
                 "collides": {
                   "type": "boolean"
                 },
+                "draw_m": {
+                  "minimum": 0,
+                  "type": "number"
+                },
                 "generator": {
-                  "description": "A procedural generator id (\"space:tree@1\") with its params (VCH-152).",
+                  "description": "A procedural generator id (\"veach:plant@1\") with its params (ADR 0117).",
                   "type": "string"
+                },
+                "harvestable": {
+                  "type": "boolean"
                 },
                 "model": {
                   "description": "A handmade model: an asset path or id.",
@@ -215,6 +267,13 @@
                 },
                 "params": {
                   "type": "object"
+                },
+                "preset": {
+                  "description": "A nature preset (\"veach:oak\", ADR 0117).",
+                  "type": "string"
+                },
+                "sink_m": {
+                  "type": "number"
                 },
                 "size_m": {
                   "items": {
@@ -224,7 +283,16 @@
                   "minItems": 2,
                   "type": "array"
                 },
+                "variants": {
+                  "maximum": 64,
+                  "minimum": 1,
+                  "type": "integer"
+                },
                 "weight": {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "wind": {
                   "minimum": 0,
                   "type": "number"
                 }
@@ -369,6 +437,10 @@
             },
             "minItems": 1,
             "type": "array"
+          },
+          "spacing_m": {
+            "exclusiveMinimum": 0,
+            "type": "number"
           }
         },
         "required": [

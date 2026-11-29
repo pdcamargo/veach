@@ -10,5 +10,7 @@ veach_add_app(veach-planet-lab SOURCES src/main.cpp DEPS veach-planet-lab-lib)
 target_compile_definitions(veach-planet-lab PRIVATE VEACH_PLANET_LAB_PROJECT_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 
 veach_add_terrain_material(veach-planet-lab-lib)
+veach_add_nature_materials(veach-planet-lab-lib)  # the scatter's plants and rocks (ADR 0117, ADR 0119)
+veach_add_nature_materials(veach-planet-lab-lib)
 veach_add_scene_shaders(veach-planet-lab-lib NAMESPACE planet_lab_shaders)
 veach_shader_library(veach-planet-lab-lib NAMESPACE planet_lab_shaders)

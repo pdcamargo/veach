@@ -155,6 +155,15 @@ export type CelestialFrame = {
 	body_fixed: boolean,
 	radius: number,
 }
+export type CharacterControl = {
+	walk_speed: number,
+	run_speed: number,
+	turn_rate: number,
+	face_rate: number,
+	jump_speed: number,
+	camera_distance: number,
+	camera_height: number,
+}
 export type Clouds = {
 	enabled: boolean,
 	coverage: number,
@@ -207,6 +216,7 @@ export type FlightAssist = {
 	tau_near: number,
 	tau_cruise: number,
 	v_floor: number,
+	orbit_thrust: number,
 }
 export type dquat = {
 	x: number,
@@ -400,6 +410,13 @@ export type Scatter = {
 	sway: number,
 	cells_per_frame: number,
 }
+export type ScatterCollision = {
+	enabled: boolean,
+	radius_m: number,
+	lookahead_s: number,
+	keep_m: number,
+	trunk_height: number,
+}
 export type ScatterPromoted = {
 	id: string,
 	layer: string,
@@ -416,6 +433,7 @@ export type ScatterReadout = {
 	promoted: number,
 	regions: number,
 	removed: number,
+	colliders: number,
 	error: string,
 }
 export type SceneInstance = {
@@ -521,6 +539,16 @@ export type SliceReadout = {
 	depth: number,
 	digs: number,
 	colliders: number,
+	scatter_colliders: number,
+	pitch: number,
+	jumps: number,
+	heading: number,
+	view_heading: number,
+	view_forward: number,
+	view_right: number,
+	px: number,
+	py: number,
+	pz: number,
 	hash_hi: number,
 	hash_lo: number,
 	landing_hi: number,
@@ -670,6 +698,7 @@ export type Veach = {
 		read Camera: Component<Camera>,
 		read CelestialBody: Component<CelestialBody>,
 		read CelestialFrame: Component<CelestialFrame>,
+		read CharacterControl: Component<CharacterControl>,
 		read Clouds: Component<Clouds>,
 		read ContactShadows: Component<ContactShadows>,
 		read DarkAdaptation: Component<DarkAdaptation>,
@@ -698,6 +727,7 @@ export type Veach = {
 		read RenderScale: Component<RenderScale>,
 		read RigidBody: Component<RigidBody>,
 		read Scatter: Component<Scatter>,
+		read ScatterCollision: Component<ScatterCollision>,
 		read ScatterPromoted: Component<ScatterPromoted>,
 		read ScatterReadout: Component<ScatterReadout>,
 		read SceneInstance: Component<SceneInstance>,

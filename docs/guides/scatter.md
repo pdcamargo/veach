@@ -51,7 +51,7 @@ Set on the body's frame entity (`Scatter`, Scriptable; the toolbox writes its `w
 | `mid_m` | 1500 | coarse LODs, still; LODs and the window dither in and out |
 | `far_m` | 5000 | each 256 m region's canopy as one merged mesh of crowns; past it, the terrain's color |
 | `cover_m` | 110 | ground cover placed and drawn out to here, thinning in three tiers |
-| `promote_m` | 30 | `collides` instances become entities with colliders |
+| `promote_m` | 30 | `collides` instances near a viewer become entities (with colliders where the frame has a `PhysicsScene` and no `ScatterCollision`) |
 | `density`, `lod_scale`, `sway`, `cells_per_frame` | 1, 1, 1, 32 | look and budget knobs |
 
 `ScatterReadout` on the same entity reports cells, pending cells, instances, models, batches, far regions, promoted
@@ -59,6 +59,34 @@ entities and edits. Cells are placed and built one by one, but drawn merged: one
 thinning tier over each 256 m square of cells (about 2,000 batches around the ground start instead of 20,000), remade
 when one of its cells changes (VCH-170). A windowed run takes placements and canopies when their jobs finish; a
 headless one waits for them, frame-exact. Over MCP: `get_component universe::system::b1::fixed ScatterReadout`.
+
+## Collisions
+
+The bodies a game simulates collide with the `collides` items (trees, boulders, large rocks) through
+`ScatterBodies::update_colliders`, called in the fixed step before the physics step with the bodies as probes
+([ADR 0128](../adr/0128-scatter-colliders-follow-the-simulated-bodies.md)):
+
+```cpp
+std::vector<veach::ScatterProbe> probes{{.position = craft_r, .velocity = craft_v}, {.position = pilot_r}};
+scatter.update_colliders(planet_frame, physics, surface_scene, probes);   // body-frame m and m/s
+```
+
+Every `collides` instance within `radius_m` of a probe's path (to where its velocity takes it in `lookahead_s`) gets
+a static collider in that scene: a trunk capsule up to `trunk_height` of the tree's size, a sphere for a rock. It is
+canonical (cells placed on the spot when the stream has not yet, colliders added in id order), so recordings replay
+and machines agree. Settings on the body's frame entity (`ScatterCollision`, Scriptable):
+
+| Field | Default | What |
+|---|---|---|
+| `enabled` | true | false: every collider goes |
+| `radius_m` | 30 | around each probe's path |
+| `lookahead_s` | 1 | the path's length in time: a craft at 100 m/s gets the trunks 100 m ahead |
+| `keep_m` | 10 | a collider goes once it is this much farther than `radius_m` from every path |
+| `trunk_height` | 0.7 | a trunk collider's height as a share of the tree's |
+
+`ScatterReadout.colliders` counts them. With a `ScatterCollision` on the frame, the viewers' promotion below makes
+no colliders (its entities still draw the near trees). The slice sets it on home's body-fixed frame; over MCP:
+`set_component universe::system::b1::fixed ScatterCollision {"enabled": false}` turns collisions off.
 
 ## Harvesting
 

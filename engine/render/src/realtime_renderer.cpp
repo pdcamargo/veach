@@ -314,7 +314,7 @@ static_assert(rhi::parameters_match<TaaParams>(veach_render_shaders::layout::taa
                                                 VEACH_PARAM(TaaParams, pad1)}));
 constexpr std::uint32_t taa_history_valid = 1u;
 constexpr std::uint32_t taa_auto_exposure = 2u;
-constexpr std::uint32_t taa_upsample = 4u;  ///< the input is smaller than the output (RenderScale, ADR 0129)
+constexpr std::uint32_t taa_upsample = 4u;  ///< the input is smaller than the output (RenderScale, ADR 0130)
 // The blend (taa.slang), tuned on SP-16's field by eye and by FLIP against 16-sample references, still and moving
 // (VCH-144, docs/research/spikes/vch-144-taa.md): this frame weighs at least taa_min_weight in a still pixel, rising
 // to taa_moving_weight for one that moves taa_moving_pixels a frame or more, and taa_edge_weight where its surface is
@@ -811,7 +811,7 @@ void RealtimeRenderer::record(RenderGraph& graph, const FrameContext& frame, con
                               const RealtimeScene& scene) {
     VEACH_ZONE("RealtimeRenderer::record");
     Impl& s = *impl_;
-    // The output, and the internal resolution everything before temporal AA shades at (RenderScale, ADR 0129): the
+    // The output, and the internal resolution everything before temporal AA shades at (RenderScale, ADR 0130): the
     // resolve upsamples to the output; the passes after it run at the output's size.
     const std::uint32_t out_width = frame.width;
     const std::uint32_t out_height = frame.height;

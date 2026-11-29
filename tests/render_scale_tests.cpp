@@ -1,4 +1,4 @@
-// Render scale and dynamic resolution (docs/specs/render-scale/spec.md, ADR 0129): the internal resolution, the
+// Render scale and dynamic resolution (docs/specs/render-scale/spec.md, ADR 0130): the internal resolution, the
 // high-DPI cap, the dynamic controller, the views the renderer resolves, and the transient pool letting old sizes go.
 // The upsampling itself is tested by images (`render scale: 75% upsampled matches native`, rscale.AC5).
 

@@ -9,12 +9,18 @@
 #include <veach/platform/platform.hpp>
 #include <veach/render/text.hpp>
 #include <veach/runtime/replay.hpp>
+#include <veach/runtime/scatter.hpp>
+#include <veach/space/flight.hpp>
+#include <veach/space/sun.hpp>
 #include <veach/space/universe.hpp>
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
+#include <cmath>
 #include <format>
 #include <memory>
+#include <optional>
 #include <ostream>  // doctest prints string_view and string operands (MSVC needs it declared)
 #include <string>
 #include <vector>
@@ -36,10 +42,12 @@ struct Expected {
 // uneven ground), VCH-154 (the craft feels the canonical wind's drag), VCH-160 phase 3 (canyon systems and
 // mountain chains), VCH-176 (home has seas; the site is on land), VCH-175 (erosion regions: the weather and the ocean
 // mask read the eroded heights), VCH-185 (the canyon region moved inland: the weather and the ocean mask again),
-// VCH-193 (the flight assist's landing limit near the ground changes the autopilot's descent).
+// VCH-193 (the flight assist's landing limit near the ground changes the autopilot's descent), VCH-199 (rocks and
+// trees along the descent get colliders in the surface scene, ADR 0128; with VEACH_SLICE_SCATTER_COLLISION=0 the run
+// gives VCH-193's values, so the new controls changed no bits).
 constexpr Expected expected[] = {
-    {0.01, "scripts/slice_s0.01.luau", 0x262eaaa4c8baff65ULL, 0x5e597697f82eef16ULL},
-    {1.0, "scripts/slice_s1.luau", 0xe9657849042a1a9cULL, 0x3ea4db5edd099991ULL},
+    {0.01, "scripts/slice_s0.01.luau", 0x66764da6ae71d040ULL, 0xb7b7cc3d1967dc60ULL},
+    {1.0, "scripts/slice_s1.luau", 0xcefe29024caafaddULL, 0xd2dd109f30609928ULL},
 };
 
 std::string hex(std::uint64_t v) {
@@ -89,11 +97,14 @@ struct SliceRun {
         button(c.orbit, orbit_down, slice::orbit_action.key);
         button(c.warp_up, warp_up_down, slice::warp_up_action.key);
         button(c.warp_down, warp_down_down, slice::warp_down_action.key);
+        button(c.jump, jump_down, slice::jump_action.pad);
+        button(c.pitch > 0, pitch_up_down, slice::pitch_up_action.key);
+        button(c.pitch < 0, pitch_down_down, slice::pitch_down_action.key);
     }
     test::LogCapture logs;
     std::unique_ptr<Engine> engine;
     bool exit_down = false, dig_down = false, boost_down = false, orbit_down = false, warp_up_down = false,
-         warp_down_down = false;
+         warp_down_down = false, jump_down = false, pitch_up_down = false, pitch_down_down = false;
 };
 
 void fly_record_replay(const Expected& e) {
@@ -396,4 +407,361 @@ TEST_CASE(
 TEST_CASE(
     "[slice.AC8] [slice.AC9] [slice.AC10] [slice.AC11] the slice at s = 1 at the keyboard: ground to orbit and back") {
     ground_orbit_ground("scripts/slice_s1.luau");
+}
+
+namespace {
+
+constexpr std::int32_t one = veach::axis_one;
+constexpr double degree = 3.141592653589793 / 180.0;
+
+/// A player at the keyboard or pad, one fixed step a frame, reading the readout after each.
+struct Player {
+    explicit Player(const char* script, const char* start) : run(script, {"--frames", "400000"}) {
+        slice::Slice options;
+        options.start = start;
+        run.engine->world().entity("slice").set(options);
+    }
+    void step(const slice::Controls& c) {
+        run.inject(c);
+        REQUIRE(run.engine->frame());
+        REQUIRE(run.readout() != nullptr);
+        r = *run.readout();
+    }
+    void hold(const slice::Controls& c, int steps) {
+        for (int i = 0; i < steps; ++i) {
+            step(c);
+        }
+    }
+    template <class Done>
+    void until(const slice::Controls& c, const Done& done, int max, const char* what) {
+        for (int i = 0; i < max; ++i) {
+            step(c);
+            if (done(r)) {
+                return;
+            }
+        }
+        FAIL(what << " not reached in " << max << " frames: mode " << r.mode << ", height " << r.height);
+    }
+    void press(slice::Controls c, bool slice::Controls::* button) {
+        c.*button = true;
+        step(c);
+        c.*button = false;
+        step(c);
+    }
+    void key(veach::Key k) {
+        Platform& platform = run.engine->services().get<Platform>();
+        platform.inject({.type = PlatformEvent::Type::key_down, .key = k});
+        step({});
+        platform.inject({.type = PlatformEvent::Type::key_up, .key = k});
+        step({});
+    }
+    [[nodiscard]] std::string text(const char* name) const {
+        return run.engine->world().lookup(name).get<veach::ScreenText>().text;
+    }
+    /// Out of the landed craft at the start.
+    void get_out() {
+        hold({}, 120);
+        until({}, [](const slice::SliceReadout& s) { return s.landed; }, 600, "landed at the start");
+        press({}, &slice::Controls::exit);
+        until({}, [](const slice::SliceReadout& s) { return s.mode == "on_foot"; }, 30, "on foot");
+        hold({}, 30);
+    }
+    [[nodiscard]] math::dvec3 position() const { return {r.px, r.py, r.pz}; }
+    SliceRun run;
+    slice::SliceReadout r;
+};
+
+/// The angle from heading `a` to heading `b`, degrees in (-180, 180] (positive: clockwise, to the right).
+double turn(double a, double b) {
+    return std::remainder(b - a, 360.0);
+}
+
+/// The compass bearing (degrees clockwise from north) from `from` to `to`, on the ground at `from`.
+double bearing(const math::dvec3& from, const math::dvec3& to) {
+    const math::dvec3 up = math::normalize(from);
+    const veach::space::LocalFrame f =
+        veach::space::local_frame(std::asin(std::clamp(up.y, -1.0, 1.0)), std::atan2(-up.z, up.x));
+    const math::dvec3 d = to - from;
+    const double b = std::atan2(math::dot(d, f.east), math::dot(d, f.north)) / degree;
+    return b < 0.0 ? b + 360.0 : b;
+}
+
+/// The distance from `p` to the line through `base` along `axis` (a trunk's).
+double from_axis(const math::dvec3& p, const math::dvec3& base, const math::dvec3& axis) {
+    const math::dvec3 d = p - base;
+    return math::length(d - axis * math::dot(d, axis));
+}
+
+}  // namespace
+
+TEST_CASE("[slice.AC12] on foot, third person: W/S/A/D along the view, the pilot faces the walk, Q/E turn, run, jump") {
+    Player p("scripts/slice.luau", "ground");
+    p.get_out();
+    CHECK(p.text("hud_hint").find("W/S/A/D walk") != std::string::npos);
+    p.key(slice::help_action.key);
+    CHECK(p.text("hud_help").find("ON FOOT") != std::string::npos);
+    p.key(slice::help_action.key);
+    const double view = p.r.view_heading;
+    CHECK(std::abs(turn(p.r.heading, view)) < 1.0);
+
+    // D: a step right of the view, the pilot turned to face it; the view stays.
+    slice::Controls right;
+    right.right = one;
+    p.hold(right, 90);
+    MESSAGE("D: " << p.r.view_right << " m/s right of the view, facing " << turn(view, p.r.heading) << " deg");
+    CHECK(p.r.view_right > 4.5);
+    CHECK(std::abs(p.r.view_forward) < 0.5);
+    CHECK(std::abs(turn(view, p.r.heading) - 90.0) < 5.0);
+    CHECK(std::abs(turn(view, p.r.view_heading)) < 2.0);
+    // A, then S: left of it, and back toward the camera.
+    slice::Controls left;
+    left.right = -one;
+    p.hold(left, 90);
+    CHECK(p.r.view_right < -4.5);
+    CHECK(std::abs(turn(view, p.r.heading) + 90.0) < 5.0);
+    slice::Controls back;
+    back.forward = -one;
+    p.hold(back, 90);
+    CHECK(p.r.view_forward < -4.5);
+    CHECK(std::abs(std::abs(turn(view, p.r.heading)) - 180.0) < 5.0);
+
+    // E for one second turns the view right by the turn rate (1.5 rad/s); W then walks along the turned view.
+    slice::Controls turn_right;
+    turn_right.yaw = -one;
+    p.hold(turn_right, 60);
+    const double turned = turn(view, p.r.view_heading);
+    MESSAGE("E for 1 s: the view turned " << turned << " deg");
+    CHECK(std::abs(turned - 1.5 / degree) < 3.0);
+    slice::Controls walk;
+    walk.forward = one;
+    p.hold(walk, 90);
+    CHECK(p.r.view_forward > 4.5);
+    CHECK(std::abs(turn(p.r.view_heading, p.r.heading)) < 5.0);
+    // Shift runs at twice the walk.
+    slice::Controls run = walk;
+    run.boost = true;
+    p.hold(run, 60);
+    CHECK(p.r.view_forward > 9.0);
+
+    // Space (east on the pad) jumps: off the ground and back.
+    p.hold({}, 60);
+    double highest = 0.0;
+    p.press({}, &slice::Controls::jump);
+    for (int i = 0; i < 90; ++i) {
+        p.step({});
+        highest = std::max(highest, p.r.height);
+    }
+    MESSAGE("jump: " << highest << " m up");
+    CHECK(p.r.jumps == 1);
+    CHECK(highest > 0.5);
+    CHECK(p.r.height < 0.3);
+    p.run.engine->shutdown();
+    CHECK_MESSAGE(p.run.logs.errors().empty(), p.run.logs.errors());
+}
+
+TEST_CASE("[slice.AC13] coasting in orbit, every flight control works and the camera looks around the craft") {
+    Player p("scripts/slice_orbit.luau", "orbit");
+    p.hold({}, 120);
+    REQUIRE(p.r.mode == "coasting");
+    CHECK(p.text("hud_hint").find("prograde") != std::string::npos);
+    p.key(slice::help_action.key);
+    CHECK(p.text("hud_help").find("IN ORBIT") != std::string::npos);
+    p.key(slice::help_action.key);
+
+    // The camera is around the craft, 35 m from it; V swaps in the wide view of the planet and back.
+    World& world = p.run.engine->world();
+    const auto camera_to_craft = [&] {
+        math::dvec3 eye{0.0}, craft{0.0};
+        world.each([&](Entity, const Camera&, const Transform& t) { eye = t.translation; });
+        world.each([&](Entity, const veach::space::FlightAssist&, const Transform& t) { craft = t.translation; });
+        return math::length(eye - craft);
+    };
+    CHECK(std::abs(camera_to_craft() - 35.0) < 1.0);
+    p.key(slice::view_action.key);
+    CHECK(camera_to_craft() > 100'000.0);
+    p.key(slice::view_action.key);
+    CHECK(std::abs(camera_to_craft() - 35.0) < 1.0);
+
+    // W: a prograde burn at 10 m/s² (the warp held at 1 while it burns), S retrograde, with Shift four times it.
+    const double v0 = p.r.orbital_speed;
+    const double apoapsis = p.r.apoapsis;
+    slice::Controls prograde;
+    prograde.forward = one;
+    p.hold(prograde, 60);
+    CHECK(p.r.mode == "thrust");
+    MESSAGE("W for 1 s: +" << p.r.orbital_speed - v0 << " m/s, apoapsis +" << p.r.apoapsis - apoapsis << " m");
+    CHECK(std::abs(p.r.orbital_speed - v0 - 10.0) < 1.5);
+    CHECK(p.r.apoapsis > apoapsis + 1000.0);
+    slice::Controls retrograde;
+    retrograde.forward = -one;
+    p.hold(retrograde, 60);
+    CHECK(std::abs(p.r.orbital_speed - v0) < 1.5);
+    const double v1 = p.r.orbital_speed;
+    slice::Controls boosted = prograde;
+    boosted.boost = true;
+    p.hold(boosted, 30);
+    CHECK(p.r.boost);
+    CHECK(std::abs(p.r.orbital_speed - v1 - 20.0) < 3.0);
+    p.hold(retrograde, 120);
+
+    // R: a radial burn out; Q turns the craft left; T pitches the nose up, and W then burns along it.
+    const double up0 = p.r.v_up;
+    slice::Controls radial;
+    radial.lift = one;
+    p.hold(radial, 60);
+    CHECK(p.r.v_up - up0 > 8.0);
+    const double heading = p.r.heading;
+    slice::Controls yaw_left;
+    yaw_left.yaw = one;
+    p.hold(yaw_left, 60);
+    CHECK(std::abs(turn(heading, p.r.heading) + 0.6 / degree) < 3.0);
+    slice::Controls nose_up;
+    nose_up.pitch = one;
+    p.hold(nose_up, 60);
+    MESSAGE("T for 1 s: pitch " << p.r.pitch << " deg");
+    CHECK(std::abs(p.r.pitch - 0.6 / degree) < 2.0);
+    const double up1 = p.r.v_up;
+    p.hold(prograde, 60);
+    CHECK(p.r.v_up - up1 > 4.0);
+
+    // Space and F: the engine stops the craft and takes it down; the assist levels the nose.
+    slice::Controls descend;
+    descend.engine = one;
+    descend.lift = -one;
+    const double altitude = p.r.altitude;
+    p.hold(descend, 600);
+    CHECK(p.r.mode == "cruise");
+    CHECK(p.r.v_up < -50.0);
+    CHECK(p.r.altitude < altitude - 1000.0);
+    CHECK(std::abs(p.r.pitch) < 0.5);
+    p.run.engine->shutdown();
+    CHECK_MESSAGE(p.run.logs.errors().empty(), p.run.logs.errors());
+}
+
+TEST_CASE("[slice.AC14] [scatter.AC8] the pilot and the craft collide with trees, a fast craft too") {
+    Player p("scripts/slice.luau", "ground");
+    p.get_out();
+    auto& u = p.run.engine->services().get<veach::space::UniverseWorld>();
+    const Entity frame = u.fixed_frame(u.home().index);
+    auto& bodies = p.run.engine->services().get<ScatterBodies>();
+    REQUIRE(frame.has<ScatterCollision>());
+
+    // The nearest tree with a collider around the pilot.
+    const auto tree_near = [&](const math::dvec3& at, double lo, double hi) {
+        std::optional<nature::ScatterInstance> best;
+        bodies.place_now(frame, at, hi);
+        for (const nature::ScatterInstance& s : bodies.near(frame, at, hi)) {
+            const double d = math::length(s.position - at);
+            if (s.size_m > 6.0 && d > lo && (!best || d < math::length(best->position - at))) {
+                best = s;
+            }
+        }
+        return best;
+    };
+    const auto tree = tree_near(p.position(), 3.0, 60.0);
+    REQUIRE_MESSAGE(tree.has_value(), "no tree within 60 m of the start");
+    CHECK(p.r.scatter_colliders > 0);
+
+    // Walk at it, steering for its trunk: the pilot stops at the bark.
+    const auto steer = [&](const nature::ScatterInstance& t, double speed) {
+        slice::Controls c;
+        const double error = turn(p.r.view_heading, bearing(p.position(), t.position));
+        // Aim at the trunk until within 0.3 m of its axis, then keep pushing along the view.
+        const bool close = from_axis(p.position(), t.position, t.up) < 0.3;
+        c.yaw = close ? 0 : static_cast<std::int32_t>(std::clamp(-error / 20.0, -1.0, 1.0) * one);
+        c.forward = static_cast<std::int32_t>((std::abs(error) < 30.0 ? speed : 0.2) * one);
+        return c;
+    };
+    double closest = 1e9;
+    for (int i = 0; i < 60 * 15; ++i) {
+        p.step(steer(*tree, 1.0));
+        closest = std::min(closest, from_axis(p.position(), tree->position, tree->up));
+    }
+    MESSAGE("the pilot came within " << closest << " m of the trunk's axis (" << p.r.scatter_colliders
+                                     << " trees and rocks with colliders)");
+    CHECK(closest > 0.3);
+    CHECK(closest < 1.5);
+    // The colliders off (the frame's ScatterCollision): the same walk goes through the trunk.
+    frame.set(ScatterCollision{.enabled = false});
+    double through = 1e9;
+    for (int i = 0; i < 60 * 4; ++i) {
+        p.step(steer(*tree, 1.0));
+        through = std::min(through, from_axis(p.position(), tree->position, tree->up));
+    }
+    CHECK(through < 0.25);
+    frame.set(ScatterCollision{});
+
+    // Back in the craft, up 7 m, and at a tall tree 150 to 300 m away at full speed (100 m/s): it hits the trunk and
+    // never passes through it (colliders promoted a second ahead of it).
+    math::dvec3 craft{0.0};
+    p.run.engine->world().each(
+        [&](Entity, const veach::space::FlightAssist&, const Transform& t) { craft = t.translation; });
+    for (int i = 0; i < 60 * 60 && p.r.mode == "on_foot"; ++i) {
+        const double error = turn(p.r.view_heading, bearing(p.position(), craft));
+        slice::Controls c;
+        c.yaw = static_cast<std::int32_t>(std::clamp(-error / 20.0, -1.0, 1.0) * one);
+        c.forward = math::length(p.position() - craft) > 5.0 ? (std::abs(error) < 30.0 ? one : one / 5) : 0;
+        c.exit = math::length(p.position() - craft) < 6.0 && i % 30 == 0;
+        p.step(c);
+    }
+    REQUIRE(p.r.mode != "on_foot");
+    // A tall tree 150 to 300 m away with a clear way to it (nothing that collides within 6 m of the line).
+    const math::dvec3 start = p.position();
+    bodies.place_now(frame, start, 320.0);
+    const std::vector<nature::ScatterInstance> around = bodies.near(frame, start, 320.0);
+    std::optional<nature::ScatterInstance> target;
+    for (const nature::ScatterInstance& t : around) {
+        const double d = math::length(t.position - start);
+        if (t.size_m < 16.0 || d < 150.0 || d > 300.0 || (target && d > math::length(target->position - start))) {
+            continue;
+        }
+        const bool clear = std::ranges::none_of(around, [&](const nature::ScatterInstance& o) {
+            if (o.id == t.id || o.size_m < 1.5) {
+                return false;
+            }
+            const math::dvec3 ab = t.position - start;
+            const double k = std::clamp(math::dot(o.position - start, ab) / math::dot(ab, ab), 0.0, 1.0);
+            return math::length(o.position - (start + ab * k)) < 6.0;
+        });
+        if (clear) {
+            target = t;
+        }
+    }
+    REQUIRE_MESSAGE(target.has_value(), "no tree 150 to 300 m from the craft with a clear way to it");
+    double nearest = 1e9, fastest = 0.0, impact = 0.0, last_speed = 0.0, promoted_at = 0.0;
+    for (int i = 0; i < 60 * 12; ++i) {
+        slice::Controls c;
+        c.engine = one;
+        const double error = turn(p.r.heading, bearing(p.position(), target->position));
+        c.yaw = static_cast<std::int32_t>(std::clamp(-error / 10.0, -1.0, 1.0) * one);
+        c.lift =
+            static_cast<std::int32_t>(std::clamp((7.0 - p.r.height) * 3.0 / std::max(p.r.cap, 1.0), -1.0, 1.0) * one);
+        c.forward = p.r.height > 4.0 && std::abs(error) < 20.0 ? one : 0;
+        p.step(c);
+        fastest = std::max(fastest, p.r.speed);
+        const double off = from_axis(p.position(), target->position, target->up);
+        if (off < 3.0 && impact == 0.0) {
+            impact = last_speed;  // the speed the step before it met the trunk
+        }
+        last_speed = p.r.speed;
+        nearest = std::min(nearest, off);
+        if (promoted_at == 0.0 && std::ranges::binary_search(bodies.collider_ids(frame), target->id)) {
+            promoted_at = math::length(p.position() - target->position);
+        }
+        if (i % 120 == 0) {
+            MESSAGE("t " << i / 60 << " s: " << p.r.mode << ", height " << p.r.height << " m, speed " << p.r.speed
+                         << " m/s, heading off " << error << " deg, " << math::length(p.position() - target->position)
+                         << " m to go, " << p.r.scatter_colliders << " colliders");
+        }
+    }
+    MESSAGE("the craft flew at up to " << fastest << " m/s, its collider came " << promoted_at
+                                       << " m ahead of it, it met the trunk at " << impact << " m/s and came within "
+                                       << nearest << " m of its axis");
+    CHECK(fastest > 60.0);
+    CHECK(promoted_at > 60.0);  // a second ahead of it at speed, more than the 30 m around it
+    CHECK(impact > 5.0);
+    CHECK(nearest > 1.8);
+    CHECK(nearest < 4.0);
+    p.run.engine->shutdown();
+    CHECK_MESSAGE(p.run.logs.errors().empty(), p.run.logs.errors());
 }

@@ -16,7 +16,7 @@ time. High-DPI windows never shade more pixels than they need.
 The owner's playtest of the slice ran a 2560 x 1440 point window on a MacBook's Retina display: 3024 x 1834 pixels,
 50% more than 1440p, and the slice is GPU-bound at 19 to 25 ms on the ground at 1440p alone (VCH-195,
 [performance pass](../../research/spikes/perf/README.md)). The owner: "75% resolution, sure! we might even do a dynamic
-resolution". ADR 0061 had ruled upsampling out; ADR 0129 replaces that part. Backlog VCH-200.
+resolution". ADR 0061 had ruled upsampling out; ADR 0130 replaces that part. Backlog VCH-201.
 
 ## Requirements
 
@@ -91,7 +91,7 @@ VEACH_RENDER_SCALE_ADAPT=1 veach-slice ...   # dynamic resolution adapts headles
 ## Out of scope
 
 - A spatial (non-temporal) upsampler for views without temporal AA: they render at native resolution.
-- MetalFX or other vendor upscalers, and ML reconstruction (ADR 0129 keeps ADR 0061's no on those).
+- MetalFX or other vendor upscalers, and ML reconstruction (ADR 0130 keeps ADR 0061's no on those).
 - Render interpolation above 60 fps (VCH-194); dynamic resolution only holds a GPU budget.
 - The clouds' march resolution follows the output's (their own half resolution); scaling it with the render scale is
   part of the clouds' work.
@@ -102,8 +102,8 @@ None.
 
 ## Links
 
-- ADRs: [0129](../../adr/0129-render-scale-and-dynamic-resolution.md), [0061](../../adr/0061-temporal-accumulation-no-upscaling.md),
-  [0097](../../adr/0097-temporal-aa-as-built.md), [0128](../../adr/0128-stable-foliage-shadow-grid-and-taa-history.md)
-- Backlog: VCH-200, VCH-195
+- ADRs: [0130](../../adr/0130-render-scale-and-dynamic-resolution.md), [0061](../../adr/0061-temporal-accumulation-no-upscaling.md),
+  [0097](../../adr/0097-temporal-aa-as-built.md), [0129](../../adr/0129-stable-foliage-shadow-grid-and-taa-history.md)
+- Backlog: VCH-201, VCH-195
 - Guides: [rendering](../../guides/rendering.md), [playing the slice](../../guides/playing-the-slice.md)
 - Research: [findings](../../research/spikes/render-scale/README.md)

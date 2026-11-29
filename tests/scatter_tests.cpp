@@ -7,17 +7,20 @@
 #include <veach/core/dmath.hpp>
 #include <veach/core/hash.hpp>
 #include <veach/nature/scatter.hpp>
+#include <veach/physics/module.hpp>
 #include <veach/runtime/scatter.hpp>
 #include <veach/veach.hpp>
 
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <memory>
+#include <optional>
 #include <set>
 #include <vector>
 
@@ -217,4 +220,186 @@ TEST_CASE("[scatter.AC6] a harvest is a canonical edit: the instance is gone fro
     std::printf("scatter AC6: journal hash %016llx\n", static_cast<unsigned long long>(bodies.journal_hash(frame)));
     CHECK(bodies.journal_hash(frame) == 0x6daf3031735a2125ull);
     CHECK_FALSE(bodies.remove_instance(world.entity("nowhere"), id, 9));
+}
+
+namespace {
+
+/// A fresh engine at the test ground with a physics scene in its frame, for the scatter.AC8 runs.
+struct ColliderRun {
+    test::TempProject project{"scatter-colliders"};
+    std::unique_ptr<Engine> engine;
+    Entity frame;
+    physics::SceneId scene{};
+    ScatterBodies* bodies = nullptr;
+    physics::PhysicsWorld* physics = nullptr;
+
+    ColliderRun() {
+        project.write("veach.project.json", R"({"name": "scatter"})");
+        engine = std::make_unique<Engine>(test::headless_config(project.path(), {}, 0));  // the null RHI
+        engine->import<PhysicsModule>();
+        engine->import<NatureModule>();
+        engine->import<ScatterModule>();
+        REQUIRE(engine->init().has_value());
+        World& world = engine->world();
+        bodies = &services(world).get<ScatterBodies>();
+        physics = &physics_world(world);
+        frame = world.entity("planet");
+        bodies->add(frame, std::make_shared<TestGround>());
+        scene = *physics->create_scene({.name = "pad", .frame = {.frame = frame.id()}, .origin = {0.0, radius, 0.0}});
+    }
+};
+
+}  // namespace
+
+TEST_CASE("[scatter.AC8] colliders along the probes' paths: canonical, ahead of a fast probe, gone when harvested") {
+    // A spot in a forest of the test ground, from a scout that places the cells first.
+    const math::dvec3 here = [] {
+        ColliderRun scout;
+        const math::dvec3 top(0.0, radius, 0.0);
+        scout.bodies->place_now(scout.frame, top, 1500.0);
+        std::size_t best = 0;
+        math::dvec3 out = top;
+        for (const nature::ScatterInstance& s : scout.bodies->near(scout.frame, top, 1500.0)) {
+            const auto trees = std::ranges::count_if(scout.bodies->near(scout.frame, s.position, 30.0),
+                                                     [](const nature::ScatterInstance& n) { return n.layer == 0; });
+            if (s.layer == 0 && static_cast<std::size_t>(trees) > best) {
+                best = static_cast<std::size_t>(trees);
+                out = s.position + s.up * 1.0;
+            }
+        }
+        return out;
+    }();
+    ColliderRun run;
+    const auto collides_near = [&](const math::dvec3& at, double r) {
+        std::set<std::uint64_t> ids;
+        for (const nature::ScatterInstance& s : run.bodies->near(run.frame, at, r)) {
+            if (s.layer == 0) {  // the trees collide; the rocks and the grass of the test ground do not
+                ids.insert(s.id);
+            }
+        }
+        return ids;
+    };
+
+    // At rest: every tree within 30 m, none farther; the cells placed on the spot (no stream ran).
+    const std::array<ScatterProbe, 1> still{{{.position = here}}};
+    const ScatterColliderStats first = run.bodies->update_colliders(run.frame, *run.physics, run.scene, still);
+    CHECK(first.cells_placed > 0);
+    const std::vector<std::uint64_t> ids = run.bodies->collider_ids(run.frame);
+    const std::set<std::uint64_t> expected = collides_near(here, 30.0);
+    REQUIRE_FALSE(expected.empty());
+    CHECK(std::set<std::uint64_t>(ids.begin(), ids.end()) == expected);
+    CHECK(std::ranges::is_sorted(ids));
+    CHECK(first.colliders == expected.size());
+    CHECK(run.physics->scene_info(run.scene).bodies == expected.size());
+    // A ray across a trunk 1.5 m over its foot hits its collider.
+    std::optional<nature::ScatterInstance> tree;
+    for (const nature::ScatterInstance& s : run.bodies->near(run.frame, here, 30.0)) {
+        if (s.id == *expected.begin()) {
+            tree = s;
+        }
+    }
+    REQUIRE(tree.has_value());
+    const math::dvec3 side = math::normalize(math::cross(tree->up, math::dvec3(1.0, 0.0, 0.0)));
+    const math::dvec3 from = tree->position + tree->up * 1.5 - side * 3.0 - run.physics->origin_at(run.scene);
+    run.physics->step();
+    CHECK(run.physics->cast_ray(run.scene, from, math::vec3(side * 6.0), physics::RayFilter::static_only));
+
+    // Again: nothing changes (no flicker, no work).
+    const ScatterColliderStats again = run.bodies->update_colliders(run.frame, *run.physics, run.scene, still);
+    CHECK(again.added == 0);
+    CHECK(again.removed == 0);
+    CHECK(again.cells_placed == 0);
+
+    // A probe at 100 m/s promotes the trees along the next second of its path, 100 m ahead, not behind it.
+    const math::dvec3 east(1.0, 0.0, 0.0);
+    const std::array<ScatterProbe, 1> fast{{{.position = here, .velocity = east * 100.0}}};
+    run.bodies->update_colliders(run.frame, *run.physics, run.scene, fast);
+    const std::vector<std::uint64_t> moving = run.bodies->collider_ids(run.frame);
+    run.bodies->place_now(run.frame, here, 200.0);
+    const std::set<std::uint64_t> ahead = collides_near(here + east * 90.0, 10.0);
+    const std::set<std::uint64_t> behind = collides_near(here - east * 90.0, 10.0);
+    REQUIRE_FALSE(ahead.empty());
+    REQUIRE_FALSE(behind.empty());
+    for (const std::uint64_t id : ahead) {
+        CHECK(std::ranges::binary_search(moving, id));
+    }
+    for (const std::uint64_t id : behind) {
+        CHECK_FALSE(std::ranges::binary_search(moving, id));
+    }
+
+    // Harvested: its collider goes on the next update.
+    REQUIRE(run.bodies->remove_instance(run.frame, *expected.begin(), 3));
+    run.bodies->update_colliders(run.frame, *run.physics, run.scene, still);
+    CHECK_FALSE(std::ranges::binary_search(run.bodies->collider_ids(run.frame), *expected.begin()));
+
+    // The frame's ScatterCollision off: every collider goes.
+    run.frame.set(ScatterCollision{.enabled = false});
+    const ScatterColliderStats off = run.bodies->update_colliders(run.frame, *run.physics, run.scene, still);
+    CHECK(off.colliders == 0);
+    CHECK(run.physics->scene_info(run.scene).bodies == 0);
+
+    // The same probes in fresh engines make the same colliders in the same order.
+    ColliderRun a;
+    ColliderRun b;
+    for (ColliderRun* r : {&a, &b}) {
+        r->bodies->update_colliders(r->frame, *r->physics, r->scene, fast);
+    }
+    CHECK(a.bodies->collider_ids(a.frame) == b.bodies->collider_ids(b.frame));
+
+    // A craft-sized box at 100 m/s at a trunk 150 m ahead, the colliders updated along its path each step: the trunk
+    // is there before it arrives, and the box stops at the bark instead of tunneling (1.7 m a step, 4 m deep).
+    // A tree with 150 m of clear approach (no other tree within 5 m of the line), so it is the trunk the box meets.
+    run.bodies->place_now(run.frame, here, 700.0);
+    const std::vector<nature::ScatterInstance> forest = run.bodies->near(run.frame, here, 700.0);
+    std::optional<nature::ScatterInstance> mark;
+    math::dvec3 dir{0.0};
+    for (const nature::ScatterInstance& t : forest) {
+        const math::dvec3 d = math::normalize(math::cross(t.up, math::dvec3(0.0, 0.0, 1.0)));
+        if (t.layer != 0 || math::length(t.position - here) > 500.0) {
+            continue;
+        }
+        const bool clear = std::ranges::none_of(forest, [&](const nature::ScatterInstance& o) {
+            const double k = math::dot(o.position - t.position, d);
+            return o.layer == 0 && o.id != t.id && k > -155.0 && k < 3.0 &&
+                   math::length((o.position - t.position) - d * k) < 5.0;
+        });
+        if (clear) {
+            mark = t;
+            dir = d;
+            break;
+        }
+    }
+    REQUIRE(mark.has_value());
+    ColliderRun fly;
+    const math::dvec3 aim = mark->position + mark->up * 2.0;
+    const auto box =
+        fly.physics->add_body(fly.scene, {.shape = physics::Shape::box(math::vec3(2.0f, 1.0f, 2.0f)),
+                                          .position = aim - dir * 150.0 - fly.physics->origin_at(fly.scene),
+                                          .linear_velocity = dir * 100.0,
+                                          .linear_damping = 0.0f,
+                                          .max_linear_velocity = 1000.0f,
+                                          .mass = 20'000.0,
+                                          .allow_sleeping = false,
+                                          .lock_rotation = true,
+                                          .gravity = false});
+    REQUIRE(box.has_value());
+    double ahead_of_trunk = -1e9;
+    bool promoted_early = false;
+    for (int i = 0; i < 180; ++i) {
+        const physics::BodyMotion m = fly.physics->motion(*box);
+        const std::array<ScatterProbe, 1> probe{{{.position = m.position, .velocity = m.velocity}}};
+        fly.bodies->update_colliders(fly.frame, *fly.physics, fly.scene, probe);
+        if (math::length(m.position - aim) > 60.0 &&
+            std::ranges::binary_search(fly.bodies->collider_ids(fly.frame), mark->id)) {
+            promoted_early = true;
+        }
+        fly.physics->step();
+        ahead_of_trunk = std::max(ahead_of_trunk, math::dot(fly.physics->motion(*box).position - aim, dir));
+    }
+    const double speed = math::length(fly.physics->motion(*box).velocity);
+    MESSAGE("the box ended " << -ahead_of_trunk << " m short of the trunk's axis at " << speed << " m/s");
+    CHECK(promoted_early);
+    CHECK(ahead_of_trunk < -1.5);  // its center never got past the bark's near side less its half depth
+    CHECK(ahead_of_trunk > -4.0);  // and it did reach the trunk
+    CHECK(speed < 20.0);
 }

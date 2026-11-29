@@ -1,10 +1,10 @@
-# Stable foliage and render scale (VCH-199, VCH-200)
+# Stable foliage and render scale (VCH-200, VCH-201)
 
 Date: 2026-11-29. Machine: Apple M5 Max, release preset, Metal, local Quixel assets. The slice at its bookmarks,
 headless at 2560 x 1440 unless said otherwise. Other engineers were building on the machine during every
 measurement (load averages 20 to 50): frame-to-frame image numbers are exact, timings approximate.
-Decision records: [ADR 0128](../../../adr/0128-stable-foliage-shadow-grid-and-taa-history.md) (the blinking dots),
-[ADR 0129](../../../adr/0129-render-scale-and-dynamic-resolution.md) (render scale); spec:
+Decision records: [ADR 0129](../../../adr/0129-stable-foliage-shadow-grid-and-taa-history.md) (the blinking dots),
+[ADR 0130](../../../adr/0130-render-scale-and-dynamic-resolution.md) (render scale); spec:
 [render scale](../../../specs/render-scale/spec.md).
 
 ## The blinking dots
@@ -47,7 +47,7 @@ against the ground each frame, a random fraction of a 1 cm texel, and every blad
 shadow speckles. **Cause 2, TAA:** a debug view of the history (reset in red, under 8 samples in blue) lit the whole
 grass field and every far canopy: a thin blade or needle comes and goes from a pixel with the jitter, the 3x3 history
 texels showed the ground behind it or the crown's other side, and the pixel started over with its raw, aliased
-sample. The fix (ADR 0128): the grid anchored near the camera; history kept for a surface in front of what was there
+sample. The fix (ADR 0129): the grid anchored near the camera; history kept for a surface in front of what was there
 and for pixels that did not move over history that did not; a wider clip for still pixels.
 
 Before, two consecutive frames (3x crops of the oak and the ferns under it): the specks change every frame.

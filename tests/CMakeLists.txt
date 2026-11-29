@@ -8,7 +8,7 @@ add_executable(veach-tests
     gpu_driven_tests.cpp  # VCH-071, VCH-073: indirect work and readback
     gpu_driven_renderer_tests.cpp  # VCH-138: the GPU-driven real-time renderer
     taa_tests.cpp  # VCH-144: temporal anti-aliasing
-    render_scale_tests.cpp  # VCH-200: render scale and dynamic resolution
+    render_scale_tests.cpp  # VCH-201: render scale and dynamic resolution
     ambient_light_tests.cpp  # VCH-140: ambient light and occlusion
     sky_occlusion_tests.cpp  # VCH-141: large-scale sky occlusion
     bloom_tests.cpp  # VCH-148: bloom
@@ -403,7 +403,7 @@ if(APPLE)
     veach_golden_test("golden: particles" particles_puffs particles_puffs metal FRAMES 150)
     # taa.AC3: temporal AA after 24 frames of a turning helmet and a panning camera, in front of the stars.
     veach_golden_test("golden: temporal AA in motion" taa_motion taa_motion metal TAA FRAMES 24)
-    # rscale.AC5: temporal AA upsampling from 75% of the output (RenderScale, ADR 0129): the turning helmet in front of
+    # rscale.AC5: temporal AA upsampling from 75% of the output (RenderScale, ADR 0130): the turning helmet in front of
     # the stars, after 24 frames, matches the native image within a mean FLIP of 0.03 (measured 0.019; a few edge
     # pixels of the turning helmet differ most: 99.9th percentile 0.35, 4 pixels above 0.5), and the screenshot is at
     # the output's size.

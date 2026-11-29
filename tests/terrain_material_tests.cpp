@@ -406,3 +406,47 @@ TEST_CASE("[terrain_materials.AC3] a chunk's vertices: lattice positions, and de
     INFO(deep << " of " << vertices << " vertices more than 0.5 m below the generated ground");
     CHECK(deep > 0);  // the hole's walls
 }
+
+TEST_CASE("[terrain_materials.AC7] rock beds and fractured rock reach the layer table: colors, shares and sums") {
+    JobSystem jobs(2);
+    auto library = load_terrain_library(vs::surface_layers(), {}, jobs);
+    REQUIRE(library);
+    TerrainSurfaceDesc desc{.name = "beds", .up = TerrainUp::radial, .datum_m = 1000.0};
+    desc.slots.push_back({.layer = *(*library)->find("sand")});
+    desc.slots.push_back({.layer = *(*library)->find("sandstone"), .strata = 1.0f, .rock = 0.5f});
+    auto plain = TerrainSurface::make(*library, desc);
+    REQUIRE(plain);
+    const TextureAsset without = (*plain)->table();
+    CHECK(without.width == 25);
+    CHECK(without.height == terrain_surface_slots + 1);
+
+    desc.strata.bottom_m = -40.0;
+    desc.strata.thickness_m = 20.0;
+    for (int k = 0; k < 40; ++k) {
+        const float r = k % 2 == 0 ? 0.6f : 0.2f;
+        desc.strata.beds.push_back({.soft = math::vec3(r * 0.5f), .hard = math::vec3(r), .hard_from = 0.25f});
+    }
+    auto banded = TerrainSurface::make(*library, desc);
+    REQUIRE(banded);
+    const TextureAsset t = (*banded)->table();
+    REQUIRE(t.format == TextureFormat::rgba32_float);
+    CHECK(t.width == 41);  // a texel per bed and the total
+    CHECK(t.height == terrain_surface_slots + 4);
+    const auto texel = [&](std::uint32_t column, std::uint32_t row) {
+        math::vec4 v;
+        std::memcpy(&v, t.mips[0].data() + (std::size_t{row} * t.width + column) * sizeof(math::vec4), sizeof(v));
+        return v;
+    };
+    constexpr std::uint32_t g = terrain_surface_slots;
+    CHECK(texel(4, g) == math::vec4(-40.0f, 20.0f, 40.0f, desc.strata.talus_beds));
+    CHECK(texel(4, 1).y == 1.0f);  // the sandstone slot's strata and rock shares
+    CHECK(texel(4, 1).z == 0.5f);
+    CHECK(texel(4, 0).y == 0.0f);
+    CHECK(texel(3, g + 1) == math::vec4(0.1f, 0.1f, 0.1f, 0.25f));  // bed 3: soft color, where its hard part starts
+    CHECK(texel(3, g + 2).x == 0.2f);
+    // The running sums: each bed adds its soft part times its share and its hard part times the rest.
+    CHECK(texel(0, g + 3).x == 0.0f);
+    CHECK(texel(1, g + 3).x == doctest::Approx(0.3f * 0.25f + 0.6f * 0.75f));
+    CHECK(texel(40, g + 3).x == doctest::Approx(20.0f * (0.3f * 0.25f + 0.6f * 0.75f + 0.1f * 0.25f + 0.2f * 0.75f)));
+    CHECK(texel(6, g) == math::vec4(desc.rock.block_m, desc.rock.block_height, desc.rock.ledge_m, desc.rock.tilt));
+}

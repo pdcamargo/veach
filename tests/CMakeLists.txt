@@ -163,7 +163,9 @@ add_test(NAME "planet lab: starts, lowers the biomes and rebuilds on a switch"
     COMMAND veach-planet-lab --script scripts/planet_lab_switch.luau --frames 4 --headless)
 set_tests_properties("planet lab: starts, lowers the biomes and rebuilds on a switch" PROPERTIES
     PASS_REGULAR_EXPRESSION "rebuilt b1 \\(1 rebuilds\\)"
-    FAIL_REGULAR_EXPRESSION "\\] error ")
+    FAIL_REGULAR_EXPRESSION "\\] error "
+    # The temperate world erodes its canyon and range regions on a cold cache (about 30 s alone, more under load).
+    TIMEOUT 600)
 # The slice's startup script at s = 0.01 on the null RHI: the universe realizes, the craft spawns in orbit.
 add_test(NAME "slice: s = 0.01 starts in orbit on the null RHI"
     COMMAND veach-slice --script scripts/slice_s0.01.luau --frames 30 --headless)

@@ -47,8 +47,10 @@ struct Solver {
     std::vector<double> rdist;
     std::vector<std::uint32_t> order, donor_start, donors;
     std::vector<double> area;
-    std::vector<double> shed;  ///< weathering debris each node sends to its receiver
-    std::vector<double> out;   ///< collapse: 8 per node, what it sends each neighbor
+    std::vector<double> shed;                          ///< weathering debris each node sends to its receiver
+    std::vector<double> out;                           ///< collapse: 8 per node, what it sends each neighbor
+    std::vector<std::uint64_t> keys, keys2;            ///< multiple flow: heights' ordered bits
+    std::vector<std::uint32_t> by_height, by_height2;  ///< multiple flow: nodes lowest first
 
     std::vector<Stratum> strata;
 
@@ -207,16 +209,115 @@ struct Solver {
         }
     }
 
-    /// Drainage area, from the tips of the tree down.
+    /// Drainage area, from the tips of the tree down; with multiple_flow, from the highest node down, each sharing
+    /// its water among its lower neighbors.
     void drainage() {
         const double cell_area = s.cell_m * s.cell_m;
         std::fill(area.begin(), area.end(), cell_area);
+        if (s.multiple_flow) {
+            spread();
+            return;
+        }
         for (std::size_t k = n; k-- > 0;) {
             const std::uint32_t i = order[k];
             if (rcv[i] != i) {
                 area[rcv[i]] += area[i];
             }
         }
+    }
+
+    /// Nodes by height, lowest first (ties by index): an LSD radix sort of the heights' ordered bits, 16 at a time.
+    void sort_by_height() {
+        keys.resize(n);
+        keys2.resize(n);
+        by_height.resize(n);
+        by_height2.resize(n);
+        for (std::size_t i = 0; i < n; ++i) {
+            const auto bits = std::bit_cast<std::uint64_t>(z[i]);
+            keys[i] = (bits >> 63) != 0 ? ~bits : bits | (std::uint64_t{1} << 63);
+            by_height[i] = static_cast<std::uint32_t>(i);
+        }
+        std::vector<std::uint32_t> count(65537);
+        for (int pass = 0; pass < 4; ++pass) {
+            const int shift = 16 * pass;
+            std::fill(count.begin(), count.end(), 0u);
+            for (std::size_t i = 0; i < n; ++i) {
+                ++count[((keys[i] >> shift) & 0xFFFFu) + 1];
+            }
+            for (std::size_t b = 0; b < 65536; ++b) {
+                count[b + 1] += count[b];
+            }
+            for (std::size_t i = 0; i < n; ++i) {
+                const std::uint32_t at = count[(keys[i] >> shift) & 0xFFFFu]++;
+                keys2[at] = keys[i];
+                by_height2[at] = by_height[i];
+            }
+            keys.swap(keys2);
+            by_height.swap(by_height2);
+        }
+    }
+
+    /// Multiple flow directions: from the highest node down, each free node's water goes to its lower neighbors in
+    /// proportion to slope times contour length (half a cell across, 0.354 diagonally); a node with none (a flat a
+    /// flood left) sends it to its receiver, which is always lower.
+    void spread() {
+        sort_by_height();
+        constexpr std::array<double, 8> contour{0.5, 0.5, 0.5, 0.5, 0.354, 0.354, 0.354, 0.354};
+        for (std::size_t k = n; k-- > 0;) {
+            const std::uint32_t i = by_height[k];
+            if (held[i] != 0 || rcv[i] == i) {
+                continue;
+            }
+            std::array<double, 8> share{};
+            double total = 0.0;
+            for (std::size_t d = 0; d < 8; ++d) {
+                const std::size_t m = static_cast<std::size_t>(static_cast<std::ptrdiff_t>(i) + offset[d]);
+                if (z[m] < z[i]) {
+                    share[d] = (z[i] - z[m]) / dist[d] * contour[d];
+                    total += share[d];
+                }
+            }
+            if (!(total > 0.0)) {
+                area[rcv[i]] += area[i];
+                continue;
+            }
+            for (std::size_t d = 0; d < 8; ++d) {
+                if (share[d] > 0.0) {
+                    area[static_cast<std::size_t>(static_cast<std::ptrdiff_t>(i) + offset[d])] +=
+                        area[i] * share[d] / total;
+                }
+            }
+        }
+    }
+
+    /// Hillslope creep: each free node moves toward its neighbors across gentle slopes; what it gains is sediment,
+    /// what it loses comes off its sediment first.
+    void creep() {
+        if (!(s.diffusion > 0.0)) {
+            return;
+        }
+        rows("erosion: creep", [&](std::size_t j0, std::size_t j1) {
+            for (std::size_t i = j0 * w; i < j1 * w; ++i) {
+                if (held[i] != 0) {
+                    z2[i] = z[i];
+                    sed2[i] = sed[i];
+                    continue;
+                }
+                double change = 0.0;
+                for (std::size_t k = 0; k < 8; ++k) {
+                    const std::size_t m = static_cast<std::size_t>(static_cast<std::ptrdiff_t>(i) + offset[k]);
+                    const double d = z[m] - z[i];
+                    if (std::fabs(d) < s.diffusion_slope * dist[k]) {
+                        change += (k < 4 ? 1.0 : 0.5) * d;
+                    }
+                }
+                change *= s.diffusion;
+                z2[i] = z[i] + change;
+                sed2[i] = std::max(sed[i] + change, 0.0);
+            }
+        });
+        z.swap(z2);
+        sed.swap(sed2);
     }
 
     /// Stream power, implicit down the tree (receivers first): h' = (h + F h_r') / (1 + F), F = K sqrt(A) / L. Sediment
@@ -392,10 +493,12 @@ Result<ErosionResult> erode(std::span<const float> height, const ErosionSettings
     const std::size_t n = height.size();
     if (!(s.cell_m > 0.0) || !(s.incision >= 0.0) || !(s.weathering >= 0.0) || !(s.talus_rate >= 0.0) ||
         s.talus_rate > 1.0 || !(s.sediment_talus > 0.0) || !(s.sediment_erodibility >= 0.0) || !(s.shield_m > 0.0) ||
-        s.flood_every == 0 || s.drainage_every == 0) {
+        s.flood_every == 0 || s.drainage_every == 0 || !(s.diffusion >= 0.0 && s.diffusion <= 0.15) ||
+        !(s.diffusion_slope > 0.0)) {
         return fail("a setting is out of range",
-                    "cell_m, sediment_talus and shield_m positive; incision, weathering and sediment_erodibility at "
-                    "least 0; talus_rate 0 to 1; flood_every and drainage_every at least 1");
+                    "cell_m, sediment_talus, shield_m and diffusion_slope positive; incision, weathering and "
+                    "sediment_erodibility at least 0; talus_rate 0 to 1; diffusion 0 to 0.15; flood_every and "
+                    "drainage_every at least 1");
     }
     if ((!s.uplift.empty() && s.uplift.size() != n) || (!s.held.empty() && s.held.size() != n)) {
         return fail("uplift and held must be empty or hold one value per node");
@@ -479,6 +582,7 @@ Result<ErosionResult> erode(std::span<const float> height, const ErosionSettings
         lap(2);
         m.weather();
         m.decay();
+        m.creep();
         lap(3);
         for (std::uint32_t t = 0; t < s.talus_steps; ++t) {
             m.collapse();

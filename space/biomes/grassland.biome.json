@@ -2,7 +2,7 @@
   "$schema": "../../schemas/biome.schema.json",
   "veach_biome": 1,
   "id": "space:grassland",
-  "version": 2,
+  "version": 3,
   "name": "Grassland",
   "description": "The temperate base: grass on gentle ground, rock on cliffs and deep in digs, soil under the grass; river valleys wind through it; cave systems open in its slopes and valleys.",
   "envelope": { "priority": 0 },
@@ -30,6 +30,7 @@
     {
       "role": "cliff",
       "palette": "rock",
+      "rock": 0.8,
       "rules": [
         { "slope": { "above": [0.16, 0.3] }, "depth": "surface" },
         { "depth": { "above": [1.8, 3.0] }, "strength": 4 }

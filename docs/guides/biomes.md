@@ -76,6 +76,9 @@ over the built-ins).
   base).
 - **A tint** on a slot (`"tint": [0.3, 0.1, 0.045]`, linear) paints it that color on every body, scanned or
   palette, over the scan's light and shade: red sandstone walls on a scanned planet.
+- **Rock beds and broken rock** on a slot: `"strata": 1` paints it with the body's colored beds (an erosion region's
+  `strata.colors`, below: canyon walls banded by bed, talus the color of the beds above it); `"rock": 1` breaks its steep
+  faces into joint blocks, cracks and ledges up close ([ADR 0122](../adr/0122-rock-beds-broken-rock-and-inland-canyon-country.md)).
 - **Surface slots** are terrain layers by role (`grass`, `cliff`, `soil`, `beach_sand`, `rocky_ground`, `snow`,
   `red_sand`, `cracked`, `basalt`, `lava`, `salt`, `sandstone`, `ice`, `gravel`, `sand`) with ADR 0098 rules over
   altitude (fraction of the relief), slope, depth (`"surface"` is untouched ground), temperature and moisture, and a
@@ -184,8 +187,12 @@ talus. The result is cached and the terrain reads it as maps; noise still adds t
   "size": { "relief": 12 }, "nodes": 1024, "blend": 0.15,
   "input": { "space:desert/canyons": { "kind": "space:canyons@3", "params": { "profile": "valley", "forks": 0 } } },
   "exclude": ["detail"],
-  "erosion": { "iterations": 400, "incision": 0.01, "weathering": 0.06, "channel": 100, "sediment_decay": 0.02 },
-  "strata": { "thickness": 0.03, "cliff": [0.25, 0.55], "bench": 0.2 },
+  "inland": { "relief": 8 }, "max_latitude": 45, "seek": "area",
+  "erosion": { "iterations": 400, "incision": 0.03, "weathering": 0.06, "routing": "mfd", "diffusion": 0.15,
+               "channel": 400, "sediment_decay": 0.04 },
+  "strata": { "thickness": 0.03, "cliff": [0.25, 0.55], "bench": 0.2,
+              "colors": { "formations": [ { "color": [0.88, 0.80, 0.66], "beds": [1, 2] },
+                                          { "color": [0.70, 0.34, 0.18], "beds": [2, 3] } ] } },
   "detail": { "keep": 0.2 }
 } ] }
 ```
@@ -194,20 +201,29 @@ talus. The result is cached and the terrain reads it as maps; noise still adds t
   which stays the type's own under `extends`) changes the ground most, less what the `avoid` features change there, on
   ground above sea level (a body where it shapes no dry ground gets no region); a square `size` reliefs on a side (lengths follow the relief, so the landform keeps its
   proportions at every scale), `nodes` a side (the cost grows with its square), fading out over the outer `blend` of
-  the side.
+  the side. `inland` ({"relief": 8}) keeps the center that far from open sea (the ocean mask: a dry basin below sea
+  level is land), so canyon country is dry and its rivers leave through the region's border; `max_latitude` (degrees)
+  keeps it out of the polar winter; `"seek": "area"` centers it where the feature changes the most ground over the
+  square rather than at its deepest point.
 - **The ground it starts from**: the terrain with `input` params for the named features (inside the region the terrain
   uses them too: a canyon starts as a smooth valley network and the erosion cuts its walls), without the `exclude`d
   features (fine detail, added back over the eroded ground at `detail.keep` of its strength).
 - **`erosion`**: `iterations`; `incision` (stream power per iteration: a river lowers its bed by incision ×
   erodibility × √area × slope), `channel` (nodes of area before water cuts a channel); `weathering` (a fraction of a
   node per iteration that exposed rock steeper than `weathering_slope` wears back, times its bed's rate);
+  `routing` (`"mfd"`: water spreads to every lower neighbor, so a plateau grows a few side canyons instead of a comb
+  of parallel rills; `"d8"`, the default: all of it to the steepest); `diffusion` (0 to 0.15: hillslope creep across
+  slopes gentler than `diffusion_slope`, which fills small rills and sets how far apart side canyons are);
   `talus_rate`, `talus_steps`, `sediment_talus` (debris's angle of repose, tan), `sediment_erodibility`,
   `sediment_decay` (the share of loose debris that leaves each iteration), `shield` (in nodes: sediment that thick
   halves weathering), `roughness`, `flood_every`, `drainage_every`, `uplift` ({"relief": f} over the run), `rock`
   (rates for a region without strata: `erodibility`, `weathering`, `talus`).
 - **`strata`**: beds `thickness` reliefs thick over absolute height, each a soft part under a hard part that is `cliff`
   of the bed; `hard` and `soft` rates. The same beds are laid over the eroded ground as `veach:strata@1` (`bench`), so
-  the cliffs the erosion left sharpen at any distance.
+  the cliffs the erosion left sharpen at any distance. `colors` (display data, not in the cache key): `formations`
+  from the plateau (the region's 90th-percentile height) down, each a `color` (sRGB) and a run of `beds` ([lo, hi],
+  drawn per run), the list repeating below; `soft` (how much darker a bed's soft part is), `vary` (each bed's
+  brightness, either way). Slots with `"strata"` show them.
 - **`detail`**: `keep` (the excluded detail's strength inside), `beds` (0 to 1), `wetness` (the drainage makes the
   surface's moisture field wetter: green valley floors), `talus` (thick debris does).
 - **Rivers end at the sea**: ground below the body's sea level where the ocean mask has open sea is held; a basin below

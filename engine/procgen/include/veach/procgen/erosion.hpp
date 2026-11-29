@@ -15,6 +15,10 @@
 //   in soft ones, talus aprons at their feet.
 // - Rivers carry sediment away easily (sediment_erodibility), so canyon floors stay open; sediment shields the rock
 //   under it from weathering.
+// - Optionally (ADR 0122): water spreads to every lower neighbor (multiple flow directions), so a plateau's sheetwash
+//   gathers into a few hollows instead of running down the grid's eight directions in parallel rills; and gentle
+//   ground creeps (hillslope diffusion), which fills small rills faster than water cuts them, so only channels that
+//   gather enough water grow: the spacing of side canyons comes from the two rates, not from the grid.
 //
 // Nodes on the grid's border ring and below base_level_m (the sea) are held at their heights: rivers leave through
 // them. Canonical (ADR 0043): double + - * / sqrt in a fixed order; the parallel steps compute every node from the
@@ -79,6 +83,15 @@ struct ErosionSettings {
     bool breach = true;
     double roughness_m = 0.0;  ///< +- half this of noise on the free nodes, from `seed`: channels branch
     std::uint64_t seed = 0;
+    /// Drainage area by multiple flow directions (Quinn et al. 1991): each node's water splits to all its lower
+    /// neighbors by slope times contour length. Rivers still cut toward the steepest one. False: all of it to the
+    /// steepest (D8), whose channels follow the grid's eight directions.
+    bool multiple_flow = false;
+    /// Hillslope creep per iteration: each node moves toward its neighbors by diffusion times their height
+    /// differences (cardinal neighbors whole, diagonal half; at most 0.15, the stable limit), only across slopes
+    /// gentler than diffusion_slope: cliffs stand, soil-mantled ground rounds and small rills fill.
+    double diffusion = 0.0;
+    double diffusion_slope = 0.5;
 };
 
 struct ErosionResult {

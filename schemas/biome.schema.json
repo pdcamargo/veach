@@ -399,6 +399,11 @@
           "palette_scale": {
             "type": "number"
           },
+          "rock": {
+            "maximum": 1,
+            "minimum": 0,
+            "type": "number"
+          },
           "role": {
             "type": "string"
           },
@@ -540,6 +545,11 @@
             },
             "minItems": 1,
             "type": "array"
+          },
+          "strata": {
+            "maximum": 1,
+            "minimum": 0,
+            "type": "number"
           },
           "tint": {
             "items": {

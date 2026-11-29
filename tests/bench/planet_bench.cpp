@@ -7,7 +7,7 @@
 //                                                  [--res N] [--out PATH] [--heading D]
 //
 //   build/release/tests/veach-bench-planet mouths  [--scale S] (--find F | --lat D --lon D) [--size-km K] [--res N]
-//   build/release/tests/veach-bench-planet views   [--scale S] (--find F | --lat D --lon D) [--size-km K]
+//   build/release/tests/veach-bench-planet views   [--scale S] (--find F | --lat D --lon D) [--size-km K] [--sea 0]
 //
 // All take [--cache DIR] (the erosion cache, ADR 0118) and [--erosion-out PREFIX] (each region generated this run as
 // PNGs: input and eroded ground, sediment, drainage, and a profile).
@@ -95,6 +95,7 @@ struct Args {
     int index = 0;
     int specialize = 1;  ///< 0: every chunk samples the whole program (VCH-168's before)
     int descent = 1;     ///< 0: only the 100 m selection's chunks/s
+    int sea = 1;         ///< views: 0 counts ground below sea level as dry (an inland basin the sea does not reach)
 };
 
 std::set<std::string, std::less<>> split(const std::string& text) {
@@ -734,7 +735,7 @@ void views(const Args& a) {
         }
     }
     const std::vector<float> h = heights(p, dirs);
-    const std::optional<double> sea = p.terrain ? p.terrain->sea_level_m() : std::optional<double>{};
+    const std::optional<double> sea = p.terrain && a.sea != 0 ? p.terrain->sea_level_m() : std::optional<double>{};
     // The lowest dry ground in the middle half of the square.
     int best = -1;
     for (int j = n / 4; j < 3 * n / 4; ++j) {
@@ -874,6 +875,8 @@ int main(int argc, char** argv) {
             a.find = v;
         } else if (k == "--index") {
             a.index = static_cast<int>(std::strtol(v, nullptr, 10));
+        } else if (k == "--sea") {
+            a.sea = static_cast<int>(std::strtol(v, nullptr, 10));
         } else if (k == "--descent") {
             a.descent = static_cast<int>(std::strtol(v, nullptr, 10));
         } else if (k == "--specialize") {

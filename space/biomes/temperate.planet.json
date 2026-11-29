@@ -2,7 +2,7 @@
   "$schema": "../../schemas/planet.schema.json",
   "veach_planet": 1,
   "id": "space:temperate",
-  "version": 5,
+  "version": 6,
   "name": "Temperate",
   "description": "Potentially habitable worlds: green lowlands cut by river valleys, deserts with canyons and mesas where it is dry, seas over about half the surface (a third to three quarters, by body) with sandy beaches and shallow shelves, mountain ranges along long belts, rift valleys, rocky highlands, snow on the peaks and toward the poles, and scattered volcanoes.",
   "priority": 30,
@@ -35,24 +35,48 @@
             "params": {
               "profile": "valley",
               "width": { "planet_m": 15000 },
-              "depth": { "relief": 0.35 },
+              "depth": { "relief": 0.6 },
               "rim": 0.1,
               "forks": 0,
-              "tributaries": 0.7
+              "tributaries": 0
             }
           }
         },
         "exclude": ["detail"],
         "avoid": ["ranges", "volcanoes", "rifts"],
+        "inland": { "relief": 8 },
+        "max_latitude": 45,
+        "seek": "area",
         "erosion": {
           "iterations": 400,
-          "incision": 0.01,
+          "incision": 0.03,
           "weathering": 0.06,
-          "channel": 100,
+          "routing": "mfd",
+          "diffusion": 0.15,
+          "diffusion_slope": 0.3,
+          "channel": 400,
           "sediment_decay": 0.04,
           "sediment_erodibility": 8
         },
-        "strata": { "thickness": 0.03, "cliff": [0.25, 0.55], "bench": 0.2 },
+        "strata": {
+          "thickness": 0.03,
+          "cliff": [0.25, 0.55],
+          "bench": 0.2,
+          "colors": {
+            "formations": [
+              { "color": [0.78, 0.70, 0.58], "beds": [1, 1] },
+              { "color": [0.88, 0.80, 0.66], "beds": [1, 2] },
+              { "color": [0.62, 0.26, 0.14], "beds": [1, 2] },
+              { "color": [0.70, 0.34, 0.18], "beds": [2, 3] },
+              { "color": [0.60, 0.33, 0.24], "beds": [2, 3] },
+              { "color": [0.52, 0.47, 0.38], "beds": [1, 2] },
+              { "color": [0.48, 0.31, 0.21], "beds": [1, 1] },
+              { "color": [0.30, 0.26, 0.25], "beds": [1, 3] }
+            ],
+            "soft": 0.85,
+            "vary": 0.07
+          }
+        },
         "detail": { "keep": 0.1 }
       },
       {

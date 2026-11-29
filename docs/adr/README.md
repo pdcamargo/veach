@@ -132,3 +132,4 @@ An ADR records one decision: the context, what we chose, what it costs, and what
 | 0119 | [Particles are components simulated per emitter on the GPU, with a CPU path in the fixed step](0119-particles.md) | Accepted |
 | 0120 | [Amendments to the visual ocean: Cox and Munk's Gaussian glint, ripples near the camera, whitecaps by coverage, a refracted path and caustics](0120-ocean-look-amendments.md) | Accepted |
 | 0121 | [Volumetric clouds in a shell around the sky's planet, from the canonical weather; the aurora in the same march](0121-volumetric-clouds-and-aurora.md) | Accepted |
+| 0122 | [Terrain shows its rock beds and broken rock; canyon country is inland, its side canyons carved by multiple-flow erosion](0122-rock-beds-broken-rock-and-inland-canyon-country.md) | Accepted |

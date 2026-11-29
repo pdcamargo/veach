@@ -55,7 +55,14 @@ constexpr std::uint32_t grid_count = [] {
     }
     return n;
 }();
-constexpr std::uint32_t foam_count = ocean_band_grid[0] * ocean_band_grid[0] + ocean_band_grid[1] * ocean_band_grid[1];
+/// The local sea's grids (foam and slopes, a float4 a texel) of every band.
+constexpr std::uint32_t foam_count = [] {
+    std::uint32_t n = 0;
+    for (const std::uint32_t g : ocean_band_grid) {
+        n += g * g;
+    }
+    return n;
+}();
 /// The shore map on the GPU: every level's ground, then every level's distance to the shoreline.
 constexpr std::uint32_t shore_count = 2 * ocean_shore_levels * ocean_shore_size * ocean_shore_size;
 
@@ -280,6 +287,8 @@ struct OceanSurface::Impl {
     std::array<rhi::BufferHandle, 2> foam;  ///< ping-pong
     rhi::BufferHandle shore;
     rhi::BufferHandle vertices;
+    rhi::BufferHandle indices;    ///< the rings' triangles, indexing ring vertices (static)
+    rhi::BufferHandle draw_args;  ///< one DrawIndexedIndirectArgs (static)
     bool waves_written = false;
     bool mask_written = false;
     bool grids_written = false;
@@ -319,7 +328,8 @@ struct OceanSurface::Impl {
                 device->destroy(b);
             }
         }
-        for (const rhi::BufferHandle b : {waves, mask, rows, grids, probe_out, foam[0], foam[1], shore, vertices}) {
+        for (const rhi::BufferHandle b :
+             {waves, mask, rows, grids, probe_out, foam[0], foam[1], shore, vertices, indices, draw_args}) {
             if (b.is_valid()) {
                 device->destroy(b);
             }
@@ -474,8 +484,8 @@ Result<> OceanSurface::prepare(rhi::Device& device) {
           std::tuple{&s.grids, std::uint64_t{grid_count} * 16, 16u, rw, "ocean grids"},
           std::tuple{&s.probe_out, std::uint64_t{ocean_max_probes} * 32, 16u, rw | rhi::BufferUsage::copy_src,
                      "ocean probe results"},
-          std::tuple{&s.foam[0], std::uint64_t{foam_count} * 4, 4u, rw, "ocean foam 0"},
-          std::tuple{&s.foam[1], std::uint64_t{foam_count} * 4, 4u, rw, "ocean foam 1"},
+          std::tuple{&s.foam[0], std::uint64_t{foam_count} * 16, 16u, rw, "ocean foam 0"},
+          std::tuple{&s.foam[1], std::uint64_t{foam_count} * 16, 16u, rw, "ocean foam 1"},
           std::tuple{&s.shore, std::uint64_t{shore_count} * 4, 4u, rw | rhi::BufferUsage::copy_dst, "ocean shore"},
           std::tuple{&s.vertices, std::uint64_t{rings} * segments * vertex_float4s * 16, 16u, rw, "ocean vertices"}}) {
         auto b = buffer(size, usage, rhi::MemoryType::gpu, stride, name);
@@ -484,6 +494,35 @@ Result<> OceanSurface::prepare(rhi::Device& device) {
         }
         *out = *b;
     }
+    // The rings' triangles: two per quad, indexing the ring vertices ocean_displace writes (segments wrap around).
+    std::vector<std::uint32_t> index_data;
+    index_data.reserve(std::size_t{rings - 1} * segments * 6);
+    for (std::uint32_t ring = 0; ring + 1 < rings; ++ring) {
+        for (std::uint32_t segment = 0; segment < segments; ++segment) {
+            const std::uint32_t next = (segment + 1) % segments;
+            const std::uint32_t a = ring * segments + segment, b = (ring + 1) * segments + segment;
+            const std::uint32_t c = (ring + 1) * segments + next, d = ring * segments + next;
+            for (const std::uint32_t i : {a, b, c, a, c, d}) {
+                index_data.push_back(i);
+            }
+        }
+    }
+    auto index_buffer = device.create_buffer(
+        {.size = index_data.size() * 4, .usage = rhi::BufferUsage::index, .debug_name = "ocean indices"},
+        std::as_bytes(std::span(index_data)));
+    if (!index_buffer) {
+        return std::unexpected(index_buffer.error());
+    }
+    s.indices = *index_buffer;
+    const rhi::DrawIndexedIndirectArgs args{.index_count = static_cast<std::uint32_t>(index_data.size()),
+                                            .instance_count = 1};
+    auto args_buffer =
+        device.create_buffer({.size = sizeof(args), .usage = rhi::BufferUsage::indirect, .debug_name = "ocean draw"},
+                             std::as_bytes(std::span(&args, 1)));
+    if (!args_buffer) {
+        return std::unexpected(args_buffer.error());
+    }
+    s.draw_args = *args_buffer;
     return s.ensure_mask(1);
 }
 
@@ -832,7 +871,7 @@ void OceanSurface::Impl::prepare_frame(RenderGraph& graph, const FrameContext& f
     foam_resource = import(foam.at(foam_write), "ocean foam", foam_written.at(foam_write));
     const GraphResource foam_out = *foam_resource;
     if (slot_count > 0) {
-        for (std::uint32_t b = 0; b < 2; ++b) {
+        for (std::uint32_t b = 0; b < band_count; ++b) {
             graph.add_compute_pass(
                 std::format("ocean: foam {}", b),
                 [&](PassBuilder& pb) {
@@ -953,6 +992,8 @@ void OceanSurface::record_transparent(RenderGraph& graph, const FrameContext& fr
     const std::optional<GraphResource> opaque = stage.opaque_radiance;
     const std::optional<GraphResource> opaque_depth = stage.opaque_depth;
     const std::function<void(PassBuilder&)> read_lighting = stage.read_lighting;
+    const GraphResource indices_r = graph.import(s.indices, "ocean indices", rhi::ResourceState::index_read);
+    const GraphResource args_r = graph.import(s.draw_args, "ocean draw", rhi::ResourceState::indirect_argument);
     graph.add_graphics_pass(
         "ocean surface",
         [&](PassBuilder& b) {
@@ -965,6 +1006,8 @@ void OceanSurface::record_transparent(RenderGraph& graph, const FrameContext& fr
             b.read(grids_r);
             b.read(foam_r);
             b.read(vertices_r);
+            b.read(indices_r, rhi::ResourceState::index_read);
+            b.read(args_r, rhi::ResourceState::indirect_argument);
             if (opaque && opaque_depth) {
                 b.read(*opaque);
                 b.read(*opaque_depth);
@@ -998,7 +1041,7 @@ void OceanSurface::record_transparent(RenderGraph& graph, const FrameContext& fr
             p.surface_id = id;
             ctx.cmd.set_pipeline(pipeline);
             ctx.cmd.set_parameters(p);
-            ctx.cmd.draw((rings - 1) * segments * 6);
+            ctx.cmd.draw_indexed_indirect(ctx.buffer(indices_r), ctx.buffer(args_r));
         });
 }
 

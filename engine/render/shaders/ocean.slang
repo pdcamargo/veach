@@ -109,8 +109,8 @@ struct OceanParams {
     DescriptorHandle<StructuredBuffer<float4>> grids;  ///< per band, slot, kind, row (kinds: dx dy h sx, vx vy vh sy, J)
     DescriptorHandle<StructuredBuffer<float4>> probes;       ///< body-fixed offsets from the camera's direction
     DescriptorHandle<RWStructuredBuffer<float4>> probe_out;  ///< two float4 per probe
-    DescriptorHandle<StructuredBuffer<float>> foam;          ///< last frame's foam, bands 0 and 1
-    DescriptorHandle<RWStructuredBuffer<float>> foam_out;
+    DescriptorHandle<StructuredBuffer<float4>> foam;  ///< the local sea's grids (foam, slopes): last frame's, or this one's
+    DescriptorHandle<RWStructuredBuffer<float4>> foam_out;
     DescriptorHandle<StructuredBuffer<float>> shore;         ///< the shore map's levels: ground above mean sea level
     DescriptorHandle<RWStructuredBuffer<float4>> vertices_out;
     DescriptorHandle<StructuredBuffer<float4>> vertices;     ///< vertex_float4s per ring vertex
@@ -163,9 +163,13 @@ uint grid_index(uint b, uint slot, uint kind, uint x, uint y) {
     return base + ((slot * 3u + kind) * n + y) * n + x;
 }
 
-/// The foam grids: band 0's then band 1's.
+/// The local sea's grids (ocean_foam): per band, each texel (foam, slope x, slope y, 0); bands in order.
 uint foam_index(uint b, uint x, uint y) {
-    return (b == 0 ? 0u : band_grid[0] * band_grid[0]) + y * band_grid[b] + x;
+    uint base = 0;
+    for (uint i = 0; i < b; ++i) {
+        base += band_grid[i] * band_grid[i];
+    }
+    return base + y * band_grid[b] + x;
 }
 
 float2 cmul(float2 a, float2 b) {
@@ -295,14 +299,15 @@ void ocean_columns(uint3 id: SV_DispatchThreadID) {
     params.grids_out[grid_index(b, id.z, 2, id.x, id.y)] = float4(j.x, j.y, jxy.x, 0.0);
 }
 
-// ---- foam: the local sea's folding, kept from frame to frame -------------------------------------------------------
+// ---- the local sea's grids: its slopes and its foam (the folding, kept from frame to frame) ---------------------------
 
-float foam_bilinear(uint b, float u, float v) {
+/// The local sea's grid of band b at texel coordinates (u, v): node i at u = i + 0.5.
+float4 foam_bilinear(uint b, float u, float v) {
     const uint n = band_grid[b];
     const float2 p = float2(u, v) - 0.5;
     const float2 f = p - floor(p);
     const int2 i = int2(floor(p));
-    float s[4];
+    float4 s[4];
     for (uint k = 0; k < 4; ++k) {
         const uint x = uint(((i.x + int(k & 1u)) % int(n) + int(n)) % int(n));
         const uint y = uint(((i.y + int(k >> 1)) % int(n) + int(n)) % int(n));
@@ -320,14 +325,24 @@ void ocean_foam(uint3 id: SV_DispatchThreadID) {
     if (id.x >= n || id.y >= n) {
         return;
     }
-    // The local sea's Jacobian and velocity here.
+    if (b >= 2) {  // the visual bands are the local sea's already: their slopes, no foam
+        const float sx = params.grids[grid_index(b, 0, 0, id.x, id.y)].w;
+        const float sy = params.grids[grid_index(b, 0, 1, id.x, id.y)].w;
+        params.foam_out[foam_index(b, id.x, id.y)] = float4(0.0, sx, sy, 0.0);
+        return;
+    }
+    // The local sea's Jacobian, velocity and slopes here.
     float4 jac = float4(0.0, 0.0, 0.0, 0.0);
     float2 velocity = float2(0.0, 0.0);
+    float2 slope = float2(0.0, 0.0);
     for (uint s = 0; s < c.counts.x; ++s) {
         const float w = visual_weight(c, s);
         if (w > 0.0) {
             jac += params.grids[grid_index(b, s, 2, id.x, id.y)] * w;
-            velocity += params.grids[grid_index(b, s, 1, id.x, id.y)].xy * w;
+            const float4 k0 = params.grids[grid_index(b, s, 0, id.x, id.y)];
+            const float4 k1 = params.grids[grid_index(b, s, 1, id.x, id.y)];
+            velocity += k1.xy * w;
+            slope += float2(k0.w, k1.w) * w;
         }
     }
     const float det = (1.0 + jac.x) * (1.0 + jac.y) - jac.z * jac.z;
@@ -339,8 +354,8 @@ void ocean_foam(uint3 id: SV_DispatchThreadID) {
     const float2 drift = velocity + 0.03 * c.local.w * float2(cos(c.local.x), sin(c.local.x));
     const float texel = band_size[b] / float(n);
     const float2 from = float2(id.xy) + 0.5 - drift * dt / texel;
-    const float kept = dt > 0.0 ? foam_bilinear(b, from.x, from.y) * exp(-dt / max(c.sediment.w, 0.1)) : 0.0;
-    params.foam_out[foam_index(b, id.x, id.y)] = max(kept, fresh);
+    const float kept = dt > 0.0 ? foam_bilinear(b, from.x, from.y).x * exp(-dt / max(c.sediment.w, 0.1)) : 0.0;
+    params.foam_out[foam_index(b, id.x, id.y)] = float4(max(kept, fresh), slope, 0.0);
 }
 
 // ---- a point of the surface (water::Ocean::displacement) -----------------------------------------------------------
@@ -381,7 +396,7 @@ void sample_band(uint b, uint slot, float size, float x, float y, inout float4 d
 float4 sample_bilinear(uint b, uint slot, uint kind, float x, float y) {
     const uint n = band_grid[b];
     const float size = band_size[b];
-    const float2 p = float2(x - size * floor(x / size), y - size * floor(y / size)) / size * float(n) - 0.5;
+    const float2 p = float2(x - size * floor(x / size), y - size * floor(y / size)) / size * float(n);
     const float2 f = p - floor(p);
     const int2 i = int2(floor(p));
     float4 s[4];
@@ -863,13 +878,8 @@ struct OceanVertex {
 [shader("vertex")]
 OceanVertex ocean_vs(uint vertex: SV_VertexID) {
     const OceanConstants c = params.constants[0];
-    const uint segments = c.grid.y;
-    const uint quad = vertex / 6u;
-    const uint corner = vertex % 6u;
-    const uint2 offsets[6] = { uint2(0, 0), uint2(1, 0), uint2(1, 1), uint2(0, 0), uint2(1, 1), uint2(0, 1) };
-    const uint ring = quad / segments + offsets[corner].x;
-    const uint segment = (quad % segments + offsets[corner].y) % segments;
-    const uint at = (ring * segments + segment) * vertex_float4s;
+    // An indexed draw (src/ocean.cpp's index buffer): the index is the ring vertex, so each is shaded about once.
+    const uint at = vertex * vertex_float4s;
     const float4 p0 = params.vertices[at];
     const float4 p1 = params.vertices[at + 1];
     const float4 p2 = params.vertices[at + 2];
@@ -968,17 +978,22 @@ OceanOut ocean_fs(OceanVertex in) {
     const float2 x0 = local.chart.xy + in.chart.xy;
     const float detail2 = 1.0 - smoothstep(0.08, 0.35, footprint / band_shortest[2]);
     const float detail3 = 1.0 - smoothstep(0.08, 0.35, footprint / band_shortest[3]);
+    // The local sea's grids at this pixel (ocean_foam): band b's texel coordinates, node i at i + 0.5.
+    const float2 t0 = frac(x0 / band_size[0]) * float(band_grid[0]) + 0.5;
+    const float2 t1 = frac(x1 / band_size[1]) * float(band_grid[1]) + 0.5;
+    const float2 t2 = frac(x1 / band_size[2]) * float(band_grid[2]) + 0.5;
+    const float2 t3 = frac(x3 / band_size[3]) * float(band_grid[3]) + 0.5;
     float2 visual_slope = float2(0.0, 0.0);
     if (detail2 > 0.0) {
-        const float4 a = sample_bilinear(2, 0, 0, x1.x, x1.y);
-        const float4 b = sample_bilinear(2, 0, 1, x1.x, x1.y);
-        visual_slope += float2(a.w, b.w) * detail2;
+        visual_slope += foam_bilinear(2, t2.x, t2.y).yz * detail2;
     }
     if (detail3 > 0.0) {
-        const float4 a = sample_bilinear(3, 0, 0, x3.x, x3.y);
-        const float4 b = sample_bilinear(3, 0, 1, x3.x, x3.y);
-        visual_slope += float2(a.w, b.w) * detail3;
+        visual_slope += foam_bilinear(3, t3.x, t3.y).yz * detail3;
     }
+    float4 local0 = float4(0.0, 0.0, 0.0, 0.0);  // bands 0 and 1: foam and slopes, read once
+    float4 local1 = float4(0.0, 0.0, 0.0, 0.0);
+    local0 = foam_bilinear(0, t0.x, t0.y);
+    local1 = foam_bilinear(1, t1.x, t1.y);
     // The canonical bands' slopes where the vertices are too far apart to carry them (from high up, far away): per
     // pixel from the local sea's grids, as long as the pixel is small enough; past that they are roughness too.
     float unresolved_long = 0.0;
@@ -987,15 +1002,7 @@ OceanOut ocean_fs(OceanVertex in) {
         const float pixel = (1.0 - vertex_part) * (1.0 - smoothstep(0.08, 0.35, footprint / band_shortest[b]));
         unresolved_long += (b == 0 ? c.slope_variance.x : c.slope_variance.y) * (1.0 - vertex_part - pixel);
         if (pixel > 0.0) {
-            const float2 xb = b == 0 ? x0 : x1;
-            float2 s = float2(0.0, 0.0);
-            for (uint slot = 0; slot < c.counts.x; ++slot) {
-                const float w = visual_weight(c, slot);
-                if (w > 0.0) {
-                    s += float2(sample_bilinear(b, slot, 0, xb.x, xb.y).w, sample_bilinear(b, slot, 1, xb.x, xb.y).w) * w;
-                }
-            }
-            visual_slope += s * pixel;
+            visual_slope += (b == 0 ? local0.yz : local1.yz) * pixel;
         }
     }
     const float3 ex = to_render(c, local.s.xyz);
@@ -1175,8 +1182,8 @@ OceanOut ocean_fs(OceanVertex in) {
     // ---- foam: whitecaps from the folding (the foam grids), the surf's breaking crests, the swash's front.
     float foam = 0.0;
     {
-        const float f0 = foam_bilinear(0, frac(x0.x / 500.0) * float(band_grid[0]), frac(x0.y / 500.0) * float(band_grid[0]));
-        const float f1 = foam_bilinear(1, frac(x1.x / 85.0) * float(band_grid[1]), frac(x1.y / 85.0) * float(band_grid[1]));
+        const float f0 = local0.x;
+        const float f1 = local1.x;
         const float whitecaps = saturate(f0 + f1 * 0.8) * (1.0 - swash);
         float breaking = 0.0;
         if (surf_zone > 0.0) {

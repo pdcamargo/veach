@@ -797,7 +797,7 @@ UniverseModule::UniverseModule(World& world) {
 
     auto state = std::make_shared<UniverseWorld>();
     services(world).provide<UniverseWorld>(*state);
-    world.import<WeatherModule>();  // the canonical weather of its bodies (VCH-154)
+    world.import<WeatherModule>();           // the canonical weather of its bodies (VCH-154)
     world.import<WeatherParticlesModule>();  // its wind and precipitation in the particles (ADR 0119)
 
     world.observer<const Universe>("UniverseSet").event(OnSet).each([state](Entity e, const Universe& u) {

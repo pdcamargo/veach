@@ -1,14 +1,17 @@
 // The planet atmosphere's CPU parts and helpers (docs/specs/planet-atmosphere/spec.md): the ray-sphere helpers at
 // 1e4 km on the CPU and the GPU, the aerial-perspective volume's slice mapping, the per-medium LUT cache, sky
-// visibility from physics ray casts and its way to the renderer.
+// visibility from physics ray casts and its way to the renderer, and the volume read across the horizon.
 
 #include "support/gpu_device.hpp"
 #include "support/test_support.hpp"
 #include "test_shaders.hpp"
+#include "test_shaders_materials.hpp"
 
 #include <veach/physics/physics.hpp>
 #include <veach/render/atmosphere.hpp>
+#include <veach/render/mesh_store.hpp>
 #include <veach/render/renderer.hpp>
+#include <veach/render/scene_renderer.hpp>
 #include <veach/veach.hpp>
 
 #include <doctest/doctest.h>
@@ -444,4 +447,76 @@ TEST_CASE("[atmosphere.AC4] a camera's SkyVisibility reaches its view, and witho
     CHECK(open.sky_visibility.reach == 0.0f);
     CHECK(cave.sky_visibility.visibility == 0.01f);
     CHECK(cave.sky_visibility.reach == 25.0f);
+}
+
+TEST_CASE("[atmosphere.AC8] a wall in front of the horizon has no line of haze at the horizon's height") {
+    auto device = test::gpu_device();
+    if (!device) {
+        return;
+    }
+    test::TempProject project{"aerial-horizon"};
+    World world;
+    AssetServer assets{world, project.path()};
+    world.import<CoreModule>();
+    world.component<Camera>();
+    world.component<RuntimeMeshInstance>();
+    world.component<Sky>();
+    world.component<AntiAliasing>();
+    world.component<Window>();
+    world.component<PrimaryWindow>();
+    render::Renderer renderer{*device};
+    renderer.add_feature(std::make_unique<render::SceneRenderer>(
+        render::SceneShaders{test_shaders::path_tracer(), test_shaders::realtime_visibility(),
+                             test_shaders::realtime_shade_bins()},
+        test_shaders::material_kinds, assets));
+    // A wall 30 m ahead facing the camera, 80 m wide, from under the ground to 25 m up: it fills the view's middle
+    // band, across the horizon (the image's middle row: the camera looks along the horizontal).
+    render::MeshData wall;
+    for (const auto& [x, y] :
+         {std::pair{40.0f, -30.0f}, std::pair{40.0f, 25.0f}, std::pair{-40.0f, 25.0f}, std::pair{-40.0f, -30.0f}}) {
+        MeshVertex v;
+        v.position = {x, y, -30.0f};
+        v.normal = {0.0f, 0.0f, 1.0f};
+        wall.vertices.push_back(v);
+    }
+    wall.indices = {0, 1, 2, 0, 2, 3};
+    wall.materials = {renderer.meshes().add_material(
+        {.name = "rock", .base_color = {0.4f, 0.4f, 0.4f, 1.0f}, .metallic = 0.0f, .roughness = 0.9f})};
+    const AssetId mesh = *renderer.meshes().add(wall);
+    world.entity("wall").set(Transform{}).set(RuntimeMeshInstance{mesh});
+    world.entity("sky").set(Sky{.mode = SkyMode::physical, .time_of_day = 9.0f});
+    world.entity("camera")
+        .set(Camera{.fov_y = math::radians(60.0f), .near_plane = 0.1f, .ev100 = 13.0f})
+        .set(Transform{{0.0, 1.7, 0.0}, math::quat(1.0f, 0.0f, 0.0f, 0.0f), math::vec3(1.0f)})
+        .set(AntiAliasing{.temporal = false});
+    // 640 x 360: the volume's cells are 16 pixels, so the horizon (row 180) lies between the centers of a cell row
+    // whose rays leave through the top of the air (row 168, a span of 1,100 km) and one whose rays meet the ground
+    // (row 184, a few km): the pixels between read both.
+    world.entity("window").add<PrimaryWindow>().set(Window{.width = 640, .height = 360});
+    render::Image image;
+    renderer.request_capture([&](Result<render::Image> captured) {
+        REQUIRE(captured.has_value());
+        image = std::move(*captured);
+    });
+    propagate_transforms(world);
+    renderer.extract(world);
+    renderer.render();
+    REQUIRE(image.width == 640);
+    // Each row's mean green (0..255) over the middle half of the wall.
+    const auto row = [&](int y) {
+        float sum = 0.0f;
+        for (std::uint32_t x = image.width / 4; x < image.width * 3 / 4; ++x) {
+            sum += static_cast<float>(image.rgba[(static_cast<std::size_t>(y) * image.width + x) * 4 + 1]);
+        }
+        return sum / static_cast<float>(image.width / 2);
+    };
+    const int horizon = static_cast<int>(image.height / 2);
+    CHECK(row(horizon) > 20.0f);  // the wall, lit
+    float worst = 0.0f;
+    for (int y = horizon - 40; y <= horizon + 40; ++y) {
+        // Against the straight line through the rows 8 above and 8 below: a gradient passes, a line does not.
+        worst = std::max(worst, std::abs(row(y) - 0.5f * (row(y - 8) + row(y + 8))));
+    }
+    MESSAGE("the largest step off the wall's gradient around the horizon: ", worst, " of 255");
+    CHECK(worst < 2.0f);
 }

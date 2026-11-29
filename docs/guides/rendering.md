@@ -92,7 +92,7 @@ Rules:
 ## The transparent stage: forward surfaces
 
 Surfaces that are not in the visibility buffer (water now; glass and particles later) draw in ADR 0060's transparent
-stage ([ADR 0110](../adr/0110-canonical-water-foundations.md)): override `RenderFeature::record_transparent`. The
+stage ([ADR 0111](../adr/0110-canonical-water-foundations.md)): override `RenderFeature::record_transparent`. The
 real-time renderer calls it for every prepared feature, in registration order, after opaque shading and before
 temporal AA, inside its own `record` (so possibly before your feature's `record` of the same frame: do your compute
 there or in whichever of the two runs first). `TransparentStage` hands you:
@@ -433,7 +433,9 @@ renders the goldens with it on WARP, so non-portable Slang fails CI either way.
   a module fills `ResolvedSky::planet` (`render::PlanetSky`: the medium, the center, up to four suns and four
   occluder spheres that eclipse them per sample). Aerial perspective is a 3D volume (one cell per 16 × 16 pixels, 32
   slices) whose slices span each ray's own path through the air, so it serves orbit and the ground alike; a shading
-  path applies it with `aerial_perspective(sky, direction, uv, distance)` and occludes the sky's ambient light with
+  path applies it with `aerial_perspective(sky, direction, uv, distance)` (near the horizon, from inside, it reads the
+  four cells around the pixel itself: by span fraction where their rays end as the pixel's does, by distance across
+  the horizon, [ADR 0111](../adr/0111-aerial-cells-read-by-how-their-rays-end.md)) and occludes the sky's ambient light with
   `sky_visibility_at(sky, distance_km)`. A camera's `SkyVisibility { visibility, reach }` keeps haze and sky light
   out of caves and interiors; `physics::sky_visibility` measures it from static colliders. The tables that hold
   luminance are float32 (twilight is millions of times fainter than day, under half floats' range), and every march

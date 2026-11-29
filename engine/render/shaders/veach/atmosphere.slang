@@ -35,7 +35,8 @@ struct AtmosphereParams {
 struct SkyFrame {
     AtmosphereParams atmosphere;
     float4 sun;        ///< xyz direction toward the sun (world), w = the brightest sun's illuminance at the top (lux)
-    float4 camera;     ///< x = camera altitude above the ground (km), yzw unused
+    float4 camera;     ///< x = camera altitude above the ground (km), y = the angle across one aerial cell's diagonal
+                       ///< at most (radians), zw unused
     float4 constant;   ///< xyz = Sky.color (nits) for constant mode
     float4x4 inverse_view_projection;  ///< unjittered: the aerial-perspective volume's frustum
     DescriptorHandle<Texture2D<float4>> transmittance;
@@ -47,7 +48,7 @@ struct SkyFrame {
     uint mode;           ///< sky_*
     uint aerial_on;      ///< 1: apply aerial perspective
     uint aerial_slices;  ///< the volume's depth slices
-    uint pad1;
+    uint aerial_cells;   ///< the volume's cells across | down << 16
     // The planet block. With planet = 1 it is a PlanetSky's; with planet = 0 the CPU fills it for the Sky (one sun of
     // color 1, the center straight below the camera) and only the aerial-perspective volume reads it.
     float4 origin;     ///< xyz = the camera relative to the planet's center (km), w = its altitude (km)
@@ -369,8 +370,13 @@ float sky_visibility_at(SkyFrame s, float distance_km) {
 // of km from orbit and the whole atmosphere at small scale with the same 64 slices, and none is spent on empty space.
 // Slices crowd at both ends (aerial_x): near the camera for haze on nearby terrain and the inside of a cave, near the
 // ground for the veil seen from orbit. The last slice holds the whole path through the shell, for what lies beyond (a moon seen
-// through the limb). A surface is read at its own fraction of its own ray's span, so cells agree on "how far toward
-// the ground" even where a grazing view makes neighboring rays meet the ground kilometers apart.
+// through the limb). A surface is read at its own fraction of its own ray's span in each cell whose ray ends the way
+// its own does (both at the ground, or both at the shell's exit), so cells agree on "how far toward the ground" even
+// where a grazing view makes neighboring rays meet the ground kilometers apart. A cell whose ray ends the other way
+// (from inside, across the horizon) is read at the surface's own distance along that cell's ray: there a span jumps
+// from the ground a few km away to the exit a thousand km away within one cell, and the span fraction read across
+// that jump put kilometers of haze on a wall a few meters away, a bright line across everything at the horizon's
+// height.
 
 /// A ray's span through the air: where it enters (t_in, km from the camera), how long its slices span, and how long
 /// the whole path through the shell is (the last slice's).
@@ -379,6 +385,7 @@ struct AerialRay {
     float t_in;
     float span;
     float full;
+    float ground;  ///< 1: the ray ends at the ground (or its lowest point, from outside); 0: at the shell's exit
 };
 
 /// The volume's ray parameters for a view direction (world, unit), from the SkyFrame's planet block (filled for the
@@ -389,6 +396,7 @@ AerialRay aerial_ray(SkyFrame s, float3 direction) {
     ray.t_in = 0.0;
     ray.span = 0.0;
     ray.full = 0.0;
+    ray.ground = 1.0;
     const float bottom = s.atmosphere.planet.x;
     const float top = s.atmosphere.planet.y;
     const float altitude = max(s.origin.w, 0.001);
@@ -405,15 +413,20 @@ AerialRay aerial_ray(SkyFrame s, float3 direction) {
     const float b = dot(s.origin.xyz, direction);
     const float lowest = clamp(-b, ray.t_in, t1);  // the ray's closest approach to the center, inside the shell
     float t_out = t1;
+    ray.ground = 0.0;
     if (ground) {
+        ray.ground = 1.0;
         t_out = g0;
     } else if (t0 > 0.0) {
         t_out = lowest;  // from outside: the lowest point
+        ray.ground = 1.0;
     } else if (b < 0.0) {
         // From inside, below the horizontal: from the lowest point (at the ground's tangent, where it meets g0) to the
         // exit (at the horizontal), by how high the lowest point is above the ground relative to the camera.
         const float miss = (altitude * (r + bottom) - b * b) / (sqrt(max(r * r - b * b, 0.0)) + bottom);
-        t_out = lerp(lowest, t1, smoothstep(0.0, 1.0, saturate(miss / altitude)));
+        const float exit = smoothstep(0.0, 1.0, saturate(miss / altitude));
+        t_out = lerp(lowest, t1, exit);
+        ray.ground = 1.0 - exit;
     }
     // The margin: terrain below the ground radius (basins, holes).
     ray.span = max(t_out - ray.t_in, 0.0) * 1.02 + 0.02 * (top - bottom);
@@ -442,6 +455,18 @@ float3 aerial_cell_direction(SkyFrame s, float2 uv) {
     return normalize(mid.xyz / mid.w - near.xyz / near.w);
 }
 
+/// One cell's light (rgb) and transmittance (a) at fraction `x` of its span (1 or more: the last slice, the whole path),
+/// read at `uv`: a cell's center, or anywhere for the hardware's interpolation between cells.
+float4 aerial_read(SkyFrame s, float2 uv, float x) {
+    const float slices = float(s.aerial_slices);
+    // Past the span: the last slice (the whole path).
+    const float w = x >= 1.0 ? 1.0 : min(aerial_w(x), 1.0 - 0.5 / slices);
+    const float4 v = s.aerial.SampleLevel(s.linear_clamp, float3(uv, w), 0.0);
+    const float first = 0.5 / slices;
+    // Nearer than the first slice's center: fade toward no effect where the air begins.
+    return w < first ? lerp(float4(0.0, 0.0, 0.0, 1.0), v, w / first) : v;
+}
+
 /// Light added (nits) and transmittance (in .a) between the camera and a surface `distance_m` meters along `direction`
 /// (world, unit), seen at screen position `uv` (0..1, y down). Identity when the sky is not physical or aerial
 /// perspective is off. Both renderers call it on every surface.
@@ -454,15 +479,37 @@ float4 aerial_perspective(SkyFrame s, float3 direction, float2 uv, float distanc
     if (!ray.valid || into_air <= 0.0) {
         return float4(0.0, 0.0, 0.0, 1.0);  // nearer than the atmosphere (a craft in orbit)
     }
-    const float slices = float(s.aerial_slices);
-    // Past the span: the last slice (the whole path).
-    const float w = into_air >= ray.span ? 1.0 : min(aerial_w(into_air / ray.span), 1.0 - 0.5 / slices);
-    float4 v = s.aerial.SampleLevel(s.linear_clamp, float3(uv, w), 0.0);
-    const float first = 0.5 / slices;
-    if (w < first) {  // nearer than the first slice's center: fade toward no effect where the air begins
-        v = lerp(float4(0.0, 0.0, 0.0, 1.0), v, w / first);
+    const float fraction = into_air / ray.span;
+    const float sun = s.sun.w;
+    // Where every ray ends the way the pixel's does (always from outside; from inside, away from the horizon): one
+    // trilinear read at the span fraction. The cells around a pixel are less than a cell's diagonal (camera.y) away.
+    const float3 up = normalize(s.origin.xyz);
+    const float r = s.atmosphere.planet.x + max(s.origin.w, 0.001);
+    const float elevation = asin(clamp(dot(direction, up), -1.0, 1.0));
+    const float tangent = -asin(min(sqrt(max(s.origin.w, 0.001) * (r + s.atmosphere.planet.x)) / r, 1.0));
+    const bool outside = s.origin.w >= s.atmosphere.planet.y - s.atmosphere.planet.x;
+    if (outside || elevation - s.camera.y > 0.0 || elevation + s.camera.y < tangent) {
+        return aerial_read(s, uv, fraction) * float4(sun, sun, sun, 1.0);
     }
-    return float4(v.rgb * s.sun.w, v.a);
+    // Near the horizon from inside: the four cells around the pixel by hand, bilinear weights, each read at its own
+    // depth.
+    const float2 cells = float2(float(s.aerial_cells & 0xFFFFu), float(s.aerial_cells >> 16));
+    const float2 f = uv * cells - 0.5;
+    const float2 base = floor(f);
+    const float2 t = f - base;
+    float4 v = float4(0.0, 0.0, 0.0, 0.0);
+    [unroll]
+    for (uint k = 0; k < 4; ++k) {
+        const float2 corner = float2(float(k & 1u), float(k >> 1));
+        const float2 cell_uv = (clamp(base + corner, float2(0.0, 0.0), cells - 1.0) + 0.5) / cells;
+        const AerialRay cell = aerial_ray(s, aerial_cell_direction(s, cell_uv));
+        // Ending alike: the span fraction; otherwise the surface's distance along the cell's ray.
+        const float alike = 1.0 - abs(cell.ground - ray.ground);
+        const float x = cell.valid ? lerp(into_air / cell.span, fraction, alike) : fraction;
+        const float2 weight = lerp(1.0 - t, t, corner);
+        v += weight.x * weight.y * aerial_read(s, cell_uv, x);
+    }
+    return float4(v.rgb * sun, v.a);
 }
 
 // ---- a planet around any center, from the ground to orbit (ADR 0063, 0076) ---------------------------------------

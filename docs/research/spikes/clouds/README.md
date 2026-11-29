@@ -130,3 +130,56 @@ it has no eye. These are round 3 (VCH-190).
 Lightning, clouds in the sea's mirror, god rays, the maps' rebuild in the background. GPU cost was not measured (looks
 first; VCH-170); the whole-body map's rebuild took 25 ms on the job system on an idle machine, 340 ms under load
 (approximate).
+
+## Round 3: the playtest's storm, the limb and forced weather
+
+Date: 2026-11-29. Decisions: [ADR 0127](../../../adr/0127-storms-as-they-rain-forced-weather-and-the-cloud-limb.md).
+The owner's playtest of the slice: a hard, solid line along the horizon climbing through 21 km at s = 0.1 and a
+dotted pattern on the clouds below; "thunderstorm 10.2 mm/h" under bright cumulus and blue gaps at the storm bookmark;
+no way to pick the weather.
+
+### What it showed
+
+1. **The line is the clouds', not the air's.** With the clouds turned off the limb fades smoothly from the horizon to
+   black (measured column by column). With them, rays grazing just over the ground's horizon cross a hundred km of a
+   cloud layer whose tops all stand at one height: a hard edge above the planet's rim. The aerial-perspective volume's
+   cells, a screen cell wide, mixed rays that meet the ground with rays that pass over it, so those clouds were nearly
+   unveiled (white). Marching the air per pixel there turns them orange and dim, as the physics says; a soft silhouette
+   (a ray meets cloud the more often the lower it passes) and slabs that thin toward their tops make the rest.
+2. **The dots were holes**: thin decks (a stratus 70 to 220 m deep at s = 0.1) skipped by empty strides of up to
+   480 m at 24 km. With strides bounded by the thinnest cloud a column can hold, near its base, the holes and the
+   dither went (tested with half strides first: gone).
+3. **The storm was averaged away.** Diagnosed at the bookmark: the weather at the camera had cover 0.68, type 0.85,
+   10.1 mm/h, a storm; the map texel over it (4.4 km texels, 3 × 3 samples, smoothed) cover 0.57, kind 0.6, rain
+   0.23. A thunderstorm cell there is about 2.5 km wide. With the drawn cover closing over rain and the focused map
+   (texels of about 440 m over the camera): cover 1.00, kind 0.93, rain 0.97.
+4. **Three more things under a storm, found on the way**: the haze under an overcast scattered full sunlight (distant
+   hills glowed blue under a black sky); the shadow map's 20 steps over the whole layer skipped thin raining decks
+   (hard sun shadows under rain); long rays under a deck ran out of steps before meeting it (a band of clear sky
+   between the hills and the overcast). And a march stopped at a tree's depth for the whole half-resolution texel
+   left clear sky around every silhouette.
+5. **A focused map shows what the coarse one hid.** Its wide rim texels take more samples (2 × 2 over the camera, up
+   to 6 × 6 at the rim). And each low's swirl, whose turn kept steepening toward its center, wound the cover into
+   tight target rings once resolved; the core now turns almost as one (the turn flat at the center).
+
+### Screenshots
+
+Before (the playtest's build) on the left, after on the right; 1280 × 720 halved, release, Metal, headless.
+
+- `r3_climb_s0.1.png`: the climb at s = 0.1 looking toward the horizon: 5, 10, 21, 31 km (the top of the air), 60 km
+  and one radius up (the orbit view).
+- `r3_climb_chase_s0.1.png`: the same in the chase camera the owner saw (looking down): 5, 10, 21, 31 km.
+- `r3_climb_s1.png`: s = 1 at 5, 15, 40, 66 and 99 km (the top of its air).
+- `r3_storm.png`: the storm bookmark looking up (top) and as it starts (bottom).
+- `r3_forced.png`: each forced weather at the default start: clear, partly cloudy, overcast, rain, thunderstorm, snow.
+
+![climb](r3_climb_s0.1.png)
+![storm](r3_storm.png)
+![forced](r3_forced.png)
+
+### Still
+
+Foliage sparkles under an overcast (temporal AA resolves leaves against the clear sky before the clouds are
+composited), a storm's rain haze (the weather's visibility is not drawn), an even grey storm base, snow that builds up
+over seconds, lightning, and a deck seen from above that is whiter and flatter than before (it is no longer skipped;
+its texture comes from the cover's structure alone): VCH-197 and VCH-190 round 4. GPU cost not measured (looks first; VCH-170).

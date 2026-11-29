@@ -53,10 +53,13 @@ VisibilityVertex vis_vs(uint vertex: SV_VertexID, uint draw_instance: SV_Instanc
     }
     const TriangleRef t = meshlet_triangle(inst, meshlet, triangle);
     const uint corner = vertex % 3;
-    const Corner c = fetch(inst, corner == 0 ? t.vertices.x : (corner == 1 ? t.vertices.y : t.vertices.z));
-    out.position = mul(visibility.view_projection, float4(to_world(inst.object_to_world, c.position, 1.0), 1.0));
+    const uint index = corner == 0 ? t.vertices.x : (corner == 1 ? t.vertices.y : t.vertices.z);
+    const Corner c = fetch_rest(inst, index);
+    const float3 now = sway_position(inst, index, c.position, inst.wind);
+    const float3 before = sway_position(inst, index, c.position, inst.wind_before);
+    out.position = mul(visibility.view_projection, float4(to_world(inst.object_to_world, now, 1.0), 1.0));
     out.previous =
-        mul(visibility.previous_view_projection, float4(to_world(inst.previous_object_to_world, c.position, 1.0), 1.0));
+        mul(visibility.previous_view_projection, float4(to_world(inst.previous_object_to_world, before, 1.0), 1.0));
     out.uv = c.uv;
     return out;
 }
@@ -124,8 +127,9 @@ uint meshlet_corner(InstanceRecord inst, uint meshlet, uint triangle, uint corne
 /// A caster's corner in the cascade's clip space, flattened onto its near plane if beyond it.
 float4 shadow_position(InstanceRecord inst, uint vertex) {
     const uint b = vertex * 12;
-    const float3 p = float3(nonuniform(inst.vertices)[b], nonuniform(inst.vertices)[b + 1],
-                            nonuniform(inst.vertices)[b + 2]);
+    const float3 rest = float3(nonuniform(inst.vertices)[b], nonuniform(inst.vertices)[b + 1],
+                               nonuniform(inst.vertices)[b + 2]);
+    const float3 p = sway_position(inst, vertex, rest, inst.wind);
     float4 position = mul(visibility.view_projection, float4(to_world(inst.object_to_world, p, 1.0), 1.0));
     position.z = min(position.z, position.w);  // orthographic: w is 1
     return position;
@@ -174,6 +178,18 @@ ShadowDepthVertex shadow_vs_opaque(uint vertex: SV_VertexID, uint draw_instance:
 /// Opaque casters: depth only.
 [shader("fragment")]
 void shadow_fs(ShadowDepthVertex in) {}
+
+/// The ground map (instance batches that snap to the ground, VCH-184): one ground draw (a terrain chunk) seen from
+/// above with an orthographic view_projection, depth only, a vertex per index; its record is `list_offset`.
+[shader("vertex")]
+ShadowDepthVertex ground_vs(uint vertex: SV_VertexID) {
+    veach_scene.instances = visibility.instances;
+    const InstanceRecord inst = visibility.instances[visibility.list_offset];
+    const float3 p = fetch_rest(inst, nonuniform(inst.indices)[vertex]).position;
+    ShadowDepthVertex out;
+    out.position = mul(visibility.view_projection, float4(to_world(inst.object_to_world, p, 1.0), 1.0));
+    return out;
+}
 
 /// Alpha-tested casters: the visibility pass's coverage test, so foliage casts the shadow of its cards' texels.
 [shader("fragment")]

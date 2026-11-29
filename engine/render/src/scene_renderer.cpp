@@ -8,7 +8,9 @@
 
 #include "atmosphere.hpp"
 #include "clouds_renderer.hpp"
+#include "gpu_cull.hpp"
 #include "gpu_scene.hpp"
+#include "instance_batches.hpp"
 #include "realtime_renderer.hpp"
 #include "scene_records.hpp"
 #include "veach_render_shaders.hpp"
@@ -26,6 +28,17 @@
 #include <unordered_set>
 
 namespace veach::render {
+
+namespace {
+
+// The ground map (InstanceBatch::snap): 512 x 512 texels over 256 m around the camera, depth along the camera's up
+// from 2 km above it over 4 km.
+constexpr std::uint32_t ground_map_size = 512;
+constexpr float ground_half_m = 128.0f;
+constexpr float ground_above_m = 2000.0f;
+constexpr float ground_range_m = 4000.0f;
+
+}  // namespace
 
 namespace {
 
@@ -110,6 +123,8 @@ struct SceneRenderer::Impl {
         rhi::BufferHandle meshlet_vertices;
         rhi::BufferHandle meshlet_triangles;
         rhi::BufferHandle meshlet_bounds;  ///< MeshletBounds, 3 float4s each
+        rhi::BufferHandle deform;          ///< RuntimeMesh::deform (wind), when it has some
+        float sway_height = 0.0f;          ///< RuntimeMesh::sway_height, or the bounds' top
         std::uint32_t meshlet_count = 0;
         math::vec4 sphere{0.0f};  ///< object space, around the bounding box
         /// Per material slot, its meshlets by size bucket (draw_list_of): the draw lists' capacities.
@@ -130,7 +145,15 @@ struct SceneRenderer::Impl {
     rhi::Device* device = nullptr;
     rhi::PipelineHandle pipeline;
     rhi::PipelineHandle display_pipeline;
-    RealtimeRenderer realtime;                   ///< ADR 0093
+    RealtimeRenderer realtime;            ///< ADR 0093
+    BatchExpander batches;                ///< instance batches' GPU side (VCH-159)
+    rhi::PipelineHandle ground_pipeline;  ///< the ground map: ground draws from above, depth only (VCH-184)
+    rhi::SamplerHandle linear_clamp;
+    std::unordered_map<std::uint64_t, math::mat4> batch_worlds;  ///< last frame's InstanceBatch::world by key
+    RenderSpace batch_space;                                     ///< the render space batch_worlds are in
+    bool has_batch_space = false;
+    math::vec4 wind_before{0.0f};  ///< last frame's SceneWind: render space m/s, w the wrapped phase time
+    bool has_wind = false;
     std::unique_ptr<GpuScene> gpu_scene;         ///< the instances both renderers read
     std::vector<MaterialRecord> last_materials;  ///< the frame before's, to tell a still scene (cached shadows)
     AtmosphereRenderer atmosphere;               ///< ADR 0038
@@ -225,6 +248,7 @@ struct SceneRenderer::Impl {
         destroy_if(m.meshlet_vertices);
         destroy_if(m.meshlet_triangles);
         destroy_if(m.meshlet_bounds);
+        destroy_if(m.deform);
         destroy_if(m.blas);
     }
     /// Reports what the counters in `r` added since the last check. The frame it holds must have completed.
@@ -418,6 +442,20 @@ struct SceneRenderer::Impl {
         gpu.base.meshlet_bounds = device->descriptor(gpu.meshlet_bounds);
         gpu.base.meshlet_count = gpu.meshlet_count;
         gpu.base.sphere = gpu.sphere;
+        gpu.sway_height = gpu.runtime ? gpu.runtime->sway_height : std::max(source->bounds_max.y, 0.0f);
+        if (gpu.runtime && !gpu.runtime->deform.empty()) {
+            auto deform = device->create_buffer({.size = gpu.runtime->deform.size() * sizeof(math::vec4),
+                                                 .debug_name = "runtime mesh wind data",
+                                                 .stride = sizeof(math::vec4)},
+                                                bytes_of(gpu.runtime->deform));
+            if (deform) {
+                gpu.deform = *deform;
+                gpu.base.deform = device->descriptor(gpu.deform);
+                gpu.base.flags |= instance_has_deform;
+            } else {
+                report("mesh buffers", deform.error());
+            }
+        }
         tlas_meshes.clear();  // a photo-mode TLAS must be recreated with the new mesh's BLAS
         return &gpu;
     }
@@ -627,6 +665,31 @@ Result<> SceneRenderer::prepare(rhi::Device& device) {
         return realtime;
     }
     s.gpu_scene = std::make_unique<GpuScene>(device);
+    if (auto batches = s.batches.prepare(device); !batches) {
+        return batches;
+    }
+    {
+        rhi::GraphicsPipelineDesc desc;
+        desc.library = &s.shaders.visibility;
+        desc.vertex_entry = "ground_vs";
+        desc.fragment_entry = "shadow_fs";
+        desc.depth_format = rhi::Format::depth32_float;
+        desc.depth_test = true;
+        desc.depth_write = true;
+        desc.depth_compare = rhi::CompareOp::greater;  // reverse-Z from above: the highest ground wins
+        desc.cull = rhi::CullMode::none;
+        desc.debug_name = "ground map";
+        auto ground = device.create_graphics_pipeline(desc);
+        if (!ground) {
+            return std::unexpected(ground.error());
+        }
+        s.ground_pipeline = *ground;
+        auto clamp = device.create_sampler({rhi::Filter::linear, rhi::AddressMode::clamp});
+        if (!clamp) {
+            return std::unexpected(clamp.error());
+        }
+        s.linear_clamp = *clamp;
+    }
     auto sampler = device.create_sampler({rhi::Filter::linear, rhi::AddressMode::repeat});
     if (!sampler) {
         return std::unexpected(sampler.error());
@@ -677,7 +740,7 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
     // A scene with nothing to draw shows the background color, unless the sky has a space backdrop: deep space is a
     // scene of its own.
     const bool backdrop = frame.world.sky.backdrop.has_value() && frame.world.sky.backdrop_settings.visible;
-    if (view == nullptr || (frame.world.meshes.empty() && !backdrop)) {
+    if (view == nullptr || (frame.world.meshes.empty() && frame.world.batches.empty() && !backdrop)) {
         return;
     }
     // A PhotoMode on the camera selects the path tracer (ADR 0041), where the device can ray trace; otherwise the
@@ -704,6 +767,34 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
     std::uint32_t last_base = 0;
     std::uint32_t task_count = 0;
     std::array<std::uint32_t, draw_list_count> list_capacity{};
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> ground_draws;  ///< record, index count
+    bool blends = false;  ///< some draw or batch blends its seams (MeshBlend)
+    // A draw's materials, one per slot, as a run of material records (draws with the same materials share one).
+    const auto material_run = [&](std::uint32_t slot_count, const std::vector<AssetId>& of) {
+        std::vector<AssetId> key(slot_count);
+        for (std::uint32_t slot = 0; slot < slot_count; ++slot) {
+            key[slot] = slot < of.size() ? of[slot] : AssetId{};
+        }
+        const auto [run, added] =
+            material_runs.try_emplace(std::move(key), static_cast<std::uint32_t>(materials.size()));
+        if (added) {
+            for (const AssetId& id : run->first) {
+                materials.push_back(s.record_of(id));
+            }
+        }
+        return run->second;
+    };
+    // The frame's wind (VCH-181): the phase time wraps where every sway frequency completes whole periods.
+    const math::vec4 wind_now(frame.world.wind.velocity,
+                              static_cast<float>(std::fmod(std::max(frame.world.wind.time_s, 0.0), wind_period_s)));
+    const math::vec4 wind_then = s.has_wind ? s.wind_before : wind_now;
+    s.wind_before = wind_now;
+    s.has_wind = true;
+    const auto object_wind = [](const math::mat3& linear, const math::vec3& v) {
+        const math::vec3 o = math::inverse(linear) * v;
+        const float l = math::length(o);
+        return l > 1e-12f ? o * (math::length(v) / l) : math::vec3(0.0f);
+    };
     for (const MeshDraw& draw : frame.world.meshes) {
         Impl::GpuMesh* mesh = s.mesh(draw.mesh);
         if (mesh == nullptr) {
@@ -718,21 +809,10 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
         if (last_materials != nullptr && last_slots == slot_count && *last_materials == draw.materials) {
             inst.material_base = last_base;
         } else {
-            std::vector<AssetId> key(slot_count);
-            for (std::uint32_t slot = 0; slot < slot_count; ++slot) {
-                key[slot] = slot < draw.materials.size() ? draw.materials[slot] : AssetId{};
-            }
-            const auto [run, added] =
-                material_runs.try_emplace(std::move(key), static_cast<std::uint32_t>(materials.size()));
-            if (added) {
-                for (const AssetId& id : run->first) {
-                    materials.push_back(s.record_of(id));
-                }
-            }
-            inst.material_base = run->second;
+            inst.material_base = material_run(slot_count, draw.materials);
             last_materials = &draw.materials;
             last_slots = slot_count;
-            last_base = run->second;
+            last_base = inst.material_base;
         }
         // The draw lists this instance's meshlets land in, if they all survive
         // culling.
@@ -760,11 +840,182 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
         inst.material_origin = draw.material_origin;
         inst.material_wraps = {draw.material_wraps[0], draw.material_wraps[1], draw.material_wraps[2], 0};
         inst.dissolve = draw.dissolve;
+        inst.blend_m = draw.blend_m;
+        inst.flags |= draw.ground ? instance_ground : 0u;
+        blends = blends || draw.blend_m > 0.0f;
+        if (draw.wind_response > 0.0f && !photo) {
+            // The phase jitters per entity, so a grove does not sway in step.
+            const float jitter = static_cast<float>(surface_id(draw.entity) & 0xFFu) * (1.7f / 256.0f);
+            inst.sway_height = mesh->sway_height;
+            inst.wind = math::vec4(object_wind(linear, math::vec3(wind_now)) * draw.wind_response,
+                                   std::fmod(wind_now.w + jitter, static_cast<float>(wind_period_s)));
+            inst.wind_before = math::vec4(object_wind(linear, math::vec3(wind_then)) * draw.wind_response,
+                                          std::fmod(wind_then.w + jitter, static_cast<float>(wind_period_s)));
+        }
+        if (draw.ground && !photo) {
+            // A ground draw near the camera goes into the ground map (snapping batches sit on it).
+            const math::vec3 at(draw.world * math::vec4(math::vec3(mesh->sphere), 1.0f));
+            const math::vec3 off = at - view->position;
+            const float along = math::dot(off, math::normalize(view->up));
+            const float across = math::length(off - along * math::normalize(view->up));
+            if (across - mesh->sphere.w < ground_half_m * 1.42f) {
+                ground_draws.emplace_back(static_cast<std::uint32_t>(instances.size()),
+                                          static_cast<std::uint32_t>(mesh->source->indices.size()));
+            }
+        }
         instances.push_back(inst);
         entities.push_back(draw.entity);
         draws.push_back(&draw);
     }
-    if (instances.empty() && !backdrop) {
+    // ---- instance batches (VCH-159): per batch this frame, the LODs it may use,
+    // their templates (a record without a transform), the draw-list capacity if
+    // every instance survived, and where its records go after the CPU's.
+    std::vector<BatchHeader> headers;
+    std::vector<std::uint32_t> group_batch;
+    std::vector<InstanceRecord> templates;
+    std::uint32_t gpu_records = 0;
+    bool snaps = false;  ///< some batch sits on the ground map
+    std::unordered_map<std::uint64_t, math::mat4> batch_worlds;
+    if (!photo && !frame.world.batches.empty()) {
+        const math::vec3 camera = view->position;
+        const bool same_space = s.has_batch_space && s.batch_space.frame == frame.world.space.frame;
+        const math::vec3 shift =
+            same_space ? math::vec3(s.batch_space.origin - frame.world.space.origin) : math::vec3(0.0f);
+        std::map<std::pair<std::array<AssetId, batch_max_lods>, std::vector<AssetId>>, std::uint32_t> template_of;
+        const auto base_record = static_cast<std::uint32_t>(instances.size());
+        for (const InstanceBatch& batch : frame.world.batches) {
+            const std::uint32_t n = std::min(batch.lod_count, batch_max_lods);
+            if (!batch.data || batch.data->instances.empty() || n == 0) {
+                continue;
+            }
+            const math::vec3 center(batch.world * math::vec4(math::vec3(batch.data->bounds), 1.0f));
+            const float reach = math::length(center - camera);
+            const float nearest = std::max(0.0f, reach - batch.data->bounds.w);
+            const float farthest = reach + batch.data->bounds.w;
+            if (nearest >= batch.visible_to_m || farthest < batch.visible_from_m) {
+                continue;  // wholly outside its window: no records at all
+            }
+            std::array<Impl::GpuMesh*, batch_max_lods> lods{};
+            bool ready = true;
+            for (std::uint32_t k = 0; k < n; ++k) {
+                lods.at(k) = s.mesh(batch.lods.at(k));
+                ready = ready && lods.at(k) != nullptr;
+            }
+            if (!ready) {
+                continue;
+            }
+            const auto lod_at = [&](float distance) {
+                std::uint32_t k = 0;
+                while (k + 1 < n && distance >= batch.lod_end_m.at(k)) {
+                    ++k;
+                }
+                return k;
+            };
+            const std::uint32_t first = lod_at(nearest / std::max(batch.data->max_scale, 1e-3f));
+            const std::uint32_t last = std::min(lod_at(farthest / std::max(batch.data->min_scale, 1e-3f)) + 1, n - 1);
+            const auto [found, added] =
+                template_of.try_emplace({batch.lods, batch.materials}, static_cast<std::uint32_t>(templates.size()));
+            if (added) {
+                for (std::uint32_t k = 0; k < n; ++k) {
+                    Impl::GpuMesh& mesh = *lods.at(k);
+                    if (used.insert(batch.lods.at(k)).second) {
+                        used_meshes.push_back(batch.lods.at(k));
+                    }
+                    InstanceRecord t = mesh.base;
+                    const std::vector<AssetId> own =
+                        !batch.materials.empty() ? batch.materials
+                                                 : (mesh.runtime ? mesh.runtime->materials : std::vector<AssetId>{});
+                    t.material_base = material_run(mesh.source->slot_count, own);
+                    for (std::uint32_t slot = 0; slot < mesh.source->slot_count; ++slot) {
+                        if ((materials[t.material_base + slot].flags & (alpha_mask | alpha_blend)) != 0) {
+                            t.flags |= instance_has_alpha;
+                        }
+                    }
+                    t.sway_height = mesh.sway_height;
+                    templates.push_back(t);
+                }
+            }
+            const std::uint32_t lod_template = found->second;
+            // Each instance writes two records (an LOD and, while it crosses over, the
+            // next): the lists must hold twice the largest of its LODs, in the opaque
+            // lists and (dithering) the alpha-tested ones.
+            std::array<std::uint32_t, draw_bucket_count> opaque{};
+            std::array<std::uint32_t, draw_bucket_count> masked{};
+            std::uint32_t tasks = 0;
+            for (std::uint32_t k = first; k <= last; ++k) {
+                const Impl::GpuMesh& mesh = *lods.at(k);
+                const InstanceRecord& t = templates.at(lod_template + k);
+                std::array<std::uint32_t, draw_bucket_count> o{};
+                std::array<std::uint32_t, draw_bucket_count> m{};
+                for (std::uint32_t slot = 0; slot < mesh.source->slot_count; ++slot) {
+                    const bool is_masked = (materials[t.material_base + slot].flags & (alpha_mask | alpha_blend)) != 0;
+                    for (std::uint32_t b = 0; b < draw_bucket_count; ++b) {
+                        (is_masked ? m : o).at(b) += mesh.slot_buckets[slot].at(b);
+                    }
+                }
+                for (std::uint32_t b = 0; b < draw_bucket_count; ++b) {
+                    opaque.at(b) = std::max(opaque.at(b), o.at(b));
+                    masked.at(b) = std::max(masked.at(b), m.at(b));
+                }
+                tasks = std::max(tasks, mesh.meshlet_count > 1 ? (mesh.meshlet_count + 63) / 64 : 0u);
+            }
+            const auto count = static_cast<std::uint32_t>(batch.data->instances.size());
+            for (std::uint32_t b = 0; b < draw_bucket_count; ++b) {
+                list_capacity.at(draw_list_of(false, 0) + b) += 2 * count * opaque.at(b);
+                list_capacity.at(draw_list_of(true, 0) + b) += 2 * count * (opaque.at(b) + masked.at(b));
+            }
+            task_count += 2 * count * tasks;
+
+            const rhi::BufferHandle data = s.batches.buffer(batch.data, frame.world.frame);
+            if (!data.is_valid()) {
+                continue;
+            }
+            BatchHeader h;
+            h.world = rows_of(batch.world);
+            math::mat4 previous = batch.world;
+            if (const auto before = s.batch_worlds.find(batch.key); same_space && before != s.batch_worlds.end()) {
+                previous = before->second;
+                previous[3] += math::vec4(shift, 0.0f);
+            }
+            batch_worlds[batch.key] = batch.world;
+            h.previous = rows_of(previous);
+            h.instances = s.device->descriptor(data);
+            h.count = count;
+            h.record_base = base_record + gpu_records;
+            h.first_group = static_cast<std::uint32_t>(group_batch.size());
+            h.lod_template = lod_template;
+            h.lod_first = first;
+            h.lod_last = last;
+            for (std::uint32_t k = 0; k < batch_max_lods; ++k) {
+                const float end = k + 1 < n ? batch.lod_end_m.at(k) : 1e30f;
+                if (k < 4) {
+                    h.lod_end_lo[static_cast<math::length_t>(k)] = end;
+                } else {
+                    h.lod_end_hi[static_cast<math::length_t>(k - 4)] = end;
+                }
+            }
+            h.visible_from = batch.visible_from_m;
+            h.visible_to = batch.visible_to_m;
+            h.band = std::clamp(batch.fade_band, 0.0f, 0.9f);
+            h.wind_response = batch.wind_response;
+            h.wind_reach = batch.wind_reach_m;
+            h.wind_phase = batch.wind_phase_s;
+            h.blend_m = batch.blend_m;
+            h.flags = batch.snap ? batch_snaps : 0u;
+            blends = blends || batch.blend_m > 0.0f;
+            snaps = snaps || batch.snap;
+            const auto index = static_cast<std::uint32_t>(headers.size());
+            headers.push_back(h);
+            group_batch.insert(group_batch.end(), (count + 63) / 64, index);
+            gpu_records += 2 * count;
+        }
+    }
+    s.batch_worlds = std::move(batch_worlds);
+    s.batch_space = frame.world.space;
+    s.has_batch_space = true;
+    s.batches.sweep(frame.world.frame);
+
+    if (instances.empty() && gpu_records == 0 && !backdrop) {
         return;
     }
     photo = photo && !instances.empty();  // the path tracer needs geometry for its
@@ -804,13 +1055,12 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
     // The GPU scene: last frame's records stay on the GPU; only changed ones are
     // uploaded (gpu_scene.hpp).
     const GraphResource instance_data =
-        s.gpu_scene->update(graph, *frame.uploads, instances, entities, frame.world.space);
+        s.gpu_scene->update(graph, *frame.uploads, instances, entities, frame.world.space, gpu_records);
     const rhi::BufferHandle material_buffer = s.upload(materials, sizeof(MaterialRecord), "scene materials");
     const rhi::BufferHandle light_buffer = s.upload(lights, sizeof(LightRecord), "scene lights");
     if (!instance_data.is_valid() || !material_buffer.is_valid() || !light_buffer.is_valid()) {
         return;
     }
-
     // Scene residency, declared once per frame: every mesh buffer and texture is one read-only group, so a pass that
     // reads the scene declares a handful of accesses instead of thousands (Bistro has about 3,000).
     std::vector<rhi::ResourceRef> mesh_refs;
@@ -843,6 +1093,86 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
         b.read(texture_data);
         b.read(light_data);
     };
+    // The batches' records, after the CPU's: written on the GPU before culling reads any.
+    if (gpu_records != 0) {
+        const rhi::BufferHandle header_buffer = s.upload(headers, sizeof(BatchHeader), "batch headers");
+        const rhi::BufferHandle group_buffer = s.upload(group_batch, sizeof(std::uint32_t), "batch groups");
+        const rhi::BufferHandle template_buffer = s.upload(templates, sizeof(InstanceRecord), "batch templates");
+        if (!header_buffer.is_valid() || !group_buffer.is_valid() || !template_buffer.is_valid()) {
+            return;
+        }
+        const GraphResource header_data = graph.import(header_buffer, "batch headers", rhi::ResourceState::shader_read);
+        const GraphResource group_data = graph.import(group_buffer, "batch groups", rhi::ResourceState::shader_read);
+        const GraphResource template_data =
+            graph.import(template_buffer, "batch templates", rhi::ResourceState::shader_read);
+        const GraphResource batch_data = graph.import_group(s.batches.resident(), "instance batches");
+        // The ground map for batches that snap (VCH-184): the ground draws near the camera seen from above, depth only.
+        BatchExpandParams params{.headers = s.device->descriptor(header_buffer),
+                                 .group_batch = s.device->descriptor(group_buffer),
+                                 .templates = s.device->descriptor(template_buffer),
+                                 .camera = math::vec4(view->position, 0.0f),
+                                 .wind = wind_now,
+                                 .wind_before = wind_then,
+                                 .group_count = static_cast<std::uint32_t>(group_batch.size())};
+        std::optional<GraphResource> ground_map;
+        if (snaps && !ground_draws.empty() && s.ground_pipeline.is_valid()) {
+            const math::vec3 up = math::normalize(view->up);
+            const math::vec3 e1 = math::normalize(
+                math::cross(std::abs(up.y) < 0.9f ? math::vec3(0.0f, 1.0f, 0.0f) : math::vec3(1.0f, 0.0f, 0.0f), up));
+            const math::vec3 e2 = math::cross(up, e1);
+            const math::vec3 center = view->position;
+            const float top = math::dot(center, up) + ground_above_m;
+            math::mat4 m(0.0f);  // column-major: m[column][row]
+            for (int c = 0; c < 3; ++c) {
+                m[c][0] = e1[c] / ground_half_m;
+                m[c][1] = e2[c] / ground_half_m;
+                m[c][2] = up[c] / ground_range_m;
+            }
+            m[3][0] = -math::dot(center, e1) / ground_half_m;
+            m[3][1] = -math::dot(center, e2) / ground_half_m;
+            m[3][2] = 1.0f - top / ground_range_m;
+            m[3][3] = 1.0f;
+            const GraphResource map =
+                graph.create_texture({ground_map_size, ground_map_size, rhi::Format::depth32_float,
+                                      rhi::TextureUsage::depth_target | rhi::TextureUsage::sampled, "ground map"});
+            graph.add_graphics_pass(
+                "ground map",
+                [&](PassBuilder& b) {
+                    b.depth_target(map, rhi::LoadOp::clear, 0.0f);
+                    read_meshes(b);
+                },
+                [m, instance_data, draws = ground_draws, pipeline = s.ground_pipeline](PassContext& ctx) {
+                    VisibilityParams p;
+                    p.view_projection = m;
+                    p.instances = ctx.device.descriptor(ctx.buffer(instance_data));
+                    ctx.cmd.set_pipeline(pipeline);
+                    for (const auto& [record, indices] : draws) {
+                        p.list_offset = record;
+                        ctx.cmd.set_parameters(p);
+                        ctx.cmd.draw(indices);
+                    }
+                });
+            ground_map = map;
+            params.ground_sampler = s.device->descriptor(s.linear_clamp);
+            params.ground_center = math::vec4(center, ground_half_m);
+            params.ground_up = math::vec4(up, top);
+            params.ground_e1 = math::vec4(e1, ground_range_m);
+            params.ground_e2 = math::vec4(e2, 1.0f);
+        }
+        s.batches.record(
+            graph, instance_data,
+            [=](PassBuilder& b) {
+                b.read(header_data);
+                b.read(group_data);
+                b.read(template_data);
+                b.read(batch_data);
+                if (ground_map) {
+                    b.read(*ground_map);
+                }
+            },
+            params, ground_map);
+    }
+
     // The sky (ADR 0038): its LUTs for this view. A lit scene without one is dark
     // wherever lights do not reach.
     const ResolvedSky& resolved_sky = frame.world.sky;
@@ -881,7 +1211,7 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
         RealtimeScene realtime{.read_meshes = read_meshes,
                                .read_geometry = read_geometry,
                                .instances = instance_data,
-                               .instance_count = static_cast<std::uint32_t>(instances.size()),
+                               .instance_count = static_cast<std::uint32_t>(instances.size()) + gpu_records,
                                .task_count = task_count,
                                .list_capacity = list_capacity,
                                .materials = material_buffer,
@@ -889,7 +1219,8 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
                                .light_count = static_cast<std::uint32_t>(lights.size()),
                                .sky = sky.frame,
                                .read_sky = sky.read,
-                               .still = still};
+                               .still = still,
+                               .blends = blends};
         if (clouds.active) {
             realtime.composite_sky = [&s, sky](RenderGraph& g, GraphResource image, GraphResource depth,
                                                std::optional<GraphResource> exposure) {

@@ -31,7 +31,8 @@ constexpr std::uint32_t alpha_blend = 1u << 5;
 constexpr std::uint32_t double_sided = 1u << 6;
 constexpr std::uint32_t emissive = 1u << 7;
 
-/// Mirrors InstanceRecord in shaders/veach/scene.slang: one per drawn mesh, kept in the GPU scene (gpu_scene.hpp).
+/// Mirrors InstanceRecord in shaders/veach/scene.slang (304 bytes): one per drawn mesh, kept in the GPU scene
+/// (gpu_scene.hpp).
 struct InstanceRecord {
     rhi::DescriptorHandle vertices;
     rhi::DescriptorHandle indices;
@@ -51,8 +52,15 @@ struct InstanceRecord {
     std::array<std::int16_t, 4> material_wraps{};  ///< MeshDraw::material_wraps (x, y, z; w unused)
     math::vec3 material_origin{0.0f};              ///< MeshDraw::material_origin (terrain materials, ADR 0098)
     float dissolve = 0.0f;                         ///< MeshDraw::dissolve (terrain LOD cross-fades)
+    rhi::DescriptorHandle deform;                  ///< RuntimeMesh::deform: per-vertex branch data (wind, VCH-181)
+    float sway_height = 0.0f;                      ///< object space; 0: rigid
+    float blend_m = 0.0f;                          ///< MeshDraw::blend_m (MeshBlend, VCH-177)
+    math::vec4 wind{0.0f};                         ///< object space m/s times the response; w: phase time (s)
+    math::vec4 wind_before{0.0f};                  ///< last frame's
 };
-static_assert(sizeof(InstanceRecord) == 256);
+static_assert(sizeof(InstanceRecord) == 304);
+static_assert(offsetof(InstanceRecord, deform) == 256);
+static_assert(offsetof(InstanceRecord, wind) == 272);
 static_assert(offsetof(InstanceRecord, material_origin) == 240);
 static_assert(offsetof(InstanceRecord, material_wraps) == 232);
 static_assert(offsetof(InstanceRecord, dissolve) == 252);
@@ -62,6 +70,8 @@ static_assert(offsetof(InstanceRecord, meshlets) == 176);
 static_assert(offsetof(InstanceRecord, sphere) == 208);
 static_assert(offsetof(InstanceRecord, meshlet_count) == 224);
 constexpr std::uint32_t instance_cone_culling = 1u << 1;  ///< InstanceRecord::flags: normal cones hold in render space
+constexpr std::uint32_t instance_has_deform = 1u << 2;    ///< InstanceRecord::flags: `deform` holds wind data
+constexpr std::uint32_t instance_ground = 1u << 3;        ///< InstanceRecord::flags: a ground draw (MeshDraw::ground)
 
 /// InstanceRecord::id for a draw's entity: 24 bits of a hash, never 0xFFFFFF (temporal AA's id of the sky, taa.slang).
 [[nodiscard]] constexpr std::uint32_t surface_id(std::uint64_t entity) {

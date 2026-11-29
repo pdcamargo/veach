@@ -124,3 +124,4 @@ VEACH_ERROR(nature_unknown_generator, "nature.unknown_generator",
             "A procedural model names a generator no one registered")
 VEACH_ERROR(nature_invalid_params, "nature.invalid_params",
             "A procedural model's parameters are malformed or out of range")
+VEACH_ERROR(scatter_unknown_body, "scatter.unknown_body", "A scatter call names a body that has no scatter")

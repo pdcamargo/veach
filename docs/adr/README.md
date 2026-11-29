@@ -134,3 +134,4 @@ An ADR records one decision: the context, what we chose, what it costs, and what
 | 0121 | [Volumetric clouds in a shell around the sky's planet, from the canonical weather; the aurora in the same march](0121-volumetric-clouds-and-aurora.md) | Accepted |
 | 0122 | [Terrain shows its rock beds and broken rock; canyon country is inland, its side canyons carved by multiple-flow erosion](0122-rock-beds-broken-rock-and-inland-canyon-country.md) | Accepted |
 | 0123 | [The clouds' look, round 2: weather wound by its systems, filtered far clouds, octave lighting, the aurora apart](0123-clouds-look-round-2.md) | Accepted |
+| 0124 | [The scatter is data placed canonically per cell and drawn in tiers; entities only on demand](0124-scatter-as-data-in-tiers.md) | Accepted |

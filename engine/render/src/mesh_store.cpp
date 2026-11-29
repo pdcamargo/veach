@@ -3,6 +3,7 @@
 #include <veach/core/profile.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <format>
 #include <limits>
@@ -74,6 +75,10 @@ Result<RuntimeMesh> build_runtime_mesh(MeshData data) {
                            "Check the mesher's inputs (a density gradient of zero?).");
         }
     }
+    if (!data.deform.empty() && data.deform.size() != data.vertices.size() * deform_per_vertex) {
+        return invalid(std::format("{} deform entries for {} vertices", data.deform.size(), data.vertices.size()),
+                       "Give deform_per_vertex (3) entries per vertex (render::deform_branch), or none.");
+    }
     if (!data.triangle_slots.empty() && data.triangle_slots.size() != triangles) {
         return invalid(std::format("{} triangle slots for {} triangles", data.triangle_slots.size(), triangles),
                        "Give one slot per triangle, or none for a single-material mesh.");
@@ -107,7 +112,16 @@ Result<RuntimeMesh> build_runtime_mesh(MeshData data) {
     }
     build_meshlets(mesh);
     out.materials = std::move(data.materials);
+    out.deform = std::move(data.deform);
+    out.sway_height = data.sway_height > 0.0f ? data.sway_height : std::max(mesh.bounds_max.y, 0.0f);
     return out;
+}
+
+math::vec4 deform_branch(const math::vec3& origin, float length, float phase, std::uint32_t kind) {
+    const auto centimeters = static_cast<std::uint32_t>(std::clamp(length * 100.0f + 0.5f, 0.0f, 65535.0f));
+    const auto turn = static_cast<std::uint32_t>(std::clamp(phase - std::floor(phase), 0.0f, 0.999f) * 256.0f);
+    const std::uint32_t packed = centimeters | (turn << 16) | (std::min(kind, 255u) << 24);
+    return {origin, std::bit_cast<float>(packed)};
 }
 
 AssetId MeshStore::next_id() {

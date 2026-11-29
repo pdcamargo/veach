@@ -9,7 +9,10 @@
 #include <veach/asset/asset_server.hpp>
 #include <veach/core/dmath.hpp>
 #include <veach/core/jobs.hpp>
+#include <veach/ecs/frames.hpp>
 #include <veach/physics/module.hpp>
+#include <veach/runtime/scatter.hpp>
+#include <veach/runtime/terrain.hpp>
 #include <veach/space/atmosphere.hpp>
 #include <veach/space/backdrop.hpp>
 #include <veach/space/biome_module.hpp>
@@ -17,6 +20,7 @@
 #include <veach/space/gen/address.hpp>
 #include <veach/space/ocean.hpp>
 #include <veach/space/orrery.hpp>
+#include <veach/space/scatter.hpp>
 #include <veach/space/sun.hpp>
 #include <veach/space/surface.hpp>
 
@@ -262,6 +266,12 @@ Result<> make_terrain(World& world, UniverseWorld& u, const RealizedBody& b, con
     u.terrains_[b.index] = terrain;
     if (auto* bodies = services(world).find<TerrainBodies>()) {
         bodies->add(u.fixed_frame(b.index), terrain, std::move(look));
+    }
+    // Its biomes' scatter sets on the same ground (VCH-159), where the app scatters.
+    if (auto* scatter = services(world).find<ScatterBodies>(); scatter != nullptr && planet) {
+        const bool palette = u.colors_ == SurfaceColors::palette ||
+                             (u.colors_ == SurfaceColors::automatic && planet->palette_by_default());
+        scatter->add(u.fixed_frame(b.index), std::make_shared<PlanetScatter>(planet, b.terrain_seed, palette));
     }
     return {};
 }
@@ -823,6 +833,38 @@ UniverseModule::UniverseModule(World& world) {
             World w = e.world();
             write_poses(w, *state, clock.tick);
         });
+
+    // The wind the scatter's plants bend in (VCH-181): the canonical weather's mean wind near the ground at the first
+    // viewer, in each scattered body's frame. Visual: nothing simulated reads it from here.
+    auto viewers = world.query_builder<const FrameTransform>().with<TerrainViewer>().build();
+    world.system("ScatterWind").kind<phase::PreExtract>().immediate().run([state, viewers](Iter& it) {
+        World w = it.world();
+        auto* scatter = services(w).find<ScatterBodies>();
+        if (!state->ready() || scatter == nullptr) {
+            return;
+        }
+        for (const RealizedBody& b : state->system().bodies) {
+            const Entity frame = state->fixed_frame(b.index);
+            if (!frame.is_valid() || !scatter->bodies().contains(frame.id())) {
+                continue;
+            }
+            std::optional<math::dvec3> at;
+            viewers.each([&](Entity, const FrameTransform& pose) {
+                if (at) {
+                    return;
+                }
+                const Entity from = pose.frame != 0 ? w.entity(pose.frame) : Entity{};
+                if (Result<FramePose> p = frame_pose(w, from, frame)) {
+                    at = p->point(pose.translation);
+                }
+            });
+            const auto field = state->wind(b.index);
+            Scatter settings = frame.try_get<Scatter>() ? *frame.try_get<Scatter>() : Scatter{};
+            const math::dvec3 wind = at && field ? field->wind_at(*at, state->tick()) : math::dvec3(0.0);
+            settings.wind = math::vec3(wind);
+            frame.set(settings);
+        }
+    });
 
     // A steady wind over home's sea in place of the weather's: a changed WindStub turns the waves to it.
     world.observer<const WindStub>("WindStubSet").event(OnSet).each([state](Entity, const WindStub& stub) {

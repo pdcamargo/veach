@@ -10,6 +10,7 @@ veach_add_engine_library(runtime
         src/particles.cpp
         src/physics_tools.cpp
         src/replay.cpp
+        src/scatter.cpp
         src/terrain.cpp
         src/terrain_layers.cpp
         src/terrain_surface.cpp

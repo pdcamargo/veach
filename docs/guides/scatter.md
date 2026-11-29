@@ -1,0 +1,78 @@
+# Scatter: forests, meadows, rocks and flora on a body
+
+How a body grows its vegetation and rocks from biome data, how they are drawn from eye height to orbit, and how to
+steer them. Decision: [ADR 0124](../adr/0124-scatter-as-data-in-tiers.md); spec: [scatter](../specs/scatter/spec.md);
+the models themselves: [procedural nature](procedural-nature.md); screenshots: [findings](../research/spikes/scatter/README.md).
+
+## In an app
+
+```cpp
+engine.import<veach::NatureModule>();
+engine.import<veach::ScatterModule>();
+engine.import<veach::space::UniverseModule>();  // adds a PlanetScatter for every terrain body it builds
+```
+
+```cmake
+veach_add_terrain_material(my-game-lib)
+veach_add_nature_materials(my-game-lib)
+```
+
+The scatter streams around `TerrainViewer` entities. The slice and the planet lab do this; try
+`apps/planet-lab/scripts/planet_lab_scatter.luau` (a meadow at a forest's edge) and `planet_lab_scatter_alien.luau`.
+
+## Scatter sets (biome data)
+
+A biome's `scatter` array (see [biomes](biomes.md)) lists sets; each is a layer:
+
+| Key | What |
+|---|---|
+| `density` | instances per m² where the rules and the clusters give 1 |
+| `spacing_m` | slot grid: about the closest two come (a crown's radius for trees) |
+| `cluster` | `{wavelength_m, cover, edge, floor}`: forests and clearings, scree fields; `floor` keeps a share outside |
+| `colors` | `any`, `scanned` (Earth-like bodies) or `palette` (alien-colored bodies grow it instead) |
+| `rules` | surface-slot rules (slope, altitude, temperature, moisture); times the biome's weight. Nothing grows below the sea. |
+| `cover`, `patch_m` | ground cover: dense clumps near the viewer only, items in drifts `patch_m` wide |
+| `items` | what grows, below |
+
+Items: `preset` and/or `generator` with `params` (a [procedural model](procedural-nature.md)), or `model` (handmade:
+placed, not drawn yet); `weight`; `size_m` (the model's largest extent is scaled into it); `variants` (seeds a planet
+shares); `align` (0 upright, 1 along the ground); `sink_m`; `collides`, `harvestable`; `wind` (sway response: 1 a tree,
+2-3 grass, 0 rocks); `blend_m` (MeshBlend seam width at its base); `draw_m` (small things: drawn out to here).
+
+Species differ per planet: an item's seed is `hash(body seed, set, item)`, variant k draws seed + k.
+
+## Tiers
+
+Set on the body's frame entity (`Scatter`, Scriptable; the toolbox writes its `wind` each frame from the weather):
+
+| Field | Default | What |
+|---|---|---|
+| `near_m` | 150 | fine LODs, swaying in the wind |
+| `mid_m` | 1500 | coarse LODs, still; LODs and the window dither in and out |
+| `far_m` | 5000 | each 256 m region's canopy as one merged mesh of crowns; past it, the terrain's color |
+| `cover_m` | 110 | ground cover placed and drawn out to here, thinning in three tiers |
+| `promote_m` | 30 | `collides` instances become entities with colliders |
+| `density`, `lod_scale`, `sway`, `cells_per_frame` | 1, 1, 1, 32 | look and budget knobs |
+
+`ScatterReadout` on the same entity reports cells, pending cells, instances, models, batches, far regions, promoted
+entities and edits. Over MCP: `get_component universe::system::b1::fixed ScatterReadout`.
+
+## Harvesting
+
+A promoted instance (a tree near the player) is an entity with a `ScatterPromoted` (its id, layer, item, whether
+harvestable) and a static collider. Add `ScatterHarvest` to remove it for good: a canonical edit in the body's journal
+(`ScatterBodies::journal`, `journal_hash`), respected by every tier and by every later placement of the cell. From C++:
+`ScatterBodies::remove_instance(frame, id, tick)`; `near(frame, point, radius)` lists instances for gameplay.
+
+## Looks on any entity
+
+- `Sway { response }`: bends in the scene's wind (procedural plants branch by branch, other meshes by height).
+- `MeshBlend { width_m }`: soft seams where it meets the terrain or another blending surface.
+- `ContactShadows { enabled, length_m, thickness_m, intensity }` on a camera: short shadows the cascades miss. On by
+  default; `VEACH_DISABLE_CONTACT_SHADOWS=1` and `VEACH_DISABLE_MESH_BLEND=1` turn the passes off for A/B shots.
+
+## In C++ without the toolbox
+
+Implement `ScatterSource` (`radius_m`, `seed`, `layers`, and the canonical sampler: `radii` along directions,
+`weights` per layer at points) and `ScatterBodies::add(frame, source)`. `veach::nature::place`, `place_cover` and
+`place_canopy` are pure functions a server can run.

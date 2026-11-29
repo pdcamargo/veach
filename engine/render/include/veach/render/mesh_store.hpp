@@ -33,12 +33,27 @@ struct MeshData {
     std::vector<std::uint32_t> indices;         ///< 3 per triangle, each < vertices.size()
     std::vector<std::uint32_t> triangle_slots;  ///< 1 per triangle; empty = every triangle in slot 0
     std::vector<AssetId> materials;  ///< per slot: a MeshStore or glTF material; missing slots draw the default
+    /// Optional wind data (VCH-181): deform_per_vertex float4s per vertex, the branches the vertex bends with
+    /// (render::deform_branch packs them; shaders/veach/scene.slang's sway_position reads them). Empty: a draw that
+    /// sways bends as a whole, by height.
+    std::vector<math::vec4> deform;
+    /// The height (object space) a swaying draw's bend grows with; 0: the mesh's bounds' top.
+    float sway_height = 0.0f;
 };
+
+/// float4s of RuntimeMesh::deform per vertex: the vertex's branch chain from the first level down, at most three.
+inline constexpr std::size_t deform_per_vertex = 3;
+
+/// One entry of MeshData::deform: a branch's origin (object space), length (m, up to 655 m), phase (0..1) and kind
+/// (1 to 3: a branch of that level; 4: a leaf, which flutters). A zero entry is no branch.
+[[nodiscard]] math::vec4 deform_branch(const math::vec3& origin, float length, float phase, std::uint32_t kind);
 
 /// A submitted mesh as the renderer reads it. Immutable: an update makes a new one.
 struct RuntimeMesh {
     MeshAsset mesh;  ///< triangles grouped by slot (stable), bounds, meshlets
     std::vector<AssetId> materials;
+    std::vector<math::vec4> deform;  ///< MeshData::deform: deform_per_vertex per vertex, or empty
+    float sway_height = 0.0f;        ///< MeshData::sway_height, or the bounds' top
 };
 
 /// Everything in the store at one moment. Extraction copies the pointer into RenderWorld::runtime_assets.

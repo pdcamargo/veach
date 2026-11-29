@@ -20,6 +20,7 @@ add_library(veach_space STATIC
     src/orrery.cpp
     src/presets.cpp
     src/realization.cpp   # VCH-115: the realization layer (ADR 0049, 0088)
+    src/scatter.cpp       # VCH-159: biome scatter sets as the engine's scatter layers
     src/sun.cpp
     src/surface.cpp       # VCH-130: terrain materials per body (biomes, climate, palettes)
     src/terrain.cpp       # VCH-115: terrain fields per body

@@ -47,6 +47,7 @@ add_executable(veach-tests
     slice_tests.cpp  # VCH-115: the first slice, end to end (links the slice app's module)
     mcp_tools_tests.cpp
     nature_tests.cpp  # VCH-152: procedural plants, rocks and grass
+    scatter_tests.cpp  # VCH-159: scatter placement, cover, canopies, harvest edits
     space_tests.cpp
     transform_tests.cpp
     voxel_tests.cpp

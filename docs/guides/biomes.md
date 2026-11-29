@@ -62,7 +62,7 @@ over the built-ins).
   ],
   "scatter": [
     { "id": "trees", "density": 0.01, "rules": [{ "slope": { "below": [0.1, 0.2] }, "depth": "surface" }],
-      "items": [{ "generator": "space:tree@1", "params": { "branching": 4, "leaf": "needle" }, "size_m": [30, 80], "collides": true },
+      "items": [{ "preset": "veach:spruce", "params": { "height_m": 40 }, "size_m": [30, 80], "collides": true },
                 { "model": "models/stump.glb", "weight": 0.1 }] }
   ]
 }
@@ -84,8 +84,10 @@ over the built-ins).
   altitude (fraction of the relief), slope, depth (`"surface"` is untouched ground), temperature and moisture, and a
   palette color (vegetation, rock, sand, soil, snow, ice, salt, lava, regolith) for palette planets. A role used by
   several biomes is one slot; a planet type's biomes may use at most six roles (VCH-146).
-- **Scatter sets** are declared now and placed by the scatter engine later (VCH-159): handmade models or procedural
-  generators with parameters (VCH-152), cached on disk per galaxy (VCH-153).
+- **Scatter sets** grow trees, bushes, rocks, flora and grass carpets on the ground by the same rules (VCH-159,
+  [ADR 0124](../adr/0124-scatter-as-data-in-tiers.md)): procedural models (a nature `preset` and/or `generator` with
+  `params`) or handmade ones, with clusters (forests and clearings), `colors` (alien flora on palette bodies) and
+  `cover` (grass carpets). Every key: [scatter](scatter.md).
 
 ## Features
 

@@ -166,6 +166,12 @@ export type Clouds = {
 	evolution: number,
 	quality: number,
 }
+export type ContactShadows = {
+	enabled: boolean,
+	length_m: number,
+	thickness_m: number,
+	intensity: number,
+}
 export type DarkAdaptationMode = "limited" | "full"
 export type DarkAdaptation = {
 	mode: DarkAdaptationMode,
@@ -191,6 +197,9 @@ export type FrameSpin = {
 	tilt: dquat,
 	rate: number,
 	phase: number,
+}
+export type MeshBlend = {
+	width_m: number,
 }
 export type OceanBody = {
 	radius: number,
@@ -395,6 +404,9 @@ export type SunShadows = {
 	cascades: number,
 	resolution: number,
 }
+export type Sway = {
+	response: number,
+}
 export type TerrainDescent = {
 	scale: number,
 	start_altitude: number,
@@ -493,9 +505,11 @@ export type Veach = {
 		read Camera: Component<Camera>,
 		read CelestialBody: Component<CelestialBody>,
 		read Clouds: Component<Clouds>,
+		read ContactShadows: Component<ContactShadows>,
 		read DarkAdaptation: Component<DarkAdaptation>,
 		read DirectionalLight: Component<DirectionalLight>,
 		read FrameSpin: Component<FrameSpin>,
+		read MeshBlend: Component<MeshBlend>,
 		read OceanBody: Component<OceanBody>,
 		read OceanLook: Component<OceanLook>,
 		read Orrery: Component<Orrery>,
@@ -523,6 +537,7 @@ export type Veach = {
 		read SpotLight: Component<SpotLight>,
 		read SunObserver: Component<SunObserver>,
 		read SunShadows: Component<SunShadows>,
+		read Sway: Component<Sway>,
 		read TerrainDescent: Component<TerrainDescent>,
 		read TerrainDescentState: Component<TerrainDescentState>,
 		read TerrainMaterialsDemo: Component<TerrainMaterialsDemo>,

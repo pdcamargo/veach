@@ -6,6 +6,7 @@ veach_add_engine_library(render
         src/bloom.cpp
         src/clouds.cpp
         src/gpu_scene.cpp
+        src/instance_batches.cpp
         src/mesh_store.cpp
         src/ocean.cpp
         src/particles.cpp
@@ -36,7 +37,7 @@ veach_add_shader(veach_render shaders/path_tracer.slang ENTRIES trace_pixels:com
 # HiZ pyramid and the classification run no material code.
 veach_add_shader(veach_render shaders/realtime_visibility.slang
     ENTRIES vis_vs:vertex vis_fs:fragment vis_fs_masked:fragment
-            shadow_vs:vertex shadow_vs_opaque:vertex shadow_fs:fragment shadow_fs_masked:fragment
+            shadow_vs:vertex shadow_vs_opaque:vertex shadow_fs:fragment shadow_fs_masked:fragment ground_vs:vertex
     INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/shaders/default_materials")
 veach_shade_bins("${CMAKE_CURRENT_BINARY_DIR}/generated" 1 _shade_entries)
 veach_add_shader(veach_render "${CMAKE_CURRENT_BINARY_DIR}/generated/realtime_shade_bins.slang"
@@ -45,7 +46,15 @@ veach_add_shader(veach_render shaders/gpu_cull.slang
     ENTRIES cull_reset:compute cull_instances:compute cull_meshlets:compute cull_recheck_meshlets:compute
             cull_args:compute
     INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/shaders/default_materials")
+# Instance batches: the scatter's instances to GPU-scene records every frame (instance_batches.cpp, VCH-159).
+veach_add_shader(veach_render shaders/instance_batches.slang ENTRIES batch_expand:compute
+    INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/shaders/default_materials")
 veach_add_shader(veach_render shaders/hiz.slang ENTRIES hiz_reduce:compute)
+# Screen-space contact shadows toward the main sun (VCH-178, realtime_renderer.cpp).
+veach_add_shader(veach_render shaders/contact_shadows.slang ENTRIES contact_trace:compute)
+# Mesh blending: soft seams where blending surfaces meet (VCH-177, realtime_renderer.cpp).
+veach_add_shader(veach_render shaders/mesh_blend.slang ENTRIES mesh_blend:compute mesh_blend_apply:compute
+    INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/shaders/default_materials")
 veach_add_shader(veach_render shaders/shadow_pyramids.slang
     ENTRIES receivers_clear:compute receivers_mark:compute pyramid_reduce:compute occluders_build:compute)
 # GTAO and its blur (ADR 0096, ambient_occlusion.cpp).

@@ -137,6 +137,32 @@ struct AmbientOcclusion {
         200.0f;  ///< meters from the camera where the large-scale occlusion has faded out; 0 turns it off
 };
 
+/// On a drawn entity (a rock, a trunk, a prop): a soft seam where it meets another blending surface at nearly the same
+/// depth (the terrain, another rock) instead of a hard intersection line (VCH-177, MeshBlend-like). The real-time
+/// renderer mixes the two surfaces' shading across a noise-broken band `width_m` wide; the narrower of two widths wins.
+/// The terrain always blends. Visual only. Scriptable.
+struct MeshBlend {
+    float width_m = 0.35f;  ///< meters; 0 keeps a hard seam
+};
+
+/// On a drawn entity: how much the frame's wind bends it (VCH-181): 0 rigid, 1 a tree, 2 to 4 grass. Procedural plants
+/// bend branch by branch (their branch hierarchy, ADR 0117), other meshes as a whole by height. Visual only (colliders
+/// never move). Scriptable.
+struct Sway {
+    float response = 1.0f;
+};
+
+/// On a camera entity: screen-space contact shadows (VCH-178), a short march toward each shadowing sun through the
+/// depth buffer for what the shadow cascades are too coarse to show (grass blades, pebbles, a boot on the ground,
+/// crevices, far terrain whose cascade texels are meters wide), multiplied into the sun's shadow. On by default.
+/// Visual only. Scriptable.
+struct ContactShadows {
+    bool enabled = true;
+    float length_m = 0.6f;      ///< how far toward the sun the march looks, meters (scaled up with distance)
+    float thickness_m = 0.25f;  ///< how thick a depth-buffer occluder is assumed to be
+    float intensity = 1.0f;     ///< 0..1: how dark a contact shadow gets
+};
+
 /// On a camera entity: the real-time renderer's bloom (docs/specs/bloom/spec.md), the glare of a lens or an eye: a
 /// share of every pixel's light spread around it, wider the brighter, so a cave's opening, the sun's disk, glints and a
 /// lit limb read as light instead of flat white. Threshold-free and energy-conserving: what the glow spreads it takes

@@ -484,6 +484,8 @@ PlanetLabModule::PlanetLabModule(veach::World& world) {
 void import_modules(veach::Engine& engine) {
     engine.import<veach::PhysicsModule>();          // UniverseModule's gravity hook
     engine.import<veach::TerrainModule>();          // the planet's voxel terrain, streamed and drawn
+    engine.import<veach::NatureModule>();           // procedural plants and rocks (ADR 0117)
+    engine.import<veach::ScatterModule>();          // biomes' scatter sets on the ground (VCH-159)
     engine.import<veach::space::UniverseModule>();  // the realized universe, its biomes and the planet MCP tools
     engine.import<veach::space::SpaceMcpModule>();  // orrery_state and generate_system
     engine.import<PlanetLabModule>();

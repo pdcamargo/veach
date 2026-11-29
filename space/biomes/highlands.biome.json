@@ -14,5 +14,40 @@
       "rock": 0.8,
       "rules": [{ "altitude": { "above": [0.12, 0.28] }, "slope": { "below": [0.22, 0.32] }, "depth": "surface", "strength": 1.3 }]
     }
+  ],
+  "scatter": [
+    {
+      "id": "pines",
+      "colors": "scanned",
+      "density": 0.01,
+      "spacing_m": 5,
+      "cluster": {"wavelength_m": 380, "cover": 0.45, "edge": 0.12, "floor": 0.05},
+      "rules": [{"slope": {"below": [0.1, 0.2]}, "depth": "surface", "temperature": {"above": [-1, 3]}}],
+      "items": [
+        {"preset": "veach:spruce", "weight": 1, "size_m": [9, 18], "variants": 4, "sink_m": 0.1, "collides": true, "harvestable": true, "wind": 0.8, "blend_m": 0.2}
+      ]
+    },
+    {
+      "id": "scree",
+      "density": 0.012,
+      "spacing_m": 3,
+      "cluster": {"wavelength_m": 200, "cover": 0.45, "edge": 0.15, "floor": 0.2},
+      "rules": [{"depth": "surface"}],
+      "items": [
+        {"preset": "veach:boulder", "weight": 1, "size_m": [1.0, 4.5], "variants": 3, "align": 0.7, "sink_m": 0.4, "collides": true, "wind": 0, "blend_m": 0.3},
+        {"preset": "veach:chipped", "weight": 2, "size_m": [0.5, 2.2], "variants": 3, "align": 0.8, "sink_m": 0.15, "collides": true, "wind": 0, "blend_m": 0.2}
+      ]
+    },
+    {
+      "id": "alien_crystals",
+      "colors": "palette",
+      "density": 0.004,
+      "spacing_m": 5,
+      "cluster": {"wavelength_m": 300, "cover": 0.35, "edge": 0.12, "floor": 0.05},
+      "rules": [{"depth": "surface"}],
+      "items": [
+        {"preset": "veach:alien_crystal", "weight": 1, "size_m": [1.5, 5.0], "variants": 3, "align": 0.6, "sink_m": 0.3, "collides": true, "wind": 0, "blend_m": 0.2}
+      ]
+    }
   ]
 }

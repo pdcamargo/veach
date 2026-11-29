@@ -97,10 +97,11 @@ struct alignas(16) ShadeParams {
     std::uint32_t light_count = 0;
     std::uint32_t flags = 0;  ///< shade_auto_exposure, shade_no_fp16_clamp
     std::uint32_t tile_capacity = 0;
-    std::uint32_t pad0 = 0;
+    std::uint32_t contact_light = 0;          ///< with shade_contact_shadows
     rhi::DescriptorHandle shadows;            ///< ShadowFrame (shadows.hpp)
     rhi::DescriptorHandle ambient_occlusion;  ///< with shade_ambient_occlusion (ambient_occlusion.hpp)
     rhi::DescriptorHandle sky_occlusion;      ///< SkyOcclusionFrame, with shade_sky_occlusion (sky_occlusion.hpp)
+    rhi::DescriptorHandle contact_shadows;    ///< with shade_contact_shadows (contact_shadows.slang)
 };
 static_assert(rhi::parameters_match<ShadeParams>(
     veach_render_shaders::layout::realtime_shade_bins,
@@ -109,8 +110,52 @@ static_assert(rhi::parameters_match<ShadeParams>(
      VEACH_PARAM(ShadeParams, materials), VEACH_PARAM(ShadeParams, lights), VEACH_PARAM(ShadeParams, sky),
      VEACH_PARAM(ShadeParams, exposure_state), VEACH_PARAM(ShadeParams, bin_tiles), VEACH_PARAM(ShadeParams, size),
      VEACH_PARAM(ShadeParams, light_count), VEACH_PARAM(ShadeParams, flags), VEACH_PARAM(ShadeParams, tile_capacity),
-     VEACH_PARAM(ShadeParams, pad0), VEACH_PARAM(ShadeParams, shadows), VEACH_PARAM(ShadeParams, ambient_occlusion),
-     VEACH_PARAM(ShadeParams, sky_occlusion)}));
+     VEACH_PARAM(ShadeParams, contact_light), VEACH_PARAM(ShadeParams, shadows),
+     VEACH_PARAM(ShadeParams, ambient_occlusion), VEACH_PARAM(ShadeParams, sky_occlusion),
+     VEACH_PARAM(ShadeParams, contact_shadows)}));
+
+/// Mirrors ContactParams in shaders/contact_shadows.slang (VCH-178).
+struct alignas(16) ContactParams {
+    math::mat4 view_projection{1.0f};
+    math::mat4 inverse_view_projection{1.0f};
+    math::vec4 light{0.0f};     ///< toward the sun; w: the march's length (m)
+    math::vec4 settings{0.0f};  ///< thickness, intensity, near plane, growth per meter
+    math::vec4 camera{0.0f};
+    rhi::DescriptorHandle depth;
+    rhi::DescriptorHandle target;
+    std::array<std::uint32_t, 2> size{};
+    std::uint32_t frame = 0;
+    std::uint32_t pad0 = 0;
+};
+static_assert(rhi::parameters_match<ContactParams>(
+    veach_render_shaders::layout::contact_shadows,
+    {VEACH_PARAM(ContactParams, view_projection), VEACH_PARAM(ContactParams, inverse_view_projection),
+     VEACH_PARAM(ContactParams, light), VEACH_PARAM(ContactParams, settings), VEACH_PARAM(ContactParams, camera),
+     VEACH_PARAM(ContactParams, depth), VEACH_PARAM(ContactParams, target), VEACH_PARAM(ContactParams, size),
+     VEACH_PARAM(ContactParams, frame), VEACH_PARAM(ContactParams, pad0)}));
+constexpr std::uint32_t shade_contact_shadows = 64u;
+
+/// Mirrors MeshBlendParams in shaders/mesh_blend.slang (VCH-177).
+struct alignas(16) MeshBlendParams {
+    math::mat4 inverse_view_projection{1.0f};
+    math::vec4 camera{0.0f};  ///< xyz; w: pixels per radian
+    rhi::DescriptorHandle visibility;
+    rhi::DescriptorHandle depth;
+    rhi::DescriptorHandle radiance;
+    rhi::DescriptorHandle blended;
+    rhi::DescriptorHandle target;
+    rhi::DescriptorHandle instances;
+    std::array<std::uint32_t, 2> size{};
+    std::uint32_t frame = 0;
+    std::uint32_t pad0 = 0;
+};
+static_assert(rhi::parameters_match<MeshBlendParams>(
+    veach_render_shaders::layout::mesh_blend,
+    {VEACH_PARAM(MeshBlendParams, inverse_view_projection), VEACH_PARAM(MeshBlendParams, camera),
+     VEACH_PARAM(MeshBlendParams, visibility), VEACH_PARAM(MeshBlendParams, depth),
+     VEACH_PARAM(MeshBlendParams, radiance), VEACH_PARAM(MeshBlendParams, blended),
+     VEACH_PARAM(MeshBlendParams, target), VEACH_PARAM(MeshBlendParams, instances), VEACH_PARAM(MeshBlendParams, size),
+     VEACH_PARAM(MeshBlendParams, frame), VEACH_PARAM(MeshBlendParams, pad0)}));
 constexpr std::uint32_t shade_auto_exposure = 1u;
 constexpr std::uint32_t shade_no_fp16_clamp = 2u;
 constexpr std::uint32_t shade_ambient_occlusion = 4u;
@@ -274,6 +319,9 @@ struct RealtimeRenderer::Impl {
     rhi::PipelineHandle cull_recheck;
     rhi::PipelineHandle cull_args;
     rhi::PipelineHandle hiz_reduce;
+    rhi::PipelineHandle contact_trace;  ///< VCH-178
+    rhi::PipelineHandle mesh_blend;     ///< VCH-177
+    rhi::PipelineHandle mesh_blend_apply;
     rhi::PipelineHandle visibility_opaque;
     rhi::PipelineHandle visibility_masked;
     rhi::PipelineHandle classify;
@@ -395,10 +443,10 @@ struct RealtimeRenderer::Impl {
             device->destroy(linear_clamp);
         }
         std::vector<rhi::PipelineHandle*> pipelines{
-            &cull_reset,         &cull_instances,    &cull_meshlets,    &cull_recheck,
-            &cull_args,          &hiz_reduce,        &classify,         &classify_args,
-            &visibility_opaque,  &visibility_masked, &display_pipeline, &backdrop_pipeline,
-            &histogram_pipeline, &resolve_pipeline,  &taa_pipeline,     &taa_sharpen_pipeline};
+            &cull_reset,         &cull_instances,    &cull_meshlets,     &cull_recheck,        &cull_args,
+            &hiz_reduce,         &classify,          &classify_args,     &contact_trace,       &mesh_blend,
+            &mesh_blend_apply,   &visibility_opaque, &visibility_masked, &display_pipeline,    &backdrop_pipeline,
+            &histogram_pipeline, &resolve_pipeline,  &taa_pipeline,      &taa_sharpen_pipeline};
         for (rhi::PipelineHandle& p : shade) {
             pipelines.push_back(&p);
         }
@@ -628,6 +676,17 @@ Result<> RealtimeRenderer::prepare(rhi::Device& device, const SceneShaders& shad
         }
     }
     if (auto made = compute(veach_render_shaders::hiz(), "hiz_reduce", {8, 8, 1}, s.hiz_reduce); !made) {
+        return made;
+    }
+    if (auto made = compute(veach_render_shaders::contact_shadows(), "contact_trace", {8, 8, 1}, s.contact_trace);
+        !made) {
+        return made;
+    }
+    if (auto made = compute(veach_render_shaders::mesh_blend(), "mesh_blend", {8, 8, 1}, s.mesh_blend); !made) {
+        return made;
+    }
+    if (auto made = compute(veach_render_shaders::mesh_blend(), "mesh_blend_apply", {8, 8, 1}, s.mesh_blend_apply);
+        !made) {
         return made;
     }
     if (auto made = compute(veach_render_shaders::classify(), "classify", {8, 8, 1}, s.classify); !made) {
@@ -1083,6 +1142,48 @@ void RealtimeRenderer::record(RenderGraph& graph, const FrameContext& frame, con
     const SkyOcclusionRenderer::Output sky_occlusion = s.sky_occlusion.record(
         graph, frame, view, scene, depth, visibility, inverse_jittered, shadow_maps, width, height);
 
+    // ---- contact shadows (VCH-178): a short march toward the main sun through the final depth.
+    std::optional<GraphResource> contact;
+    std::uint32_t contact_light = 0;
+    const ContactShadows& contact_settings = view.contact_shadows;
+    if (contact_settings.enabled && contact_settings.intensity > 0.0f && contact_settings.length_m > 0.0f &&
+        !env_is_one("VEACH_DISABLE_CONTACT_SHADOWS")) {
+        // The first directional light is the sun the shadow maps follow (shadows.cpp): the one contact shadows trace.
+        const auto& lights = frame.world.lights;
+        const auto sun =
+            std::ranges::find_if(lights, [](const RenderLight& l) { return l.kind == LightKind::directional; });
+        if (sun != lights.end()) {
+            contact_light = static_cast<std::uint32_t>(sun - lights.begin());
+            const GraphResource target =
+                graph.create_texture({width, height, rhi::Format::r16_float,
+                                      rhi::TextureUsage::storage | rhi::TextureUsage::sampled, "contact shadows"});
+            ContactParams params{
+                .view_projection = jittered,
+                .inverse_view_projection = inverse_jittered,
+                .light = math::vec4(-math::normalize(sun->direction), contact_settings.length_m),
+                .settings = math::vec4(contact_settings.thickness_m, std::clamp(contact_settings.intensity, 0.0f, 1.0f),
+                                       view.near_plane, 0.02f),
+                .camera = math::vec4(view.position, 0.0f),
+                .size = {width, height},
+                // The march's start jitters per frame only when temporal AA averages it; otherwise a fixed pattern.
+                .frame = view.temporal_aa ? static_cast<std::uint32_t>(s.device->current_frame().index) : 0u};
+            graph.add_compute_pass(
+                "contact shadows",
+                [&](PassBuilder& b) {
+                    b.read(depth);
+                    b.write(target);
+                },
+                [params, depth, target, pipeline = s.contact_trace](PassContext& ctx) mutable {
+                    params.depth = ctx.device.descriptor(ctx.texture(depth));
+                    params.target = ctx.device.descriptor(ctx.texture(target), rhi::View::storage);
+                    ctx.cmd.set_pipeline(pipeline);
+                    ctx.cmd.set_parameters(params);
+                    ctx.cmd.dispatch((params.size[0] + 7) / 8, (params.size[1] + 7) / 8);
+                });
+            contact = target;
+        }
+    }
+
     // ---- shade, a dispatch per bin: lights, the sky's ambient light, emission, the sky and aerial perspective.
     ShadeParams shade{.inverse_view_projection = inverse_jittered,  // the rays of the pixels the visibility pass drew
                       .camera_position = math::vec4(view.position, view.exposure),
@@ -1099,6 +1200,10 @@ void RealtimeRenderer::record(RenderGraph& graph, const FrameContext& frame, con
     }
     if (sky_occlusion.active) {
         shade.flags |= shade_sky_occlusion;
+    }
+    if (contact) {
+        shade.flags |= shade_contact_shadows;
+        shade.contact_light = contact_light;
     }
     // A debugging view: VEACH_SHOW_SKY_OCCLUSION=1 draws the ambient light on white surfaces.
     shade.flags |= env_is_one("VEACH_SHOW_SKY_OCCLUSION") ? shade_show_sky_occlusion : 0u;
@@ -1122,6 +1227,9 @@ void RealtimeRenderer::record(RenderGraph& graph, const FrameContext& frame, con
             if (occlusion) {
                 b.read(*occlusion);
             }
+            if (contact) {
+                b.read(*contact);
+            }
             if (sky_occlusion.active) {
                 for (const GraphResource t : sky_occlusion.textures) {
                     b.read(t);
@@ -1131,7 +1239,10 @@ void RealtimeRenderer::record(RenderGraph& graph, const FrameContext& frame, con
         },
         [shade, pipelines = s.shade, shadow_frame = shadow_maps.frame, sky_frame = sky_occlusion.frame, visibility,
          radiance, bin_tiles, bin_args, instances = scene.instances, materials = scene.materials, lights = scene.lights,
-         sky = scene.sky, exposure = exposure_state, occlusion](PassContext& ctx) mutable {
+         sky = scene.sky, exposure = exposure_state, occlusion, contact](PassContext& ctx) mutable {
+            if (contact) {
+                shade.contact_shadows = ctx.device.descriptor(ctx.texture(*contact));
+            }
             if (exposure) {
                 shade.exposure_state = ctx.device.descriptor(ctx.buffer(*exposure));
             }
@@ -1154,6 +1265,52 @@ void RealtimeRenderer::record(RenderGraph& graph, const FrameContext& frame, con
                 ctx.cmd.dispatch_indirect(ctx.buffer(bin_args), bin * dispatch_record);
             }
         });
+
+    // ---- mesh blending (VCH-177): soft seams between blending surfaces, on the shaded image before the transparent
+    // stage and temporal AA (which smooths the noise-broken band).
+    if (scene.blends && !env_is_one("VEACH_DISABLE_MESH_BLEND")) {
+        const GraphResource blended =
+            graph.create_texture({width, height, rhi::Format::rgba16_float,
+                                  rhi::TextureUsage::storage | rhi::TextureUsage::sampled, "mesh blend"});
+        MeshBlendParams params{
+            .inverse_view_projection = inverse_jittered,
+            .camera = math::vec4(view.position, 0.5f * static_cast<float>(height) * view.projection[1][1]),
+            .size = {width, height},
+            .frame = static_cast<std::uint32_t>(s.device->current_frame().index)};
+        graph.add_compute_pass(
+            "mesh blend",
+            [&](PassBuilder& b) {
+                scene.read_meshes(b);
+                b.read(visibility);
+                b.read(depth);
+                b.read(radiance);
+                b.write(blended);
+            },
+            [params, visibility, depth, radiance, blended, instances = scene.instances,
+             pipeline = s.mesh_blend](PassContext& ctx) mutable {
+                params.visibility = ctx.device.descriptor(ctx.texture(visibility));
+                params.depth = ctx.device.descriptor(ctx.texture(depth));
+                params.radiance = ctx.device.descriptor(ctx.texture(radiance));
+                params.blended = ctx.device.descriptor(ctx.texture(blended), rhi::View::storage);
+                params.instances = ctx.device.descriptor(ctx.buffer(instances));
+                ctx.cmd.set_pipeline(pipeline);
+                ctx.cmd.set_parameters(params);
+                ctx.cmd.dispatch((params.size[0] + 7) / 8, (params.size[1] + 7) / 8);
+            });
+        graph.add_compute_pass(
+            "mesh blend: apply",
+            [&](PassBuilder& b) {
+                b.read(blended);
+                b.write(radiance, rhi::ResourceState::shader_write);
+            },
+            [params, blended, radiance, pipeline = s.mesh_blend_apply](PassContext& ctx) mutable {
+                params.blended = ctx.device.descriptor(ctx.texture(blended), rhi::View::storage);
+                params.target = ctx.device.descriptor(ctx.texture(radiance), rhi::View::storage);
+                ctx.cmd.set_pipeline(pipeline);
+                ctx.cmd.set_parameters(params);
+                ctx.cmd.dispatch((params.size[0] + 7) / 8, (params.size[1] + 7) / 8);
+            });
+    }
 
     // ---- the transparent stage (ADR 0060, ADR 0110): forward surfaces into the same targets, before temporal AA, so
     // they have depth, motion and surface ids like opaque geometry.

@@ -24,20 +24,22 @@ GpuScene::~GpuScene() {
 }
 
 GraphResource GpuScene::update(RenderGraph& graph, UploadRing& ring, std::vector<InstanceRecord>& records,
-                               std::span<const std::uint64_t> entities, const RenderSpace& space) {
+                               std::span<const std::uint64_t> entities, const RenderSpace& space,
+                               std::uint32_t gpu_records) {
     VEACH_ZONE("GpuScene::update");
     const auto count = static_cast<std::uint32_t>(records.size());
+    const std::uint32_t total = count + gpu_records;
     uploaded_bytes_ = 0;
     still_ = false;
 
     // The buffer grows to twice what it needs; everything is uploaded into a new one.
     bool everything = !written_;
-    if (count > capacity_ || !buffer_.is_valid()) {
+    if (total > capacity_ || !buffer_.is_valid()) {
         if (buffer_.is_valid()) {
             device_.destroy(buffer_);  // deferred until the frames in flight are done with it
             buffer_ = {};
         }
-        const std::uint32_t capacity = std::max<std::uint32_t>(64, count * 2);
+        const std::uint32_t capacity = std::max<std::uint32_t>(64, total * 2);
         auto buffer = device_.create_buffer({.size = std::uint64_t{capacity} * record_size,
                                              .usage = rhi::BufferUsage::storage | rhi::BufferUsage::copy_dst,
                                              .debug_name = "GPU scene instances",
@@ -106,7 +108,8 @@ GraphResource GpuScene::update(RenderGraph& graph, UploadRing& ring, std::vector
             ++changed;
         }
     }
-    still_ = !everything && runs.empty() && count == records_.size() && same_space && space_.origin == space.origin;
+    still_ = !everything && runs.empty() && count == records_.size() && same_space && space_.origin == space.origin &&
+             gpu_records == 0;
     space_ = space;
     has_space_ = true;
     // The mirror of the buffer: only the changed runs are copied (lookups above needed last frame's records).
@@ -120,7 +123,7 @@ GraphResource GpuScene::update(RenderGraph& graph, UploadRing& ring, std::vector
         buffer_, "GPU scene instances", written_ ? rhi::ResourceState::shader_read : rhi::ResourceState::undefined,
         rhi::ResourceState::shader_read);
     if (runs.empty()) {
-        written_ = written_ || count == 0;
+        written_ = written_ || count == 0 || gpu_records != 0;
         return resource;
     }
     auto staging = ring.allocate(std::uint64_t{changed} * record_size, 16);

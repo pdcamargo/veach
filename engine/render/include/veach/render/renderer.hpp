@@ -131,6 +131,8 @@ struct RenderView {
     SkyVisibility sky_visibility;
     /// The camera's AmbientOcclusion (or its defaults: on).
     AmbientOcclusion ambient_occlusion;
+    /// The camera's ContactShadows (or its defaults: on).
+    ContactShadows contact_shadows;
     /// The camera's SunShadows (or the defaults): the real-time renderer's shadow maps (shadows.cpp).
     SunShadows shadows;
     /// The camera's Bloom (or the defaults); intensity 0 with a PhotoMode or VEACH_DISABLE_BLOOM=1.
@@ -179,6 +181,83 @@ struct MeshDraw {
     /// (disappearing). A draw at d and its replacement at -d cover each pixel exactly once between them. Shadows take
     /// the appearing draw from d = 0.5 on and the disappearing one before; photo mode skips disappearing draws.
     float dissolve = 0.0f;
+    /// How much the frame's wind (RenderWorld::wind) bends it (VCH-181): 0 rigid, 1 a tree, more for grass. Meshes with
+    /// branch data (RuntimeMesh::deform) bend branch by branch; others as a whole, by height.
+    float wind_response = 0.0f;
+    /// MeshBlend (VCH-177): the width in meters of the soft seam where it meets another blending surface (terrain,
+    /// rocks); 0 keeps a hard intersection.
+    float blend_m = 0.0f;
+    /// The ground (terrain chunks): what snapping instance batches sit on (InstanceBatch::snap) and what mesh blending
+    /// always blends.
+    bool ground = false;
+};
+
+/// The wind the frame's vegetation bends in (VCH-181): one velocity near the camera, set by a module's extractor from
+/// the simulation's wind (the toolbox: the canonical weather, ADR 0112). Visual only.
+struct SceneWind {
+    math::vec3 velocity{0.0f};  ///< render space, m/s at plant height
+    /// Seconds of simulated time, for the sway's phase (wrapped to wind_period_s on the GPU, so no jump).
+    double time_s = 0.0;
+};
+
+/// The period the wind's sway repeats over: every sway frequency is a whole multiple of 2 pi / it.
+inline constexpr double wind_period_s = 600.0;
+
+/// One instance of an InstanceBatch (48 bytes, as shaders/instance_batches.slang reads it).
+struct BatchInstance {
+    math::vec3 position{0.0f};                    ///< batch space, m
+    float scale = 1.0f;                           ///< uniform
+    math::vec4 rotation{0.0f, 0.0f, 0.0f, 1.0f};  ///< a unit quaternion, x y z w
+    std::uint32_t id = 0;  ///< any stable key's low bits: temporal AA's surface id and the sway's phase derive from it
+    std::uint32_t flags = 0;  ///< batch_instance_hidden
+    float pad0 = 0.0f;
+    float pad1 = 0.0f;
+};
+static_assert(sizeof(BatchInstance) == 48);
+/// BatchInstance::flags: not drawn (a promoted or removed instance whose slot is kept).
+inline constexpr std::uint32_t batch_instance_hidden = 1u;
+
+/// What an InstanceBatch draws: its instances, uploaded once and kept on the GPU while some batch names them.
+struct BatchData {
+    std::vector<BatchInstance> instances;
+    float min_scale = 1.0f;  ///< the smallest and largest BatchInstance::scale (LOD ranges)
+    float max_scale = 1.0f;
+    /// A sphere around every instance's mesh, batch space (center, radius): batches wholly outside their distance
+    /// window write no records.
+    math::vec4 bounds{0.0f, 0.0f, 0.0f, 1e30f};
+};
+
+/// The most LODs an InstanceBatch picks from.
+inline constexpr std::uint32_t batch_max_lods = 6;
+
+/// Many copies of one model drawn without an entity or a CPU record each (VCH-159, the scatter's path; VCH-139's
+/// bulk-instance path): the instances live on the GPU, and every frame a compute pass writes their InstanceRecords into
+/// the GPU scene, picking each one's LOD by its distance and cross-fading LODs, and the batch's distance window, with
+/// the terrain's dither (ADR 0104). Culling, the visibility buffer, shadows, shading and temporal AA then treat them
+/// as any instance.
+struct InstanceBatch {
+    std::shared_ptr<const BatchData> data;
+    /// The model's LOD meshes, finest first (MeshStore or cooked); each draws with its own materials (RuntimeMesh's).
+    std::array<AssetId, batch_max_lods> lods{};
+    std::uint32_t lod_count = 0;
+    /// Materials per slot for every LOD; empty: each LOD mesh's own (RuntimeMesh::materials).
+    std::vector<AssetId> materials;
+    /// Camera distance (m, for an instance of scale 1; scaled by each instance's) where LOD k hands over to k + 1.
+    std::array<float, batch_max_lods> lod_end_m{};
+    /// The camera distances it is drawn between; it dithers in past `visible_from_m` and out before `visible_to_m`
+    /// over `fade_band` of the distance.
+    float visible_from_m = 0.0f;
+    float visible_to_m = 1e30f;
+    float fade_band = 0.12f;     ///< the fraction of a distance an LOD or window cross-fade spans
+    math::mat4 world{1.0f};      ///< batch space to render space (a rotation and a translation)
+    std::uint64_t key = 0;       ///< stable across frames: last frame's transform for motion vectors
+    float wind_response = 0.0f;  ///< MeshDraw::wind_response
+    float wind_reach_m = 0.0f;   ///< the sway fades out toward this camera distance (0: no sway)
+    float wind_phase_s = 0.0f;   ///< the batch origin's offset in the sway's phase, so gusts roll across the land
+    float blend_m = 0.0f;        ///< MeshDraw::blend_m
+    /// Sit every instance on the ground as drawn (MeshDraw::ground) near the camera, instead of where its data puts it:
+    /// visual-tier cover over terrain chunks that are coarser than the surface its placement read.
+    bool snap = false;
 };
 
 /// A punctual light this frame (ADR 0036). `radiance` is color x intensity (lux or candela).
@@ -229,9 +308,11 @@ public:
     std::uint32_t target_width = 0;  ///< pixels: the primary window's drawable, or its Window size headless
     std::uint32_t target_height = 0;
     std::uint32_t window_count = 0;
-    RenderSpace space;              ///< where render space is; every position below is relative to it
-    std::vector<RenderView> views;  ///< active cameras, in entity-id order; the first is the primary view
-    std::vector<MeshDraw> meshes;   ///< in entity-id order
+    RenderSpace space;                   ///< where render space is; every position below is relative to it
+    std::vector<RenderView> views;       ///< active cameras, in entity-id order; the first is the primary view
+    std::vector<MeshDraw> meshes;        ///< in entity-id order
+    std::vector<InstanceBatch> batches;  ///< instances without entities (the scatter), drawn after `meshes`
+    SceneWind wind;                      ///< what swaying draws bend in
     std::vector<RenderLight> lights;
     ResolvedSky sky;
     /// The MeshStore's meshes and materials this frame (runtime meshes in `meshes` name them by id).

@@ -355,6 +355,9 @@ Renderer::Renderer(rhi::Device& device) : device_(device), pool_(device), readba
             if (const AmbientOcclusion* ao = world.entity(id).try_get<AmbientOcclusion>()) {
                 view.ambient_occlusion = *ao;
             }
+            if (const ContactShadows* contact = world.entity(id).try_get<ContactShadows>()) {
+                view.contact_shadows = *contact;
+            }
             if (const SunShadows* shadows = world.entity(id).try_get<SunShadows>()) {
                 view.shadows = *shadows;
             }
@@ -413,6 +416,14 @@ Renderer::Renderer(rhi::Device& device) : device_(device), pool_(device), readba
         });
         std::ranges::sort(draws, {}, &std::pair<std::uint64_t, MeshDraw>::first);
         for (auto& [id, draw] : draws) {
+            // Per-entity looks: soft seams (MeshBlend, VCH-177) and wind (Sway, VCH-181).
+            const Entity e = world.entity(id);
+            if (const MeshBlend* blend = e.try_get<MeshBlend>()) {
+                draw.blend_m = std::max(blend->width_m, 0.0f);
+            }
+            if (const Sway* sway = e.try_get<Sway>()) {
+                draw.wind_response = std::max(sway->response, 0.0f);
+            }
             out.meshes.push_back(std::move(draw));
         }
         const auto light = [&](LightKind kind, const FrameTransform& g,
@@ -773,6 +784,14 @@ RenderModule::RenderModule(World& world) {
     world.component<SceneInstance>().member(&SceneInstance::path, "path").add<Scriptable>();
     world.component<MeshInstance>().member(&MeshInstance::scene, "scene").member(&MeshInstance::node, "node");
     world.component<RuntimeMeshInstance>().member(&RuntimeMeshInstance::mesh, "mesh");
+    world.component<MeshBlend>().member(&MeshBlend::width_m, "width_m").add<Scriptable>();
+    world.component<Sway>().member(&Sway::response, "response").add<Scriptable>();
+    world.component<ContactShadows>()
+        .member(&ContactShadows::enabled, "enabled")
+        .member(&ContactShadows::length_m, "length_m")
+        .member(&ContactShadows::thickness_m, "thickness_m")
+        .member(&ContactShadows::intensity, "intensity")
+        .add<Scriptable>();
     world.component<DirectionalLight>()
         .member(&DirectionalLight::color, "color")
         .member(&DirectionalLight::illuminance, "illuminance")

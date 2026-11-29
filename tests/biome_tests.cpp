@@ -144,8 +144,9 @@ TEST_CASE("[biomes.AC3] terrain with features is canonical: committed shape hash
         std::uint64_t terrain, density;
     };
     // Regenerate only on purpose (a feature kind, a built-in biome or a node changed: a version bump).
-    constexpr Expected expected[] = {{0.01, 0x9117f36f6195af74ULL, 0xcaa4f5967c672597ULL},
-                                     {1.0, 0x324fa8cfbbd01656ULL, 0x1269634274743d52ULL}};
+    // Changed on purpose: the temperate seas (ADR 0112).
+    constexpr Expected expected[] = {{0.01, 0xc397725d2e6d7344ULL, 0x2b666c6b4527c508ULL},
+                                     {1.0, 0x1106e80821805cb6ULL, 0x2607be7ca4b91b80ULL}};
     for (const Expected& e : expected) {
         const vs::StarSystem s = realized(e.scale);
         const vs::RealizedBody& home = *s.home();
@@ -315,7 +316,7 @@ TEST_CASE("[biomes.AC6] a project overrides, extends and adds biomes, and the sh
     // Switches: a disabled biome or feature leaves the terrain, and the same switches give the same terrain again.
     vs::TerrainOptions off{.disabled_biomes = {"space:desert"}};
     const auto no_desert = terrain_of(s, home, base, off);
-    CHECK(no_desert->biomes().size() == 4);
+    CHECK(no_desert->biomes().size() == 5);
     CHECK(no_desert->terrain_hash() != before->terrain_hash());
     CHECK(terrain_of(s, home, base, off)->terrain_hash() == no_desert->terrain_hash());
     const auto arid = terrain_of(s, home, base, {.planet_type = "space:arid"});
@@ -492,7 +493,9 @@ TEST_CASE(
         for (int j = 0; j < 40; ++j) {
             const math::dvec3 n = direction(13.2 + 0.025 * i, -170.4 + 0.035 * j);
             const vs::TerrainPoint p = t->query(n * home.radius);
-            if (p.biome != "space:grassland") {
+            // Since the temperate seas (ADR 0112) this patch is under the sea: the seabed adds nothing, the
+            // grassland's caves run on under it.
+            if (p.biome != "space:grassland" && p.biome != "space:seabed") {
                 continue;
             }
             ++columns;

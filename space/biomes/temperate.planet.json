@@ -2,15 +2,15 @@
   "$schema": "../../schemas/planet.schema.json",
   "veach_planet": 1,
   "id": "space:temperate",
-  "version": 2,
+  "version": 3,
   "name": "Temperate",
-  "description": "Potentially habitable worlds: green lowlands cut by river valleys, deserts with canyons and mesas where it is dry, sandy coasts, mountain ranges along long belts, rift valleys, rocky highlands, snow on the peaks and toward the poles, and scattered volcanoes.",
+  "description": "Potentially habitable worlds: green lowlands cut by river valleys, deserts with canyons and mesas where it is dry, seas over about half the surface (a third to three quarters, by body) with sandy beaches and shallow shelves, mountain ranges along long belts, rift valleys, rocky highlands, snow on the peaks and toward the poles, and scattered volcanoes.",
   "priority": 30,
   "when": [{ "habitable": true }, { "atmosphere": ["space:atmosphere.temperate"] }],
   "climate": { "greenhouse_k": 33, "mean_c": [14, 24] },
   "colors": "scanned",
   "cave_depth_m": 500,
-  "sea_level": 0.02,
+  "sea_level": { "cover": [0.35, 0.75] },
   "features": [
     { "id": "continents", "kind": "space:continents@1" },
     { "id": "ranges", "kind": "space:ranges@1" },
@@ -22,5 +22,5 @@
     }
   ],
   "finish": [{ "id": "detail", "kind": "space:detail@1" }],
-  "biomes": ["space:grassland", "space:desert", "space:coast", "space:highlands", "space:snowfields"]
+  "biomes": ["space:grassland", "space:desert", "space:coast", "space:highlands", "space:snowfields", "space:seabed"]
 }

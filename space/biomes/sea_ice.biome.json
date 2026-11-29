@@ -1,0 +1,19 @@
+{
+  "$schema": "../../schemas/biome.schema.json",
+  "veach_biome": 1,
+  "id": "space:sea_ice",
+  "version": 1,
+  "name": "Sea ice",
+  "description": "A frozen sea: the ground below sea level raised to it, a flat plain of ice up to the shore.",
+  "envelope": { "priority": 30, "altitude": { "below": [-0.003, 0.0] } },
+  "features": [
+    { "id": "ice", "kind": "space:flats@1", "params": { "level": { "altitude": 0.0 }, "strength": 1.0, "reach": { "relief": 0.6 } } }
+  ],
+  "surface": [
+    {
+      "role": "ice",
+      "palette": "ice",
+      "rules": [{ "altitude": { "below": [0.002, 0.006] }, "slope": { "below": [0.06, 0.12] }, "depth": "surface", "strength": 4 }]
+    }
+  ]
+}

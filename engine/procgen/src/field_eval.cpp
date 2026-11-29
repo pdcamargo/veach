@@ -545,6 +545,18 @@ void run(const FieldProgram& program, Batch& b, std::size_t n, float* trace = nu
                 break;
             }
             case Op::cells: cells_kernel<Domain>(b, w[pc + 2] == 1, d, n, payload); break;
+            case Op::map: {
+                // A FieldMap channel at the sample's direction (field_map.hpp): a double B-spline, rounded once.
+                const FieldMap& map = *program.maps[payload[0]];
+                const std::size_t channel = payload[1];
+                const auto outside = static_cast<double>(map.channel(channel).outside);
+                for (std::size_t i = 0; i < n; ++i) {
+                    std::array<double, 3> dir{};
+                    d[i] = static_cast<float>(Domain::direction(b, i, dir[0], dir[1], dir[2]) ? map.sample(channel, dir)
+                                                                                              : outside);
+                }
+                break;
+            }
             case Op::constant: {
                 const float v = as_float(payload[0]);
                 for (std::size_t i = 0; i < n; ++i) {

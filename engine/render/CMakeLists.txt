@@ -73,7 +73,7 @@ veach_add_shader(veach_render shaders/transparent_copy.slang ENTRIES transparent
 veach_add_shader(veach_render shaders/ocean.slang
     ENTRIES ocean_rows:compute ocean_columns:compute ocean_foam:compute ocean_displace:compute ocean_probe:compute ocean_vs:vertex ocean_fs:fragment
     INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/shaders/default_materials")
-# Particles: spawn, update, compaction and a counting sort with indirect arguments, then the draw (ADR 0116,
+# Particles: spawn, update, compaction and a counting sort with indirect arguments, then the draw (ADR 0119,
 # particles.cpp).
 veach_add_shader(veach_render shaders/particles.slang
     ENTRIES particles_reset:compute particles_begin:compute particles_emit:compute particles_update:compute

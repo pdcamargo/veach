@@ -24,7 +24,7 @@ namespace {
 
 using nlohmann::json;
 
-constexpr std::array<NodeType, 18> node_types{{
+constexpr std::array<NodeType, 19> node_types{{
     {"veach:fbm", 1, Op::fbm, {"p"}, {"wavelength", "octaves", "lacunarity", "gain", "amplitude"}},
     {"veach:ridge", 1, Op::ridge, {"x"}, {"offset"}},
     {"veach:remap", 1, Op::remap, {"x"}, {"from", "to"}},
@@ -43,6 +43,7 @@ constexpr std::array<NodeType, 18> node_types{{
     {"veach:altitude", 1, Op::altitude, {"p"}, {"range"}},
     {"veach:fold", 1, Op::fold, {"x"}, {"period"}},
     {"veach:cells", 1, Op::cells, {"p"}, {"cell"}},
+    {"veach:map", 1, Op::map, {"p"}, {"map", "channel"}},
 }};
 
 constexpr std::string_view unit_name(LengthUnit u) {
@@ -376,6 +377,21 @@ Result<> parse_params(const Errors& err, const json& node_json, NodeIR& node) {
             node.unit = cell->second;
             return {};
         }
+        case Op::map: {
+            // Names, not numbers: the map a body supplies (BodyConstants::maps) and one of its channels.
+            for (std::size_t k = 0; k < 2; ++k) {
+                const char* key = k == 0 ? "map" : "channel";
+                const auto it = params.find(key);
+                if (it == params.end() || !it->is_string() || it->get<std::string>().empty()) {
+                    return err.node(ErrorCode::procgen_graph_invalid, node.id,
+                                    std::format("'{}' must be a non-empty string", key),
+                                    "veach:map@1 reads {\"map\": \"<a map the body supplies>\", \"channel\": "
+                                    "\"<one of its channels>\"}");
+                }
+                node.names[k] = it->get<std::string>();
+            }
+            return {};
+        }
         case Op::abs:
         case Op::blend:
         case Op::add:
@@ -516,10 +532,19 @@ Result<FieldGraph> parse_field_graph_json(const json& doc, std::string_view sour
         NodeIR node;
         node.id = n["id"].get<std::string>();
         for (const auto& [key, value] : n.items()) {
-            if (key != "id" && key != "type" && key != "inputs" && key != "params") {
+            if (key != "id" && key != "type" && key != "inputs" && key != "params" && key != "seed") {
                 return err.node(ErrorCode::data_unknown_field, node.id, std::format("unknown field '{}'", key),
-                                "a node has id, type, inputs and params");
+                                "a node has id, type, inputs, params and seed");
             }
+        }
+        // "seed": another stable name to seed the node with (default its id): a copy of a fragment under new ids
+        // draws the same noise as the original (VCH-175: a feature lowered twice, inside and outside a region).
+        if (n.contains("seed")) {
+            if (!n["seed"].is_string() || n["seed"].get<std::string>().empty()) {
+                return err.node(ErrorCode::procgen_graph_invalid, node.id, "'seed' must be a non-empty string",
+                                "the name the node's seed is hashed from in place of its id");
+            }
+            node.seed_id = n["seed"].get<std::string>();
         }
         if (by_id.contains(node.id) || input_kind(node.id)) {
             return err.node(ErrorCode::procgen_graph_invalid, node.id, "the id is used twice",
@@ -705,7 +730,8 @@ Result<FieldProgram> compile(const FieldGraph& graph, const BodyConstants& body)
                     in_planet_m(node.position) ? body.radius_planet_m : body.radius_planet_m / body.planet_m_per_m;
                 payload.insert(payload.end(), {octaves, bits(radius / wavelength), bits(v[2]), bits(v[3]), bits(v[4])});
                 // ADR 0052: the node's seed is hash(body_seed, hash_id(node_id)); each octave hashes its index into it.
-                const std::uint64_t node_seed = veach::hash(body.seed, hash_id(node.id));
+                const std::uint64_t node_seed =
+                    veach::hash(body.seed, hash_id(node.seed_id.empty() ? node.id : node.seed_id));
                 for (std::uint32_t o = 0; o < octaves; ++o) {
                     const std::uint64_t h = veach::hash(node_seed, o);
                     payload.push_back(static_cast<std::uint32_t>(h ^ (h >> 32)));
@@ -747,14 +773,16 @@ Result<FieldProgram> compile(const FieldGraph& graph, const BodyConstants& body)
                 }
                 push_double(payload, (in_planet_m(node.position) ? body.planet_m_per_m : 1.0) / v[0]);
                 push_double(payload, radius / v[0]);
-                const std::uint64_t node_seed = veach::hash(body.seed, hash_id(node.id));
+                const std::uint64_t node_seed =
+                    veach::hash(body.seed, hash_id(node.seed_id.empty() ? node.id : node.seed_id));
                 payload.insert(payload.end(),
                                {static_cast<std::uint32_t>(node_seed), static_cast<std::uint32_t>(node_seed >> 32),
                                 bits(v[1]), bits(v[2]), bits(v[3])});
                 break;
             }
             case Op::strata: {
-                const std::uint64_t node_seed = veach::hash(body.seed, hash_id(node.id));
+                const std::uint64_t node_seed =
+                    veach::hash(body.seed, hash_id(node.seed_id.empty() ? node.id : node.seed_id));
                 payload.insert(payload.end(),
                                {bits(v[0]), bits(1.0 / v[0]), bits(v[1]), bits(v[2]), bits(v[3]),
                                 static_cast<std::uint32_t>(node_seed), static_cast<std::uint32_t>(node_seed >> 32)});
@@ -770,10 +798,49 @@ Result<FieldProgram> compile(const FieldGraph& graph, const BodyConstants& body)
                 // As veach:fbm@1: cells per unit direction (cube faces) and per realized meter (lattice).
                 const double radius =
                     in_planet_m(node.position) ? body.radius_planet_m : body.radius_planet_m / body.planet_m_per_m;
-                const std::uint64_t node_seed = veach::hash(body.seed, hash_id(node.id));
+                const std::uint64_t node_seed =
+                    veach::hash(body.seed, hash_id(node.seed_id.empty() ? node.id : node.seed_id));
                 payload.insert(payload.end(), {bits(radius / v[0]), static_cast<std::uint32_t>(node_seed),
                                                static_cast<std::uint32_t>(node_seed >> 32)});
                 push_double(payload, (in_planet_m(node.position) ? body.planet_m_per_m : 1.0) / v[0]);
+                break;
+            }
+            case Op::map: {
+                if (!(body.radius_planet_m > 0.0 && body.planet_m_per_m > 0.0)) {
+                    return err.node(ErrorCode::procgen_graph_invalid, node.id, "veach:map@1 needs the body's radius",
+                                    "set BodyConstants::radius_planet_m (a map lies on that sphere)");
+                }
+                const auto named = std::find_if(body.maps.begin(), body.maps.end(),
+                                                [&](const NamedMap& m) { return m.name == node.names[0]; });
+                if (named == body.maps.end() || named->map == nullptr) {
+                    std::string names;
+                    for (const NamedMap& m : body.maps) {
+                        names += std::format("{}{}", names.empty() ? "" : ", ", m.name);
+                    }
+                    return err.node(ErrorCode::procgen_graph_invalid, node.id,
+                                    std::format("the body supplies no map '{}'", node.names[0]),
+                                    names.empty() ? std::string("BodyConstants::maps is empty")
+                                                  : std::format("it supplies {}", names));
+                }
+                const std::ptrdiff_t channel = named->map->find(node.names[1]);
+                if (channel < 0) {
+                    std::string names;
+                    for (std::size_t c = 0; c < named->map->channel_count(); ++c) {
+                        names += std::format("{}{}", names.empty() ? "" : ", ", named->map->channel(c).name);
+                    }
+                    return err.node(ErrorCode::procgen_graph_invalid, node.id,
+                                    std::format("map '{}' has no channel '{}'", node.names[0], node.names[1]),
+                                    std::format("its channels are {}", names));
+                }
+                auto at = std::find(program.maps.begin(), program.maps.end(), named->map);
+                if (at == program.maps.end()) {
+                    program.maps.push_back(named->map);
+                    at = program.maps.end() - 1;
+                }
+                payload.insert(payload.end(), {static_cast<std::uint32_t>(at - program.maps.begin()),
+                                               static_cast<std::uint32_t>(channel)});
+                // The realized radius bounds the slope: a direction turns by at most 1.25 / R per meter of p.
+                push_double(payload, body.planet_m_per_m > 0.0 ? body.radius_planet_m / body.planet_m_per_m : 0.0);
                 break;
             }
             case Op::abs:

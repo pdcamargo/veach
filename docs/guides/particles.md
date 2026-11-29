@@ -1,7 +1,7 @@
 # Particles
 
 Make an entity emit particles by adding components to it, from C++, Luau or MCP: the same API for people and agents
-([spec](../specs/particles/spec.md), [ADR 0117](../adr/0117-particles.md)). Every app has them: the engine imports
+([spec](../specs/particles/spec.md), [ADR 0119](../adr/0119-particles.md)). Every app has them: the engine imports
 `ParticleModule` with the renderer.
 
 ## The components

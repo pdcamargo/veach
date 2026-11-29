@@ -335,7 +335,7 @@ Result<> Engine::init() {
             services_.provide<render::Renderer>(*renderer_);
             services_.provide<render::MeshStore>(renderer_->meshes());
             world_->import<render::RenderModule>();
-            world_->import<ParticleModule>();  // particles are components every app can use (ADR 0113, 0116)
+            world_->import<ParticleModule>();  // particles are components every app can use (ADR 0113, 0119)
             return std::string("render graph; extraction is the only ECS crossing");
         },
         [this] {

@@ -20,6 +20,7 @@ add_executable(veach-tests
     procgen_sandbox_tests.cpp
     procgen_stage_tests.cpp
     procgen_tests.cpp
+    erosion_tests.cpp  # VCH-175: erosion at generation, field maps, cached regions
     realtime_tests.cpp
     render_tests.cpp
     rhi_tests.cpp
@@ -44,6 +45,7 @@ add_executable(veach-tests
     particles_tests.cpp  # VCH-174: particles
     slice_tests.cpp  # VCH-115: the first slice, end to end (links the slice app's module)
     mcp_tools_tests.cpp
+    nature_tests.cpp  # VCH-152: procedural plants, rocks and grass
     space_tests.cpp
     transform_tests.cpp
     voxel_tests.cpp
@@ -83,7 +85,9 @@ add_subdirectory(seams)  # The seams sweep: octant planes, poles, chunk corners;
 include("${doctest_SOURCE_DIR}/scripts/cmake/doctest.cmake")
 # The end-to-end slice replays (orbit to a dug hole) take minutes in Debug on CI's runners, and sanitized builds run
 # the heavier canonical tests about ten times slower (VCH-131 makes them faster).
-doctest_discover_tests(veach-tests TEST_PREFIX "unit: " PROPERTIES TIMEOUT 900)
+# Erosion regions (ADR 0118) are generated once per build tree and read back by every later test process.
+doctest_discover_tests(veach-tests TEST_PREFIX "unit: " PROPERTIES TIMEOUT 900
+                       ENVIRONMENT "VEACH_CACHE_DIR=${CMAKE_BINARY_DIR}/generated-cache")
 
 # ---- Integration checks (acceptance criteria that need the real binaries) ----
 
@@ -141,6 +145,17 @@ add_test(NAME "generated: apps/planet-lab/types/veach.d.luau is up to date"
     COMMAND "${CMAKE_COMMAND}" -DCOMMAND=$<TARGET_FILE:veach-planet-lab> -DOUT=${CMAKE_CURRENT_BINARY_DIR}/planet-lab.d.luau
             -DCOMMITTED=${PROJECT_SOURCE_DIR}/apps/planet-lab/types/veach.d.luau
             -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_lab_types.cmake")
+# The plant lab's (engine + nature + plant lab modules): veach-plant-lab --write-types apps/plant-lab/types/veach.d.luau.
+add_test(NAME "generated: apps/plant-lab/types/veach.d.luau is up to date"
+    COMMAND "${CMAKE_COMMAND}" -DCOMMAND=$<TARGET_FILE:veach-plant-lab> -DOUT=${CMAKE_CURRENT_BINARY_DIR}/plant-lab.d.luau
+            -DCOMMITTED=${PROJECT_SOURCE_DIR}/apps/plant-lab/types/veach.d.luau
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_lab_types.cmake")
+# nature.AC5: the plant lab starts headless on the null RHI and generates every specimen of its default file.
+add_test(NAME "plant lab: starts and generates every specimen"
+    COMMAND veach-plant-lab --frames 3 --headless)
+set_tests_properties("plant lab: starts and generates every specimen" PROPERTIES
+    PASS_REGULAR_EXPRESSION "26 specimens from specimens.json"
+    FAIL_REGULAR_EXPRESSION "\\] error ")
 # biomes.AC10: the planet lab starts headless on the null RHI, lowers the slice planet's biomes and rebuilds it when
 # a switch changes (the script turns the volcanoes off on frame 1).
 add_test(NAME "planet lab: starts, lowers the biomes and rebuilds on a switch"

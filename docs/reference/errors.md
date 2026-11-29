@@ -266,6 +266,26 @@ A stage function returned an error, or one of its inputs failed. The message nam
 address, followed by the original error, whose hint still applies. Nothing is cached, so fixing the input or the
 stage and asking again re-runs it.
 
+## procgen.erosion_invalid
+
+**An erosion run's grid or settings are out of range: too few nodes, a wrong count, unsorted strata.**
+
+`veach::procgen::erode` ([ADR 0118](../adr/0118-terrain-from-generated-erosion-maps.md)) refused its input before
+running. The message names what: fewer than 5 x 5 nodes or a height count that is not width x height, a height that
+is not finite, a negative rate, `uplift` or `held` with a value count other than one per node, or strata not sorted
+by `bottom_m`. For a planet type's `erosion` block the same checks surface as `biome.invalid` naming the region.
+
+## procgen.map_invalid
+
+**A field map is malformed, or a cached one is unreadable: a degenerate chart, a wrong size, a ragged border.**
+
+A field map (`veach/procgen/field_map.hpp`, read by `veach:map@1` nodes, [ADR 0118](../adr/0118-terrain-from-generated-erosion-maps.md))
+was refused. The message names the problem: a chart whose cell or size is zero or whose axes are not orthonormal, a
+channel whose value count is not width x height, a value that is not finite, or a channel whose outer two rings of
+nodes are not all its `outside` value (a map must fade into the program around it; taper the data to the outside
+value at its border). From a cache file it means the file is truncated or was written by another format: delete the
+cache directory named in the message and the data is generated again, the same bits as before.
+
 ## physics.shape_invalid
 
 **A physics shape or terrain collider cannot be built: bad dimensions, indices or triangles.**
@@ -570,3 +590,19 @@ the tool, prefixed with the module's area (`physics_raycast`), or register it fr
 
 Names are 1-64 characters of `A-Z a-z 0-9 _ - .` (Veach uses snake_case), the input schema is a JSON Schema with
 `"type": "object"`, and the handler is set. Guide: [extending](../guides/extending.md#k-an-mcp-tool).
+
+## nature.unknown_generator
+
+**A procedural model names a generator no one registered.**
+
+`ProceduralModel.generator` (or a preset's) must be a registered id, `<namespace>:<name>@<version>`: the engine's are
+`veach:plant@1`, `veach:rock@1` and `veach:grass@1`; a game registers more in `NatureModels::generators()`. The message
+suggests the closest id. Guide: [procedural nature](../guides/procedural-nature.md).
+
+## nature.invalid_params
+
+**A procedural model's parameters are malformed or out of range.**
+
+The message names the parameter by its path (`leaves.size_m`), what it was and the range; unknown keys get a
+did-you-mean. `ProceduralModel.params` is a JSON object merged over the preset's. Every parameter and its range:
+[procedural nature](../guides/procedural-nature.md).

@@ -1,6 +1,6 @@
 #pragma once
 
-// Particles (docs/specs/particles/spec.md, ADR 0116, guide: docs/guides/particles.md). The components a game puts on
+// Particles (docs/specs/particles/spec.md, ADR 0119, guide: docs/guides/particles.md). The components a game puts on
 // an entity to make it emit (ParticleEmitter and its optional friends), and the GPU side that simulates and draws
 // them: the ParticleRenderer feature, fed each frame a render::ParticleFrame by the ParticleModule's extractor
 // (veach/runtime/particles.hpp). The components are registered (reflected, Scriptable) by that module, which the
@@ -193,7 +193,7 @@ struct ParticleCounts {
     std::uint64_t frame = 0;  ///< the device frame it was counted in
 };
 
-/// The particle feature (ADR 0116): per emitter, a spawn and an update kernel over compacted alive lists with
+/// The particle feature (ADR 0119): per emitter, a spawn and an update kernel over compacted alive lists with
 /// indirect arguments (ADR 0089), a counting sort by depth for alpha emitters, and an indirect draw of camera-facing
 /// or stretched quads in the transparent stage (ADR 0110), after forward surfaces (transparent_order), lit per
 /// particle by the shade pass's sun, sky and shadows.

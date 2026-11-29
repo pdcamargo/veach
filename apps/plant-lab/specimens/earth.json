@@ -1,0 +1,28 @@
+{
+  "comment": "Earth-like plants (docs/guides/procedural-nature.md): leaves and bark from the owner's local Quixel atlases when present, else procedural.",
+  "gap_m": 4,
+  "row_gap_m": 6,
+  "rows": [
+    {
+      "label": "Trees",
+      "items": [
+        {"preset": "veach:oak", "seed": 1},
+        {"preset": "veach:birch", "seed": 2},
+        {"preset": "veach:spruce", "seed": 3},
+        {"preset": "veach:willow", "seed": 4},
+        {"preset": "veach:palm", "seed": 5}
+      ]
+    },
+    {
+      "label": "Undergrowth",
+      "items": [
+        {"preset": "veach:bush", "seed": 6, "variants": 2},
+        {"preset": "veach:fern", "seed": 7, "variants": 3},
+        {"preset": "veach:boulder", "seed": 21},
+        {"preset": "veach:dry_grass", "seed": 8, "variants": 2}
+      ]
+    }
+  ],
+  "ground": {"scan": "quixel/Grass_Wild_pjwbe0_2K_surface_ms", "tile_m": 2.0, "color": [0.06, 0.08, 0.03]},
+  "grass": {"preset": "veach:meadow", "count": 20000, "radius_m": 48, "variants": 4}
+}

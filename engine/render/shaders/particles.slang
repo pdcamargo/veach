@@ -1,4 +1,4 @@
-// Particles on the GPU (docs/specs/particles/spec.md, ADR 0116; render/particles.hpp, src/particles.cpp). Per emitter,
+// Particles on the GPU (docs/specs/particles/spec.md, ADR 0119; render/particles.hpp, src/particles.cpp). Per emitter,
 // each frame, inside the transparent stage:
 //
 //   particles_reset    every index on the dead list (a new or restarted emitter)

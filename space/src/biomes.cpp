@@ -460,10 +460,134 @@ Result<std::vector<BodyCondition>> when_of(const Where& at, const json& v) {
     return out;
 }
 
+/// A planet type's "erosion": {"regions": [...]} (ADR 0118). The rates, strata and detail are checked when a
+/// body's terrain is built (erosion.cpp), with the region named.
+Result<std::vector<ErosionRegionSpec>> erosion_of(const Where& at, const json& v, const std::string& type_id) {
+    // A feature name without an owner is the planet type's own ("ranges": "<this type>/ranges"), so a type that
+    // extends another keeps its regions on its own features.
+    const auto full = [&](const std::string& name) {
+        return name.find('/') == std::string::npos ? type_id + "/" + name : name;
+    };
+    if (!v.is_object()) {
+        return at.invalid("'erosion' must be an object like {\"regions\": [...]}");
+    }
+    if (auto ok = only_keys(at, v, "erosion", {"regions"}); !ok) {
+        return std::unexpected(ok.error());
+    }
+    std::vector<ErosionRegionSpec> out;
+    if (!v.contains("regions")) {
+        return out;
+    }
+    if (!v["regions"].is_array()) {
+        return at.invalid("'erosion.regions' must be an array");
+    }
+    for (const json& r : v["regions"]) {
+        if (!r.is_object() || !r.contains("id") || !r["id"].is_string() || !r.contains("at") || !r["at"].is_string()) {
+            return at.invalid("every erosion region needs a string \"id\" and \"at\"",
+                              "for example {\"id\": \"canyon\", \"at\": \"space:desert/canyons\"}: centered where that "
+                              "feature changes the ground most");
+        }
+        if (auto ok = only_keys(
+                at, r, "an erosion region",
+                {"id", "at", "size", "nodes", "blend", "input", "exclude", "avoid", "erosion", "strata", "detail"});
+            !ok) {
+            return std::unexpected(ok.error());
+        }
+        ErosionRegionSpec e{.id = r["id"].get<std::string>(), .at = r["at"].get<std::string>()};
+        if (e.id.empty() || e.id.find('/') != std::string::npos) {
+            return at.invalid(std::format("erosion region id '{}' must be a non-empty name without '/'", e.id));
+        }
+        for (const ErosionRegionSpec& other : out) {
+            if (other.id == e.id) {
+                return at.invalid(std::format("erosion region id '{}' is used twice", e.id));
+            }
+        }
+        if (e.at.empty()) {
+            return at.invalid(std::format("erosion region '{}': 'at' is empty", e.id),
+                              "name a feature as <owner id>/<feature id> (space:desert/canyons), or the type's own "
+                              "feature by its id (ranges)");
+        }
+        e.at = full(e.at);
+        if (r.contains("size")) {
+            const json& size = r["size"];
+            if (!size.is_object() || size.size() != 1 || !size.contains("relief") || !size["relief"].is_number() ||
+                !(size["relief"].get<double>() > 0.0)) {
+                return at.invalid(std::format("erosion region '{}': 'size' must be like {{\"relief\": 12}}", e.id),
+                                  "the square's side in reliefs: the landform keeps its proportions at every scale");
+            }
+            e.size = size["relief"].get<double>();
+        }
+        if (r.contains("nodes")) {
+            if (!r["nodes"].is_number_integer() || r["nodes"].get<std::int64_t>() < 64 ||
+                r["nodes"].get<std::int64_t>() > 4096) {
+                return at.invalid(std::format("erosion region '{}': 'nodes' must be an integer from 64 to 4096", e.id),
+                                  "the grid's side; generation time grows with its square");
+            }
+            e.nodes = r["nodes"].get<std::uint32_t>();
+        }
+        if (r.contains("blend")) {
+            if (!r["blend"].is_number() || !(r["blend"].get<double>() > 0.0 && r["blend"].get<double>() <= 0.4)) {
+                return at.invalid(std::format("erosion region '{}': 'blend' must be a number over 0 up to 0.4", e.id),
+                                  "the border band, a fraction of the side, over which the region fades out");
+            }
+            e.blend = r["blend"].get<double>();
+        }
+        if (r.contains("input")) {
+            if (!r["input"].is_object()) {
+                return at.invalid(std::format("erosion region '{}': 'input' must map features to params", e.id),
+                                  "like {\"space:desert/canyons\": {\"tributaries\": 0}}");
+            }
+            for (const auto& [feature, entry] : r["input"].items()) {
+                if (!entry.is_object() || feature.empty() || !entry.contains("params") ||
+                    !entry["params"].is_object() || (entry.contains("kind") && !entry["kind"].is_string())) {
+                    return at.invalid(
+                        std::format("erosion region '{}': input '{}' must be <owner>/<feature>: {{\"kind\": ..., "
+                                    "\"params\": {{...}}}}",
+                                    e.id, feature),
+                        "params for the feature inside the region; kind (optional) the feature kind they are written "
+                        "for: a project that changes the feature's kind keeps it as it is");
+                }
+                if (auto ok = only_keys(at, entry, "an erosion input", {"kind", "params"}); !ok) {
+                    return std::unexpected(ok.error());
+                }
+                e.input[full(feature)] = entry;
+            }
+        }
+        for (const auto& [key, into] :
+             {std::pair<const char*, std::vector<std::string>*>{"exclude", &e.exclude}, {"avoid", &e.avoid}}) {
+            if (!r.contains(key)) {
+                continue;
+            }
+            if (!r[key].is_array()) {
+                return at.invalid(std::format("erosion region '{}': '{}' must list features", e.id, key));
+            }
+            for (const json& f : r[key]) {
+                if (!f.is_string() || f.get<std::string>().empty()) {
+                    return at.invalid(
+                        std::format("erosion region '{}': '{}' lists <owner>/<feature> names", e.id, key));
+                }
+                into->push_back(full(f.get<std::string>()));
+            }
+        }
+        for (const auto& [key, into] :
+             {std::pair<const char*, json*>{"erosion", &e.erosion}, {"strata", &e.strata}, {"detail", &e.detail}}) {
+            if (r.contains(key)) {
+                if (!r[key].is_object()) {
+                    return at.invalid(std::format("erosion region '{}': '{}' must be an object", e.id, key));
+                }
+                *into = r[key];
+            }
+        }
+        out.push_back(std::move(e));
+    }
+    return out;
+}
+
 Result<PlanetTypeSpec> planet_of(const Where& at, const json& doc) {
-    if (auto ok = only_keys(at, doc, "a planet type",
-                            {"veach_planet", "id", "version", "name", "description", "extends", "priority", "when",
-                             "climate", "colors", "cave_depth_m", "sea_level", "features", "finish", "biomes"});
+    if (auto ok =
+            only_keys(at, doc, "a planet type",
+                      {"veach_planet", "id", "version", "name", "description", "extends", "priority", "when", "climate",
+                       "colors", "cave_depth_m", "sea_level", "features", "finish", "biomes", "erosion"});
         !ok) {
         return std::unexpected(ok.error());
     }
@@ -557,6 +681,13 @@ Result<PlanetTypeSpec> planet_of(const Where& at, const json& doc) {
             }
             *into = std::move(*f);
         }
+    }
+    if (doc.contains("erosion")) {
+        auto e = erosion_of(at, doc["erosion"], t.id);
+        if (!e) {
+            return std::unexpected(e.error());
+        }
+        t.erosion = std::move(*e);
     }
     if (!doc.contains("biomes") || !doc["biomes"].is_array() || doc["biomes"].empty()) {
         return at.invalid("'biomes' must list at least one biome id",

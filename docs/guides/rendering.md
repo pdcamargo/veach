@@ -94,7 +94,7 @@ Rules:
 Surfaces that are not in the visibility buffer (water, particles; glass later) draw in ADR 0060's transparent
 stage ([ADR 0110](../adr/0110-canonical-water-foundations.md)): override `RenderFeature::record_transparent`. The
 real-time renderer calls it for every prepared feature, by `transparent_order()` (default 0; particles, which blend
-without writing depth, return 100, [ADR 0117](../adr/0117-particles.md)) then registration order, after opaque shading and before
+without writing depth, return 100, [ADR 0119](../adr/0119-particles.md)) then registration order, after opaque shading and before
 temporal AA, inside its own `record` (so possibly before your feature's `record` of the same frame: do your compute
 there or in whichever of the two runs first). `TransparentStage` hands you:
 

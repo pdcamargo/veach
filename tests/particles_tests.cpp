@@ -1,4 +1,4 @@
-// Particles (docs/specs/particles/spec.md, ADR 0116): the components from C++, Luau and MCP; the CPU path's replay
+// Particles (docs/specs/particles/spec.md, ADR 0119): the components from C++, Luau and MCP; the CPU path's replay
 // tier, forces and collision; the GPU path's counts, bursts and depth collision on Metal.
 
 #include "support/gpu_device.hpp"

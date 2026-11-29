@@ -51,6 +51,8 @@ acceptance criteria (`[area.ACn] ...`) → status Implemented.
 | [The visual ocean](visual-ocean/spec.md) | render, water, space | Implemented (VCH-155 phase 5, the shore of phase 9) |
 | [The canonical weather: wind, precipitation, storms and the forecast on every body with air](weather/spec.md) | space, script, runtime, apps | Implemented (phase 1) |
 | [Seas and tides from generation: moons by formation, oceans by cover](seas-and-tides/spec.md) | space | Implemented |
+| [Erosion at generation: regions eroded once, cached, read by the terrain as maps](erosion/spec.md) | procgen, space | Implemented (spike) |
+| [Procedural models: plants, rocks and ground cover from a generator, parameters and a seed; the plant lab](procedural-models/spec.md) | nature, runtime, render, apps | Implemented (prototype, VCH-152) |
 | [Particles: components on the GPU, a CPU path for gameplay](particles/spec.md) | render, runtime, space, apps | Implemented |
 
 Specs of the raytracing-first era (the real-time renderer v0, temporal direct lighting, soft shadows, real-time GI)

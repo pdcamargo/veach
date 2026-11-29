@@ -428,7 +428,7 @@ TEST_CASE("[water.AC9] sea level and the ocean mask come from the planet type an
     auto catalog = vs::build_biome_catalog(files);
     REQUIRE(catalog.has_value());
     auto terrain = vs::planet_terrain(*system, home, *catalog, {.planet_type = "test:seas"});
-    REQUIRE(terrain.has_value());
+    REQUIRE_MESSAGE(terrain.has_value(), (terrain ? std::string() : terrain.error().message));
     CHECK(*vs::sea_level_radius(home, **terrain) == doctest::Approx(home.radius + 0.28 * home.relief));
     const auto ocean = vs::body_ocean(system, home, **terrain, nullptr, {.mask_cells = 48});
     REQUIRE(ocean != nullptr);
@@ -477,7 +477,11 @@ TEST_CASE("[seas.AC2] Earth-like worlds' seas cover a third to three quarters of
     std::uint64_t h = veach::hash_id("seas.AC2");
     for (std::uint64_t k = 0; k < 8; ++k) {
         const vs::RealizedBody body = home_with_seed(*system, k);
-        auto terrain = vs::planet_terrain(*system, body, *catalog, {.planet_type = "space:temperate"});
+        // The seas only: eroding eight bodies' regions (ADR 0118) would cost minutes and changes no sea level.
+        auto terrain = vs::planet_terrain(
+            *system, body, *catalog,
+            {.disabled_features = {"space:temperate/erosion.canyon", "space:temperate/erosion.range"},
+             .planet_type = "space:temperate"});
         REQUIRE(terrain.has_value());
         REQUIRE((*terrain)->sea_cover().has_value());
         const double cover = *(*terrain)->sea_cover();

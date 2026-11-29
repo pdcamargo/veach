@@ -107,7 +107,7 @@ None.
 
 ## Links
 
-- ADRs: [0117](../../adr/0117-particles.md), [0113](../../adr/0113-features-are-reusable-components.md),
+- ADRs: [0119](../../adr/0119-particles.md), [0113](../../adr/0113-features-are-reusable-components.md),
   [0110](../../adr/0110-canonical-water-foundations.md), [0089](../../adr/0089-indirect-work-and-fixed-latency-readback.md),
   [0112](../../adr/0112-canonical-weather.md)
 - Backlog: VCH-174

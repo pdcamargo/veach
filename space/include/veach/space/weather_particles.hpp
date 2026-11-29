@@ -1,6 +1,6 @@
 #pragma once
 
-// The weather in the particles (docs/specs/particles/spec.md, ADR 0116): what the toolbox gives the engine's particle
+// The weather in the particles (docs/specs/particles/spec.md, ADR 0119): what the toolbox gives the engine's particle
 // system. WeatherModule imports it.
 //
 // - The wind: a veach::WindSampler from the canonical weather (ADR 0112) at the emitter, set on the ParticleSystem

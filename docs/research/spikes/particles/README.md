@@ -1,6 +1,6 @@
 # Particles: findings (VCH-174)
 
-What the particle system ([spec](../../../specs/particles/spec.md), [ADR 0117](../../../adr/0117-particles.md),
+What the particle system ([spec](../../../specs/particles/spec.md), [ADR 0119](../../../adr/0119-particles.md),
 [guide](../../../guides/particles.md)) looks like and costs. Screenshots from the lab (960 x 540, debug build) and the
 slice's autopilot demo at s = 0.01 (2560 x 1440, release), on the M5 Max.
 

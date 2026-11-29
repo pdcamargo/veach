@@ -1,4 +1,4 @@
-// Particles on the GPU (veach/render/particles.hpp, shaders/particles.slang, ADR 0116).
+// Particles on the GPU (veach/render/particles.hpp, shaders/particles.slang, ADR 0119).
 
 #include <veach/render/particles.hpp>
 

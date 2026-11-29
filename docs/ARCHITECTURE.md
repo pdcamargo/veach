@@ -141,7 +141,7 @@ core → jobs → platform → ecs → assets → script → rhi → render → 
 | assets | `AssetServer` rooted at the project directory |
 | script | `ScriptRuntime` (Luau VM), the `luau-script` loader |
 | rhi | `rhi::Device` (null by default), plus a surface from the primary window's native handle |
-| render | `Renderer` and `RenderModule` (Extract and Render systems); `ParticleModule` (the particle components, ADR 0117) |
+| render | `Renderer` and `RenderModule` (Extract and Render systems); `ParticleModule` (the particle components, ADR 0119) |
 | modules | User modules in `import<T>()` order, then the reflection check |
 
 Then `start()` loads the startup script through the asset system and runs Startup once. Shutdown runs the
@@ -256,10 +256,12 @@ GPU error callbacks arrive on Metal's thread, which is why the log and the engin
 | `engine/procgen/` | Generation stage runtime and cache, field-graph IR, JSON loader and canonical CPU interpreter, the Luau generator sandbox ([ADR 0052](adr/0052-procgen-runtime.md), [spec](specs/procgen/spec.md)). Links core only, never rhi or render |
 | `engine/voxel/` | Terrain bodies on a body-local lattice: density from procgen field programs, the CPU mesher, octree LOD selection, streaming under a budget, the edit store, LOD0 collider meshes for physics ([ADR 0053](adr/0053-terrain-density-field.md), [ADR 0086](adr/0086-amendments-from-building-voxel.md), [spec](specs/voxel-terrain/spec.md)). Links core and procgen only; its ECS and render binding is `engine/runtime`'s `TerrainModule` |
 | `engine/water/` | The canonical sea of a round body: wave spectra from the wind with integer phases, the cube-sphere chart, the sea state, tides, the ocean mask, height and velocity queries, the same bits on every platform ([ADR 0110](adr/0110-canonical-water-foundations.md), [spec](specs/water/spec.md)). Links core only, never rhi or render; the GPU draws the same band from `render::OceanFrame` (`engine/runtime`'s `OceanFrames`), and the visual band, foam and the shore on top of it ([ADR 0116](adr/0116-visual-ocean.md)) |
+| `engine/nature/` | Procedural plants, rocks and ground cover from a versioned generator id, validated parameters and a seed: parametric plant skeletons meshed into LODs with wind hierarchy data, star-shaped rocks, card clumps, presets, the cache key, the same bits on every platform ([ADR 0117](adr/0117-procedural-nature-parametric-skeletons.md), [spec](specs/procedural-models/spec.md)). Links core only; `engine/runtime`'s `NatureModule` draws `ProceduralModel` through the MeshStore, its materials in `engine/nature/shaders/` |
 | `space/` | The space toolbox: a layer above the engine. Generation stages (`gen/`), the realization layer and `UniverseModule` (a seed and scale settings to a star system in frames, with atmospheres, terrain and gravity), orbits and the clock, flight policy ([spec](specs/first-slice/spec.md), [ADR 0088](adr/0088-the-realization-layer-and-the-first-slice.md)) |
 | `apps/lab/` | The prototype app (`veach.project.json`, `scripts/`, sample assets, its own shaders and materials) |
 | `apps/slice/` | `veach-slice`, the first slice: from orbit of a generated planet to a dug hole at any scale ([guide](guides/space-realization.md)) |
 | `apps/planet-lab/` | `veach-planet-lab`: one planet's biomes and terrain features, switched and edited live, queried over MCP ([guide](guides/biomes.md)) |
+| `apps/plant-lab/` | `veach-plant-lab`: procedural plants, rocks and ground cover in rows from a specimens file, rebuilt on save, orbited and lit ([guide](guides/procedural-nature.md)) |
 | `space/biomes/` | The toolbox's built-in planet types, biomes and hooks (JSON and Luau, compiled in; a project's `biomes/` overrides them, [ADR 0103](adr/0103-biomes-and-terrain-features.md)) |
 | `tools/veach-cli/` | `veach types`, `veach schemas`, `veach imgdiff` |
 | `tools/scripts/`, `tools/push.sh` | Repo hygiene check, the pre-push gate, format hook, leak check |

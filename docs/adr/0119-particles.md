@@ -1,4 +1,4 @@
-# 0117: Particles are components simulated per emitter on the GPU, with a CPU path in the fixed step
+# 0119: Particles are components simulated per emitter on the GPU, with a CPU path in the fixed step
 
 Date: 2026-11-29
 

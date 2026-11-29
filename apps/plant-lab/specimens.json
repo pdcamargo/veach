@@ -1,0 +1,42 @@
+{
+  "comment": "The plant lab's specimens (docs/guides/procedural-nature.md). Rows of items, each a preset and/or a generator with params merged over the preset's, a seed and a number of variants (seeds seed, seed+1, ...). Save and the lab rebuilds; only changed models regenerate.",
+  "gap_m": 3,
+  "row_gap_m": 6,
+  "rows": [
+    {
+      "label": "Rocks",
+      "items": [
+        {"preset": "veach:boulder", "seed": 21, "variants": 2},
+        {"preset": "veach:chipped", "seed": 22, "variants": 2},
+        {"preset": "veach:strata", "seed": 23},
+        {"preset": "veach:pebble", "seed": 24, "variants": 3},
+        {"preset": "veach:alien_crystal", "seed": 25},
+        {"preset": "veach:alien_ridged", "seed": 26}
+      ]
+    },
+    {
+      "label": "Alien",
+      "items": [
+        {"preset": "veach:alien_spiral", "seed": 11},
+        {"preset": "veach:alien_bulb", "seed": 12, "variants": 2},
+        {"preset": "veach:alien_fan", "seed": 13},
+        {"preset": "veach:alien_tendril", "seed": 14},
+        {"preset": "veach:alien_stalks", "seed": 15, "variants": 2}
+      ]
+    },
+    {
+      "label": "Earth-like",
+      "items": [
+        {"preset": "veach:oak", "seed": 1},
+        {"preset": "veach:birch", "seed": 2},
+        {"preset": "veach:spruce", "seed": 3},
+        {"preset": "veach:willow", "seed": 4},
+        {"preset": "veach:palm", "seed": 5},
+        {"preset": "veach:bush", "seed": 6, "variants": 2},
+        {"preset": "veach:fern", "seed": 7, "variants": 2}
+      ]
+    }
+  ],
+  "ground": {"scan": "quixel/Grass_Wild_pjwbe0_2K_surface_ms", "tile_m": 2.0, "color": [0.06, 0.08, 0.03]},
+  "grass": {"preset": "veach:meadow", "count": 14000, "radius_m": 38, "variants": 4}
+}

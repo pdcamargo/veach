@@ -42,6 +42,7 @@
 
 #include <veach/runtime/config.hpp>
 #include <veach/runtime/engine.hpp>
+#include <veach/runtime/nature.hpp>
 #include <veach/runtime/ocean.hpp>
 #include <veach/runtime/particles.hpp>
 #include <veach/runtime/terrain.hpp>

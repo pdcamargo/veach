@@ -1,6 +1,6 @@
 #pragma once
 
-// Particles in a world (docs/specs/particles/spec.md, ADR 0116, guide: docs/guides/particles.md). The ParticleModule
+// Particles in a world (docs/specs/particles/spec.md, ADR 0119, guide: docs/guides/particles.md). The ParticleModule
 // registers the particle components (veach/render/particles.hpp: ParticleEmitter, ParticleForces, ParticleCollision,
 // ParticleLook, ParticleBurst, ParticleStats), adds the ParticleRenderer feature and its extractor, and runs CPU
 // emitters in the fixed step. The engine imports it with the renderer, so every app has particles.

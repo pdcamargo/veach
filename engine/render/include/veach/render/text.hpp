@@ -54,6 +54,17 @@ struct ScreenText {
     /// Opacity of a dark panel behind the whole block (0: none); a 1-px drop shadow under glyphs always.
     float background = 0.55f;
     bool visible = true;
+    /// Draw order: lower layers first, then entity-id order within a layer (ScreenFill shares the layers).
+    std::int32_t layer = 0;
+};
+
+/// A color over the whole frame, drawn with the ScreenText blocks in layer order: a loading screen's cover, a fade.
+/// Scriptable, display only.
+struct ScreenFill {
+    math::vec3 color{0.0f, 0.0f, 0.0f};  ///< display-referred
+    float opacity = 1.0f;
+    std::int32_t layer = 0;
+    bool visible = true;
 };
 
 }  // namespace veach
@@ -97,11 +108,19 @@ struct TextLayout {
 /// characters; visible and opacity are not looked at.
 [[nodiscard]] TextLayout layout_text(const ScreenText& text, std::uint32_t target_width, std::uint32_t target_height);
 
-/// The frame's visible blocks, in entity-id order (RenderWorld::emplace<TextFrame>, from extract_screen_text).
+/// The frame's visible blocks and fills (RenderWorld::emplace<TextFrame>, from extract_screen_text): each list in
+/// draw order, and `order` interleaving them (layer, then entity id).
 struct TextFrame {
     std::vector<ScreenText> blocks;
+    std::vector<ScreenFill> fills;
+    struct Item {
+        bool fill = false;
+        std::uint32_t index = 0;  ///< into blocks or fills
+    };
+    std::vector<Item> order;
 };
-/// The extractor: every visible ScreenText with some opacity, in entity-id order. The RenderModule registers it.
+/// The extractor: every visible ScreenText and ScreenFill with some opacity, by layer then entity id. The RenderModule
+/// registers it.
 void extract_screen_text(const World& world, RenderWorld& out);
 
 /// Draws the frame's TextFrame over scene_color: one graphics pass ("text overlay"), panels, shadows and glyphs as

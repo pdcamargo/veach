@@ -177,6 +177,57 @@ Spectrum draw_spectrum(const WaveSettings& settings, std::uint32_t face, double 
     return out;
 }
 
+std::array<BandSpectrum, 2> draw_visual_bands(const WaveSettings& settings, std::uint32_t face, double wind_speed,
+                                              double wind_angle) {
+    std::array<BandSpectrum, 2> out;
+    const Jonswap j(settings, wind_speed, wind_angle);
+    for (std::size_t b = 0; b < visual_bands.size(); ++b) {
+        const BandLayout layout = visual_bands.at(b);
+        BandSpectrum& band = out.at(b);
+        band.layout = layout;
+        band.size_m = cascade_sizes_m.at(layout.cascade);
+        if (wind_speed <= 0.0) {
+            continue;
+        }
+        const double dk = two_pi / band.size_m;
+        for (std::int32_t iy = -layout.radius; iy <= layout.radius; ++iy) {
+            for (std::int32_t ix = -layout.radius; ix <= layout.radius; ++ix) {
+                // The canonical band's waves of this cascade stay out: they are drawn already.
+                bool canonical = false;
+                for (const BandLayout& c : canonical_bands) {
+                    canonical = canonical ||
+                                (c.cascade == layout.cascade && std::abs(ix) <= c.radius && std::abs(iy) <= c.radius);
+                }
+                if (canonical) {
+                    continue;
+                }
+                const Complex h0 = amplitude(j, settings, face, layout.cascade, ix, iy);
+                const Complex minus = amplitude(j, settings, face, layout.cascade, -ix, -iy).conj();
+                if (h0 == Complex{} && minus == Complex{}) {
+                    continue;
+                }
+                const double kx = ix * dk;
+                const double ky = iy * dk;
+                const double k = std::sqrt(kx * kx + ky * ky);
+                const auto m = static_cast<std::int32_t>(std::floor(std::sqrt(j.g * k) / omega_quantum));
+                band.waves.push_back({ix, iy, m, h0, minus});
+            }
+        }
+    }
+    return out;
+}
+
+double slope_variance(const BandSpectrum& band) {
+    const double dk = two_pi / band.size_m;
+    double sum = 0.0;
+    for (const Wave& w : band.waves) {
+        const double k2 = (w.ix * w.ix + w.iy * w.iy) * dk * dk;
+        sum += k2 *
+               (w.h0.re * w.h0.re + w.h0.im * w.h0.im + w.h0_minus.re * w.h0_minus.re + w.h0_minus.im * w.h0_minus.im);
+    }
+    return sum;
+}
+
 Fft::Fft(std::uint32_t n) : n_(n) {
     std::uint32_t bits = 0;
     while ((1u << bits) < n) {

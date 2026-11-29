@@ -427,10 +427,12 @@ math::dvec3 cloud_weather_place(const WeatherTick& w, const math::dvec3& up) {
             continue;
         }
         // Cyclonic: counterclockwise seen from above in the north, clockwise in the south; highs the other way and
-        // gently. Turned most at the center, nothing at the rim: bands wind into spirals, a shield into a comma.
+        // gently. Turned most at the center, nothing at the rim: bands wind into spirals, a shield into a comma. The
+        // core turns almost as one (the turn is flat at the center): a turn that kept changing toward the center wound
+        // the cover into tight rings there, which the map around the camera resolves.
         const double hemisphere = s.center.y / std::sqrt(s.center.y * s.center.y + 0.01);
         const double wind = s.kind == PressureKind::tropical ? 3.6 : (s.kind == PressureKind::low ? 2.8 : 0.7);
-        const double fall = 1.0 - std::sqrt(q);
+        const double fall = 1.0 - q;
         const double angle = s.sense * hemisphere * wind * s.intensity * fall * fall;
         source = turn(source, s.center, -angle);
     }

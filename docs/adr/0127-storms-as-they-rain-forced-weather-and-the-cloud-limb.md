@@ -40,7 +40,9 @@ The causes, measured:
 2. **The map around the camera is focused**: 128² texels that crowd toward the camera (a rational warp,
    `render::cloud_square_warp`, six times finer than even at the center: about 370 m on the ground at s = 0.1,
    13 km at the rim), 2 × 2 samples a texel, rebuilt once the camera is 3 % of its side from its center. It still
-   reaches three times the clouds' horizon; the storms around the camera are resolved.
+   reaches three times the clouds' horizon; the storms around the camera are resolved. Its wide rim texels take
+   more samples (up to 6 × 6), and a low's core turns almost as one (`space::cloud_weather_place`: the turn falls as
+   (1 - r²)², flat at the center): resolved, the old turn wound the cover into tight rings around each low.
 3. **The air under the clouds is in their shade**: the aerial-perspective volume scatters, below the layer's tops,
    what the clouds let through of the main light (direct, diffused and the sky's share, from the shadow map). The haze
    under an overcast or a storm is grey and dim; it is the first step of god rays.

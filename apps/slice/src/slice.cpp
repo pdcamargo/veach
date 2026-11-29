@@ -1157,9 +1157,12 @@ private:
         }
         physics_->set_rotation(
             craft_, craft_frame_ == vs::FlightFrame::inertial ? quat_of(o) * craft_rotation() : craft_rotation());
-        // Landed: in the surface scene, engine off, at rest.
+        // Landed: in the surface scene, engine off, at rest on the ground, or a second at rest on anything (a boulder's
+        // collider holds it over the terrain).
         const bool was = landed_;
-        landed_ = craft_scene_ == vs::FlightScene::surface && !command_.engine && length(kb.v) < 0.3 && height < 1.0;
+        const bool still = craft_scene_ == vs::FlightScene::surface && !command_.engine && length(kb.v) < 0.3;
+        rest_steps_ = still ? rest_steps_ + 1 : 0;
+        landed_ = still && (height < 1.0 || (rest_steps_ >= 60 && height < 8.0));
         if (landed_ && !was && landed_since_ < 0) {
             landed_since_ = steps_;
         }
@@ -2470,6 +2473,7 @@ private:
     std::shared_ptr<const veach::water::Ocean> ocean_;  ///< home's ocean (its mask says where the sea is)
     std::uint32_t hole_digs_ = 0;                       ///< brush ops in the current hole
     bool landed_ = false;
+    std::int64_t rest_steps_ = 0;  ///< steps the craft has been still in the surface scene, engine off
     std::int64_t landed_since_ = -1;
     std::uint64_t landing_hash_ = 0;
 

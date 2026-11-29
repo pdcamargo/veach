@@ -119,6 +119,7 @@ Backlog: VCH-115, VCH-091.
   surface scene, at every scale: each step their positions and velocities are probes of
   `ScatterBodies::update_colliders` on the body's frame (`ScatterCollision`: 30 m around each probe's path over the
   next second), so a craft at 100 m/s meets a trunk promoted 100 m ahead. Grass and small plants never collide.
+  A craft still for a second with the engine off counts as landed on a boulder too (less than 8 m over the ground).
 
 - MUST speed up the game clock with keys on the ladder 1, 10, 100, 1,000, 10,000 ([ADR 0125](../../adr/0125-rails-warp-in-play.md)):
   `TimeWarp` on the universe; the slice allows it at rest (landed, or settled in the surface scene with the engine

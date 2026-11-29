@@ -476,7 +476,7 @@ TEST_CASE("[seas.AC2] Earth-like worlds' seas cover a third to three quarters of
     std::uint64_t h = veach::hash_id("seas.AC2");
     for (std::uint64_t k = 0; k < 8; ++k) {
         const vs::RealizedBody body = home_with_seed(*system, k);
-        // The seas only: eroding eight bodies' regions (ADR 0116) would cost minutes and changes no sea level.
+        // The seas only: eroding eight bodies' regions (ADR 0118) would cost minutes and changes no sea level.
         auto terrain = vs::planet_terrain(
             *system, body, *catalog,
             {.disabled_features = {"space:temperate/erosion.canyon", "space:temperate/erosion.range"},

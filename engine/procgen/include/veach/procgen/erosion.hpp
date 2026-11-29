@@ -1,6 +1,6 @@
 #pragma once
 
-// Erosion of a heightfield (VCH-175, docs/adr/0116-terrain-from-generated-erosion-maps.md): run once when a world is
+// Erosion of a heightfield (VCH-175, docs/adr/0118-terrain-from-generated-erosion-maps.md): run once when a world is
 // generated, its result cached and read back by field programs as a map (field_map.hpp). Generic: a grid of heights
 // in meters, rock layers by absolute height, and the processes that shape real relief:
 //

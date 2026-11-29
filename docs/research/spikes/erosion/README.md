@@ -1,6 +1,6 @@
 # Erosion at generation: findings (VCH-175)
 
-[ADR 0116](../../../adr/0116-terrain-from-generated-erosion-maps.md), [spec](../../../specs/erosion/spec.md), guide:
+[ADR 0118](../../../adr/0118-terrain-from-generated-erosion-maps.md), [spec](../../../specs/erosion/spec.md), guide:
 [biomes](../../../guides/biomes.md#erosion). The owner approved the spike on 2026-11-28 after three noise-only rounds
 ([biomes findings](../biomes/README.md)) stayed soft against the Grand Canyon references
 ([references/canyons](../../references/canyons/)): no sharp cliff edges, no talus, shallow pale canyons from the air,
@@ -22,7 +22,7 @@ When the slice planet's terrain is first built, two regions of its planet type (
 | `canyon` | where the desert's canyon system carves deepest, less what ranges, volcanoes and rifts change, on dry ground | 12 reliefs, 1024² | 22.8 km at 22.3 m | 72 km at 70.4 m |
 | `range` | where the temperate ranges rise most | 12 reliefs, 1024² | 22.8 km at 22.3 m | 72 km at 70.4 m |
 
-Pipeline (ADR 0116): the terrain is built once with the regions' `input` params (the canyon system as a smooth valley
+Pipeline (ADR 0118): the terrain is built once with the regions' `input` params (the canyon system as a smooth valley
 network, no forks; the meter band left out), each region's ground is sampled on its grid, eroded
 (`veach::procgen::erode`), and kept as a field map with four channels (the change faded out over the border band, the
 fade, sediment, drainage). The terrain is then built again reading the maps (`veach:map@1`): inside a region the input

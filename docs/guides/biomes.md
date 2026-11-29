@@ -173,7 +173,7 @@ almost half (frozen), airless none. The [water guide](water.md) covers the sea i
 
 ## Erosion
 
-A planet type can erode regions of its ground once, when a body is generated ([ADR 0116](../adr/0116-terrain-from-generated-erosion-maps.md),
+A planet type can erode regions of its ground once, when a body is generated ([ADR 0118](../adr/0118-terrain-from-generated-erosion-maps.md),
 [spec](../specs/erosion/spec.md)): rivers carve drainage networks, soft beds retreat under hard ones, debris piles as
 talus. The result is cached and the terrain reads it as maps; noise still adds the fine detail.
 

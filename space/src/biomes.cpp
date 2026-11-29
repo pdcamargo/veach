@@ -460,7 +460,7 @@ Result<std::vector<BodyCondition>> when_of(const Where& at, const json& v) {
     return out;
 }
 
-/// A planet type's "erosion": {"regions": [...]} (ADR 0116). The rates, strata and detail are checked when a
+/// A planet type's "erosion": {"regions": [...]} (ADR 0118). The rates, strata and detail are checked when a
 /// body's terrain is built (erosion.cpp), with the region named.
 Result<std::vector<ErosionRegionSpec>> erosion_of(const Where& at, const json& v, const std::string& type_id) {
     // A feature name without an owner is the planet type's own ("ranges": "<this type>/ranges"), so a type that

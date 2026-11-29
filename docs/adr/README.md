@@ -126,4 +126,4 @@ An ADR records one decision: the context, what we chose, what it costs, and what
 | 0113 | [Every feature is a reusable component; apps compose, they don't implement](0113-features-are-reusable-components.md) | Accepted |
 | 0114 | [Canyon systems from a drainage network, mountain chains from a valley network, chunks sample a program specialized to their box](0114-canyon-systems-mountain-chains-and-chunk-programs.md) | Accepted |
 | 0115 | [Moons by how they form (S1 v2); seas by the share of the surface they cover, and altitude above sea level](0115-moons-by-formation-and-seas-by-cover.md) | Accepted |
-| 0116 | [Terrain reads erosion simulated once at generation and cached; field programs read generated maps](0116-terrain-from-generated-erosion-maps.md) | Accepted |
+| 0118 | [Terrain reads erosion simulated once at generation and cached; field programs read generated maps](0118-terrain-from-generated-erosion-maps.md) | Accepted |

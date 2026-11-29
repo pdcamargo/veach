@@ -38,7 +38,7 @@ a changed hash is a version bump, never a test update (see [Changing output](#ch
 - **Node ids are stable names.** A node's seed is `hash(body_seed, hash_id(node_id))`, so renaming a node reseeds it
   and adding one leaves the others alone. A node may name its seed instead (`"seed": "other/id"`): a copy of a
   fragment under new ids then draws the same noise as the original (the biome system lowers a feature twice around an
-  erosion region, ADR 0116).
+  erosion region, ADR 0118).
 - **Node types are versioned** (`veach:fbm@1`). A node whose output changes becomes a new version; the old one stays
   for as long as any universe uses it.
 - **Every length has a unit class.** `{"planet_m": 3000000}` scales with the planet and samples `p_planet`;
@@ -72,7 +72,7 @@ a changed hash is a version bump, never a test update (see [Changing output](#ch
 | `veach:altitude@1` | `p` | `range` [−1e5, 1e5] | \|p\| − R in realized meters (R the body's radius), clamped |
 | `veach:fold@1` | `x` | `period` | the distance from x to the nearest multiple of `period`, in [0, period / 2] (levels, crests) |
 | `veach:cells@1` | `p` | `cell` (length) | F2 − F1 over one point per cell of a cubic lattice: 0 on the walls between Voronoi cells, below 1.9 (joints, blocks) |
-| `veach:map@1` | `p` | `map`, `channel` (names) | a channel of a generated map the body supplies (`BodyConstants::maps`) at p's direction: a cubic B-spline of the map's nodes, its outside value beyond them ([ADR 0116](../adr/0116-terrain-from-generated-erosion-maps.md)) |
+| `veach:map@1` | `p` | `map`, `channel` (names) | a channel of a generated map the body supplies (`BodyConstants::maps`) at p's direction: a cubic B-spline of the map's nodes, its outside value beyond them ([ADR 0118](../adr/0118-terrain-from-generated-erosion-maps.md)) |
 
 `veach:map@1` reads data computed once and cached, such as an eroded region (`veach/procgen/field_map.hpp`,
 `veach/procgen/erosion.hpp`): a `FieldMap` is float nodes on a gnomonic patch of the sphere (`MapChart::around`), named

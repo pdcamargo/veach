@@ -1,5 +1,5 @@
 // veach: canonical (every map made here, its center and its cache key; the timings and the log are not)
-// Erosion regions (ADR 0116, erosion_internal.hpp): find each region's place on the input terrain, sample the
+// Erosion regions (ADR 0118, erosion_internal.hpp): find each region's place on the input terrain, sample the
 // ground there, erode it over a rock column (veach/procgen/erosion.hpp), and keep the result as a field map, in
 // memory and on disk, keyed by everything it is made from.
 

@@ -13,7 +13,7 @@ program as maps. Noise still adds the fine detail.
 ## Motivation
 
 Three noise-only rounds (ADR 0103, 0108, 0114) stayed soft against the owner's canyon references. Rivers, cliff retreat
-over hard and soft beds and talus need a simulation over a grid; ADR 0116 decides how that fits a terrain that must stay
+over hard and soft beds and talus need a simulation over a grid; ADR 0118 decides how that fits a terrain that must stay
 canonical and a pure function of position.
 
 ## Requirements
@@ -71,10 +71,10 @@ for (const auto& region : terrain->erosion_regions()) { /* name, place, size, co
 
 ## Out of scope
 
-- A whole-planet coarse erosion map (continental drainage): after rivers and lakes need it (VCH-155, VCH-180).
-- Side-canyon networks from the solver alone, inland placement, regions on other planet types: VCH-180.
+- A whole-planet coarse erosion map (continental drainage): after rivers and lakes need it (VCH-155, VCH-185).
+- Side-canyon networks from the solver alone, inland placement, regions on other planet types: VCH-185.
 - A color per bed (red and white bands seen from afar): VCH-146.
-- The GPU field evaluator reading maps as textures (VCH-180).
+- The GPU field evaluator reading maps as textures (VCH-185).
 - Eviction and budgets for the cache: VCH-153.
 
 ## Open questions
@@ -83,7 +83,7 @@ None.
 
 ## Links
 
-- ADRs: [0116](../../adr/0116-terrain-from-generated-erosion-maps.md), [0114](../../adr/0114-canyon-systems-mountain-chains-and-chunk-programs.md), [0108](../../adr/0108-landforms-on-the-sphere-and-local-box-ranges.md), [0053](../../adr/0053-terrain-density-field.md)
-- Backlog: VCH-175, VCH-180, VCH-153, VCH-146, VCH-155
+- ADRs: [0118](../../adr/0118-terrain-from-generated-erosion-maps.md), [0114](../../adr/0114-canyon-systems-mountain-chains-and-chunk-programs.md), [0108](../../adr/0108-landforms-on-the-sphere-and-local-box-ranges.md), [0053](../../adr/0053-terrain-density-field.md)
+- Backlog: VCH-175, VCH-185, VCH-153, VCH-146, VCH-155
 - Guides: [biomes](../../guides/biomes.md#erosion), [procgen](../../guides/procgen.md)
 - Findings: [spikes/erosion](../../research/spikes/erosion/README.md)

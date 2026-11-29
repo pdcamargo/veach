@@ -1,4 +1,4 @@
-// Erosion at generation (VCH-175, docs/specs/erosion/spec.md, ADR 0116): the erosion solver, field maps, the
+// Erosion at generation (VCH-175, docs/specs/erosion/spec.md, ADR 0118): the erosion solver, field maps, the
 // veach:map@1 node, and a planet type's erosion regions cached on disk. The hashes were committed from macOS arm64;
 // Windows x64 CI checks them (canonical code, ADR 0043): a changed hash is a version bump, never a test update.
 

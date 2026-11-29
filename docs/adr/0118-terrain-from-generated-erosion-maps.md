@@ -1,4 +1,4 @@
-# 0116: Terrain reads erosion simulated once at generation and cached; field programs read generated maps
+# 0118: Terrain reads erosion simulated once at generation and cached; field programs read generated maps
 
 Date: 2026-11-28
 

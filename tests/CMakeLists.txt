@@ -83,7 +83,7 @@ add_subdirectory(seams)  # The seams sweep: octant planes, poles, chunk corners;
 include("${doctest_SOURCE_DIR}/scripts/cmake/doctest.cmake")
 # The end-to-end slice replays (orbit to a dug hole) take minutes in Debug on CI's runners, and sanitized builds run
 # the heavier canonical tests about ten times slower (VCH-131 makes them faster).
-# Erosion regions (ADR 0116) are generated once per build tree and read back by every later test process.
+# Erosion regions (ADR 0118) are generated once per build tree and read back by every later test process.
 doctest_discover_tests(veach-tests TEST_PREFIX "unit: " PROPERTIES TIMEOUT 900
                        ENVIRONMENT "VEACH_CACHE_DIR=${CMAKE_BINARY_DIR}/generated-cache")
 

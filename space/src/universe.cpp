@@ -137,7 +137,7 @@ Result<> make_terrain(World& world, UniverseWorld& u, const RealizedBody& b, con
             return make_error(ErrorCode::biome_invalid, "the built-in biomes did not load",
                               "this is a toolbox bug: the log has the built-in catalog's error");
         }
-        // Erosion regions (ADR 0116) run on the world's jobs and are cached in the project's generated-data cache:
+        // Erosion regions (ADR 0118) run on the world's jobs and are cached in the project's generated-data cache:
         // generated once per seed and generator version, read back on every later run.
         TerrainOptions with = options;
         if (with.jobs == nullptr) {

@@ -1255,7 +1255,7 @@ struct PlanetTerrain::Impl {
 
 namespace {
 
-/// Which terrain build_terrain makes (ADR 0116).
+/// Which terrain build_terrain makes (ADR 0118).
 struct ErosionPass {
     bool input = false;                                          ///< every region's input params, everywhere
     const std::vector<detail::ErodedRegion>* regions = nullptr;  ///< the final terrain over these regions
@@ -1294,7 +1294,7 @@ Result<std::shared_ptr<const PlanetTerrain>> planet_terrain(const StarSystem& sy
         }
         type = *selected;
     }
-    // Erosion (ADR 0116): the terrain with each region's input params, the regions eroded from it, then the terrain
+    // Erosion (ADR 0118): the terrain with each region's input params, the regions eroded from it, then the terrain
     // reading their maps.
     bool erodes = false;
     for (const ErosionRegionSpec& r : type->erosion) {
@@ -1317,7 +1317,7 @@ Result<std::shared_ptr<const PlanetTerrain>> planet_terrain(const StarSystem& sy
 namespace {
 
 /// The planet type's terrain: its features and biomes lowered into one graph, compiled for the body. `erosion`
-/// selects the pass (ADR 0116): plain (no regions), the input (each region's input params everywhere) or the final
+/// selects the pass (ADR 0118): plain (no regions), the input (each region's input params everywhere) or the final
 /// (the regions' maps: their params inside, the eroded change added).
 Result<std::shared_ptr<const PlanetTerrain>> build_terrain(const StarSystem& system, const RealizedBody& body,
                                                            const BiomeCatalog& catalog, const TerrainOptions& options,
@@ -1378,7 +1378,7 @@ Result<std::shared_ptr<const PlanetTerrain>> build_terrain(const StarSystem& sys
     Builder g;
     g.lat = g.node("climate/lat", "veach:axis@1", {{"p", "p"}}, {{"axis", "y"}});
 
-    // Erosion regions (ADR 0116): the features whose params a region overrides, and each region's map nodes.
+    // Erosion regions (ADR 0118): the features whose params a region overrides, and each region's map nodes.
     struct Override {
         const ErosionRegionSpec* spec = nullptr;
         json params;
@@ -1656,7 +1656,7 @@ Result<std::shared_ptr<const PlanetTerrain>> build_terrain(const StarSystem& sys
     if (auto ok = run_planet(type->finish); !ok) {
         return std::unexpected(ok.error());
     }
-    // The eroded regions' change, last: the ground they eroded was this height (ADR 0116). Each is a feature of the
+    // The eroded regions' change, last: the ground they eroded was this height (ADR 0118). Each is a feature of the
     // query ("<type>/erosion.<id>"), and the surface's fields see the eroded ground: the climate's altitude over it
     // (snow follows carved valleys) and, by the region's wetness, its drainage.
     std::string eroded_base = h0;

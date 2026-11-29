@@ -629,7 +629,7 @@ json planet_type_schema() {
         climate_props[key] = {{"type", "number"}};
     }
     climate_props["mean_c"] = {{"type", "array"}, {"items", {{"type", "number"}}}, {"minItems", 2}, {"maxItems", 2}};
-    // Erosion regions (ADR 0116, docs/guides/biomes.md#erosion): the rates, strata and detail are checked when a body's
+    // Erosion regions (ADR 0118, docs/guides/biomes.md#erosion): the rates, strata and detail are checked when a body's
     // terrain is built, with the region named; the schema lists their fields.
     const json number = {{"type", "number"}};
     const json relief = {{"type", "object"},

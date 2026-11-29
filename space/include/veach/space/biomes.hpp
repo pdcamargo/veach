@@ -137,7 +137,7 @@ struct ClimateSpec {
     double moisture_bias = 0.0;
 };
 
-/// A region of a planet type eroded once when the body is generated (VCH-175, ADR 0116): a square of ground around a
+/// A region of a planet type eroded once when the body is generated (VCH-175, ADR 0118): a square of ground around a
 /// feature, its rivers, weathering and collapse simulated over rock layers (veach/procgen/erosion.hpp), cached on
 /// disk per seed and generator version, read back by the terrain as maps (veach:map@1). Lengths follow the body's
 /// relief, so the landform keeps its proportions at every scale. docs/guides/biomes.md#erosion.
@@ -182,7 +182,7 @@ struct PlanetTypeSpec {
     std::vector<FeatureSpec> features;  ///< planet-wide, in order, before the biomes (what the climate sees)
     std::vector<FeatureSpec> finish;    ///< planet-wide, after the biomes (the meter detail band)
     std::vector<std::string> biomes;
-    std::vector<ErosionRegionSpec> erosion;  ///< regions eroded at generation (ADR 0116)
+    std::vector<ErosionRegionSpec> erosion;  ///< regions eroded at generation (ADR 0118)
     std::string colors = "palette";          ///< what "automatic" surface colors are on it: "scanned" or "palette"
     double cave_depth_m = 500.0;             ///< the cave band below the generated surface (ADR 0053)
     std::optional<SeaLevelSpec> sea_level;   ///< none: no sea, altitude from the radius
@@ -243,7 +243,7 @@ using HookReader = std::function<Result<std::string>(const std::string& biome_pa
 
 // ---- a body's terrain from its planet type ------------------------------------------------------------------------
 
-/// An eroded region of a body's terrain (ADR 0116): where it is and what it cost.
+/// An eroded region of a body's terrain (ADR 0118): where it is and what it cost.
 struct ErosionRegionInfo {
     std::string name;  ///< "<planet type id>/erosion.<region id>"
     double latitude_deg = 0.0;
@@ -265,7 +265,7 @@ struct TerrainOptions {
     /// Also erosion regions, as "<planet type id>/erosion.<region id>" (the region's ground is then the noise's).
     std::set<std::string, std::less<>> disabled_features;
     std::string planet_type;  ///< force this type; empty: BiomeCatalog::select
-    /// Where eroded regions are cached (ADR 0116): one file per region, keyed by everything it is made from. Empty:
+    /// Where eroded regions are cached (ADR 0118): one file per region, keyed by everything it is made from. Empty:
     /// only in memory (a region generated once per process).
     std::filesystem::path erosion_cache;
     JobSystem* jobs = nullptr;  ///< runs region erosion and sampling in parallel (the same bits without)
@@ -320,7 +320,7 @@ public:
     /// The body's surface (ADR 0098) from its biomes' slots: at most six roles over every biome, found in
     /// `library` (biome.invalid with a hint if more). `palette` paints the palette colors.
     [[nodiscard]] Result<TerrainSurfaceDesc> surface(const TerrainLayerLibrary& library, bool palette) const;
-    /// The regions eroded at generation (ADR 0116), in the planet type's order; empty when it has none.
+    /// The regions eroded at generation (ADR 0118), in the planet type's order; empty when it has none.
     [[nodiscard]] std::span<const ErosionRegionInfo> erosion_regions() const { return erosion_; }
     /// Whether "automatic" colors are palettes on this body (its type's `colors`).
     [[nodiscard]] bool palette_by_default() const { return type_.colors != "scanned"; }

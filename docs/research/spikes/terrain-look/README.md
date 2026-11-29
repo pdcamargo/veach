@@ -1,6 +1,6 @@
 # Terrain look after the erosion spike: rock beds, broken rock, canyon country inland (VCH-185)
 
-[ADR 0121](../../../adr/0121-rock-beds-broken-rock-and-inland-canyon-country.md), specs [erosion](../../../specs/erosion/spec.md)
+[ADR 0122](../../../adr/0122-rock-beds-broken-rock-and-inland-canyon-country.md), specs [erosion](../../../specs/erosion/spec.md)
 (AC6, AC7) and [terrain materials](../../../specs/terrain-materials/spec.md) (AC7), guides [biomes](../../../guides/biomes.md#erosion)
 and [terrain materials](../../../guides/terrain-materials.md#rock-beds-and-broken-rock). Follows the
 [erosion spike](../erosion/README.md), whose canyon was one color, smooth up close, drowned by the sea and combed by

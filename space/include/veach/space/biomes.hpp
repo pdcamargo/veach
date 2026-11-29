@@ -72,7 +72,7 @@ struct SlotSpec {
     /// Linear RGB this slot is painted on every body, scanned or palette (the scan's light and shade in this color):
     /// red canyon walls on a scanned planet. Unset: the body's colors.
     std::optional<math::vec3> tint;
-    /// 0 to 1: how much the body's rock beds paint this slot (an erosion region's strata colors, ADR 0119): canyon
+    /// 0 to 1: how much the body's rock beds paint this slot (an erosion region's strata colors, ADR 0122): canyon
     /// walls banded by bed, debris colored by the beds above it.
     float strata = 0.0f;
     /// 0 to 1: fractured rock (joint blocks, cracks, ledges) on this slot's steep faces up close.
@@ -161,7 +161,7 @@ struct ErosionRegionSpec {
     /// Features the region's place should keep clear of ("<owner>/<feature id>"): it is centered where `at` changes
     /// the ground most less what these change there.
     std::vector<std::string> avoid;
-    /// How far from the sea the region's center must be, in reliefs (ADR 0119): canyon country inland, whose rivers
+    /// How far from the sea the region's center must be, in reliefs (ADR 0122): canyon country inland, whose rivers
     /// leave through the region's border rather than drown in the sea. 0: anywhere on dry ground.
     double inland = 0.0;
     /// The farthest from the equator the region's center may be, degrees (90: anywhere): canyon country under a high

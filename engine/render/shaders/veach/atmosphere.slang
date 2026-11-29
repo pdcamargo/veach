@@ -86,6 +86,15 @@ struct SkyFrame {
     float4 reflector_center[2];  ///< xyz = the body's center from the camera (km), w = its radius (km)
     float4 reflector_light[2];   ///< xyz = (2/3) albedo x its sun's illuminance (lux), w = the sky planet's air top
     float4 reflector_sun[2];     ///< xyz = from the body toward its sun
+    // The clouds (docs/specs/clouds/spec.md): their shadow map on the tangent plane at the camera's footpoint
+    // (clouds.slang's cloud_shadow), read by cloud_light.
+    float4 cloud_center;  ///< xyz = the map's center from the camera (render space, m), w = its near level's side
+                          ///< (m); 0: no clouds
+    float4 cloud_u;       ///< xyz = its first axis, w = the shadows' strength (0 to 1)
+    float4 cloud_v;       ///< xyz = its second axis, w = the far level's side (m)
+    float4 cloud_up;      ///< xyz = up at its center
+    DescriptorHandle<Texture2D<float4>> cloud_shadow;  ///< x = direct, y = diffused (toward the main light), z = sky
+    uint2 cloud_pad;
 };
 
 // ---- spheres ---------------------------------------------------------------------------------------------------
@@ -357,6 +366,42 @@ float sky_visibility_at(SkyFrame s, float distance_km) {
         return 1.0;
     }
     return lerp(s.occlusion.x, 1.0, smoothstep(reach, 2.0 * reach, distance_km));
+}
+
+/// What the clouds let through to a point `position` (render space, m; the camera at `camera`) from a light toward
+/// `l`: x = its direct light, y = its light diffused through the cloud (arriving from above), z = the sky's light
+/// (docs/specs/clouds/spec.md). (1, 0, 1) without clouds. The map lies on the tangent plane at the camera's footpoint
+/// and holds, per texel, the column the main light crosses from the ground there: a point above the ground reads it
+/// where its own ray toward the light leaves the ground's level.
+float3 cloud_light(SkyFrame s, float3 position, float3 camera, float3 l) {
+    if (s.cloud_center.w <= 0.0) {
+        return float3(1.0, 0.0, 1.0);
+    }
+    const float3 rel = position - camera - s.cloud_center.xyz;
+    const float3 up = s.cloud_up.xyz;
+    const float h = dot(rel, up);
+    const float mu = max(dot(l, up), 0.05);
+    const float3 g = rel - l * (h / mu);
+    // Two levels side by side in one texture (near, then far), 256 texels a side each.
+    const float2 st = float2(dot(g, s.cloud_u.xyz), dot(g, s.cloud_v.xyz));
+    const float2 near_uv = st / s.cloud_center.w + 0.5;
+    const float2 far_uv = st / s.cloud_v.w + 0.5;
+    const float half_texel = 0.5 / 256.0;
+    const float2 far_atlas = float2(0.5 + 0.5 * clamp(far_uv.x, half_texel, 1.0 - half_texel), far_uv.y);
+    float3 v = s.cloud_shadow.SampleLevel(s.linear_clamp, far_atlas, 0.0).xyz;
+    const float near_edge = max(abs(near_uv.x - 0.5), abs(near_uv.y - 0.5));
+    if (near_edge < 0.5) {
+        const float2 near_atlas = float2(0.5 * clamp(near_uv.x, half_texel, 1.0 - half_texel), near_uv.y);
+        const float3 near = s.cloud_shadow.SampleLevel(s.linear_clamp, near_atlas, 0.0).xyz;
+        v = lerp(near, v, smoothstep(0.4, 0.5, near_edge));
+    }
+    // Past the far level, the weather over the camera.
+    const float edge = max(abs(far_uv.x - 0.5), abs(far_uv.y - 0.5));
+    if (edge > 0.4) {
+        const float3 overhead = s.cloud_shadow.SampleLevel(s.linear_clamp, float2(0.25, 0.5), 0.0).xyz;
+        v = lerp(v, overhead, smoothstep(0.4, 0.5, edge));
+    }
+    return lerp(float3(1.0, 0.0, 1.0), v, s.cloud_u.w);
 }
 
 // ---- the aerial-perspective volume (ADR 0076 decision 3, ADR 0091) ----------------------------------------------

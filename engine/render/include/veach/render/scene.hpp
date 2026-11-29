@@ -209,6 +209,46 @@ struct OceanLook {
     bool shore = true;        ///< bake the ground near the camera for the shore effects (false: none)
 };
 
+/// On any one entity: the volumetric clouds (docs/specs/clouds/spec.md). With it the real-time renderer marches a
+/// layer of clouds in a shell around the sky's planet (or under the Sky's flat world), lit by its suns and moons and
+/// the sky, seen through the air, shadowing the ground. A module that knows the weather (the space toolbox, from the
+/// canonical weather) gives the clouds their coverage, kind, rain and heights per place and the wind that moves them;
+/// without one they follow the fields below everywhere. Each field below 0 means "the weather's" (or, with no
+/// weather, the default named). Visual only. Scriptable.
+struct Clouds {
+    bool enabled = true;
+    float coverage = -1.0f;        ///< 0 (clear) to 1 (overcast); < 0: the weather's (0.35 without weather)
+    float coverage_bias = 0.0f;    ///< added to the weather's coverage (-1 to 1)
+    float kind = -1.0f;            ///< 0 stratus, 0.5 cumulus, 1 cumulonimbus; < 0: the weather's (0.55)
+    float precipitation = -1.0f;   ///< 0 to 1: rain-bearing (darker, lower, sagging bases); < 0: the weather's (0)
+    float base = -1.0f;            ///< cloud base above the ground, m; < 0: the weather's (1,000 m × s_a)
+    float thickness = -1.0f;       ///< base to the highest top, m; < 0: the weather's (2,500 m × s_a)
+    float density = 1.0f;          ///< extinction, times this
+    float shape_scale = 1.0f;      ///< the formations' horizontal size, times this (they follow s_a already)
+    float cirrus = 0.3f;           ///< the high ice cloud sheet, 0 to 1
+    float wind_speed = -1.0f;      ///< m/s at the clouds' height; < 0: the weather's (6 m/s)
+    float wind_heading = 90.0f;    ///< degrees from north toward east, where the wind blows to (with wind_speed >= 0)
+    bool shadows = true;           ///< cloud shadows on the ground and the sea (opt-out)
+    float shadow_strength = 1.0f;  ///< 0 to 1
+    float evolution = 1.0f;        ///< how fast the shapes form, boil and fade, times this
+    float quality = 1.0f;          ///< march steps, times this (0.5 to 2)
+};
+
+/// On any one entity: the aurora (docs/specs/clouds/spec.md): light emitted 100 to 300 km up (times s_a) in ovals
+/// around the planet's magnetic poles, in curtains that fold and ripple: green below, red above, a violet lower edge.
+/// A module that knows the star's activity and the planet's field gives the defaults (the space toolbox does); the
+/// fields below override them. Visual only. Scriptable.
+struct Aurora {
+    bool enabled = true;
+    float intensity = -1.0f;      ///< brightness, times a bright display; < 0: the module's (0 without one)
+    float activity = -1.0f;       ///< geomagnetic activity 0 (quiet) to 1 (a storm): brighter, ovals reach lower
+                                  ///< latitudes; < 0: the module's (0.4)
+    float oval_latitude = 67.0f;  ///< magnetic latitude of the ovals' center at quiet times, degrees
+    float speed = 1.0f;           ///< how fast the curtains move, times this
+    math::vec3 green{0.12f, 1.0f, 0.35f};  ///< the 557.7 nm emission's color
+    math::vec3 red{1.0f, 0.12f, 0.25f};    ///< the 630 nm emission's color (high up)
+};
+
 /// On a camera entity: the sun shadows of the real-time renderer (docs/specs/sun-shadows/spec.md, ADR 0095). The
 /// brightest directional lights (`suns` of them, at most two) cast cascaded shadow maps from the camera out to
 /// `distance` meters, fading out over its last fifth; beyond it, and for every other light, geometry casts no shadow.

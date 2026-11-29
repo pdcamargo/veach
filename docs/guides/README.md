@@ -10,6 +10,7 @@
 - [procgen.md](procgen.md) — field graphs (JSON and the Luau builder), generator hooks and generation stages in `engine/procgen`.
 - [physics.md](physics.md) — scenes per frame, bodies, characters, the gravity hook and terrain collider installs in `engine/physics`.
 - [biomes.md](biomes.md) — planet types, biomes and terrain features as data and Luau, the planet lab, and the planet MCP tools.
+- [clouds.md](clouds.md) — volumetric clouds and the aurora: the Clouds and Aurora components, what drives them, how they are drawn.
 - [weather.md](weather.md) — the canonical weather of every body with air: reading it from Luau, MCP and C++, what makes it, and the planet lab's overlay.
 - [procedural-nature.md](procedural-nature.md) — procedural plants, rocks and ground cover: the ProceduralModel component, presets and every parameter, scans, the plant lab, adding a generator.
 - [space-realization.md](space-realization.md) — the space toolbox: a universe from a seed and scale settings, `UniverseModule`, flight policy, and running the first slice.

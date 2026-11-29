@@ -78,7 +78,7 @@ over the built-ins).
   palette, over the scan's light and shade: red sandstone walls on a scanned planet.
 - **Rock beds and broken rock** on a slot: `"strata": 1` paints it with the body's colored beds (an erosion region's
   `strata.colors`, below: canyon walls banded by bed, talus the color of the beds above it); `"rock": 1` breaks its steep
-  faces into joint blocks, cracks and ledges up close ([ADR 0121](../adr/0121-rock-beds-broken-rock-and-inland-canyon-country.md)).
+  faces into joint blocks, cracks and ledges up close ([ADR 0122](../adr/0122-rock-beds-broken-rock-and-inland-canyon-country.md)).
 - **Surface slots** are terrain layers by role (`grass`, `cliff`, `soil`, `beach_sand`, `rocky_ground`, `snow`,
   `red_sand`, `cracked`, `basalt`, `lava`, `salt`, `sandstone`, `ice`, `gravel`, `sand`) with ADR 0098 rules over
   altitude (fraction of the relief), slope, depth (`"surface"` is untouched ground), temperature and moisture, and a

@@ -15,7 +15,7 @@
 //   in soft ones, talus aprons at their feet.
 // - Rivers carry sediment away easily (sediment_erodibility), so canyon floors stay open; sediment shields the rock
 //   under it from weathering.
-// - Optionally (ADR 0119): water spreads to every lower neighbor (multiple flow directions), so a plateau's sheetwash
+// - Optionally (ADR 0122): water spreads to every lower neighbor (multiple flow directions), so a plateau's sheetwash
 //   gathers into a few hollows instead of running down the grid's eight directions in parallel rills; and gentle
 //   ground creeps (hillslope diffusion), which fills small rills faster than water cuts them, so only channels that
 //   gather enough water grow: the spacing of side canyons comes from the two rates, not from the grid.

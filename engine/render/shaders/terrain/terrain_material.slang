@@ -26,7 +26,7 @@
 //            w 1 if the fields come from the field map
 //        [2] x, y far weights from/to (pixel footprint, m), z field map size (texels)
 //        [3] x field 0's low end, y its range, z field 1's low end, w its range (the map's 8 bits span them)
-//        [4] the strata (ADR 0119): x the first bed's base (m above the datum), y a bed's height (m), z beds (0: none),
+//        [4] the strata (ADR 0122): x the first bed's base (m above the datum), y a bed's height (m), z beds (0: none),
 //            w how many beds above debris shows
 //        [5] x, y the slope from which ground is bare rock (its own bed) rather than debris, z debris lightness
 //        [6] rock detail: x joint block width (m), y their height over width, z ledge spacing (m), w block tilt
@@ -290,7 +290,7 @@ float terrain_luminance(float3 c) {
     return dot(c, float3(0.2126, 0.7152, 0.0722));
 }
 
-// ---- strata: colored rock beds over altitude (ADR 0119) --------------------------------------------------------
+// ---- strata: colored rock beds over altitude (ADR 0122) --------------------------------------------------------
 
 /// The beds' colors summed from the column's base up to u (in beds): the running sum below bed floor(u), then its
 /// soft part and its hard part up to u. Below the column bed 0 goes on, above it the last bed.

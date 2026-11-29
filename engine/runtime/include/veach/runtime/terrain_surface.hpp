@@ -190,7 +190,7 @@ struct TerrainBed {
     float hard_from = 0.0f;  ///< where the upper part starts, a share of the bed's height (0 to 1)
 };
 
-/// Horizontal rock beds of color over altitude (ADR 0119): the beds a terrain generator laid down, so slots with
+/// Horizontal rock beds of color over altitude (ADR 0122): the beds a terrain generator laid down, so slots with
 /// TerrainSlot::strata show a canyon wall's red, white and grey bands from orbit to the foot of the wall. Display data.
 struct TerrainStrata {
     double bottom_m = 0.0;         ///< altitude of beds[0]'s base

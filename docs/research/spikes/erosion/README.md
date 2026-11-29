@@ -1,7 +1,7 @@
 # Erosion at generation: findings (VCH-175)
 
 The next round (colored beds, broken rock, the canyon inland, side canyons from the solver) is
-[spikes/terrain-look](../terrain-look/README.md) ([ADR 0121](../../../adr/0121-rock-beds-broken-rock-and-inland-canyon-country.md)):
+[spikes/terrain-look](../terrain-look/README.md) ([ADR 0122](../../../adr/0122-rock-beds-broken-rock-and-inland-canyon-country.md)):
 the canyon below is no longer where it was.
 
 [ADR 0118](../../../adr/0118-terrain-from-generated-erosion-maps.md), [spec](../../../specs/erosion/spec.md), guide:

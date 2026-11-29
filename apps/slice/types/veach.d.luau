@@ -108,6 +108,15 @@ export type AmbientOcclusion = {
 export type AntiAliasing = {
 	temporal: boolean,
 }
+export type Aurora = {
+	enabled: boolean,
+	intensity: number,
+	activity: number,
+	oval_latitude: number,
+	speed: number,
+	green: vector,
+	red: vector,
+}
 export type Bloom = {
 	intensity: number,
 	radius: number,
@@ -141,6 +150,24 @@ export type CelestialFrame = {
 	index: number,
 	body_fixed: boolean,
 	radius: number,
+}
+export type Clouds = {
+	enabled: boolean,
+	coverage: number,
+	coverage_bias: number,
+	kind: number,
+	precipitation: number,
+	base: number,
+	thickness: number,
+	density: number,
+	shape_scale: number,
+	cirrus: number,
+	wind_speed: number,
+	wind_heading: number,
+	shadows: boolean,
+	shadow_strength: number,
+	evolution: number,
+	quality: number,
 }
 export type DarkAdaptationMode = "limited" | "full"
 export type DarkAdaptation = {
@@ -490,10 +517,12 @@ export type Veach = {
 	read components: {
 		read AmbientOcclusion: Component<AmbientOcclusion>,
 		read AntiAliasing: Component<AntiAliasing>,
+		read Aurora: Component<Aurora>,
 		read Bloom: Component<Bloom>,
 		read Camera: Component<Camera>,
 		read CelestialBody: Component<CelestialBody>,
 		read CelestialFrame: Component<CelestialFrame>,
+		read Clouds: Component<Clouds>,
 		read DarkAdaptation: Component<DarkAdaptation>,
 		read DirectionalLight: Component<DirectionalLight>,
 		read FrameSpin: Component<FrameSpin>,

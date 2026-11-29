@@ -92,7 +92,7 @@ terrain.add(frame, body, {.materials = {*(*surface)->material(store)}, .surface 
 
 ### Rock beds and broken rock
 
-[ADR 0121](../adr/0121-rock-beds-broken-rock-and-inland-canyon-country.md): canyon walls banded by bed, cliffs that
+[ADR 0122](../adr/0122-rock-beds-broken-rock-and-inland-canyon-country.md): canyon walls banded by bed, cliffs that
 break into blocks up close.
 
 ```cpp

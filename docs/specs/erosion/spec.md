@@ -28,7 +28,7 @@ canonical and a pure function of position.
 - Erosion MUST be data (a planet type's `erosion` block), reachable from C++, Luau biome files and the planet MCP
   tools like every feature (ADR 0113).
 - A region SHOULD be able to keep its center away from open sea (`inland`) and out of high latitudes, so canyon
-  country is dry (ADR 0121).
+  country is dry (ADR 0122).
 - The solver SHOULD offer drainage that does not follow the grid's directions and hillslope creep, so side canyons are
   few and deep rather than a comb of rills; both canonical.
 
@@ -93,7 +93,7 @@ None.
 
 ## Links
 
-- ADRs: [0118](../../adr/0118-terrain-from-generated-erosion-maps.md), [0121](../../adr/0121-rock-beds-broken-rock-and-inland-canyon-country.md), [0114](../../adr/0114-canyon-systems-mountain-chains-and-chunk-programs.md), [0108](../../adr/0108-landforms-on-the-sphere-and-local-box-ranges.md), [0053](../../adr/0053-terrain-density-field.md)
+- ADRs: [0118](../../adr/0118-terrain-from-generated-erosion-maps.md), [0122](../../adr/0122-rock-beds-broken-rock-and-inland-canyon-country.md), [0114](../../adr/0114-canyon-systems-mountain-chains-and-chunk-programs.md), [0108](../../adr/0108-landforms-on-the-sphere-and-local-box-ranges.md), [0053](../../adr/0053-terrain-density-field.md)
 - Backlog: VCH-175, VCH-185, VCH-153, VCH-146, VCH-155
 - Guides: [biomes](../../guides/biomes.md#erosion), [procgen](../../guides/procgen.md)
 - Findings: [spikes/erosion](../../research/spikes/erosion/README.md), [spikes/terrain-look](../../research/spikes/terrain-look/README.md)

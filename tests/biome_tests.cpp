@@ -146,7 +146,7 @@ TEST_CASE("[biomes.AC3] terrain with features is canonical: committed shape hash
     };
     // Regenerate only on purpose (a feature kind, a built-in biome or a node changed: a version bump).
     // Changed on purpose: canyon systems and mountain chains (VCH-160), the temperate seas (ADR 0115), the temperate
-    // erosion regions (VCH-175, ADR 0118), the canyon inland with multiple-flow side canyons (VCH-185, ADR 0121).
+    // erosion regions (VCH-175, ADR 0118), the canyon inland with multiple-flow side canyons (VCH-185, ADR 0122).
     constexpr Expected expected[] = {{0.01, 0xb814ce7ba5a663acULL, 0x8540dba235ca8c27ULL},
                                      {1.0, 0xd5fd2deb3c558032ULL, 0x787aaac0ae572f81ULL}};
     for (const Expected& e : expected) {

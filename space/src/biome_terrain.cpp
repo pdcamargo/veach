@@ -1251,7 +1251,7 @@ struct PlanetTerrain::Impl {
     double mean_c = 0.0;
     double radius = 0.0;
     double sea_m = 0.0;  ///< altitude 0 (the surface rules see meters above the radius)
-    /// The colored beds of the first eroded region whose strata have colors (ADR 0119): the surface paints them.
+    /// The colored beds of the first eroded region whose strata have colors (ADR 0122): the surface paints them.
     struct Strata {
         detail::Beds beds;
         std::uint64_t seed = 0;  ///< the beds node's: each bed's cliff share
@@ -1974,7 +1974,7 @@ TerrainPoint PlanetTerrain::point_of(const Impl& m, std::map<std::string, double
 
 namespace {
 
-/// The surface's rock beds from a region's strata and colors (ADR 0119).
+/// The surface's rock beds from a region's strata and colors (ADR 0122).
 TerrainStrata strata_column(const PlanetTerrain& terrain, const PlanetTerrain::Impl::Strata& st) {
     // The plateau: the ground most of the region stands below (its 90th percentile), on a grid over the region. The
     // first formation's top is there; the formations follow down, bed by bed, the list repeating.

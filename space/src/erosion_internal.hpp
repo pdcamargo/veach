@@ -29,7 +29,7 @@ struct Beds {
 };
 [[nodiscard]] Result<Beds> beds_of(const ErosionRegionSpec& spec, const PlanetTypeSpec& type, double relief);
 
-/// The colors of a region's beds (its "strata": {"colors": ...}, ADR 0119): formations from the plateau down, each a
+/// The colors of a region's beds (its "strata": {"colors": ...}, ADR 0122): formations from the plateau down, each a
 /// run of beds of one color, the list repeating below. Display data: not part of the erosion's cache key.
 struct StrataColors {
     struct Formation {

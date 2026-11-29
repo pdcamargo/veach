@@ -4,6 +4,8 @@
 #include <veach/space/weather_module.hpp>
 #include <veach/space/weather_particles.hpp>
 
+#include "clouds_internal.hpp"
+
 #include <veach/asset/asset_server.hpp>
 #include <veach/core/dmath.hpp>
 #include <veach/core/jobs.hpp>
@@ -839,6 +841,11 @@ UniverseModule::UniverseModule(World& world) {
             extract_ocean(w, *state, *extraction, out);
         });
         renderer->add_feature(std::make_unique<render::OceanSurface>());
+        // The clouds of the sky's body from its canonical weather (VCH-186).
+        auto clouds = std::make_shared<CloudExtraction>();
+        renderer->add_extractor("universe_clouds", [state, clouds](const World& w, render::RenderWorld& out) {
+            extract_clouds(w, *state, *clouds, out);
+        });
     }
 }
 

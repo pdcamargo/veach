@@ -970,6 +970,13 @@ void PhysicsWorld::set_gravity(GravityFn gravity) {
     impl_->gravity = std::move(gravity);
 }
 
+std::optional<math::dvec3> PhysicsWorld::gravity(const GravityQuery& query) const {
+    if (!impl_->gravity) {
+        return std::nullopt;
+    }
+    return impl_->gravity(query);
+}
+
 // -- Colliders --
 
 Result<> PhysicsWorld::request_colliders(SceneId scene, std::vector<ColliderMesh> meshes) {

@@ -191,6 +191,10 @@ PhysicsModule::PhysicsModule(World& world) {
 }
 
 physics::PhysicsWorld* find_physics_world(const World& world) {
+    // Never registers the module's type: the world may be read-only (extraction) and the module not imported.
+    if (!world.lookup("veach::PhysicsModule", "::", "::", false)) {
+        return nullptr;
+    }
     const auto* module = world.try_get<PhysicsModule>();
     return module != nullptr ? module->physics.get() : nullptr;
 }

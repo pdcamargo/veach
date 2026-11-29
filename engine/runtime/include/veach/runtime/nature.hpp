@@ -1,7 +1,7 @@
 #pragma once
 
 // Procedural plants, grass and rocks in a world (docs/specs/procedural-models/spec.md, guide:
-// docs/guides/procedural-nature.md, ADR 0116). The binding between veach::nature (canonical generators) and the
+// docs/guides/procedural-nature.md, ADR 0117). The binding between veach::nature (canonical generators) and the
 // renderer: an entity with a ProceduralModel draws the model its preset, generator, parameters and seed make.
 // Models are generated once per key and shared: a thousand entities with the same key draw one mesh.
 //

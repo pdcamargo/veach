@@ -1,5 +1,5 @@
 // veach: canonical
-// veach:grass@1 (docs/specs/procedural-models/spec.md, ADR 0116): a clump of ground cover — bent cards around a
+// veach:grass@1 (docs/specs/procedural-models/spec.md, ADR 0117): a clump of ground cover — bent cards around a
 // center, each drawing a row of blades (or stalks, or fronds) in the NatureGrass material from its UV. Meant for the
 // GPU scatter in bulk (VCH-159): one clump mesh drawn hundreds of thousands of times, its LODs dropping cards.
 

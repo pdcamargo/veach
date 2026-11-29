@@ -151,7 +151,7 @@ function(veach_add_terrain_material target)
     veach_add_material(${target} TerrainMaterial "${PROJECT_SOURCE_DIR}/engine/render/shaders/terrain/terrain_material.slang")
 endfunction()
 
-# The engine's procedural nature materials (docs/specs/procedural-models/spec.md, ADR 0116): bark, leaves, grass cards
+# The engine's procedural nature materials (docs/specs/procedural-models/spec.md, ADR 0117): bark, leaves, grass cards
 # and rocks for veach::NatureModule's models, procedural or from scans. Opt-in like the terrain material.
 function(veach_add_nature_materials target)
     set(file "${PROJECT_SOURCE_DIR}/engine/nature/shaders/nature_materials.slang")

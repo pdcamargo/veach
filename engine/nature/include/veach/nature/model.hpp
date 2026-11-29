@@ -1,6 +1,6 @@
 #pragma once
 
-// veach::nature (docs/specs/procedural-models/spec.md, ADR 0116): procedural plants, grass and rocks generated from
+// veach::nature (docs/specs/procedural-models/spec.md, ADR 0117): procedural plants, grass and rocks generated from
 // a generator id, parameters and a seed. Canonical code (ADR 0043): a model's bits are the same on every platform,
 // so a model can be cached on disk per galaxy and regenerated identically (VCH-153), and a collider built from it is
 // the same for every player. It never links ecs, rhi or render: veach::runtime's NatureModule turns a Model into
@@ -62,17 +62,17 @@ struct Lod {
     std::vector<Vertex> vertices;
     std::vector<std::uint32_t> indices;         ///< 3 per triangle
     std::vector<std::uint32_t> triangle_slots;  ///< 1 per triangle
-    /// Per vertex: the index of the Model::branches entry it moves with (wind, ADR 0116 decision 5); empty for
+    /// Per vertex: the index of the Model::branches entry it moves with (wind, ADR 0117 decision 5); empty for
     /// models without a hierarchy (rocks).
     std::vector<std::uint16_t> vertex_branch;
     /// Below this height on screen (a fraction of the view's height) the next LOD takes over; the last LOD's value
-    /// is where an impostor would (VCH-178).
+    /// is where an impostor would (VCH-180).
     float min_screen = 0.0f;
     [[nodiscard]] std::size_t triangle_count() const { return indices.size() / 3; }
 };
 
-/// A rigid piece that bends in the wind about its origin (Pivot Painter-style data, ADR 0116 decision 5): the trunk
-/// is branch 0, every stem and leaf card points at its parent. Not consumed by the renderer yet (VCH-179).
+/// A rigid piece that bends in the wind about its origin (Pivot Painter-style data, ADR 0117 decision 5): the trunk
+/// is branch 0, every stem and leaf card points at its parent. Not consumed by the renderer yet (VCH-181).
 struct Branch {
     std::int32_t parent = -1;
     std::uint32_t level = 0;                      ///< 0 trunk, 1 branches, ...; leaves are their stem's level + 1

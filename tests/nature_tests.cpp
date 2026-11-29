@@ -1,4 +1,4 @@
-// Procedural nature (docs/specs/procedural-models/spec.md, ADR 0116): canonical models per preset, parameters that
+// Procedural nature (docs/specs/procedural-models/spec.md, ADR 0117): canonical models per preset, parameters that
 // name the fix, the cache key, LODs that shrink and stay valid meshes, and the ProceduralModel component sharing one
 // mesh per key. The committed hashes run on the macOS gate and on Windows CI: the same preset and seed must give the
 // same bits on both.

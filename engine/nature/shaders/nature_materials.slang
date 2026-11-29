@@ -1,4 +1,4 @@
-// The procedural nature materials (docs/specs/procedural-models/spec.md, ADR 0116): what veach::nature's models draw
+// The procedural nature materials (docs/specs/procedural-models/spec.md, ADR 0117): what veach::nature's models draw
 // with. Each reads its parameters packed in the record's custom0 (three 8-bit values per float, or an rgb color;
 // engine/nature/src/build.cpp pack3/pack_rgb) and, when its material names a scan, samples the scan's textures
 // instead of its procedural look. Visual tier: nothing here feeds gameplay.

@@ -1,9 +1,9 @@
 // veach: canonical
-// veach:rock@1 (docs/specs/procedural-models/spec.md, ADR 0116): a star-shaped solid around its center, r(direction):
+// veach:rock@1 (docs/specs/procedural-models/spec.md, ADR 0117): a star-shaped solid around its center, r(direction):
 // an ellipsoid chipped by random planes (smooth-min'd, so edges are worn by `roundness`), with fractal or ridged noise,
 // sedimentary strata, crystal spikes and a flat or sunk base. Meshed as a spherified cube at four resolutions from the
 // same function, so LODs nest and every vertex is a pure function of its direction. Overhangs and arches need a
-// volume (an SDF through the voxel mesher): a later generator (VCH-178).
+// volume (an SDF through the voxel mesher): a later generator (VCH-182).
 
 #include "build.hpp"
 #include "generators.hpp"

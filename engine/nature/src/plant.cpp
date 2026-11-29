@@ -1,5 +1,5 @@
 // veach: canonical
-// veach:plant@1 (docs/specs/procedural-models/spec.md, ADR 0116): a parametric skeleton in the spirit of Weber and
+// veach:plant@1 (docs/specs/procedural-models/spec.md, ADR 0117): a parametric skeleton in the spirit of Weber and
 // Penn (1995) — a trunk, up to three levels of branches with phyllotaxis, curvature, twist and tropism, leaves or
 // fronds on the last level — meshed into four LODs from the same skeleton. Every draw comes from a counter-based hash
 // keyed by the stem's path, so a parameter change moves only what it touches and every LOD shows the same plant.

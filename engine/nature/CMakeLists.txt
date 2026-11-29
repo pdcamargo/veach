@@ -1,4 +1,4 @@
-# veach::nature (docs/specs/procedural-models/spec.md, ADR 0116): procedural plants, grass and rocks from a generator
+# veach::nature (docs/specs/procedural-models/spec.md, ADR 0117): procedural plants, grass and rocks from a generator
 # id, parameters and a seed. Canonical code (ADR 0043): it never links ecs, rhi or render; veach::runtime's
 # NatureModule draws its models through the MeshStore. Its materials are engine/nature/shaders/nature_materials.slang,
 # registered in an app with veach_add_nature_materials() (cmake/VeachShaders.cmake).

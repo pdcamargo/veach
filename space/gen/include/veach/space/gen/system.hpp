@@ -16,7 +16,7 @@
 namespace space::gen {
 
 inline constexpr std::string_view system_stage_id = "space:system";
-/// 2: moons by how they form, tides like real ones (ADR 0111). 1 stays runnable: generate_system(ctx, 1).
+/// 2: moons by how they form, tides like real ones (ADR 0112). 1 stays runnable: generate_system(ctx, 1).
 inline constexpr std::uint32_t system_stage_version = 2;
 inline constexpr std::string_view body_physics_stage_id = "space:body.physics";
 inline constexpr std::uint32_t body_physics_stage_version = 1;

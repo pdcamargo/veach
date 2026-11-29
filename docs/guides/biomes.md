@@ -171,6 +171,53 @@ The ocean is the ground below it that reaches the open sea; a cut-off hollow bel
 0106). The built-ins: temperate a third to three quarters of the surface, arid a twentieth to a sixth, cold a sixth to
 almost half (frozen), airless none. The [water guide](water.md) covers the sea itself.
 
+## Erosion
+
+A planet type can erode regions of its ground once, when a body is generated ([ADR 0116](../adr/0116-terrain-from-generated-erosion-maps.md),
+[spec](../specs/erosion/spec.md)): rivers carve drainage networks, soft beds retreat under hard ones, debris piles as
+talus. The result is cached and the terrain reads it as maps; noise still adds the fine detail.
+
+```json
+"erosion": { "regions": [ {
+  "id": "canyon", "at": "space:desert/canyons",
+  "avoid": ["ranges", "volcanoes", "rifts"],
+  "size": { "relief": 12 }, "nodes": 1024, "blend": 0.15,
+  "input": { "space:desert/canyons": { "kind": "space:canyons@3", "params": { "profile": "valley", "forks": 0 } } },
+  "exclude": ["detail"],
+  "erosion": { "iterations": 400, "incision": 0.01, "weathering": 0.06, "channel": 100, "sediment_decay": 0.02 },
+  "strata": { "thickness": 0.03, "cliff": [0.25, 0.55], "bench": 0.2 },
+  "detail": { "keep": 0.2 }
+} ] }
+```
+
+- **Where**: centered where the `at` feature (`<owner id>/<feature id>`, or the planet type's own feature by its id,
+  which stays the type's own under `extends`) changes the ground most, less what the `avoid` features change there, on
+  ground above sea level (a body where it shapes no dry ground gets no region); a square `size` reliefs on a side (lengths follow the relief, so the landform keeps its
+  proportions at every scale), `nodes` a side (the cost grows with its square), fading out over the outer `blend` of
+  the side.
+- **The ground it starts from**: the terrain with `input` params for the named features (inside the region the terrain
+  uses them too: a canyon starts as a smooth valley network and the erosion cuts its walls), without the `exclude`d
+  features (fine detail, added back over the eroded ground at `detail.keep` of its strength).
+- **`erosion`**: `iterations`; `incision` (stream power per iteration: a river lowers its bed by incision ×
+  erodibility × √area × slope), `channel` (nodes of area before water cuts a channel); `weathering` (a fraction of a
+  node per iteration that exposed rock steeper than `weathering_slope` wears back, times its bed's rate);
+  `talus_rate`, `talus_steps`, `sediment_talus` (debris's angle of repose, tan), `sediment_erodibility`,
+  `sediment_decay` (the share of loose debris that leaves each iteration), `shield` (in nodes: sediment that thick
+  halves weathering), `roughness`, `flood_every`, `drainage_every`, `uplift` ({"relief": f} over the run), `rock`
+  (rates for a region without strata: `erodibility`, `weathering`, `talus`).
+- **`strata`**: beds `thickness` reliefs thick over absolute height, each a soft part under a hard part that is `cliff`
+  of the bed; `hard` and `soft` rates. The same beds are laid over the eroded ground as `veach:strata@1` (`bench`), so
+  the cliffs the erosion left sharpen at any distance.
+- **`detail`**: `keep` (the excluded detail's strength inside), `beds` (0 to 1), `wetness` (the drainage makes the
+  surface's moisture field wetter: green valley floors), `talus` (thick debris does).
+- **Rivers end at the sea**: ground below the body's sea level where the ocean mask has open sea is held; a basin below
+  sea level cut off from it erodes like land.
+- **Cached** under the project's `.veach/cache/erosion/` (`VEACH_CACHE_DIR` overrides), one file per region keyed by
+  everything it is made from: the first build of a body generates it (seconds), later ones read it. Switch a region off
+  like a feature: `disabled_features = "space:temperate/erosion.canyon"`. Each region is also a feature of the query
+  (`<type>/erosion.<id>`), so `planet_find` finds it; `veach-bench-planet preview --erosion-out PREFIX` writes what
+  the erosion did.
+
 ## Override, extend, add
 
 - **Replace** a built-in: a file in `biomes/` with its id.

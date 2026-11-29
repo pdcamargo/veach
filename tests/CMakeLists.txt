@@ -548,8 +548,9 @@ if(VEACH_LEAK_CHECK)
     set(_leak_check sh "${PROJECT_SOURCE_DIR}/tools/scripts/leak-check.sh")
     # Without the end-to-end slice replays, which alone take most of the time under `leaks`.
     add_test(NAME "leaks: unit tests" COMMAND ${_leak_check} $<TARGET_FILE:veach-tests> "--test-case-exclude=*the slice at s =*")
-    # The whole unit suite under `leaks`: 115 s on CI's runner before the frames and procgen tests joined.
-    set_tests_properties("leaks: unit tests" PROPERTIES TIMEOUT 600)
+    # The whole unit suite under `leaks`: 115 s on CI's runner before the frames and procgen tests joined; past 600 s
+    # once the scatter tests joined.
+    set_tests_properties("leaks: unit tests" PROPERTIES TIMEOUT 1200)
     add_test(NAME "leaks: lab headless run"
         COMMAND ${_leak_check} $<TARGET_FILE:veach-lab> --script scripts/hello.luau --frames 3 --headless)
 endif()

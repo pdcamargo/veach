@@ -120,15 +120,18 @@ function(veach_shader_library target)
     set(gen_dir "${CMAKE_CURRENT_BINARY_DIR}/generated")
     set(header "${gen_dir}/${ARG_NAMESPACE}.hpp")
     set(source "${gen_dir}/${ARG_NAMESPACE}.cpp")
-    # Lists cross the command line joined with "@@" (";" would need fragile escaping).
+    # The lists go through a file, joined with "@@" (";" would need fragile escaping): on the command line they
+    # outgrow Windows' 8191-character limit. file(GENERATE) rewrites it only when it changes, which re-embeds.
     list(JOIN libraries "@@" libraries_arg)
     list(JOIN entries "@@" entries_arg)
+    set(lists "${gen_dir}/${ARG_NAMESPACE}.lists.cmake")
+    file(GENERATE OUTPUT "${lists}"
+        CONTENT "set(LIBRARIES [==[${libraries_arg}]==])\nset(ENTRIES [==[${entries_arg}]==])\n")
     add_custom_command(
         OUTPUT "${header}" "${source}"
         COMMAND "${CMAKE_COMMAND}" "-DNAMESPACE=${ARG_NAMESPACE}" "-DHEADER=${header}" "-DSOURCE=${source}"
-                "-DLIBRARIES=${libraries_arg}" "-DENTRIES=${entries_arg}"
-                -P "${PROJECT_SOURCE_DIR}/cmake/embed_shaders.cmake"
-        DEPENDS ${outputs} "${PROJECT_SOURCE_DIR}/cmake/embed_shaders.cmake"
+                "-DLISTS=${lists}" -P "${PROJECT_SOURCE_DIR}/cmake/embed_shaders.cmake"
+        DEPENDS ${outputs} "${lists}" "${PROJECT_SOURCE_DIR}/cmake/embed_shaders.cmake"
         COMMENT "Embedding shaders: ${ARG_NAMESPACE}"
         VERBATIM)
     target_sources(${target} PRIVATE "${source}" "${header}")

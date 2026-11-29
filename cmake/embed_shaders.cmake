@@ -1,8 +1,9 @@
 # Generates <NAMESPACE>.hpp/.cpp embedding compiled shaders (docs/adr/0009-shader-compilation.md).
 #   LIBRARIES: list of "<stem>|<metallib path or empty>|<reflection json>|<source file, for messages>"
 #   ENTRIES:   list of "<stem>|<entry>|<stage>|<dxil path or empty>"
-# Both arrive joined with "@@" (see VeachShaders.cmake).
+# Both arrive joined with "@@" in the file LISTS names (see VeachShaders.cmake).
 
+include("${LISTS}")
 string(REPLACE "@@" ";" LIBRARIES "${LIBRARIES}")
 string(REPLACE "@@" ";" ENTRIES "${ENTRIES}")
 

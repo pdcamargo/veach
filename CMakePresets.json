@@ -119,7 +119,9 @@
     {
       "name": "asan",
       "inherits": "base",
-      "configurePreset": "asan"
+      "configurePreset": "asan",
+      "description": "The slice's orbit-to-hole replays outrun 900 s sanitized; the debug gate and Windows run them.",
+      "filter": { "exclude": { "name": "the slice at s =" } }
     },
     {
       "name": "leaks",

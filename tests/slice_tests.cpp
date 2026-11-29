@@ -34,8 +34,8 @@ struct Expected {
 // uneven ground), VCH-154 (the craft feels the canonical wind's drag), VCH-160 phase 3 (canyon systems and
 // mountain chains).
 constexpr Expected expected[] = {
-    {0.01, "scripts/slice_s0.01.luau", 0x8b26383fb86d5976ULL, 0x4269dc1c692f464eULL},
-    {1.0, "scripts/slice_s1.luau", 0x6a635a95f50377e7ULL, 0xa903519c9306f618ULL},
+    {0.01, "scripts/slice_s0.01.luau", 0xc3ad55e739b318dfULL, 0xd8cbfdbee576a21aULL},
+    {1.0, "scripts/slice_s1.luau", 0x1ad2b5f154566531ULL, 0xa744eaded7084e18ULL},
 };
 
 std::string hex(std::uint64_t v) {

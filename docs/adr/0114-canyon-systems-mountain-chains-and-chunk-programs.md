@@ -63,6 +63,7 @@ six times dearer (VCH-168).
 ## Consequences
 
 - The slice planet's terrain and density hashes change once, on purpose; the slice's landing and dig hashes follow.
+- Both kinds are biome data, usable from C++, Luau and MCP like every feature (ADR 0113); nothing lives in the lab.
 - A sample in a canyon system costs more (two cells nodes, forks, formations); away from one, and away from a belt,
   a chunk evaluates only what its box can see. Numbers per scale and place are in the findings.
 - The arid planet's badlands keep canyons@2 (the slice does not show them); moving them to @3 is a follow-up.

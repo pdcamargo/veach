@@ -121,6 +121,26 @@ struct Spectrum {
 [[nodiscard]] Spectrum draw_spectrum(const WaveSettings& settings, std::uint32_t face, double wind_speed,
                                      double wind_angle);
 
+/// The visual band (VCH-155 phase 5, visual tier: only the renderer reads it): the short waves the canonical band
+/// leaves out, from the same spectrum and the same Gaussian draws. Band 0 is cascade 1 past the canonical square
+/// (|ix| or |iy| > 16) out to its band's end (λ >= 2.2 m), band 1 cascade 2 (13 m patch) to 32 cycles (λ >= 0.4 m);
+/// shorter waves are only roughness (visual_tail_slope_variance).
+inline constexpr std::array<BandLayout, 2> visual_bands{{{1, 40, 128}, {2, 32, 128}}};
+
+/// The visual band's spectrum for a wind on a chart face (the waves of canonical_bands are left out). Deterministic,
+/// but not part of the canonical contract.
+[[nodiscard]] std::array<BandSpectrum, 2> draw_visual_bands(const WaveSettings& settings, std::uint32_t face,
+                                                            double wind_speed, double wind_angle);
+
+/// The mean square slope of a band's waves (both directions summed): Σ k² (|h0|² + |h0(-k)|²).
+[[nodiscard]] double slope_variance(const BandSpectrum& band);
+
+/// The mean square slope of a wind sea in total (Cox and Munk 1954, clean surface: 0.003 + 5.12e-3 U), what the
+/// sun's glint from far away spreads by. The part no band draws is roughness.
+[[nodiscard]] constexpr double total_slope_variance(double wind_speed) {
+    return wind_speed <= 0.0 ? 0.0 : 0.003 + 5.12e-3 * wind_speed;
+}
+
 /// The surface at one point of a chart: displacement (horizontal along the chart's x and y, height h) and velocity.
 struct WaveSample {
     double dx = 0.0, dy = 0.0, h = 0.0;

@@ -847,6 +847,16 @@ RenderModule::RenderModule(World& world) {
         .member(&SunShadows::resolution, "resolution")
         .add<Scriptable>();
     world.component<SealedInterior>().member(&SealedInterior::sealed, "sealed").add<Scriptable>();
+    world.component<OceanLook>()
+        .member(&OceanLook::foam, "foam")
+        .member(&OceanLook::foam_decay, "foam_decay")
+        .member(&OceanLook::surf, "surf")
+        .member(&OceanLook::swash, "swash")
+        .member(&OceanLook::clarity, "clarity")
+        .member(&OceanLook::sediment, "sediment")
+        .member(&OceanLook::tint, "tint")
+        .member(&OceanLook::shore, "shore")
+        .add<Scriptable>();
     world.observer<const SceneInstance>("SpawnSceneInstances")
         .event(flecs::OnSet)
         .each([](Entity e, const SceneInstance& instance) { spawn_scene(e, instance); });

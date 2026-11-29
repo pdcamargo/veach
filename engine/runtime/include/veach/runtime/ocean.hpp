@@ -7,14 +7,35 @@
 //   veach::OceanFrames frames;  // keeps what does not change between frames (the mask's upload)
 //   out.emplace<render::OceanFrame>(frames.build(ocean, {.camera_body_fixed = p, .render_from_body = r, ...}));
 
+#include <veach/ecs/flecs.hpp>
 #include <veach/render/ocean.hpp>
 #include <veach/water/ocean.hpp>
 
+#include <array>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <vector>
 
 namespace veach {
+
+/// A sea on a round body, as a component (ADR 0113): on an entity whose FrameTransform is the body's center, a sphere
+/// of water of `radius` with canonical waves under a steady wind (water::Ocean, ADR 0110), drawn by OceanSurface and
+/// deciding the camera's medium. For a game without the space toolbox (which gives its bodies seas from their planet
+/// types); OceanLook sets how it looks. Scriptable.
+struct OceanBody {
+    double radius = 6371000.0;   ///< mean sea level from the center, m
+    double wind_speed = 8.0;     ///< m/s, 10 m above the surface
+    double wind_heading = 90.0;  ///< degrees from north (+Y at the body's top) toward east: where the wind blows to
+    std::int64_t seed = 1;       ///< the waves' random draws
+    double gravity = 9.81;       ///< m/s² at sea level
+};
+
+/// Registers OceanBody, and draws the sea of every OceanBody the camera is near: the extractor and the OceanSurface
+/// feature (when there is a renderer). The space toolbox's UniverseModule draws its own bodies' seas the same way.
+struct OceanModule {
+    explicit OceanModule(World& world);
+};
 
 /// Where the camera is, for the ocean of one body.
 struct OceanView {
@@ -36,6 +57,14 @@ public:
 private:
     std::shared_ptr<const std::vector<std::uint32_t>> mask_;
     std::uint64_t mask_hash_ = 0;
+    /// The visual band of each sea state drawn lately (by the slot's key), and its bands' slope variances.
+    struct Visual {
+        std::shared_ptr<const std::array<std::vector<render::OceanWave>, 2>> waves;
+        std::array<float, 5> variance{};
+        std::uint64_t frame = 0;
+    };
+    std::map<std::uint64_t, Visual> visual_;
+    std::uint64_t frame_ = 0;
 };
 
 /// Whether the mask has water anywhere the surface's rings would reach from the camera (sampled on rings around the

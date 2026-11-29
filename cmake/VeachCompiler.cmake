@@ -17,7 +17,13 @@ if(VEACH_USE_CCACHE)
     find_program(VEACH_CCACHE_PROGRAM ccache)
     if(VEACH_CCACHE_PROGRAM)
         # Precompiled headers need relaxed ccache checks to stay cacheable.
-        set(_launcher "${CMAKE_COMMAND};-E;env;CCACHE_SLOPPINESS=pch_defines,time_macros,include_file_mtime,include_file_ctime;${VEACH_CCACHE_PROGRAM}")
+        # CCACHE_BASEDIR and CCACHE_NOHASHDIR make paths relative to this checkout, so every git worktree (one per
+        # parallel agent) shares cache entries instead of recompiling everything; the size limit fits several
+        # checkouts' debug, release and sanitizer builds. Debug info gets checkout-relative paths too.
+        set(_launcher "${CMAKE_COMMAND};-E;env;CCACHE_SLOPPINESS=pch_defines,time_macros,include_file_mtime,include_file_ctime;CCACHE_BASEDIR=${CMAKE_SOURCE_DIR};CCACHE_NOHASHDIR=1;CCACHE_MAXSIZE=40G;${VEACH_CCACHE_PROGRAM}")
+        if(NOT MSVC)
+            add_compile_options("-ffile-prefix-map=${CMAKE_SOURCE_DIR}/=")
+        endif()
         set(CMAKE_C_COMPILER_LAUNCHER "${_launcher}")
         set(CMAKE_CXX_COMPILER_LAUNCHER "${_launcher}")
         set(CMAKE_OBJCXX_COMPILER_LAUNCHER "${_launcher}")

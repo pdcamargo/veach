@@ -279,7 +279,7 @@ int main(int argc, char** argv) {
     if (!out.empty()) {
         std::filesystem::create_directories(out);
     }
-    const sg::UniverseRecord universe{seed, bias};
+    const sg::UniverseRecord universe{seed, bias, {}};
     int failures = 0;
 
     std::vector<sg::SystemAddress> addrs;

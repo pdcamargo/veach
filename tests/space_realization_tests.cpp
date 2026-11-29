@@ -34,8 +34,8 @@ std::string hex(std::uint64_t v) {
 }
 
 // Regenerate only on purpose: a stage, dmath or the hash changed. INFO lines print the new values. Changed on purpose:
-// S1 v2 (its moons, ADR 0112).
-constexpr vs::StageHashes expected_stages{.universe = 0x14b9ee7757e680f6ULL,
+// S1 v2 (its moons) and G0's moon settings (ADR 0112).
+constexpr vs::StageHashes expected_stages{.universe = 0x056e6b9402dabe32ULL,
                                           .system = 0xdade998e2e5627a1ULL,
                                           .body_physics = 0x9404ec64b610e50cULL,
                                           .atmosphere = 0x1e6aa9d7627b5e3fULL};

@@ -18,6 +18,8 @@
 #include <format>
 #include <memory>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 namespace sg = space::gen;
@@ -95,7 +97,7 @@ sg::SystemAddress sample_address(std::uint64_t i) {
 }
 
 constexpr std::uint64_t sample_size = 2000;
-const sg::UniverseRecord sample_universe{42, 0.5};
+const sg::UniverseRecord sample_universe{42, 0.5, {}};
 
 struct StageHashes {
     std::uint64_t s1 = 0, b1 = 0;
@@ -335,4 +337,44 @@ TEST_CASE("[seas.AC1] habitable worlds' moons raise tides of 0.1 to a few meters
     CHECK(percentile(impact_tides, 0.5) > 0.2);
     CHECK(percentile(impact_tides, 0.5) < 2.0);
     CHECK(percentile(locked_tides, 0.99) < 0.01);
+}
+
+TEST_CASE("[seas.AC6] the moon model's settings are creator data: chances, masses and tidal Q move the moons") {
+    // Every habitable planet's giant-impact moons over 4,000 systems, by setting (C++ here; Luau and MCP set the
+    // Universe component's moon_* fields and generate_system's moons argument).
+    const auto impact_moons = [](const sg::MoonSettings& moons) {
+        const sg::UniverseRecord u{.seed = 42, .habitability_bias = 0.5, .moons = moons};
+        std::uint64_t count = 0;
+        double tide = 0.0;
+        sg::Violations v;
+        for (std::uint64_t i = 0; i < 4000; ++i) {
+            const sg::StageContext ctx{&u, sample_address(i)};
+            const sg::SystemRecord r = sg::generate_system(ctx);
+            v += sg::validate(r, sg::derive_all_body_physics(ctx, r));
+            for (const sg::BodyRecord& m : r.bodies) {
+                const sg::BodyRecord& p = r.bodies[m.parent == 0 ? m.index - 1 : m.parent - 1];
+                if (m.parent != 0 && p.composition == std::string_view("space:composition.rocky") &&
+                    m.mass_kg > 1e-4 * p.mass_kg) {
+                    ++count;
+                    tide += tide_m(m.mass_kg / p.mass_kg, p.radius_m, m.orbit.semi_major_axis_m);
+                }
+            }
+        }
+        CHECK(v.total() == 0);
+        return std::pair{count, count > 0 ? tide / static_cast<double>(count) : 0.0};
+    };
+    const auto base = impact_moons({});
+    const auto none = impact_moons({.impact_chance = 0.0, .small_impact_chance = 0.0});
+    const auto all = impact_moons({.impact_chance = 1.0, .small_impact_chance = 1.0});
+    const auto slow = impact_moons({.tidal_q_min = 500.0, .tidal_q_max = 1000.0});  // moons pushed out less
+    MESSAGE(
+        std::format("impact moons of rocky planets: {} by default, {} at chance 0, {} at chance 1; mean tide {:.2f} "
+                    "m, {:.2f} m with Q 500-1000",
+                    base.first, none.first, all.first, base.second, slow.second));
+    CHECK(none.first == 0);
+    CHECK(all.first > 2 * base.first);
+    CHECK(slow.second > 1.5 * base.second);
+    CHECK_FALSE(sg::check_moon_settings({.impact_chance = 1.5}).has_value());
+    CHECK_FALSE(sg::check_moon_settings({.tidal_q_min = 90.0}).has_value());
+    CHECK(sg::check_moon_settings({}).has_value());
 }

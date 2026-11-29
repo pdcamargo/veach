@@ -262,7 +262,14 @@ json generate_system_schema() {
                 {"minimum", 0},
                 {"maximum", 1},
                 {"default", 0.5},
-                {"description", "The universe's habitability bias (ADR 0066)."}}}}},
+                {"description", "The universe's habitability bias (ADR 0066)."}}},
+              {"moons",
+               {{"type", "object"},
+                {"description",
+                 "The universe's moon settings (ADR 0114; the Universe component's moon_* fields): any of "
+                 "impact_chance, small_impact_chance, impact_mass_ratio, tidal_q_min, tidal_q_max, "
+                 "small_moon_chance, gas_giant_satellites, ice_giant_satellites. Omitted ones keep their defaults."},
+                {"additionalProperties", {{"type", "number"}}}}}}},
             {"required", {"seed", "address"}},
             {"additionalProperties", false}};
 }
@@ -314,7 +321,34 @@ Result<McpToolOutput> generate_system(World&, const json& args) {
         return invalid("'habitability_bias' must be in [0, 1]");
     }
 
-    const sg::UniverseRecord universe{.seed = *seed, .habitability_bias = *bias};
+    sg::MoonSettings moons;
+    if (args.contains("moons")) {
+        const json& m = args.at("moons");
+        if (!m.is_object()) {
+            return invalid("'moons' must be an object of numbers", "e.g. moons: { impact_chance: 0.6 }");
+        }
+        for (const auto& [key, value] : m.items()) {
+            double* field = key == "impact_chance"          ? &moons.impact_chance
+                            : key == "small_impact_chance"  ? &moons.small_impact_chance
+                            : key == "impact_mass_ratio"    ? &moons.impact_mass_ratio
+                            : key == "tidal_q_min"          ? &moons.tidal_q_min
+                            : key == "tidal_q_max"          ? &moons.tidal_q_max
+                            : key == "small_moon_chance"    ? &moons.small_moon_chance
+                            : key == "gas_giant_satellites" ? &moons.gas_giant_satellites
+                            : key == "ice_giant_satellites" ? &moons.ice_giant_satellites
+                                                            : nullptr;
+            if (field == nullptr || !value.is_number()) {
+                return invalid(std::format("moons.{} is not a moon setting given as a number", key),
+                               "impact_chance, small_impact_chance, impact_mass_ratio, tidal_q_min, tidal_q_max, "
+                               "small_moon_chance, gas_giant_satellites or ice_giant_satellites (ADR 0114)");
+            }
+            *field = value.get<double>();
+        }
+        if (auto ok = sg::check_moon_settings(moons); !ok) {
+            return invalid(ok.error().message, ok.error().hint);
+        }
+    }
+    const sg::UniverseRecord universe{.seed = *seed, .habitability_bias = *bias, .moons = moons};
     const sg::StageContext ctx{.universe = &universe, .address = *address};
     const sg::SystemRecord r = sg::generate_system(ctx);
     const std::vector<sg::BodyPhysics> physics = sg::derive_all_body_physics(ctx, r);

@@ -12,6 +12,11 @@ std::uint64_t stage_hash(const UniverseRecord& r) {
     pg::RecordHasher h(universe_stage_id, universe_stage_version);
     h.add(r.seed);
     h.add_double(r.habitability_bias);
+    const MoonSettings& m = r.moons;
+    for (const double x : {m.impact_chance, m.small_impact_chance, m.impact_mass_ratio, m.tidal_q_min, m.tidal_q_max,
+                           m.small_moon_chance, m.gas_giant_satellites, m.ice_giant_satellites}) {
+        h.add_double(x);
+    }
     return h.value();
 }
 

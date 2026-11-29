@@ -32,10 +32,11 @@ struct Expected {
 // Regenerate only on purpose: a different value means the realization, the flight model, Jolt, the terrain or the
 // scene changed. The INFO lines of a failing run print the new values. Changed on purpose: VCH-158 (the slice
 // planet's terrain comes from its biomes), VCH-160 (its landforms and caves; the autopilot also lands at rest on
-// uneven ground).
+// uneven ground), VCH-170 (home has seas; the site is on land:
+// 40° N 0° E at s = 0.01, 35° N 30° W at s = 1).
 constexpr Expected expected[] = {
-    {0.01, "scripts/slice_s0.01.luau", 0x28db764e37a9ccabULL, 0x3304c2293347c0aaULL},
-    {1.0, "scripts/slice_s1.luau", 0xe5d5371175991e9cULL, 0x492a4d30f803532bULL},
+    {0.01, "scripts/slice_s0.01.luau", 0x875f3b2c24e303e0ULL, 0xb20bb8e4d581b693ULL},
+    {1.0, "scripts/slice_s1.luau", 0xed3bb1c5b4b799a8ULL, 0xbaf95011f42cfb92ULL},
 };
 
 std::string hex(std::uint64_t v) {

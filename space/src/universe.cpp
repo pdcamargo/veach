@@ -36,9 +36,12 @@ math::dquat quat_of(const Orientation& o) {
 }
 
 std::string key_of(const Universe& u) {
-    return std::format("{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}", u.seed, u.system, u.scale, u.orbit_scale,
-                       u.atmosphere_exponent, u.relief_exponent, u.gravity, u.day, u.habitability_bias, u.home,
-                       u.start_tick, u.surface_colors, u.terrain, u.planet_type, u.tide);
+    return std::format("{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}", u.seed, u.system,
+                       u.scale, u.orbit_scale, u.atmosphere_exponent, u.relief_exponent, u.gravity, u.day,
+                       u.habitability_bias, u.home, u.start_tick, u.surface_colors, u.terrain, u.planet_type, u.tide,
+                       u.moon_impact_chance, u.moon_small_impact_chance, u.moon_impact_mass_ratio, u.moon_tidal_q_min,
+                       u.moon_tidal_q_max, u.moon_small_chance, u.moon_gas_giant_satellites,
+                       u.moon_ice_giant_satellites);
 }
 
 Result<UniverseConfig> config_of(const Universe& u) {
@@ -63,6 +66,18 @@ Result<UniverseConfig> config_of(const Universe& u) {
     c.gravity_multiplier = u.gravity;
     c.day_multiplier = u.day;
     c.habitability_bias = u.habitability_bias;
+    c.moons = {.impact_chance = u.moon_impact_chance,
+               .small_impact_chance = u.moon_small_impact_chance,
+               .impact_mass_ratio = u.moon_impact_mass_ratio,
+               .tidal_q_min = u.moon_tidal_q_min,
+               .tidal_q_max = u.moon_tidal_q_max,
+               .small_moon_chance = u.moon_small_chance,
+               .gas_giant_satellites = u.moon_gas_giant_satellites,
+               .ice_giant_satellites = u.moon_ice_giant_satellites};
+    if (auto ok = sg::check_moon_settings(c.moons); !ok) {
+        return std::unexpected(
+            Error{ErrorCode::universe_settings_invalid, "Universe: " + ok.error().message, ok.error().hint});
+    }
     return c;
 }
 
@@ -707,6 +722,14 @@ UniverseModule::UniverseModule(World& world) {
         .member(&Universe::terrain, "terrain")
         .member(&Universe::planet_type, "planet_type")
         .member(&Universe::tide, "tide")
+        .member(&Universe::moon_impact_chance, "moon_impact_chance")
+        .member(&Universe::moon_small_impact_chance, "moon_small_impact_chance")
+        .member(&Universe::moon_impact_mass_ratio, "moon_impact_mass_ratio")
+        .member(&Universe::moon_tidal_q_min, "moon_tidal_q_min")
+        .member(&Universe::moon_tidal_q_max, "moon_tidal_q_max")
+        .member(&Universe::moon_small_chance, "moon_small_chance")
+        .member(&Universe::moon_gas_giant_satellites, "moon_gas_giant_satellites")
+        .member(&Universe::moon_ice_giant_satellites, "moon_ice_giant_satellites")
         .add<Scriptable>();
     world.component<WindStub>()
         .member(&WindStub::speed, "speed")

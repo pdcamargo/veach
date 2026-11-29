@@ -264,7 +264,7 @@ TEST_CASE("[mcp.AC14] generate_system returns SP-05's records with their stage h
     CHECK(r["coords"]["system"].is_string());
 
     // The same records as calling the stages directly, and committed so Windows CI checks them too.
-    const ::space::gen::UniverseRecord universe{.seed = 42, .habitability_bias = 0.5};
+    const ::space::gen::UniverseRecord universe{.seed = 42, .habitability_bias = 0.5, .moons = {}};
     const ::space::gen::StageContext ctx{.universe = &universe,
                                          .address = *::space::gen::parse_system_address("S:3f2a91c07e5b0000")};
     const ::space::gen::SystemRecord record = ::space::gen::generate_system(ctx);
@@ -287,4 +287,14 @@ TEST_CASE("[mcp.AC14] generate_system returns SP-05's records with their stage h
           ErrorCode::mcp_invalid_arguments);
     CHECK(w.fail("generate_system", {{"seed", "42"}, {"address", "S:3f2a91c07e5b0004"}}).code ==
           ErrorCode::mcp_invalid_arguments);  // body bits set
+    // [seas.AC6] The moon settings are arguments too: more giant-impact moons with a higher chance.
+    const json more = w.call("generate_system", {{"seed", "42"},
+                                                 {"address", "S:3f2a91c07e5b0000"},
+                                                 {"moons", {{"impact_chance", 1.0}, {"small_moon_chance", 0.0}}}});
+    CHECK(more["stages"]["space:system"]["hash"] != r["stages"]["space:system"]["hash"]);
+    CHECK(w.fail("generate_system",
+                 {{"seed", "42"}, {"address", "S:3f2a91c07e5b0000"}, {"moons", {{"impact_chance", 1.5}}}})
+              .code == ErrorCode::mcp_invalid_arguments);
+    CHECK(w.fail("generate_system", {{"seed", "42"}, {"address", "S:3f2a91c07e5b0000"}, {"moons", {{"impact", 0.5}}}})
+              .code == ErrorCode::mcp_invalid_arguments);
 }

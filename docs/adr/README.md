@@ -137,3 +137,4 @@ An ADR records one decision: the context, what we chose, what it costs, and what
 | 0124 | [The scatter is data placed canonically per cell and drawn in tiers; entities only on demand](0124-scatter-as-data-in-tiers.md) | Accepted |
 | 0125 | [Rails warp in play: a TimeWarp component, real time for the player's bodies, coasting craft on their ellipse](0125-rails-warp-in-play.md) | Accepted |
 | 0126 | [Frames never wait on streaming: job priorities, background builds, windowed runs take what is done](0126-frames-never-wait-on-streaming.md) | Accepted |
+| 0127 | [Scatter colliders follow the simulated bodies, canonically, in the fixed step](0127-scatter-colliders-follow-the-simulated-bodies.md) | Accepted |

@@ -9,6 +9,8 @@
 //                                  out (render::InstanceBatch)
 //   promoted (within promote_m)    instances of `collides` items near a viewer become entities with a collider and a
 //                                  ScatterPromoted, and go back to data when the viewer leaves
+//   colliders (ScatterCollision)   static colliders for the `collides` instances along the paths of the bodies a game
+//                                  simulates (its probes), canonical, made in the fixed step: update_colliders
 //
 // A removed instance (a chopped tree: ScatterBodies::remove_instance, or a ScatterHarvest tag on a promoted entity) is
 // a canonical edit in the body's journal, like a dig: every tier drops it, on every machine.
@@ -20,6 +22,7 @@
 #include <veach/core/error.hpp>
 #include <veach/ecs/flecs.hpp>
 #include <veach/nature/scatter.hpp>
+#include <veach/physics/physics.hpp>
 
 #include <cstdint>
 #include <map>
@@ -61,9 +64,10 @@ struct ScatterReadout {
     std::uint64_t instances = 0;  ///< in the placed cells
     std::uint32_t batches = 0;    ///< drawn this frame
     std::uint32_t promoted = 0;
-    std::uint32_t regions = 0;  ///< far-tier regions with a canopy mesh
-    std::uint32_t removed = 0;  ///< edits in the journal
-    std::string error;          ///< the last model or source error
+    std::uint32_t regions = 0;    ///< far-tier regions with a canopy mesh
+    std::uint32_t removed = 0;    ///< edits in the journal
+    std::uint32_t colliders = 0;  ///< static colliders around the probes (ScatterCollision)
+    std::string error;            ///< the last model or source error
 };
 
 /// On an entity the scatter promoted (a tree near the player): which instance it stands for. Written by the module.
@@ -78,6 +82,35 @@ struct ScatterPromoted {
 /// Add to a promoted entity to remove its instance for good (chopped, mined, harvested): a canonical edit, then the
 /// entity goes. Scriptable.
 struct ScatterHarvest {};
+
+/// On a body's frame entity: the static colliders the scatter gives the bodies a game simulates near its `collides`
+/// instances (trees, boulders, large rocks; grass and small plants never collide). The game passes its bodies as
+/// probes each fixed step (ScatterBodies::update_colliders); an instance within `radius_m` of a probe's path, from the
+/// probe to where its velocity takes it in `lookahead_s`, gets a collider, so a fast craft meets a trunk that was
+/// promoted ahead of it. Canonical: what gets a collider, and its shape, depend only on the probes, the placement and
+/// the edits, never on the camera or the frame rate. Scriptable.
+struct ScatterCollision {
+    bool enabled = true;
+    double radius_m = 30.0;    ///< around a probe's path
+    double lookahead_s = 1.0;  ///< the path's length in time (a craft at 100 m/s: 100 m ahead)
+    double keep_m = 10.0;      ///< a collider goes once it is radius_m + keep_m from every path (no flicker)
+    /// A tree's trunk collider reaches this share of its height (a capsule from the ground); rocks are a sphere.
+    double trunk_height = 0.7;
+};
+
+/// A body that collides with the scatter: where it is and how fast it moves, in the body frame (m, m/s).
+struct ScatterProbe {
+    math::dvec3 position{0.0};
+    math::dvec3 velocity{0.0};
+};
+
+/// One update_colliders call's numbers.
+struct ScatterColliderStats {
+    std::uint32_t colliders = 0;     ///< installed after the call
+    std::uint32_t added = 0;         ///< by this call
+    std::uint32_t removed = 0;       ///< by this call
+    std::uint32_t cells_placed = 0;  ///< cells this call placed on the calling thread (the stream had not yet)
+};
 
 /// What an item draws (a model and its looks); the placement half is nature::ScatterChoice.
 struct ScatterItemSpec {
@@ -135,6 +168,18 @@ public:
                                                             double radius_m) const;
     /// Places the cells around `point` now, on the calling thread (tests, tools; the module streams them itself).
     void place_now(Entity frame, const math::dvec3& point, double radius_m);
+
+    /// Static colliders in `scene` (a physics scene in `frame`'s axes, such as a body-fixed surface scene) for the
+    /// `collides` instances near the probes' paths, by the frame's ScatterCollision (defaults without one); the ones
+    /// no path is near any more go. Call it each fixed step before the physics step. Places the cells it needs that
+    /// are not placed yet on the calling thread, and installs new colliders in instance-id order: canonical, the
+    /// same bodies in the same order on every machine. A frame without scatter does nothing.
+    ScatterColliderStats update_colliders(Entity frame, physics::PhysicsWorld& physics, physics::SceneId scene,
+                                          std::span<const ScatterProbe> probes);
+    /// Removes every collider update_colliders installed for `frame` (its scene is going).
+    void clear_colliders(Entity frame, physics::PhysicsWorld& physics);
+    /// The instances with a collider now, ascending ids (hashes, tests).
+    [[nodiscard]] std::vector<std::uint64_t> collider_ids(Entity frame) const;
 
     struct Body;
     [[nodiscard]] std::map<std::uint64_t, std::unique_ptr<Body>>& bodies() { return bodies_; }

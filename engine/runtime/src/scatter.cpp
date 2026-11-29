@@ -125,6 +125,12 @@ struct ScatterBodies::Body {
     std::vector<ScatterEdit> journal;
     std::unordered_map<std::uint64_t, ScatterModel> models;
     std::unordered_map<std::uint64_t, Entity> promoted;  ///< instance id -> its collider entity
+    /// The probes' static colliders (update_colliders), by instance id.
+    struct Collider {
+        physics::BodyId body{};
+        physics::SceneId scene{};
+    };
+    std::map<std::uint64_t, Collider> colliders;
     std::unique_ptr<TaskGroup> group;
     std::vector<std::unique_ptr<Job>> in_flight;
     std::unordered_set<nature::ScatterCell, nature::ScatterCellHash> queued;
@@ -587,7 +593,8 @@ void promote(World& w, Entity frame, ScatterBodies::Body& b, NatureModels& natur
                                      .layer = layer.name,
                                      .item = s->item,
                                      .harvestable = spec.harvestable});
-        if (physics && frame.has<PhysicsScene>()) {  // colliders where the frame simulates
+        // Colliders where the frame simulates, unless the game's probes give them (ScatterCollision).
+        if (physics && frame.has<PhysicsScene>() && !frame.has<ScatterCollision>()) {
             collider.set(RigidBody{.motion = physics::MotionType::static_body,
                                    .shape = plant ? BodyShape::capsule : BodyShape::sphere,
                                    .radius = radius,
@@ -612,7 +619,152 @@ void promote(World& w, Entity frame, ScatterBodies::Body& b, NatureModels& natur
     }
 }
 
+/// The distance from `p` to the segment from `a` to `b` (canonical: + - * / and sqrt).
+double segment_distance(const math::dvec3& p, const math::dvec3& a, const math::dvec3& b) {
+    const math::dvec3 ab = b - a;
+    const double length2 = math::dot(ab, ab);
+    const double t = length2 > 0.0 ? std::clamp(math::dot(p - a, ab) / length2, 0.0, 1.0) : 0.0;
+    const math::dvec3 d = p - (a + ab * t);
+    return std::sqrt(math::dot(d, d));
+}
+
 }  // namespace
+
+ScatterColliderStats ScatterBodies::update_colliders(Entity frame, physics::PhysicsWorld& physics,
+                                                     physics::SceneId scene, std::span<const ScatterProbe> probes) {
+    VEACH_ZONE("scatter: colliders");
+    ScatterColliderStats stats;
+    const auto it = bodies_.find(frame.id());
+    if (it == bodies_.end() || !it->second->source) {
+        return stats;
+    }
+    Body& b = *it->second;
+    const ScatterCollision settings =
+        frame.try_get<ScatterCollision>() != nullptr ? *frame.try_get<ScatterCollision>() : ScatterCollision{};
+    Services* registry = find_services(frame.world());
+    NatureModels* natures = registry != nullptr ? registry->find<NatureModels>() : nullptr;
+
+    // The instances near each probe's path: within radius_m get a collider, within radius_m + keep_m keep theirs.
+    const double radius = std::max(settings.radius_m, 0.0);
+    const double reach = radius + std::max(settings.keep_m, 0.0);
+    std::map<std::uint64_t, nature::ScatterInstance> wanted;
+    std::unordered_set<std::uint64_t> keep;
+    for (const ScatterProbe& probe : settings.enabled ? probes : std::span<const ScatterProbe>{}) {
+        const math::dvec3 a = probe.position;
+        const math::dvec3 e = probe.position + probe.velocity * std::max(settings.lookahead_s, 0.0);
+        const math::dvec3 mid = (a + e) * 0.5;
+        const double half = 0.5 * std::sqrt(math::dot(e - a, e - a));
+        // Instances stand on the ground: a path higher over it than the reach meets none (no cells to place).
+        const double mid_r = std::sqrt(math::dot(mid, mid));
+        if (mid_r <= 0.0) {
+            continue;
+        }
+        const std::array<math::dvec3, 1> down{mid / mid_r};
+        std::array<double, 1> ground{};
+        b.source->radii(down, ground);
+        if (mid_r - ground[0] - half > reach) {
+            continue;
+        }
+        for (const nature::ScatterCell& c : b.grid.cells_near(mid, half + reach)) {
+            auto found = b.cells.find(c);
+            if (found == b.cells.end()) {
+                b.place_cell(c, nature::place(b.grid, c, b.layers, *b.source, b.source->seed()));
+                ++stats.cells_placed;
+                found = b.cells.find(c);
+            }
+            for (const nature::ScatterInstance& s : found->second.instances) {
+                if (!b.source->layers()[s.layer].items[s.item].collides) {
+                    continue;
+                }
+                const double d = segment_distance(s.position, a, e);
+                if (d <= radius) {
+                    wanted.emplace(s.id, s);
+                }
+                if (d <= reach) {
+                    keep.insert(s.id);
+                }
+            }
+        }
+    }
+    // Out of reach, removed (harvested) or in another scene: the collider goes.
+    for (auto c = b.colliders.begin(); c != b.colliders.end();) {
+        if (keep.contains(c->first) && !b.removed.contains(c->first) && c->second.scene == scene) {
+            ++c;
+            continue;
+        }
+        if (physics.contains(c->second.body)) {
+            physics.remove_body(c->second.body);
+        }
+        c = b.colliders.erase(c);
+        ++stats.removed;
+    }
+    // New ones in id order. A plant's trunk is a capsule from the instance's origin up `trunk_height` of its size (its
+    // radius from the model's first branch); anything else a sphere, as the promoted entities have.
+    for (const auto& [id, s] : wanted) {
+        if (b.colliders.contains(id) || b.removed.contains(id)) {
+            continue;
+        }
+        double trunk = 0.0;
+        if (natures != nullptr) {
+            const ScatterModel& m = model_of(b, *natures, s.layer, s.item, s.variant);
+            if (m.entry) {
+                trunk = static_cast<double>(m.trunk_radius) * (s.size_m / static_cast<double>(m.extent));
+            }
+        }
+        const math::dquat rotation =
+            math::normalize(math::dquat(s.rotation[3], s.rotation[0], s.rotation[1], s.rotation[2]));
+        const math::dvec3 axis = rotation * math::dvec3(0.0, 1.0, 0.0);
+        physics::BodySettings body{.motion = physics::MotionType::static_body, .rotation = rotation, .friction = 0.6f};
+        math::dvec3 center{0.0};
+        if (trunk > 0.0) {
+            const double r = std::max(trunk * 0.9, 0.08);
+            const double half_height = std::max(0.5 * settings.trunk_height * s.size_m - r, 0.0);
+            body.shape = half_height > 0.01
+                             ? physics::Shape::capsule(static_cast<float>(half_height), static_cast<float>(r))
+                             : physics::Shape::sphere(static_cast<float>(r));
+            center = s.position + axis * (half_height + r);
+        } else {
+            const double r = 0.42 * s.size_m;
+            body.shape = physics::Shape::sphere(static_cast<float>(r));
+            center = s.position + axis * (0.6 * r);
+        }
+        body.position = center - physics.origin_at(scene);
+        auto made = physics.add_body(scene, body);
+        if (!made) {
+            log::error("scatter", made.error());
+            continue;
+        }
+        b.colliders[id] = {.body = *made, .scene = scene};
+        ++stats.added;
+    }
+    stats.colliders = static_cast<std::uint32_t>(b.colliders.size());
+    b.readout.colliders = stats.colliders;
+    return stats;
+}
+
+void ScatterBodies::clear_colliders(Entity frame, physics::PhysicsWorld& physics) {
+    const auto it = bodies_.find(frame.id());
+    if (it == bodies_.end()) {
+        return;
+    }
+    for (const auto& [id, c] : it->second->colliders) {
+        if (physics.contains(c.body)) {
+            physics.remove_body(c.body);
+        }
+    }
+    it->second->colliders.clear();
+    it->second->readout.colliders = 0;
+}
+
+std::vector<std::uint64_t> ScatterBodies::collider_ids(Entity frame) const {
+    std::vector<std::uint64_t> out;
+    if (const auto it = bodies_.find(frame.id()); it != bodies_.end()) {
+        for (const auto& [id, c] : it->second->colliders) {
+            out.push_back(id);
+        }
+    }
+    return out;
+}
 
 ScatterModule::ScatterModule(World& world) {
     world.module<ScatterModule>();
@@ -639,7 +791,15 @@ ScatterModule::ScatterModule(World& world) {
         .member(&ScatterReadout::promoted, "promoted")
         .member(&ScatterReadout::regions, "regions")
         .member(&ScatterReadout::removed, "removed")
+        .member(&ScatterReadout::colliders, "colliders")
         .member(&ScatterReadout::error, "error")
+        .add<Scriptable>();
+    world.component<ScatterCollision>()
+        .member(&ScatterCollision::enabled, "enabled")
+        .member(&ScatterCollision::radius_m, "radius_m")
+        .member(&ScatterCollision::lookahead_s, "lookahead_s")
+        .member(&ScatterCollision::keep_m, "keep_m")
+        .member(&ScatterCollision::trunk_height, "trunk_height")
         .add<Scriptable>();
     world.component<ScatterPromoted>()
         .member(&ScatterPromoted::id, "id")

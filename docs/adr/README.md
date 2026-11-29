@@ -71,7 +71,7 @@ An ADR records one decision: the context, what we chose, what it costs, and what
 | 0058 | [Physics: Jolt in double precision, one scene per frame, per-body gravity, deterministic collider installs](0058-physics-jolt.md) | Accepted |
 | 0059 | [Gravity, flight and travel: sphere-of-influence gravity, flight-model plug-ins, the travel governor](0059-gravity-flight-travel.md) | Accepted |
 | 0060 | [The real-time renderer: a GPU-driven visibility buffer with clustered lights and forward transparency](0060-gpu-driven-visibility-buffer.md) | Accepted |
-| 0061 | [Temporal accumulation at native resolution; no upscaling](0061-temporal-accumulation-no-upscaling.md) | Accepted |
+| 0061 | [Temporal accumulation at native resolution; no upscaling](0061-temporal-accumulation-no-upscaling.md) | Accepted; native resolution superseded by 0130 |
 | 0062 | [Shadows, ambient light and reflections without ray tracing](0062-shadows-ambient-reflections.md) | Accepted |
 | 0063 | [Astronomical rendering: per-body atmospheres, N suns, distant bodies, starfield, depth and exposure](0063-astronomical-rendering.md) | Accepted |
 | 0064 | [Quality presets never change simulation outcomes](0064-quality-presets.md) | Accepted |
@@ -139,4 +139,6 @@ An ADR records one decision: the context, what we chose, what it costs, and what
 | 0126 | [Frames never wait on streaming: job priorities, background builds, windowed runs take what is done](0126-frames-never-wait-on-streaming.md) | Accepted |
 | 0127 | [A loading screen holds the simulation while the world around the viewers streams in](0127-loading-screen-holds-the-simulation.md) | Accepted |
 | 0128 | [Scatter colliders follow the simulated bodies, canonically, in the fixed step](0128-scatter-colliders-follow-the-simulated-bodies.md) | Accepted |
-| 0129 | [Storms drawn as they rain, forced weather over the canonical one, the clouds' limb and the air in their shade](0129-storms-as-they-rain-forced-weather-and-the-cloud-limb.md) | Accepted |
+| 0129 | [Stable foliage: the shadow texel grid anchored near the camera, TAA history kept for still and thin surfaces](0129-stable-foliage-shadow-grid-and-taa-history.md) | Accepted |
+| 0130 | [Render scale with temporal upsampling, and dynamic resolution](0130-render-scale-and-dynamic-resolution.md) | Accepted |
+| 0131 | [Storms drawn as they rain, forced weather over the canonical one, the clouds' limb and the air in their shade](0131-storms-as-they-rain-forced-weather-and-the-cloud-limb.md) | Accepted |

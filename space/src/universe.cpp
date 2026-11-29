@@ -968,7 +968,7 @@ UniverseModule::UniverseModule(World& world) {
     services(world).provide<UniverseWorld>(*state);
     world.import<WeatherModule>();           // the canonical weather of its bodies (VCH-154)
     world.import<WeatherParticlesModule>();  // its wind and precipitation in the particles (ADR 0119)
-    world.import<WeatherOverrideModule>();   // forced weather over the canonical one (ADR 0129)
+    world.import<WeatherOverrideModule>();   // forced weather over the canonical one (ADR 0131)
 
     world.observer<const Universe>("UniverseSet").event(OnSet).each([state](Entity e, const Universe& u) {
         World w = e.world();

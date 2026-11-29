@@ -302,6 +302,15 @@ public:
             fixed_.set(veach::ScatterCollision{.enabled = veach::env("VEACH_SLICE_SCATTER_COLLISION") != "0"});
         }
         camera_ = world.entity("camera").child_of(inertial_).set(veach::Camera{.near_plane = 0.3f, .active = true});
+        // Dynamic resolution (ADR 0130): hold 60 fps of GPU time, from 75% of the output, between 50% and 100%
+        // (75% at most on a 2x Retina window: RenderScale::max_pixels_per_point).
+        if (!camera_.has<veach::RenderScale>()) {
+            camera_.set(veach::RenderScale{.mode = veach::RenderScaleMode::dynamic,
+                                           .scale = 0.75f,
+                                           .min_scale = 0.5f,
+                                           .max_scale = 1.0f,
+                                           .target_ms = 16.6f});
+        }
         auto* device = veach::services(world).find<veach::rhi::Device>();
         if (device != nullptr && device->backend() != veach::rhi::Backend::null) {
             camera_.add<veach::TerrainViewer>();
@@ -451,6 +460,9 @@ public:
         last_frame_ = now;
         if (auto* device = veach::services(world).find<veach::rhi::Device>()) {
             gpu_ms_ = 0.9 * gpu_ms_ + 0.1 * static_cast<double>(device->last_frame_gpu_ms());
+        }
+        if (auto* renderer = veach::services(world).find<veach::render::Renderer>()) {
+            render_scale_ = renderer->render_scale_status().scale;
         }
     }
 
@@ -1565,8 +1577,8 @@ private:
                 t += std::format("NEXT  {}\n", r.forecast);
             }
         }
-        t += std::format("SCALE s = {}   {:.0f} fps   {:.1f} ms (gpu {:.1f} ms)", r.scale,
-                         frame_ms_ > 0.0 ? 1000.0 / frame_ms_ : 0.0, frame_ms_, gpu_ms_);
+        t += std::format("SCALE s = {}   {:.0f} fps   {:.1f} ms (gpu {:.1f} ms, render {:.0f}%)", r.scale,
+                         frame_ms_ > 0.0 ? 1000.0 / frame_ms_ : 0.0, frame_ms_, gpu_ms_, 100.0f * render_scale_);
         return t;
     }
 
@@ -2622,6 +2634,7 @@ private:
     std::uint32_t moon_ = 0;                    ///< home's first moon with terrain (0: none)
     veach::SkyVisibility sky_;
     double frame_ms_ = 0.0, gpu_ms_ = 0.0, last_frame_ = 0.0;
+    float render_scale_ = 1.0f;  ///< the renderer's last (RenderScale)
 };
 }  // namespace
 

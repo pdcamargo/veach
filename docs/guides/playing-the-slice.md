@@ -164,6 +164,10 @@ picked when it starts, from the planet and the weather at that moment, so it is 
 - Only home and its moons have terrain; other planets are points of light. Landing on the moon is not in yet.
 - Frame rates (first performance pass, VCH-170, [findings](../research/spikes/perf/README.md)): a steady 60 fps in
   orbit and in space; 40 to 52 fps on the ground and in the air below the clouds at 2560 x 1440 pixels on an M5 Max,
-  where the GPU is the limit; flying low and fast past canyon walls still stutters now and then. The window opens at
-  2560 x 1440 points: on a Retina screen that is up to twice the pixels, so a smaller window (or an external 1440p
-  display) runs faster.
+  where the GPU is the limit; flying low and fast past canyon walls still stutters now and then.
+- Render resolution ([render scale](../specs/render-scale/spec.md)): the slice shades the scene below the window's
+  resolution and temporal AA upsamples it; the readout's text stays sharp. It starts at 75% and adjusts between 50%
+  and 100% to keep the GPU at 16.6 ms a frame (60 fps); the readout's `render NN%` shows where it is. On a Retina
+  screen it never goes above 75% (1.5 rendered pixels per point): the 2560 x 1440 point window is 3024 x 1834
+  pixels there, and 75% of that is less than 1440p. To try a fixed scale, start it with `VEACH_RENDER_SCALE=1` (native)
+  or `VEACH_RENDER_SCALE=0.75`. At 75% the finest grass and fern detail is a little softer than native.

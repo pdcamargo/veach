@@ -130,6 +130,27 @@ TEST_CASE("[shadows.AC2] a cascade keeps its size as the camera turns and its te
     CHECK(after.y == doctest::Approx(before.y).epsilon(1e-4));
 }
 
+TEST_CASE("[shadows.AC10] a sun turning with a planet far from the frame's origin keeps the texel grid in place") {
+    // The slice's meadow: render space is a planet's body frame, its origin 640 km from the camera, and the sun turns
+    // by 6.6e-7 rad a frame. The grid must slide by a few hundredths of a texel at most, not a random fraction (which
+    // re-rasterized every thin caster each frame: blinking shadow speckles on grass and leaves).
+    constexpr std::uint32_t resolution = 2048;
+    const math::dvec3 origin(-330496.0, -9984.0, 545472.0);
+    const render::RenderView view = view_at({3.0f, 2.0f, -5.0f}, math::normalize(math::vec3(0.2f, -0.3f, -1.0f)));
+    const math::vec3 l = math::normalize(math::vec3(-0.0173f, 0.587f, 0.8094f));
+    const math::vec3 axis = math::normalize(math::vec3(0.1f, 0.9f, -0.4f));
+    const render::CascadeFit a = render::fit_cascade(view, origin, l, 0.1f, 15.625f, resolution);
+    const math::vec3 q(4.0f, 0.5f, -12.0f);
+    for (int frames = 1; frames <= 8; ++frames) {
+        const math::vec3 turned = math::angleAxis(6.6e-7f * static_cast<float>(frames), axis) * l;
+        const render::CascadeFit b = render::fit_cascade(view, origin, turned, 0.1f, 15.625f, resolution);
+        const math::vec2 ta = texel_of(a, q, resolution);
+        const math::vec2 tb = texel_of(b, q, resolution);
+        CHECK(fraction_distance(ta.x, tb.x) < 0.05f);
+        CHECK(fraction_distance(ta.y, tb.y) < 0.05f);
+    }
+}
+
 TEST_CASE("[shadows.AC3] the two brightest directional lights cast, and points, spots and dark lights do not") {
     std::vector<render::RenderLight> lights(5);
     lights[0] = {.kind = LightKind::point, .radiance = math::vec3(1e6f)};

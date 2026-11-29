@@ -106,6 +106,11 @@ const float shadow = light_shadow(shadows, i, position, facing, l, cos_l, view_d
 - **shadows.AC9** — On the GPU: in a still scene the third cascade is drawn by its receivers on the first frame, whole
   on the second, then not at all, with the image unchanged; a box that moves has it drawn again within a frame
   (kept at most one frame while the scene moves), then kept again once the scene is still.
+- **shadows.AC10** — The texel grid is anchored to the render origin rounded to 256 m, not to the frame's origin: a sun
+  turning by a planet's spin (6.6e-7 rad a frame at the slice's meadow, render origin 640 km from the frame's)
+  slides the grid against a point near the camera by under 0.05 texel over eight frames. Anchored at the frame's
+  origin it slid by a random fraction every frame and every thin caster's shadow re-rasterized: the blinking dark
+  dots on the slice's grass and leaves (VCH-200).
 
 ## Out of scope
 

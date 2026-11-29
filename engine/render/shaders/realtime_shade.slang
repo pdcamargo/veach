@@ -54,6 +54,10 @@ struct ShadeParams {
     DescriptorHandle<StructuredBuffer<SkyOcclusionFrame>> sky_occlusion;
     /// With shade_contact_shadows: the share of `contact_light` the depth buffer lets through (contact_shadows.slang).
     DescriptorHandle<Texture2D<float>> contact_shadows;
+    /// The render scale (ADR 0130): texture gradients shrink by it, so textures are filtered for the output's pixels
+    /// (a mip bias of log2(scale)); temporal AA's upsampling resolves the detail. 1 at native resolution.
+    float gradient_scale;
+    float pad0;
 };
 [[vk::push_constant]] ConstantBuffer<ShadeParams> params;
 
@@ -131,13 +135,15 @@ float4 surface_pixel(SkyFrame sky, uint kind, uint2 visible_id, float2 pixel, fl
     const float2 uv2 = fetch_rest(inst, tri.vertices.z).uv;
     const float2 bx = plane_barycentrics(origin, camera_ray(pixel + float2(1.0, 0.0)), p0, p1, p2);
     const float2 by = plane_barycentrics(origin, camera_ray(pixel + float2(0.0, 1.0)), p0, p1, p2);
-    hit.surface.uv_dx = uv0 * (1.0 - bx.x - bx.y) + uv1 * bx.x + uv2 * bx.y - hit.surface.uv;
-    hit.surface.uv_dy = uv0 * (1.0 - by.x - by.y) + uv1 * by.x + uv2 * by.y - hit.surface.uv;
+    hit.surface.uv_dx = (uv0 * (1.0 - bx.x - bx.y) + uv1 * bx.x + uv2 * bx.y - hit.surface.uv) * params.gradient_scale;
+    hit.surface.uv_dy = (uv0 * (1.0 - by.x - by.y) + uv1 * by.x + uv2 * by.y - hit.surface.uv) * params.gradient_scale;
     // The same for object-space positions (triplanar materials filter by them).
-    hit.surface.object_dx = corners[0] * (1.0 - bx.x - bx.y) + corners[1] * bx.x + corners[2] * bx.y -
-                            hit.surface.object_position;
-    hit.surface.object_dy = corners[0] * (1.0 - by.x - by.y) + corners[1] * by.x + corners[2] * by.y -
-                            hit.surface.object_position;
+    hit.surface.object_dx = (corners[0] * (1.0 - bx.x - bx.y) + corners[1] * bx.x + corners[2] * bx.y -
+                             hit.surface.object_position) *
+                            params.gradient_scale;
+    hit.surface.object_dy = (corners[0] * (1.0 - by.x - by.y) + corners[1] * by.x + corners[2] * by.y -
+                             hit.surface.object_position) *
+                            params.gradient_scale;
 
     const float distance = length(hit.surface.position - origin);  // meters, along the view ray
     MaterialContext ctx = { hit.surface, hit.material };

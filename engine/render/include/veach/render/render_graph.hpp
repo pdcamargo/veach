@@ -81,7 +81,8 @@ private:
     const class RenderGraph& graph_;
 };
 
-/// Keeps transient textures alive across frames, reused by description.
+/// Keeps transient textures alive across frames, reused by description. A texture no frame acquired for
+/// `keep_frames` frames is destroyed: sizes that come and go (dynamic resolution, ADR 0130) do not pile up.
 class TransientPool {
 public:
     explicit TransientPool(rhi::Device& device) : device_(device) {}
@@ -92,7 +93,9 @@ public:
     TransientPool& operator=(TransientPool&&) = delete;
 
     [[nodiscard]] Result<rhi::TextureHandle> acquire(const rhi::TextureDesc& desc);
-    void release_all();  ///< end of frame: everything becomes reusable
+    void release_all();  ///< end of frame: everything becomes reusable; long-unused textures are destroyed
+    static constexpr std::uint64_t keep_frames = 120;
+    [[nodiscard]] std::size_t size() const { return entries_.size(); }
     /// State a pooled texture was left in by the last frame that used it (synchronization across frames).
     [[nodiscard]] rhi::ResourceState state(rhi::TextureHandle texture) const;
     void set_state(rhi::TextureHandle texture, rhi::ResourceState state);
@@ -103,9 +106,11 @@ private:
         rhi::TextureHandle texture;
         bool in_use = false;
         rhi::ResourceState state = rhi::ResourceState::undefined;
+        std::uint64_t last_used = 0;  ///< the frame (release_all count) that last acquired it
     };
     rhi::Device& device_;
     std::vector<Entry> entries_;
+    std::uint64_t frame_ = 0;
 };
 
 class RenderGraph {

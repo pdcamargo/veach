@@ -208,6 +208,7 @@ NativeWindowHandle SdlPlatform::native_handle(std::uint32_t id) const {
     SDL_GetWindowSizeInPixels(it->second.window, &w, &h);
     handle.width = static_cast<std::uint32_t>(w);
     handle.height = static_cast<std::uint32_t>(h);
+    handle.pixels_per_point = SDL_GetWindowPixelDensity(it->second.window);  // 0 on failure
 #if defined(__APPLE__)
     handle.kind = NativeWindowHandle::Kind::metal;
     handle.metal_layer = it->second.metal_view ? SDL_Metal_GetLayer(it->second.metal_view) : nullptr;

@@ -20,6 +20,7 @@ struct NativeWindowHandle {
     void* hinstance = nullptr;
     std::uint32_t width = 0;  ///< Drawable size in pixels.
     std::uint32_t height = 0;
+    float pixels_per_point = 0.0f;  ///< Drawable pixels per window point (2 on a Retina display); 0: unknown.
 
     [[nodiscard]] bool is_valid() const {
         switch (kind) {

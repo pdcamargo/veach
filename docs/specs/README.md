@@ -42,6 +42,7 @@ acceptance criteria (`[area.ACn] ...`) → status Implemented.
 | [Terrain materials: scanned PBR layers, placed by the generator, with opt-in procedural color](terrain-materials/spec.md) | render, runtime, space | Implemented |
 | [Sun shadows in the real-time renderer](sun-shadows/spec.md) | render | Implemented |
 | [Temporal anti-aliasing](temporal-aa/spec.md) | render | Implemented |
+| [Render scale and dynamic resolution](render-scale/spec.md) | render | Implemented |
 | [Bloom](bloom/spec.md) | render | Implemented |
 | [Moonlight and planetshine: light reflected by bodies, and suns lit per receiver](reflected-light/spec.md) | render, space | Implemented |
 | [Dark adaptation and a tight glare](dark-adaptation/spec.md) | render | Implemented |

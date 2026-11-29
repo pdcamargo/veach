@@ -45,7 +45,7 @@ weather a clock function.
 - MCP and Luau MUST expose `weather_at`, `forecast` and `weather_systems` with the same arguments and results.
 - A creator or a test MUST be able to force the weather over a region or a whole body (`WeatherOverride`: a
   condition, coverage, precipitation), faded in and out deterministically per fixed step; it is a visual and gameplay
-  layer over the canonical weather, never part of it (weather.AC12, [ADR 0129](../../adr/0129-storms-as-they-rain-forced-weather-and-the-cloud-limb.md)):
+  layer over the canonical weather, never part of it (weather.AC12, [ADR 0131](../../adr/0131-storms-as-they-rain-forced-weather-and-the-cloud-limb.md)):
   the canonical function, its hashes and the wind and air flight reads are untouched. `weather_at` and `forecast` report
   the forced weather (with `forced`, 0 to 1) unless asked `canonical: true`.
 - The planet lab SHOULD draw the weather over the planet so it can be read from orbit.

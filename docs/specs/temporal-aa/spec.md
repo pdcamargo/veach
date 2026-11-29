@@ -31,6 +31,10 @@ coverage kept in the RHI as the fallback. Without it the image aliases visibly (
 - It MUST clip the history to this frame's 3x3 neighborhood in YCoCg (variance clipping inside the min/max box).
 - It MUST reject history that shows another surface: by a stable per-entity surface id and the depth last frame's
   camera would have seen the surface at, so disocclusions and teleports start over instead of ghosting.
+- It MUST keep the history of a surface in front of what its history texel showed (something thin came into view)
+  and of a pixel that does not move over history that did not either (jitter alone changed what it shows), so thin
+  foliage does not start over every few frames ([ADR 0129](../../adr/0129-stable-foliage-shadow-grid-and-taa-history.md));
+  a still pixel clips to a wider box than a moving one.
 - It MUST survive the render origin moving by 64 m (the history is in screen space; last frame's matrices and
   transforms are moved into this frame's render space).
 - It MUST start over on a camera switch, a render-frame switch, a resize, a switch of exposure control, or a frame
@@ -76,10 +80,14 @@ VEACH_DISABLE_TAA=1 veach-lab ...   # every camera without TAA (the goldens)
 - **taa.AC5** — On SP-16's field, against 16-sample references, TAA lowers FLIP in all three still views and removes
   the shimmer no-AA adds in a slow pan, without ghost trails visible by eye in a strafe and a pan; deep space is
   unchanged (stars bit-identical); measured in [VCH-144's findings](../../research/spikes/vch-144-taa.md).
+- **taa.AC6** — At the slice's meadow bookmark (frame 600, 2560 x 1440), two consecutive frames differ by at most a
+  mean FLIP of 0.06 with under 5,000 pixels above 0.5 (it was 0.083 and about 12,000: grass and leaves blinking on
+  dark dots), and the image is the same as before; measured in the
+  [render scale findings](../../research/spikes/render-scale/README.md#the-blinking-dots) (VCH-200).
 
 ## Out of scope
 
-- Upscaling of any kind (ADR 0061). A spatial render scale for the M1 tier waits on ADR 0064.
+- Upscaling: the [render scale](../render-scale/spec.md) spec ([ADR 0130](../../adr/0130-render-scale-and-dynamic-resolution.md)) builds temporal upsampling on this resolve.
 - Folding the sharpening into the display pass (0.08 ms at 1080p), packing the history ids smaller, and a per-material
   "reactive" mask for transparency and particles when those exist: VCH-145.
 - GTAO's temporal filter and cloud reprojection reuse the same motion vectors and blackboard; they come with those

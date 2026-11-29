@@ -331,6 +331,15 @@ export type ReferenceFrame = {
 export type RelativeMouse = {
 	enabled: boolean,
 }
+export type RenderScaleMode = "fixed" | "dynamic"
+export type RenderScale = {
+	mode: RenderScaleMode,
+	scale: number,
+	min_scale: number,
+	max_scale: number,
+	target_ms: number,
+	max_pixels_per_point: number,
+}
 export type SceneInstance = {
 	path: string,
 }
@@ -484,6 +493,7 @@ export type Veach = {
 		read ProceduralModelInfo: Component<ProceduralModelInfo>,
 		read ReferenceFrame: Component<ReferenceFrame>,
 		read RelativeMouse: Component<RelativeMouse>,
+		read RenderScale: Component<RenderScale>,
 		read SceneInstance: Component<SceneInstance>,
 		read ScreenFill: Component<ScreenFill>,
 		read ScreenText: Component<ScreenText>,

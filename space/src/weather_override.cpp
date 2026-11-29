@@ -1,4 +1,4 @@
-// Forced weather (docs/specs/weather/spec.md, "Forcing the weather"; ADR 0129): WeatherOverride's profiles, its fade
+// Forced weather (docs/specs/weather/spec.md, "Forcing the weather"; ADR 0131): WeatherOverride's profiles, its fade
 // eased per fixed step, and the overrides applied over the canonical weather. Visual and gameplay tier: nothing here
 // feeds the canonical function or the air that flight reads.
 

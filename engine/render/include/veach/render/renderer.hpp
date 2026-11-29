@@ -143,7 +143,14 @@ struct RenderView {
     /// VEACH_DISABLE_TAA=1 (the goldens). The matrices above are never jittered; the real-time renderer offsets its
     /// own projection by `jitter` (jittered_view_projection) and publishes motion without it.
     bool temporal_aa = false;
-    math::vec2 jitter{0.0f};  ///< pixels (+x right, +y down), within half a pixel of the center; 0 without TAA
+    math::vec2 jitter{0.0f};  ///< internal pixels (+x right, +y down), within half a pixel of the center; 0 without TAA
+    /// The camera's RenderScale (or the defaults). Renderer::render resolves it into `render_scale`, `render_width` and
+    /// `render_height` before features record: the internal resolution the real-time renderer shades at, upsampled to
+    /// width x height by temporal AA (ADR 0130). Without temporal AA or with photo mode it is the output's.
+    RenderScale render_scale_settings;
+    float render_scale = 1.0f;
+    std::uint32_t render_width = 0;  ///< 0 until resolved: then width
+    std::uint32_t render_height = 0;
     /// What the camera is in (ADR 0060's camera_medium, docs/specs/water/spec.md). Extraction gives `interior` to a
     /// camera with a SealedInterior and `air` to the others; a module's extractor that knows the media refines it (the
     /// toolbox's ocean: `water` below its canonical surface). Underwater rendering (VCH-155) will read it.
@@ -156,7 +163,48 @@ struct RenderView {
 
 /// The sub-pixel offset of frame `frame` (ADR 0061): the Halton (2, 3) sequence of length 8, points 1 to 8, minus half
 /// a pixel. Indexed by the frame counter, never by time, so a recording replays to the same images.
-[[nodiscard]] math::vec2 taa_jitter(std::uint64_t frame);
+[[nodiscard]] math::vec2 taa_jitter(std::uint64_t frame, std::uint32_t period = 8);
+/// The jitter sequence's length at a render scale: 8 at native resolution, 16 below it (each output pixel needs more
+/// sample positions when fewer pixels are shaded, ADR 0130).
+[[nodiscard]] std::uint32_t taa_jitter_period(float render_scale);
+
+/// The internal resolution at `scale` of a width x height output: each side rounded to the nearest pixel, at least 1
+/// and at most the output's.
+[[nodiscard]] std::pair<std::uint32_t, std::uint32_t> scaled_size(std::uint32_t width, std::uint32_t height,
+                                                                  float scale);
+/// The highest scale RenderScale allows on a window with `pixels_per_point` (1 headless or at 1x): `max_scale`
+/// (dynamic) or 1, capped at max_pixels_per_point / pixels_per_point, never below the lowest.
+[[nodiscard]] float render_scale_cap(const RenderScale& settings, float pixels_per_point);
+
+/// Dynamic resolution's controller (ADR 0130), one per camera, fed the GPU time of each finished frame. After a change
+/// it discards the samples of frames still in flight, then takes the median of the next few; over the target it steps
+/// down, under 80% of it it steps up (more slowly), in between it holds. A step aims at 92% of the target assuming the
+/// GPU time follows the pixel count, at most 10% down or 5% up, quantized to 2.5%.
+struct DynamicScale {
+    float scale = 0.0f;  ///< 0: not started
+    std::uint32_t skip = 0;
+    std::vector<double> samples;
+    std::uint64_t camera = 0;
+};
+inline constexpr float render_scale_step = 0.025f;
+inline constexpr std::uint32_t dynamic_scale_latency = 3;  ///< samples discarded after a change (frames in flight)
+inline constexpr std::uint32_t dynamic_scale_window = 8;   ///< samples a decision takes the median of
+inline constexpr float dynamic_scale_raise_below = 0.8f;   ///< steps up while under this share of the target
+inline constexpr float dynamic_scale_aim = 0.92f;          ///< a step aims at this share of the target
+/// The scale for the next frame. `gpu_ms` is the last finished frame's (0 when unknown: no sample); `cap` is
+/// render_scale_cap's.
+[[nodiscard]] float next_dynamic_scale(DynamicScale& state, const RenderScale& settings, float cap, double gpu_ms);
+
+/// What the primary view rendered at, for readouts and MCP (Renderer::render_scale_status).
+struct RenderScaleStatus {
+    RenderScaleMode mode = RenderScaleMode::fixed;
+    float scale = 1.0f;
+    std::uint32_t width = 0;  ///< internal resolution
+    std::uint32_t height = 0;
+    std::uint32_t output_width = 0;
+    std::uint32_t output_height = 0;
+    bool adapting = false;  ///< dynamic and presenting to a window (or VEACH_RENDER_SCALE_ADAPT=1)
+};
 /// `view_projection` moved by `jitter` pixels on a width x height target: what a pixel center sees in a jittered frame.
 [[nodiscard]] math::mat4 jittered_view_projection(const math::mat4& view_projection, math::vec2 jitter,
                                                   std::uint32_t width, std::uint32_t height);
@@ -308,6 +356,7 @@ public:
     std::uint32_t target_width = 0;  ///< pixels: the primary window's drawable, or its Window size headless
     std::uint32_t target_height = 0;
     std::uint32_t window_count = 0;
+    float pixels_per_point = 1.0f;       ///< the primary window's drawable pixels per point (2 on a Retina display)
     RenderSpace space;                   ///< where render space is; every position below is relative to it
     std::vector<RenderView> views;       ///< active cameras, in entity-id order; the first is the primary view
     std::vector<MeshDraw> meshes;        ///< in entity-id order
@@ -500,6 +549,8 @@ public:
     [[nodiscard]] const std::string& last_graph() const { return last_graph_; }
     /// Milliseconds the last render() spent blocked on the GPU: a free frame slot and the next drawable.
     [[nodiscard]] double last_wait_ms() const { return last_wait_ms_; }
+    /// The primary view's render scale in the last render() (RenderScale, ADR 0130).
+    [[nodiscard]] const RenderScaleStatus& render_scale_status() const { return render_scale_status_; }
 
 private:
     struct NamedExtractor {
@@ -552,6 +603,9 @@ private:
     };
     std::optional<TimingReport> timing_report_;
     void collect_timings();
+    DynamicScale dynamic_scale_;
+    RenderScaleStatus render_scale_status_;
+    void resolve_render_scale();
 };
 
 /// Registers the Extract and Render phase systems. Requires a Renderer service.

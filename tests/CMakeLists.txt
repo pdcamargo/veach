@@ -8,6 +8,7 @@ add_executable(veach-tests
     gpu_driven_tests.cpp  # VCH-071, VCH-073: indirect work and readback
     gpu_driven_renderer_tests.cpp  # VCH-138: the GPU-driven real-time renderer
     taa_tests.cpp  # VCH-144: temporal anti-aliasing
+    render_scale_tests.cpp  # VCH-201: render scale and dynamic resolution
     ambient_light_tests.cpp  # VCH-140: ambient light and occlusion
     sky_occlusion_tests.cpp  # VCH-141: large-scale sky occlusion
     bloom_tests.cpp  # VCH-148: bloom
@@ -402,6 +403,18 @@ if(APPLE)
     veach_golden_test("golden: particles" particles_puffs particles_puffs metal FRAMES 150)
     # taa.AC3: temporal AA after 24 frames of a turning helmet and a panning camera, in front of the stars.
     veach_golden_test("golden: temporal AA in motion" taa_motion taa_motion metal TAA FRAMES 24)
+    # rscale.AC5: temporal AA upsampling from 75% of the output (RenderScale, ADR 0130): the turning helmet in front of
+    # the stars, after 24 frames, matches the native image within a mean FLIP of 0.03 (measured 0.019; a few edge
+    # pixels of the turning helmet differ most: 99.9th percentile 0.35, 4 pixels above 0.5), and the screenshot is at
+    # the output's size.
+    add_test(NAME "render scale: 75% upsampled matches native"
+        COMMAND "${CMAKE_COMMAND}" -DLAB=$<TARGET_FILE:veach-lab> -DIMGDIFF=$<TARGET_FILE:veach-cli> -DRHI=metal
+                -DSCRIPT_A=scripts/taa_motion.luau -DSCRIPT_B=scripts/taa_motion.luau -DENV_B=VEACH_RENDER_SCALE=0.75
+                -DFRAMES=24 -DMAX_MEAN=0.03 -DMAX_P999=0.45 -DMAX_OUTLIERS=20
+                -DOUT=${CMAKE_CURRENT_BINARY_DIR}/golden/render_scale
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/same_image_test.cmake")
+    set_tests_properties("render scale: 75% upsampled matches native" PROPERTIES
+        SKIP_REGULAR_EXPRESSION "VEACH_GPU_UNAVAILABLE" TIMEOUT 240)
     # taa.AC4: the history survives the render origin's 64 m jump: the frame right after it matches the same strafe
     # where the origin stays put (mean FLIP 0.004 measured; 0.019 when the jump is not undone and the history lost).
     add_test(NAME "taa: the history survives a render-origin jump"

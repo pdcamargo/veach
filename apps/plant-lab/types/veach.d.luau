@@ -182,6 +182,18 @@ export type FrameSpin = {
 	rate: number,
 	phase: number,
 }
+export type LoadingScreen = {
+	title: string,
+	hold: boolean,
+	cover: boolean,
+	fade_s: number,
+	timeout_s: number,
+	ready: boolean,
+	progress: number,
+	status: string,
+	seconds: number,
+	frames: number,
+}
 export type MeshBlend = {
 	width_m: number,
 }
@@ -322,6 +334,12 @@ export type RelativeMouse = {
 export type SceneInstance = {
 	path: string,
 }
+export type ScreenFill = {
+	color: vector,
+	opacity: number,
+	layer: number,
+	visible: boolean,
+}
 export type TextAnchor = "top_left" | "top" | "top_right" | "left" | "center" | "right" | "bottom_left" | "bottom" | "bottom_right"
 export type vec2 = {
 	x: number,
@@ -336,6 +354,7 @@ export type ScreenText = {
 	opacity: number,
 	background: number,
 	visible: boolean,
+	layer: number,
 }
 export type SealedInterior = {
 	sealed: boolean,
@@ -447,6 +466,7 @@ export type Veach = {
 		read DarkAdaptation: Component<DarkAdaptation>,
 		read DirectionalLight: Component<DirectionalLight>,
 		read FrameSpin: Component<FrameSpin>,
+		read LoadingScreen: Component<LoadingScreen>,
 		read MeshBlend: Component<MeshBlend>,
 		read OceanLook: Component<OceanLook>,
 		read ParticleBurst: Component<ParticleBurst>,
@@ -465,6 +485,7 @@ export type Veach = {
 		read ReferenceFrame: Component<ReferenceFrame>,
 		read RelativeMouse: Component<RelativeMouse>,
 		read SceneInstance: Component<SceneInstance>,
+		read ScreenFill: Component<ScreenFill>,
 		read ScreenText: Component<ScreenText>,
 		read SealedInterior: Component<SealedInterior>,
 		read Sky: Component<Sky>,

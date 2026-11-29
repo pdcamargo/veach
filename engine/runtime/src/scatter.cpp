@@ -18,6 +18,7 @@
 #include <veach/render/mesh_store.hpp>
 #include <veach/render/renderer.hpp>
 #include <veach/render/scene.hpp>
+#include <veach/runtime/loading.hpp>
 #include <veach/runtime/nature.hpp>
 #include <veach/runtime/terrain.hpp>
 
@@ -130,6 +131,10 @@ struct ScatterBodies::Body {
     std::unordered_set<nature::ScatterCell, nature::ScatterCellHash> queued;
     ScatterReadout readout;
     float density_used = 1.0f;
+    // What the last update still wanted (a loading screen's scatter check).
+    std::uint32_t wanted_cells = 0;  ///< cells around the viewers
+    std::uint32_t far_left = 0;      ///< far regions not built yet (missing or in flight)
+    bool streamed = false;           ///< updated once with viewers
     // The far tier.
     nature::ScatterGrid regions;
     std::unordered_map<nature::ScatterCell, FarRegion, nature::ScatterCellHash> far;
@@ -681,6 +686,8 @@ ScatterModule::ScatterModule(World& world) {
             return;
         }
         const bool physics = find_physics_world(w) != nullptr;
+        // A loading screen: four times the cells a batch (loading.hpp); nothing waits on a frame behind its cover.
+        const std::uint32_t boost = loading(w) ? 4 : 1;
         for (auto& [frame_id, bp] : bodies->bodies()) {
             ScatterBodies::Body& b = *bp;
             const Entity frame = w.entity(frame_id);
@@ -777,6 +784,9 @@ ScatterModule::ScatterModule(World& world) {
                 }
             }
             std::uint32_t pending = 0;
+            b.wanted_cells = static_cast<std::uint32_t>(wanted.size());
+            b.far_left = 0;
+            b.streamed = true;
             std::vector<Job> launch;
             for (const nature::ScatterCell& c : wanted) {
                 if (b.queued.contains(c)) {
@@ -789,7 +799,7 @@ ScatterModule::ScatterModule(World& world) {
                     continue;
                 }
                 ++pending;
-                if (launch.size() < settings.cells_per_frame) {
+                if (launch.size() < settings.cells_per_frame * boost) {
                     launch.push_back(Job{.cell = c, .place = place, .cover = cover});
                 }
             }
@@ -874,6 +884,7 @@ ScatterModule::ScatterModule(World& world) {
                         }
                     }
                 }
+                b.far_left = static_cast<std::uint32_t>(missing.size() + b.far_jobs.size());
                 for (auto r = b.far.begin(); r != b.far.end();) {
                     if (wanted_regions.contains(r->first)) {
                         ++r;
@@ -886,7 +897,7 @@ ScatterModule::ScatterModule(World& world) {
                 }
                 if (!missing.empty() && !b.far_slots.empty() && !b.far_group) {
                     b.far_group = std::make_unique<TaskGroup>(jobs, JobPriority::streaming);
-                    const std::size_t count = std::min<std::size_t>(missing.size(), settings.cells_per_frame);
+                    const std::size_t count = std::min<std::size_t>(missing.size(), settings.cells_per_frame * boost);
                     for (std::size_t k = 0; k < count; ++k) {
                         auto job = std::make_unique<FarJob>();
                         job->region = missing[k];
@@ -928,6 +939,33 @@ ScatterModule::ScatterModule(World& world) {
             frame.set(b.readout);
         }
     });
+    // A loading screen waits for the cells around the viewers to be placed and the far canopies built (ADR 0127).
+    if (auto* checks = find_services(world) ? find_services(world)->find<LoadingChecks>() : nullptr) {
+        checks->add("scatter", "Trees and rocks", [bodies](World& w) {
+            LoadingProgress p;
+            std::uint64_t wanted = 0, left = 0;
+            for (auto& [frame_id, bp] : bodies->bodies()) {
+                const ScatterBodies::Body& b = *bp;
+                const Entity frame = w.entity(frame_id);
+                const Scatter* settings = frame.try_get<Scatter>();
+                if ((settings != nullptr && !settings->enabled) || !b.source || !b.streamed) {
+                    continue;
+                }
+                const std::uint64_t cells = b.readout.pending + b.in_flight.size() + (b.group ? 1 : 0);
+                wanted += b.wanted_cells + b.far_left;
+                left += std::min<std::uint64_t>(cells, b.wanted_cells) + b.far_left;
+                if (cells > 0 || b.far_left > 0 || b.far_group) {
+                    p.ready = false;
+                }
+            }
+            p.fraction = wanted > 0 ? 1.0 - static_cast<double>(left) / static_cast<double>(wanted) : 1.0;
+            if (!p.ready) {
+                p.fraction = std::min(p.fraction, 0.99);
+                p.detail = std::format("{} / {} places", wanted - std::min(left, wanted), wanted);
+            }
+            return p;
+        });
+    }
     world.system("ScatterShutdown").kind<phase::Shutdown>().run([bodies](Iter& it) {
         for (auto& [frame, b] : bodies->bodies()) {
             if (b->group) {

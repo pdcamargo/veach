@@ -45,6 +45,7 @@ add_executable(veach-tests
     clouds_tests.cpp  # VCH-186: volumetric clouds
     particles_tests.cpp  # VCH-174: particles
     text_overlay_tests.cpp  # VCH-192: the screen-space text overlay
+    loading_tests.cpp  # VCH-197: the loading screen
     slice_tests.cpp  # VCH-115: the first slice, end to end (links the slice app's module)
     mcp_tools_tests.cpp
     nature_tests.cpp  # VCH-152: procedural plants, rocks and grass

@@ -20,6 +20,7 @@
 #include <veach/ecs/phases.hpp>
 #include <veach/ecs/services.hpp>
 #include <veach/runtime/config.hpp>
+#include <veach/runtime/loading.hpp>
 #include <veach/runtime/replay.hpp>
 
 #include <veach/rhi/types.hpp>
@@ -141,6 +142,7 @@ private:
     std::vector<ReplayEdit> pending_edits_;   ///< MCP edits since the last recorded frame
     std::optional<ReplayLog> replay_;         ///< --replay
     FrameStats frame_stats_;                  ///< the FrameStats service: the last finished frame
+    SimulationHolds holds_;                   ///< the SimulationHolds service: no fixed step while one is taken
     double frame_start_ = 0.0;
     std::unique_ptr<std::ofstream> frame_csv_;  ///< VEACH_FRAME_CSV
     bool frame_csv_checked_ = false;

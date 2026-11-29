@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <format>
@@ -45,6 +46,7 @@ struct ScatterModel {
 
 /// One drawn group of a cell: the instances of one model.
 struct CellBatch {
+    float reach = 1.0f;  ///< ground cover: the share of its draw distance this thinning tier reaches
     std::uint32_t layer = 0;
     std::uint32_t item = 0;
     std::uint32_t variant = 0;
@@ -54,6 +56,8 @@ struct CellBatch {
 
 struct Cell {
     std::vector<nature::ScatterInstance> instances;
+    std::vector<nature::ScatterInstance> cover;  ///< ground cover (grass), placed only near the viewers
+    bool has_cover = false;
     math::dvec3 origin{0.0};  ///< body frame: the batches' origin (the cell's center on the datum)
     std::vector<CellBatch> batches;
     bool built = false;  ///< batches match the instances, removals and promotions
@@ -61,8 +65,18 @@ struct Cell {
 
 struct Job {
     nature::ScatterCell cell;
+    bool place = true;  ///< the canonical layers; false: the ground cover alone, for a placed cell
+    bool cover = false;
     std::vector<nature::ScatterInstance> instances;
+    std::vector<nature::ScatterInstance> covered;
 };
+
+/// Ground cover thins with distance in three tiers, by id: about a third of the clumps reach the full cover distance,
+/// another third 60 % of it, the rest 35 %, each dithering out at its edge.
+float cover_reach(std::uint64_t id) {
+    const float t = unit_float(mix64(id ^ 0x7111u));
+    return t < 0.34f ? 1.0f : (t < 0.67f ? 0.6f : 0.35f);
+}
 
 std::uint64_t model_key(std::uint32_t layer, std::uint32_t item, std::uint32_t variant) {
     return (std::uint64_t{layer} << 40) | (std::uint64_t{item} << 20) | variant;
@@ -243,7 +257,10 @@ ScatterModel& model_of(ScatterBodies::Body& b, NatureModels& natures, std::uint3
     // A LOD hands over where the model fills its min_screen of a 60-degree view's height.
     for (std::uint32_t k = 0; k < m.lods; ++k) {
         const float screen = std::max(model.lods[k].min_screen, 1e-3f);
-        m.lod_end.at(k) = m.extent / (1.1547f * screen);
+        // Ground cover is seen in the mass, not clump by clump: a clump's coarse LODs (cards dropped) would open
+        // holes in the carpet a few meters out, so cover keeps its fine LODs several times farther.
+        const float cover = b.layers[layer].cover ? 6.0f : 1.0f;
+        m.lod_end.at(k) = cover * m.extent / (1.1547f * screen);
     }
     m.trunk_radius = model.branches.empty() ? 0.0f : model.branches.front().radius;
     return m;
@@ -255,25 +272,25 @@ void build_cell(ScatterBodies::Body& b, NatureModels& natures, const nature::Sca
     cell.batches.clear();
     std::map<std::uint64_t, std::shared_ptr<render::BatchData>> groups;
     std::map<std::uint64_t, std::array<std::uint32_t, 3>> what;
-    for (const nature::ScatterInstance& s : cell.instances) {
-        if (b.promoted.contains(s.id)) {
-            continue;  // drawn by its entity
-        }
+    std::map<std::uint64_t, float> reach_of;
+    const auto add = [&](const nature::ScatterInstance& s, float tier) {
         // The density knob thins drawn instances by their id: the same ones go at every distance and frame.
         if (density < 1.0f && unit_float(mix64(s.id ^ 0xD15Cu)) >= density) {
-            continue;
+            return;
         }
         ScatterModel& m = model_of(b, natures, s.layer, s.item, s.variant);
         if (!m.entry) {
-            continue;
+            return;
         }
-        const std::uint64_t key = model_key(s.layer, s.item, s.variant);
+        const std::uint64_t model = model_key(s.layer, s.item, s.variant);
+        const std::uint64_t key = tier >= 1.0f ? model : hash(model, std::bit_cast<std::uint32_t>(tier));
         auto& data = groups[key];
         if (!data) {
             data = std::make_shared<render::BatchData>();
             data->min_scale = 1e30f;
             data->max_scale = 0.0f;
             what[key] = {s.layer, s.item, s.variant};
+            reach_of[key] = tier;
         }
         render::BatchInstance inst;
         inst.position = math::vec3(s.position - cell.origin);
@@ -284,6 +301,14 @@ void build_cell(ScatterBodies::Body& b, NatureModels& natures, const nature::Sca
         data->instances.push_back(inst);
         data->min_scale = std::min(data->min_scale, inst.scale);
         data->max_scale = std::max(data->max_scale, inst.scale);
+    };
+    for (const nature::ScatterInstance& s : cell.instances) {
+        if (!b.promoted.contains(s.id)) {  // a promoted one is drawn by its entity
+            add(s, 1.0f);
+        }
+    }
+    for (const nature::ScatterInstance& s : cell.cover) {
+        add(s, cover_reach(s.id));
     }
     for (auto& [key, data] : groups) {
         // A sphere around every instance: the cell's extent plus the largest model's reach.
@@ -291,10 +316,10 @@ void build_cell(ScatterBodies::Body& b, NatureModels& natures, const nature::Sca
         for (const render::BatchInstance& i : data->instances) {
             reach = std::max(reach, math::length(i.position));
         }
-        const ScatterModel& m = b.models.at(key);
-        data->bounds = math::vec4(0.0f, 0.0f, 0.0f, reach + m.extent * data->max_scale);
         const auto& [layer, item, variant] = what.at(key);
-        cell.batches.push_back({layer, item, variant, std::move(data), hash(cell_key(c), key)});
+        const ScatterModel& m = b.models.at(model_key(layer, item, variant));
+        data->bounds = math::vec4(0.0f, 0.0f, 0.0f, reach + m.extent * data->max_scale);
+        cell.batches.push_back({reach_of.at(key), layer, item, variant, std::move(data), hash(cell_key(c), key)});
     }
     cell.built = true;
 }
@@ -375,7 +400,7 @@ void promote(World& w, Entity frame, ScatterBodies::Body& b, NatureModels& natur
                                      .layer = layer.name,
                                      .item = s->item,
                                      .harvestable = spec.harvestable});
-        if (physics) {
+        if (physics && frame.has<PhysicsScene>()) {  // colliders where the frame simulates
             collider.set(RigidBody{.motion = physics::MotionType::static_body,
                                    .shape = plant ? BodyShape::capsule : BodyShape::sphere,
                                    .radius = radius,
@@ -411,6 +436,7 @@ ScatterModule::ScatterModule(World& world) {
         .member(&Scatter::density, "density")
         .member(&Scatter::lod_scale, "lod_scale")
         .member(&Scatter::promote_m, "promote_m")
+        .member(&Scatter::cover_m, "cover_m")
         .member(&Scatter::wind, "wind")
         .member(&Scatter::sway, "sway")
         .member(&Scatter::cells_per_frame, "cells_per_frame")
@@ -472,7 +498,16 @@ ScatterModule::ScatterModule(World& world) {
                 b.group.reset();
                 for (auto& job : b.in_flight) {
                     b.queued.erase(job->cell);
-                    b.place_cell(job->cell, std::move(job->instances));
+                    if (job->place) {
+                        b.place_cell(job->cell, std::move(job->instances));
+                    }
+                    if (job->cover) {
+                        if (auto found = b.cells.find(job->cell); found != b.cells.end()) {
+                            found->second.cover = std::move(job->covered);
+                            found->second.has_cover = true;
+                            found->second.built = false;
+                        }
+                    }
                 }
                 b.in_flight.clear();
             }
@@ -491,40 +526,102 @@ ScatterModule::ScatterModule(World& world) {
                 continue;
             }
             const float reach = std::max({settings.mid_m, settings.near_m, settings.promote_m});
+            // How high each viewer is over its ground: a reach is a distance in space, so a viewer 300 m up reaches
+            // less ground around it (and one higher than the reach, none).
+            std::vector<double> above(at.size());
+            {
+                std::vector<math::dvec3> down(at.size());
+                for (std::size_t i = 0; i < at.size(); ++i) {
+                    down[i] = math::normalize(at[i]);
+                }
+                std::vector<double> ground(at.size());
+                b.source->radii(down, ground);
+                for (std::size_t i = 0; i < at.size(); ++i) {
+                    above[i] = std::max(0.0, math::length(at[i]) - ground[i]);
+                }
+            }
+            const auto ring = [&](std::size_t i, double distance) {
+                if (above[i] >= distance) {
+                    return std::vector<nature::ScatterCell>{};
+                }
+                return b.grid.cells_near(at[i], std::sqrt(distance * distance - above[i] * above[i]));
+            };
             // The cells wanted: around every viewer, nearest first; the ones no viewer wants any more go.
             std::vector<nature::ScatterCell> wanted;
             std::unordered_set<nature::ScatterCell, nature::ScatterCellHash> keep;
-            for (const math::dvec3& v : at) {
-                for (const nature::ScatterCell& c : b.grid.cells_near(v, reach)) {
+            for (std::size_t i = 0; i < at.size(); ++i) {
+                for (const nature::ScatterCell& c : ring(i, reach)) {
                     if (keep.insert(c).second) {
                         wanted.push_back(c);
                     }
                 }
             }
             std::erase_if(b.cells, [&](const auto& entry) { return !keep.contains(entry.first); });
+            // Ground cover near the viewers only: cells inside cover_m get theirs, cells well outside drop it.
+            std::unordered_set<nature::ScatterCell, nature::ScatterCellHash> covered;
+            const bool any_cover = settings.cover_m > 0.0f &&
+                                   std::ranges::any_of(b.layers, [](const nature::ScatterLayer& l) { return l.cover; });
+            if (any_cover) {
+                for (std::size_t i = 0; i < at.size(); ++i) {
+                    for (const nature::ScatterCell& c : ring(i, settings.cover_m)) {
+                        covered.insert(c);
+                    }
+                }
+                std::unordered_set<nature::ScatterCell, nature::ScatterCellHash> margin;
+                for (std::size_t i = 0; i < at.size(); ++i) {
+                    for (const nature::ScatterCell& c : ring(i, settings.cover_m * 1.5 + 64.0)) {
+                        margin.insert(c);
+                    }
+                }
+                for (auto& [c, cell] : b.cells) {
+                    if (cell.has_cover && !margin.contains(c)) {
+                        cell.cover.clear();
+                        cell.cover.shrink_to_fit();
+                        cell.has_cover = false;
+                        cell.built = false;
+                    }
+                }
+            }
             std::uint32_t pending = 0;
-            std::vector<nature::ScatterCell> launch;
+            std::vector<Job> launch;
             for (const nature::ScatterCell& c : wanted) {
-                if (b.cells.contains(c) || b.queued.contains(c)) {
+                if (b.queued.contains(c)) {
+                    continue;
+                }
+                const auto found = b.cells.find(c);
+                const bool place = found == b.cells.end();
+                const bool cover = covered.contains(c) && (place || !found->second.has_cover);
+                if (!place && !cover) {
                     continue;
                 }
                 ++pending;
                 if (launch.size() < settings.cells_per_frame) {
-                    launch.push_back(c);
+                    launch.push_back(Job{.cell = c, .place = place, .cover = cover});
                 }
             }
             if (!launch.empty()) {
                 b.group = std::make_unique<TaskGroup>(jobs);
-                for (const nature::ScatterCell& c : launch) {
-                    b.queued.insert(c);
-                    b.in_flight.push_back(std::make_unique<Job>(Job{.cell = c}));
+                for (Job& job : launch) {
+                    b.queued.insert(job.cell);
+                    b.in_flight.push_back(std::make_unique<Job>(std::move(job)));
                 }
                 for (auto& job : b.in_flight) {
                     Job* j = job.get();
                     const ScatterBodies::Body* body = &b;
                     b.group->run("scatter: cell", [j, body] {
-                        j->instances =
-                            nature::place(body->grid, j->cell, body->layers, *body->source, body->source->seed());
+                        const std::uint64_t seed = body->source->seed();
+                        if (j->place) {
+                            j->instances = nature::place(body->grid, j->cell, body->layers, *body->source, seed);
+                        }
+                        if (j->cover) {
+                            for (std::uint32_t l = 0; l < body->layers.size(); ++l) {
+                                if (body->layers[l].cover) {
+                                    std::vector<nature::ScatterInstance> more =
+                                        nature::place_cover(body->grid, j->cell, body->layers, l, *body->source, seed);
+                                    j->covered.insert(j->covered.end(), more.begin(), more.end());
+                                }
+                            }
+                        }
                     });
                 }
             }
@@ -600,13 +697,16 @@ ScatterModule::ScatterModule(World& world) {
                             ib.lods.at(k) = m.entry->meshes[k];
                             ib.lod_end_m.at(k) = m.lod_end.at(k) * settings.lod_scale;
                         }
-                        ib.visible_to_m = spec.draw_m > 0.0f ? std::min(spec.draw_m, settings.mid_m) : settings.mid_m;
+                        const bool cover = b.layers[batch.layer].cover;
+                        const float window = cover ? settings.cover_m : settings.mid_m;
+                        ib.visible_to_m = (spec.draw_m > 0.0f ? std::min(spec.draw_m, window) : window) * batch.reach;
                         ib.world = world;
                         ib.key = batch.key;
                         ib.wind_response = spec.wind * settings.sway;
                         ib.wind_reach_m = settings.near_m;
                         ib.wind_phase_s = phase;
                         ib.blend_m = spec.blend_m;
+                        ib.snap = cover;  // cover sits on the ground as drawn
                         out.batches.push_back(std::move(ib));
                         ++drawn;
                     }

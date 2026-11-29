@@ -106,6 +106,10 @@ struct ScatterSpec {
     /// Which bodies grow it, by how their surface is drawn: "any", "scanned" (Earth-like) or "palette" (alien
     /// colors get alien flora).
     std::string colors = "any";
+    /// Ground cover (grass carpets, VCH-184): dense clumps placed near the viewer only, items in drifts `patch_m`
+    /// wide. Visual: nothing collides with it.
+    bool cover = false;
+    double patch_m = 18.0;
     std::vector<TerrainRule> rules;
     std::vector<ScatterItem> items;
 };

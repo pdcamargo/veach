@@ -356,8 +356,9 @@ Result<BiomeSpec> biome_of(const Where& at, const json& doc) {
             if (!s.is_object() || !s.contains("id") || !s["id"].is_string() || !s.contains("items")) {
                 return at.invalid("every scatter set needs an \"id\" and \"items\"");
             }
-            if (auto ok = only_keys(at, s, "a scatter set",
-                                    {"id", "density", "spacing_m", "cluster", "colors", "rules", "items"});
+            if (auto ok = only_keys(
+                    at, s, "a scatter set",
+                    {"id", "density", "spacing_m", "cluster", "colors", "cover", "patch_m", "rules", "items"});
                 !ok) {
                 return std::unexpected(ok.error());
             }
@@ -372,6 +373,8 @@ Result<BiomeSpec> biome_of(const Where& at, const json& doc) {
                                   "the closest two come (a tree's crown radius)");
             }
             set.colors = s.value("colors", "any");
+            set.cover = s.value("cover", false);
+            set.patch_m = s.value("patch_m", 18.0);
             if (set.colors != "any" && set.colors != "scanned" && set.colors != "palette") {
                 return at.invalid(
                     std::format("scatter set '{}': 'colors' is \"any\", \"scanned\" or \"palette\"", set.id),

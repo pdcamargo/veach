@@ -39,6 +39,9 @@ struct Scatter {
     float density = 1.0f;     ///< scales every layer's density (drawn instances only: a look or budget knob)
     float lod_scale = 1.0f;   ///< scales the LOD distances
     float promote_m = 30.0f;  ///< `collides` instances this close to a viewer become entities with colliders
+    /// Ground cover (grass carpets, VCH-184) is placed and drawn out to here, thinning toward it; past it the
+    /// terrain's own color carries the field. 0: none.
+    float cover_m = 110.0f;
     /// The wind at the viewer, body frame, m/s (the toolbox's weather writes it each frame; a game without weather
     /// sets it).
     math::vec3 wind{0.0f};

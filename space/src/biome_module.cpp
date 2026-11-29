@@ -590,6 +590,8 @@ json biome_schema() {
                 {"density", {{"type", "number"}, {"minimum", 0}}},
                 {"spacing_m", {{"type", "number"}, {"exclusiveMinimum", 0}}},
                 {"colors", {{"enum", {"any", "scanned", "palette"}}}},
+                {"cover", {{"type", "boolean"}}},
+                {"patch_m", {{"type", "number"}, {"exclusiveMinimum", 0}}},
                 {"cluster",
                  {{"type", "object"},
                   {"properties",

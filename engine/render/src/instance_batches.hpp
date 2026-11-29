@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <unordered_map>
 #include <vector>
 
@@ -41,8 +42,9 @@ struct BatchHeader {
     float wind_reach = 0.0f;
     float wind_phase = 0.0f;
     float blend_m = 0.0f;
-    float pad1 = 0.0f;
+    std::uint32_t flags = 0;  ///< batch_snaps
 };
+constexpr std::uint32_t batch_snaps = 1u;  ///< BatchHeader::flags: instances sit on the drawn ground
 static_assert(sizeof(BatchHeader) == 192);
 static_assert(offsetof(BatchHeader, instances) == 96);
 static_assert(offsetof(BatchHeader, lod_end_lo) == 128);
@@ -60,6 +62,12 @@ struct alignas(16) BatchExpandParams {
     std::uint32_t pad0 = 0;
     std::uint32_t pad1 = 0;
     std::uint32_t pad2 = 0;
+    rhi::DescriptorHandle ground;          ///< the ground map (depth32, reverse-Z from above)
+    rhi::DescriptorHandle ground_sampler;  ///< linear, clamped
+    math::vec4 ground_center{0.0f};        ///< render space; w: half its width (m)
+    math::vec4 ground_up{0.0f};            ///< w: the height along up of depth 1
+    math::vec4 ground_e1{0.0f};            ///< w: the depth range (m)
+    math::vec4 ground_e2{0.0f};            ///< w: 1 when the map exists
 };
 static_assert(rhi::parameters_match<BatchExpandParams>(
     veach_render_shaders::layout::instance_batches,
@@ -67,8 +75,10 @@ static_assert(rhi::parameters_match<BatchExpandParams>(
      VEACH_PARAM(BatchExpandParams, templates), VEACH_PARAM(BatchExpandParams, records),
      VEACH_PARAM(BatchExpandParams, camera), VEACH_PARAM(BatchExpandParams, wind),
      VEACH_PARAM(BatchExpandParams, wind_before), VEACH_PARAM(BatchExpandParams, group_count),
-     VEACH_PARAM(BatchExpandParams, pad0), VEACH_PARAM(BatchExpandParams, pad1),
-     VEACH_PARAM(BatchExpandParams, pad2)}));
+     VEACH_PARAM(BatchExpandParams, pad0), VEACH_PARAM(BatchExpandParams, pad1), VEACH_PARAM(BatchExpandParams, pad2),
+     VEACH_PARAM(BatchExpandParams, ground), VEACH_PARAM(BatchExpandParams, ground_sampler),
+     VEACH_PARAM(BatchExpandParams, ground_center), VEACH_PARAM(BatchExpandParams, ground_up),
+     VEACH_PARAM(BatchExpandParams, ground_e1), VEACH_PARAM(BatchExpandParams, ground_e2)}));
 
 class BatchExpander {
 public:
@@ -89,7 +99,7 @@ public:
     [[nodiscard]] std::vector<rhi::ResourceRef> resident() const;
     /// Records the expansion: `params`' buffers bound, `group_count` thread groups, writing `records`.
     void record(RenderGraph& graph, GraphResource records, const std::function<void(PassBuilder&)>& reads,
-                const BatchExpandParams& params);
+                const BatchExpandParams& params, std::optional<GraphResource> ground = std::nullopt);
 
 private:
     struct Entry {

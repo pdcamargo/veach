@@ -187,6 +187,9 @@ struct MeshDraw {
     /// MeshBlend (VCH-177): the width in meters of the soft seam where it meets another blending surface (terrain,
     /// rocks); 0 keeps a hard intersection.
     float blend_m = 0.0f;
+    /// The ground (terrain chunks): what snapping instance batches sit on (InstanceBatch::snap) and what mesh blending
+    /// always blends.
+    bool ground = false;
 };
 
 /// The wind the frame's vegetation bends in (VCH-181): one velocity near the camera, set by a module's extractor from
@@ -252,6 +255,9 @@ struct InstanceBatch {
     float wind_reach_m = 0.0f;   ///< the sway fades out toward this camera distance (0: no sway)
     float wind_phase_s = 0.0f;   ///< the batch origin's offset in the sway's phase, so gusts roll across the land
     float blend_m = 0.0f;        ///< MeshDraw::blend_m
+    /// Sit every instance on the ground as drawn (MeshDraw::ground) near the camera, instead of where its data puts it:
+    /// visual-tier cover over terrain chunks that are coarser than the surface its placement read.
+    bool snap = false;
 };
 
 /// A punctual light this frame (ADR 0036). `radiance` is color x intensity (lux or candela).

@@ -179,6 +179,18 @@ ShadowDepthVertex shadow_vs_opaque(uint vertex: SV_VertexID, uint draw_instance:
 [shader("fragment")]
 void shadow_fs(ShadowDepthVertex in) {}
 
+/// The ground map (instance batches that snap to the ground, VCH-184): one ground draw (a terrain chunk) seen from
+/// above with an orthographic view_projection, depth only, a vertex per index; its record is `list_offset`.
+[shader("vertex")]
+ShadowDepthVertex ground_vs(uint vertex: SV_VertexID) {
+    veach_scene.instances = visibility.instances;
+    const InstanceRecord inst = visibility.instances[visibility.list_offset];
+    const float3 p = fetch_rest(inst, nonuniform(inst.indices)[vertex]).position;
+    ShadowDepthVertex out;
+    out.position = mul(visibility.view_projection, float4(to_world(inst.object_to_world, p, 1.0), 1.0));
+    return out;
+}
+
 /// Alpha-tested casters: the visibility pass's coverage test, so foliage casts the shadow of its cards' texels.
 [shader("fragment")]
 void shadow_fs_masked(ShadowVertex in) {

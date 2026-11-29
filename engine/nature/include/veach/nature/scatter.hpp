@@ -55,8 +55,8 @@ public:
     [[nodiscard]] math::dvec3 direction(const ScatterCell& c, double a, double b) const;
     /// The cell a direction falls in (not canonical at exact cell borders: use it to find cells, never to place).
     [[nodiscard]] ScatterCell cell_of(const math::dvec3& direction) const;
-    /// Every cell whose center is within `distance_m` (+ half a cell's diagonal) of `point` (body frame), nearest
-    /// first.
+    /// Every cell whose center, on the sphere through `point`, is within `distance_m` (+ half a cell's diagonal) of
+    /// `point` (body frame), nearest first: a reach along the ground at the point's height.
     [[nodiscard]] std::vector<ScatterCell> cells_near(const math::dvec3& point, double distance_m) const;
 
 private:
@@ -84,6 +84,11 @@ struct ScatterLayer {
     double cluster_cover = 0.5;  ///< the share of the land the clusters cover
     double cluster_edge = 0.15;  ///< how soft their edges are, in the noise's units
     double cluster_floor = 0.0;  ///< the density outside the clusters, as a fraction
+    /// Ground cover (grass carpets, VCH-184): placed by place_cover, not place: dense clumps from a lattice of the
+    /// sampler's answers (heights every 2 m, weights every 8 m), and items picked in patches `patch_m` wide so a
+    /// field's color varies in drifts, not per clump. Visual tier: deterministic, but nothing gameplay reads.
+    bool cover = false;
+    double patch_m = 18.0;
     std::vector<ScatterChoice> items;
 };
 
@@ -129,6 +134,13 @@ struct ScatterInstance {
 [[nodiscard]] std::vector<ScatterInstance> place(const ScatterGrid& grid, const ScatterCell& cell,
                                                  std::span<const ScatterLayer> layers, const ScatterSampler& sampler,
                                                  std::uint64_t seed);
+
+/// The ground cover of layer `layer` (a `cover` layer) in `cell`: one candidate per slot, its ground and weight from
+/// lattices over the cell (bilinear), so a cell of tens of thousands of clumps costs about a thousand samples.
+/// Pure and thread-safe.
+[[nodiscard]] std::vector<ScatterInstance> place_cover(const ScatterGrid& grid, const ScatterCell& cell,
+                                                       std::span<const ScatterLayer> layers, std::uint32_t layer,
+                                                       const ScatterSampler& sampler, std::uint64_t seed);
 
 /// Integer-only hash of placed instances (ids, choices and every double's bits): what the tests commit.
 [[nodiscard]] std::uint64_t instances_hash(std::span<const ScatterInstance> instances);

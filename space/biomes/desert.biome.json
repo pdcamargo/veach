@@ -74,6 +74,17 @@
         {"preset": "veach:alien_ridged", "weight": 2, "size_m": [1.2, 4.5], "variants": 3, "align": 0.5, "sink_m": 0.3, "collides": true, "wind": 0, "blend_m": 0.5},
         {"preset": "veach:alien_crystal", "weight": 1, "size_m": [0.8, 2.4], "variants": 3, "align": 0.6, "sink_m": 0.2, "collides": true, "wind": 0, "blend_m": 0.3}
       ]
+    },
+    {
+      "id": "tufts",
+      "cover": true,
+      "density": 0.25,
+      "spacing_m": 1.0,
+      "cluster": {"wavelength_m": 60, "cover": 0.45, "edge": 0.2, "floor": 0.1},
+      "rules": [{"slope": {"below": [0.08, 0.16]}, "depth": "surface"}],
+      "items": [
+        {"preset": "veach:dry_grass", "weight": 1, "size_m": [0.4, 0.8], "variants": 3, "wind": 2.5}
+      ]
     }
   ]
 }

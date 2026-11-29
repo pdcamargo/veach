@@ -28,6 +28,8 @@ PlanetScatter::PlanetScatter(std::shared_ptr<const PlanetTerrain> planet, std::u
         layer.placement.cluster_cover = spec.cluster_cover;
         layer.placement.cluster_edge = spec.cluster_edge;
         layer.placement.cluster_floor = spec.cluster_floor;
+        layer.placement.cover = spec.cover;
+        layer.placement.patch_m = spec.patch_m;
         for (std::size_t i = 0; i < spec.items.size(); ++i) {
             const ScatterItem& item = spec.items[i];
             layer.placement.items.push_back({.weight = item.weight,

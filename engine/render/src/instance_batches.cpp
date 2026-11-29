@@ -89,7 +89,7 @@ std::vector<rhi::ResourceRef> BatchExpander::resident() const {
 }
 
 void BatchExpander::record(RenderGraph& graph, GraphResource records, const std::function<void(PassBuilder&)>& reads,
-                           const BatchExpandParams& params) {
+                           const BatchExpandParams& params, std::optional<GraphResource> ground) {
     VEACH_ZONE("BatchExpander::record");
     if (params.group_count == 0) {
         return;
@@ -100,9 +100,12 @@ void BatchExpander::record(RenderGraph& graph, GraphResource records, const std:
             reads(b);
             b.write(records);
         },
-        [params, records, pipeline = pipeline_](PassContext& ctx) {
+        [params, records, ground, pipeline = pipeline_](PassContext& ctx) {
             BatchExpandParams p = params;
             p.records = ctx.device.descriptor(ctx.buffer(records), rhi::View::storage);
+            if (ground) {
+                p.ground = ctx.device.descriptor(ctx.texture(*ground));
+            }
             ctx.cmd.set_pipeline(pipeline);
             ctx.cmd.set_parameters(p);
             const std::uint32_t x = std::min(p.group_count, groups_per_row);

@@ -7,6 +7,7 @@
 #include <veach/core/suggest.hpp>
 
 #include "atmosphere.hpp"
+#include "gpu_cull.hpp"
 #include "gpu_scene.hpp"
 #include "instance_batches.hpp"
 #include "realtime_renderer.hpp"
@@ -26,6 +27,17 @@
 #include <unordered_set>
 
 namespace veach::render {
+
+namespace {
+
+// The ground map (InstanceBatch::snap): 512 x 512 texels over 256 m around the camera, depth along the camera's up
+// from 2 km above it over 4 km.
+constexpr std::uint32_t ground_map_size = 512;
+constexpr float ground_half_m = 128.0f;
+constexpr float ground_above_m = 2000.0f;
+constexpr float ground_range_m = 4000.0f;
+
+}  // namespace
 
 namespace {
 
@@ -132,8 +144,10 @@ struct SceneRenderer::Impl {
     rhi::Device* device = nullptr;
     rhi::PipelineHandle pipeline;
     rhi::PipelineHandle display_pipeline;
-    RealtimeRenderer realtime;                                   ///< ADR 0093
-    BatchExpander batches;                                       ///< instance batches' GPU side (VCH-159)
+    RealtimeRenderer realtime;            ///< ADR 0093
+    BatchExpander batches;                ///< instance batches' GPU side (VCH-159)
+    rhi::PipelineHandle ground_pipeline;  ///< the ground map: ground draws from above, depth only (VCH-184)
+    rhi::SamplerHandle linear_clamp;
     std::unordered_map<std::uint64_t, math::mat4> batch_worlds;  ///< last frame's InstanceBatch::world by key
     RenderSpace batch_space;                                     ///< the render space batch_worlds are in
     bool has_batch_space = false;
@@ -649,6 +663,28 @@ Result<> SceneRenderer::prepare(rhi::Device& device) {
     if (auto batches = s.batches.prepare(device); !batches) {
         return batches;
     }
+    {
+        rhi::GraphicsPipelineDesc desc;
+        desc.library = &s.shaders.visibility;
+        desc.vertex_entry = "ground_vs";
+        desc.fragment_entry = "shadow_fs";
+        desc.depth_format = rhi::Format::depth32_float;
+        desc.depth_test = true;
+        desc.depth_write = true;
+        desc.depth_compare = rhi::CompareOp::greater;  // reverse-Z from above: the highest ground wins
+        desc.cull = rhi::CullMode::none;
+        desc.debug_name = "ground map";
+        auto ground = device.create_graphics_pipeline(desc);
+        if (!ground) {
+            return std::unexpected(ground.error());
+        }
+        s.ground_pipeline = *ground;
+        auto clamp = device.create_sampler({rhi::Filter::linear, rhi::AddressMode::clamp});
+        if (!clamp) {
+            return std::unexpected(clamp.error());
+        }
+        s.linear_clamp = *clamp;
+    }
     auto sampler = device.create_sampler({rhi::Filter::linear, rhi::AddressMode::repeat});
     if (!sampler) {
         return std::unexpected(sampler.error());
@@ -726,6 +762,7 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
     std::uint32_t last_base = 0;
     std::uint32_t task_count = 0;
     std::array<std::uint32_t, draw_list_count> list_capacity{};
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> ground_draws;  ///< record, index count
     // A draw's materials, one per slot, as a run of material records (draws with the same materials share one).
     const auto material_run = [&](std::uint32_t slot_count, const std::vector<AssetId>& of) {
         std::vector<AssetId> key(slot_count);
@@ -807,6 +844,17 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
             inst.wind_before = math::vec4(object_wind(linear, math::vec3(wind_then)) * draw.wind_response,
                                           std::fmod(wind_then.w + jitter, static_cast<float>(wind_period_s)));
         }
+        if (draw.ground && !photo) {
+            // A ground draw near the camera goes into the ground map (snapping batches sit on it).
+            const math::vec3 at(draw.world * math::vec4(math::vec3(mesh->sphere), 1.0f));
+            const math::vec3 off = at - view->position;
+            const float along = math::dot(off, math::normalize(view->up));
+            const float across = math::length(off - along * math::normalize(view->up));
+            if (across - mesh->sphere.w < ground_half_m * 1.42f) {
+                ground_draws.emplace_back(static_cast<std::uint32_t>(instances.size()),
+                                          static_cast<std::uint32_t>(mesh->source->indices.size()));
+            }
+        }
         instances.push_back(inst);
         entities.push_back(draw.entity);
         draws.push_back(&draw);
@@ -818,6 +866,7 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
     std::vector<std::uint32_t> group_batch;
     std::vector<InstanceRecord> templates;
     std::uint32_t gpu_records = 0;
+    bool snaps = false;  ///< some batch sits on the ground map
     std::unordered_map<std::uint64_t, math::mat4> batch_worlds;
     if (!photo && !frame.world.batches.empty()) {
         const math::vec3 camera = view->position;
@@ -944,6 +993,8 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
             h.wind_reach = batch.wind_reach_m;
             h.wind_phase = batch.wind_phase_s;
             h.blend_m = batch.blend_m;
+            h.flags = batch.snap ? batch_snaps : 0u;
+            snaps = snaps || batch.snap;
             const auto index = static_cast<std::uint32_t>(headers.size());
             headers.push_back(h);
             group_batch.insert(group_batch.end(), (count + 63) / 64, index);
@@ -1001,37 +1052,6 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
     if (!instance_data.is_valid() || !material_buffer.is_valid() || !light_buffer.is_valid()) {
         return;
     }
-    // The batches' records, after the CPU's: written on the GPU before culling reads any.
-    if (gpu_records != 0) {
-        const rhi::BufferHandle header_buffer = s.upload(headers, sizeof(BatchHeader), "batch headers");
-        const rhi::BufferHandle group_buffer = s.upload(group_batch, sizeof(std::uint32_t), "batch groups");
-        const rhi::BufferHandle template_buffer = s.upload(templates, sizeof(InstanceRecord), "batch templates");
-        if (!header_buffer.is_valid() || !group_buffer.is_valid() || !template_buffer.is_valid()) {
-            return;
-        }
-        const GraphResource header_data = graph.import(header_buffer, "batch headers", rhi::ResourceState::shader_read);
-        const GraphResource group_data = graph.import(group_buffer, "batch groups", rhi::ResourceState::shader_read);
-        const GraphResource template_data =
-            graph.import(template_buffer, "batch templates", rhi::ResourceState::shader_read);
-        const GraphResource batch_data = graph.import_group(s.batches.resident(), "instance batches");
-        const BatchExpandParams params{.headers = s.device->descriptor(header_buffer),
-                                       .group_batch = s.device->descriptor(group_buffer),
-                                       .templates = s.device->descriptor(template_buffer),
-                                       .camera = math::vec4(view->position, 0.0f),
-                                       .wind = wind_now,
-                                       .wind_before = wind_then,
-                                       .group_count = static_cast<std::uint32_t>(group_batch.size())};
-        s.batches.record(
-            graph, instance_data,
-            [=](PassBuilder& b) {
-                b.read(header_data);
-                b.read(group_data);
-                b.read(template_data);
-                b.read(batch_data);
-            },
-            params);
-    }
-
     // Scene residency, declared once per frame: every mesh buffer and texture is one read-only group, so a pass that
     // reads the scene declares a handful of accesses instead of thousands (Bistro has about 3,000).
     std::vector<rhi::ResourceRef> mesh_refs;
@@ -1064,6 +1084,86 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
         b.read(texture_data);
         b.read(light_data);
     };
+    // The batches' records, after the CPU's: written on the GPU before culling reads any.
+    if (gpu_records != 0) {
+        const rhi::BufferHandle header_buffer = s.upload(headers, sizeof(BatchHeader), "batch headers");
+        const rhi::BufferHandle group_buffer = s.upload(group_batch, sizeof(std::uint32_t), "batch groups");
+        const rhi::BufferHandle template_buffer = s.upload(templates, sizeof(InstanceRecord), "batch templates");
+        if (!header_buffer.is_valid() || !group_buffer.is_valid() || !template_buffer.is_valid()) {
+            return;
+        }
+        const GraphResource header_data = graph.import(header_buffer, "batch headers", rhi::ResourceState::shader_read);
+        const GraphResource group_data = graph.import(group_buffer, "batch groups", rhi::ResourceState::shader_read);
+        const GraphResource template_data =
+            graph.import(template_buffer, "batch templates", rhi::ResourceState::shader_read);
+        const GraphResource batch_data = graph.import_group(s.batches.resident(), "instance batches");
+        // The ground map for batches that snap (VCH-184): the ground draws near the camera seen from above, depth only.
+        BatchExpandParams params{.headers = s.device->descriptor(header_buffer),
+                                 .group_batch = s.device->descriptor(group_buffer),
+                                 .templates = s.device->descriptor(template_buffer),
+                                 .camera = math::vec4(view->position, 0.0f),
+                                 .wind = wind_now,
+                                 .wind_before = wind_then,
+                                 .group_count = static_cast<std::uint32_t>(group_batch.size())};
+        std::optional<GraphResource> ground_map;
+        if (snaps && !ground_draws.empty() && s.ground_pipeline.is_valid()) {
+            const math::vec3 up = math::normalize(view->up);
+            const math::vec3 e1 = math::normalize(
+                math::cross(std::abs(up.y) < 0.9f ? math::vec3(0.0f, 1.0f, 0.0f) : math::vec3(1.0f, 0.0f, 0.0f), up));
+            const math::vec3 e2 = math::cross(up, e1);
+            const math::vec3 center = view->position;
+            const float top = math::dot(center, up) + ground_above_m;
+            math::mat4 m(0.0f);  // column-major: m[column][row]
+            for (int c = 0; c < 3; ++c) {
+                m[c][0] = e1[c] / ground_half_m;
+                m[c][1] = e2[c] / ground_half_m;
+                m[c][2] = up[c] / ground_range_m;
+            }
+            m[3][0] = -math::dot(center, e1) / ground_half_m;
+            m[3][1] = -math::dot(center, e2) / ground_half_m;
+            m[3][2] = 1.0f - top / ground_range_m;
+            m[3][3] = 1.0f;
+            const GraphResource map =
+                graph.create_texture({ground_map_size, ground_map_size, rhi::Format::depth32_float,
+                                      rhi::TextureUsage::depth_target | rhi::TextureUsage::sampled, "ground map"});
+            graph.add_graphics_pass(
+                "ground map",
+                [&](PassBuilder& b) {
+                    b.depth_target(map, rhi::LoadOp::clear, 0.0f);
+                    read_meshes(b);
+                },
+                [m, instance_data, draws = ground_draws, pipeline = s.ground_pipeline](PassContext& ctx) {
+                    VisibilityParams p;
+                    p.view_projection = m;
+                    p.instances = ctx.device.descriptor(ctx.buffer(instance_data));
+                    ctx.cmd.set_pipeline(pipeline);
+                    for (const auto& [record, indices] : draws) {
+                        p.list_offset = record;
+                        ctx.cmd.set_parameters(p);
+                        ctx.cmd.draw(indices);
+                    }
+                });
+            ground_map = map;
+            params.ground_sampler = s.device->descriptor(s.linear_clamp);
+            params.ground_center = math::vec4(center, ground_half_m);
+            params.ground_up = math::vec4(up, top);
+            params.ground_e1 = math::vec4(e1, ground_range_m);
+            params.ground_e2 = math::vec4(e2, 1.0f);
+        }
+        s.batches.record(
+            graph, instance_data,
+            [=](PassBuilder& b) {
+                b.read(header_data);
+                b.read(group_data);
+                b.read(template_data);
+                b.read(batch_data);
+                if (ground_map) {
+                    b.read(*ground_map);
+                }
+            },
+            params, ground_map);
+    }
+
     // The sky (ADR 0038): its LUTs for this view. A lit scene without one is dark
     // wherever lights do not reach.
     const ResolvedSky& resolved_sky = frame.world.sky;

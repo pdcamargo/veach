@@ -40,7 +40,7 @@ struct BatchHeader {
     float wind_reach;
     float wind_phase;
     float blend_m;
-    float pad1;
+    uint flags;  ///< batch_snaps
 };
 
 struct BatchExpandParams {
@@ -55,10 +55,37 @@ struct BatchExpandParams {
     uint pad0;
     uint pad1;
     uint pad2;
+    // The ground map (render::BatchExpandParams): depth seen from above, reverse-Z orthographic.
+    DescriptorHandle<Texture2D<float>> ground;
+    DescriptorHandle<SamplerState> ground_sampler;
+    float4 ground_center;  ///< render space; w: half the map's width (m)
+    float4 ground_up;      ///< the map's up; w: the height (along up) of depth 1
+    float4 ground_e1;      ///< the map's x axis; w: the depth range (m)
+    float4 ground_e2;      ///< its y axis; w: 1 when the map exists
 };
 [[vk::push_constant]] ConstantBuffer<BatchExpandParams> params;
 
 static const uint batch_instance_hidden = 1u;
+static const uint batch_snaps = 1u;  ///< BatchHeader::flags: instances sit on the drawn ground (the ground map)
+
+/// How far to move a render-space point along the ground map's up so it sits on the drawn ground; 0 off the map.
+float ground_offset(float3 p) {
+    if (params.ground_e2.w == 0.0) {
+        return 0.0;
+    }
+    const float3 d = p - params.ground_center.xyz;
+    const float2 xy = float2(dot(d, params.ground_e1.xyz), dot(d, params.ground_e2.xyz)) / params.ground_center.w;
+    if (any(abs(xy) >= float2(0.98, 0.98))) {
+        return 0.0;
+    }
+    const float2 uv = float2(xy.x * 0.5 + 0.5, 0.5 - xy.y * 0.5);
+    const float depth = params.ground.SampleLevel(params.ground_sampler, uv, 0.0);
+    if (depth <= 0.0) {
+        return 0.0;  // no ground drawn there
+    }
+    const float height = params.ground_up.w - (1.0 - depth) * params.ground_e1.w;
+    return height - dot(p, params.ground_up.xyz);
+}
 static const uint groups_per_row = 32768;
 static const float wind_period = 600.0;
 static const float gust_speed = 7.0;  ///< m/s: how fast gust fronts cross the land
@@ -115,6 +142,17 @@ void batch_expand(uint3 group_id: SV_GroupID, uint3 thread: SV_GroupThreadID) {
     float4 before[3];
     compose(h.world, r, b.scale, b.position, now);
     compose(h.previous, r, b.scale, b.position, before);
+    if ((h.flags & batch_snaps) != 0) {
+        // Visual-tier cover follows the ground as drawn (a coarse terrain chunk sits a little off the canonical
+        // surface its placement read), so a carpet never sinks into a far chunk or floats over it.
+        const float3 lift = params.ground_up.xyz * ground_offset(float3(now[0].w, now[1].w, now[2].w));
+        now[0].w += lift.x;
+        now[1].w += lift.y;
+        now[2].w += lift.z;
+        before[0].w += lift.x;
+        before[1].w += lift.y;
+        before[2].w += lift.z;
+    }
     const float3 at = float3(now[0].w, now[1].w, now[2].w);
     const float d = length(at - params.camera.xyz);
     if ((b.flags & batch_instance_hidden) != 0 || d >= h.visible_to || d < h.visible_from || b.scale <= 0.0) {

@@ -34,8 +34,8 @@ namespace veach {
 /// promote_m (what gets a collider). Scriptable.
 struct Scatter {
     bool enabled = true;
-    float near_m = 150.0f;    ///< fine LODs and wind out to here
-    float mid_m = 1500.0f;    ///< coarse LODs out to here
+    float near_m = 150.0f;  ///< fine LODs and wind out to here
+    float mid_m = 1500.0f;  ///< coarse LODs out to here
     /// Past mid_m, out to here, the far tier: each 256 m region's canopy as one merged mesh of crowns (HLOD), built on
     /// jobs; past it the terrain's color carries the forest. 0 or below mid_m: none.
     float far_m = 5000.0f;

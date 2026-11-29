@@ -73,6 +73,13 @@ struct WaterOptics {
 /// Water optics by the sea's surface temperature: clear blue warm seas, greener temperate ones, dark polar ones.
 [[nodiscard]] WaterOptics water_optics(float temperature_c);
 
+/// The share of the sea whitecaps cover at a wind speed 10 m up (Monahan and O'Muircheartaigh 1980): about 1 % at
+/// 10 m/s, a tenth at 20 m/s, none in a light air. The foam's coverage follows it.
+[[nodiscard]] float ocean_whitecap_coverage(float wind_speed);
+/// z such that a standard normal variable exceeds it with probability `fraction` (at most 0.5): where the surface's
+/// compression must reach, in standard deviations, for that share of it to break.
+[[nodiscard]] float ocean_upper_quantile(float fraction);
+
 struct OceanFrame {
     std::uint64_t surface = 0;  ///< a stable key: the surface id (temporal AA), and a new key restarts motion
     double radius_m = 0.0;      ///< mean sea level from the body's center

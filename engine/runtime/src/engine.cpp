@@ -1,6 +1,7 @@
 #include <veach/runtime/engine.hpp>
 #include <veach/runtime/mcp_server.hpp>
 #include <veach/runtime/mcp_tools.hpp>
+#include <veach/runtime/particles.hpp>
 
 #include "frames_tool.hpp"
 #include "physics_tools.hpp"
@@ -334,6 +335,7 @@ Result<> Engine::init() {
             services_.provide<render::Renderer>(*renderer_);
             services_.provide<render::MeshStore>(renderer_->meshes());
             world_->import<render::RenderModule>();
+            world_->import<ParticleModule>();  // particles are components every app can use (ADR 0113, 0119)
             return std::string("render graph; extraction is the only ECS crossing");
         },
         [this] {

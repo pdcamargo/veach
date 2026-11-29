@@ -185,10 +185,11 @@ TEST_CASE("[mcp.AC12] a module's tools are listed after the built-in ones and ru
     expected.emplace_back("physics_scenes");
     expected.emplace_back("physics_bodies");
     expected.emplace_back("physics_contacts");
+    expected.emplace_back("particles");  // docs/specs/particles/spec.md
     expected.emplace_back("probe_frame");
     expected.emplace_back("probe_content");
     CHECK(names == expected);  // also keeps builtin_mcp_tools() in sync with McpServer::tools()
-    CHECK(list[17]["inputSchema"]["properties"].contains("fail"));
+    CHECK(list[18]["inputSchema"]["properties"].contains("fail"));
 
     CHECK(call_json(server, "probe_frame")["frame"] == 0);
     call_json(server, "step_frames", {{"count", 2}});

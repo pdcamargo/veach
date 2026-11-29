@@ -1,7 +1,8 @@
 # Water: the sea
 
 How to give a body a sea, query it, and see it. Design: [ADR 0110](../adr/0110-canonical-water-foundations.md) (the
-canonical sea), [ADR 0116](../adr/0116-visual-ocean.md) (how it looks), specs [water](../specs/water/spec.md) and
+canonical sea), [ADR 0116](../adr/0116-visual-ocean.md) and [ADR 0120](../adr/0120-ocean-look-amendments.md) (how it
+looks), specs [water](../specs/water/spec.md) and
 [visual-ocean](../specs/visual-ocean/spec.md), the owner's decisions in
 [ADR 0106](../adr/0106-water-and-weather-owner-decisions.md). Today: sea level, the ocean mask, tides, the long waves
 from the weather's wind, height queries, and the visual ocean (reflections, refraction, color from where it is, foam,
@@ -96,7 +97,11 @@ veach.spawn("look"):set(c.OceanLook, {
 
 The water's color comes from where it is: its optics from the sea's temperature at the camera (clear blue warm seas,
 greener temperate ones, darker polar ones), the bottom seen through it and darkened by depth, sediment in the shallows,
-the sky it reflects. The shore needs the ground: the toolbox bakes it from the planet terrain around the camera (1 km
+the sky it reflects. The sun's glint follows Cox and Munk's slopes for the wind: a glitter path with dark water
+beside it, glints near the camera (ripples drawn where a pixel can show them), a soft patch from orbit. Whitecaps cover
+as much of the sea as they do at sea for the wind (none in a light breeze, about 1 % at 10 m/s, a tenth in a gale) and
+age into lace and, in strong winds, streaks along the wind; `foam` scales that coverage. Shallow water shows its bottom
+with caustics. The shore needs the ground: the toolbox bakes it from the planet terrain around the camera (1 km
 and 16 km squares, on the job system); beaches look like beaches where the terrain has them (a biome with sand at the
 sea level, like the built-in `space:coast`). `OceanBody` seas have no shore map: the depth fade still meets the
 land without a line, but there is no surf or swash.

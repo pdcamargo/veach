@@ -236,6 +236,8 @@ local f = veach.call("forecast", { latitude = 12.5, longitude = -40, count = 8, 
 local systems = veach.call("weather_systems", {})
 ```
 
+In every app, the particle emitters ([guide](particles.md)): `veach.call("particles", { entity = "dust" })`.
+
 ### `veach.time`
 
 | Function | Returns |

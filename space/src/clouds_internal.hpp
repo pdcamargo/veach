@@ -5,6 +5,7 @@
 
 #include <veach/render/clouds.hpp>
 #include <veach/render/renderer.hpp>
+#include <veach/space/clouds.hpp>
 
 #include <veach/veach.hpp>
 

@@ -5,6 +5,8 @@
 #include <veach/space/universe.hpp>
 #include <veach/space/weather_module.hpp>
 
+#include "clouds_internal.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <optional>
@@ -212,7 +214,9 @@ WeatherParticlesModule::WeatherParticlesModule(World& world) {
             } else if (const auto place = place_of(w, *universe, frame_of(w, e))) {
                 const math::dvec3 p = place->fixed_from_frame.point(pose.translation);
                 const double height = std::max(math::length(p) - weather->ground_radius(place->body->index, p), 0.0);
-                const WeatherSample s = weather->sample(place->body->index, p, height, universe->tick());
+                // What falls is what the drawn clouds let fall (they are the weather's, wound by its systems).
+                const WeatherSample s = weather_under_clouds(w, *weather, place->body->index, p, height,
+                                                             universe->tick(), universe->system().scale.s_a);
                 switch (s.precipitation_kind) {
                     case Precipitation::rain:
                     case Precipitation::sleet:

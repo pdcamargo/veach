@@ -8,6 +8,7 @@
 #include <veach/core/hash.hpp>
 #include <veach/core/jobs.hpp>
 #include <veach/core/log.hpp>
+#include <veach/platform/platform.hpp>
 #include <veach/render/clouds.hpp>
 #include <veach/render/ocean.hpp>
 #include <veach/space/surface.hpp>
@@ -180,6 +181,87 @@ void smooth_faces(std::vector<render::CloudColumn>& columns, std::uint32_t size)
             }
         }
     }
+}
+
+/// What a map's columns are sampled from, held by value so a background job can build it while frames go on.
+struct MapInputs {
+    std::shared_ptr<const WeatherModel> model;
+    WeatherTick weather;
+    double radius = 0.0;
+    render::CloudColumn uniform;
+    std::shared_ptr<const PlanetTerrain> planet;
+    double sea_m = 0.0;
+    double s_a = 1.0;
+};
+
+/// The whole-body map: cube_size² texels on each of six faces, cube_sub² samples averaged per texel, smoothed.
+std::vector<render::CloudColumn> cube_columns(const MapInputs& in, JobSystem* jobs) {
+    std::vector<math::dvec3> directions;
+    directions.reserve(std::size_t{6} * cube_size * cube_size * cube_sub * cube_sub);
+    // Samples per texel, averaged: the weather's convective cells are finer than a texel, and one sample each would
+    // alias them into blocks from orbit.
+    constexpr std::uint32_t sub = cube_sub;
+    for (std::uint32_t face = 0; face < 6; ++face) {
+        for (std::uint32_t j = 0; j < cube_size; ++j) {
+            for (std::uint32_t i = 0; i < cube_size; ++i) {
+                for (std::uint32_t k = 0; k < sub * sub; ++k) {
+                    const double s =
+                        (static_cast<double>(i) + (static_cast<double>(k % sub) + 0.5) / sub) / cube_size * 2.0 - 1.0;
+                    const double t =
+                        (static_cast<double>(j) + (static_cast<double>(k / sub) + 0.5) / sub) / cube_size * 2.0 - 1.0;
+                    directions.push_back(render::cloud_cube_direction(face, s, t));
+                }
+            }
+        }
+    }
+    const std::vector<render::CloudColumn> fine = sample(*in.model, in.weather, directions, in.radius, in.uniform,
+                                                         in.planet.get(), in.sea_m, in.s_a, jobs, sub * sub);
+    std::vector<render::CloudColumn> mean = average(fine, sub * sub);
+    smooth_faces(mean, cube_size);
+    return mean;
+}
+
+/// The map around `center` (axes e1, e2), `extent_m` a side: local_size² texels of local_sub² samples, smoothed.
+std::vector<render::CloudColumn> local_columns(const MapInputs& in, const math::dvec3& center, const math::dvec3& e1,
+                                               const math::dvec3& e2, double extent_m, JobSystem* jobs) {
+    std::vector<math::dvec3> directions;
+    directions.reserve(std::size_t{local_size} * local_size * local_sub * local_sub);
+    const double n = static_cast<double>(local_size);
+    for (std::uint32_t j = 0; j < local_size; ++j) {
+        for (std::uint32_t i = 0; i < local_size; ++i) {
+            for (std::uint32_t k = 0; k < local_sub * local_sub; ++k) {
+                const double su =
+                    ((static_cast<double>(i) + (static_cast<double>(k % local_sub) + 0.5) / local_sub) / n - 0.5) *
+                    extent_m / in.radius;
+                const double sv =
+                    ((static_cast<double>(j) + (static_cast<double>(k / local_sub) + 0.5) / local_sub) / n - 0.5) *
+                    extent_m / in.radius;
+                directions.push_back(math::normalize(center + e1 * su + e2 * sv));
+            }
+        }
+    }
+    const std::vector<render::CloudColumn> fine =
+        sample(*in.model, in.weather, directions, in.radius, in.uniform, in.planet.get(), in.sea_m, in.s_a, jobs,
+               local_sub * local_sub);
+    std::vector<render::CloudColumn> mean = average(fine, local_sub * local_sub);
+    smooth_faces(mean, local_size);
+    return mean;
+}
+
+/// Extractions between launching a map's rebuild and installing it: the build (a few tens of ms of jobs) runs in the
+/// background meanwhile. Fixed, so a headless run installs it on the same frame every time.
+constexpr std::uint64_t map_build_frames = 6;
+
+/// Builds on a background job: `build` fills the map's columns.
+template <typename Build>
+std::unique_ptr<CloudMapBuild> launch_map(JobSystem& jobs, std::uint64_t now, std::int64_t tick, Build build) {
+    auto b = std::make_unique<CloudMapBuild>();
+    b->tick = tick;
+    b->ready_at = now + map_build_frames;
+    b->group = std::make_unique<TaskGroup>(jobs, JobPriority::background);
+    CloudMapBuild* out = b.get();
+    b->group->run("clouds: weather map", [out, build = std::move(build), &jobs] { out->columns = build(&jobs); });
+    return b;
 }
 
 /// The aurora's data from the records (a first rule; the Aurora component overrides it): a dynamo field on bodies
@@ -361,37 +443,51 @@ void extract_clouds(const World& world, const UniverseWorld& u, CloudExtraction&
     const std::int64_t tick = u.tick();
     const math::dvec3 up = math::normalize(f.camera_body);
 
-    // ---- the whole body, every 10 minutes.
-    if (!x.cube || tick - x.cube_tick >= cube_every_ticks || tick < x.cube_tick) {
-        const WeatherTick w = model->at(tick);
-        std::vector<math::dvec3> directions;
-        directions.reserve(std::size_t{6} * cube_size * cube_size * cube_sub * cube_sub);
-        // Samples per texel, averaged: the weather's convective cells are finer than a texel, and one sample each
-        // would alias them into blocks from orbit.
-        constexpr std::uint32_t sub = cube_sub;
-        for (std::uint32_t face = 0; face < 6; ++face) {
-            for (std::uint32_t j = 0; j < cube_size; ++j) {
-                for (std::uint32_t i = 0; i < cube_size; ++i) {
-                    for (std::uint32_t k = 0; k < sub * sub; ++k) {
-                        const double s =
-                            (static_cast<double>(i) + (static_cast<double>(k % sub) + 0.5) / sub) / cube_size * 2.0 -
-                            1.0;
-                        const double t =
-                            (static_cast<double>(j) + (static_cast<double>(k / sub) + 0.5) / sub) / cube_size * 2.0 -
-                            1.0;
-                        directions.push_back(render::cloud_cube_direction(face, s, t));
-                    }
-                }
-            }
+    // The maps are rebuilt on background jobs and installed a few extractions later (VCH-170: a whole-body map is
+    // about 100,000 weather samples, and time warp makes it due every few frames); a map that does not exist yet is
+    // built now.
+    ++x.extractions;
+    const auto inputs_now = [&] {
+        return MapInputs{.model = model,
+                         .weather = model->at(tick),
+                         .radius = radius,
+                         .uniform = f.uniform,
+                         .planet = planet,
+                         .sea_m = sea_m,
+                         .s_a = s_a};
+    };
+    // Headless runs wait for a late build (frame-exact images); windowed ones keep the old map until it is done.
+    const Platform* platform = services(world).find<Platform>();
+    const bool exact = platform == nullptr || platform->backend() == PlatformBackend::headless;
+    const auto installs = [&](std::unique_ptr<CloudMapBuild>& b) {
+        if (!b || x.extractions < b->ready_at) {
+            return false;
         }
-        const std::vector<render::CloudColumn> fine =
-            sample(*model, w, directions, radius, f.uniform, planet.get(), sea_m, s_a, jobs, sub * sub);
-        std::vector<render::CloudColumn> mean = average(fine, sub * sub);
-        smooth_faces(mean, cube_size);
-        x.cube = std::make_shared<const std::vector<render::CloudColumn>>(std::move(mean));
-        x.cube_tick = tick;
+        if (!exact && !b->group->done()) {
+            return false;
+        }
+        b->group->wait();  // done long ago, unless the machine is swamped
+        return true;
+    };
+
+    // ---- the whole body, every 10 minutes.
+    if (installs(x.cube_build)) {
+        x.cube = std::make_shared<const std::vector<render::CloudColumn>>(std::move(x.cube_build->columns));
+        x.cube_tick = x.cube_build->tick;
         ++x.serial;
         x.cube_key = x.serial;
+        x.cube_build.reset();
+    }
+    if (!x.cube_build && (!x.cube || tick - x.cube_tick >= cube_every_ticks || tick < x.cube_tick)) {
+        if (!x.cube || jobs == nullptr) {
+            x.cube = std::make_shared<const std::vector<render::CloudColumn>>(cube_columns(inputs_now(), jobs));
+            x.cube_tick = tick;
+            ++x.serial;
+            x.cube_key = x.serial;
+        } else {
+            x.cube_build = launch_map(*jobs, x.extractions, tick,
+                                      [inputs = inputs_now()](JobSystem* j) { return cube_columns(inputs, j); });
+        }
     }
     f.cube = render::CloudWeatherMap{.size = cube_size, .faces = 6, .columns = x.cube, .key = x.cube_key};
 
@@ -400,44 +496,45 @@ void extract_clouds(const World& world, const UniverseWorld& u, CloudExtraction&
     const double height = std::max(math::length(f.camera_body) - radius, 0.0);
     const double horizon = std::sqrt(2.0 * radius * (height + top)) + std::sqrt(2.0 * radius * top);
     const double extent = std::clamp(3.0 * horizon, 40000.0 * s_a, 0.5 * radius);
-    const double away = x.local ? std::acos(std::clamp(math::dot(up, x.local_center), -1.0, 1.0)) * radius : 1e30;
-    if (!x.local || tick - x.local_tick >= local_every_ticks || tick < x.local_tick || away > 0.2 * x.local_extent ||
-        extent > 1.5 * x.local_extent || extent < 0.5 * x.local_extent) {
-        render::CloudWeatherMap m;
-        m.size = local_size;
-        m.faces = 1;
-        m.center = up;
-        render::ocean_shore_axes(up, m.e1, m.e2);
-        m.extent_m = extent;
-        const WeatherTick w = model->at(tick);
-        std::vector<math::dvec3> directions;
-        directions.reserve(std::size_t{local_size} * local_size * local_sub * local_sub);
-        const double n = static_cast<double>(local_size);
-        for (std::uint32_t j = 0; j < local_size; ++j) {
-            for (std::uint32_t i = 0; i < local_size; ++i) {
-                for (std::uint32_t k = 0; k < local_sub * local_sub; ++k) {
-                    const double su =
-                        ((static_cast<double>(i) + (static_cast<double>(k % local_sub) + 0.5) / local_sub) / n - 0.5) *
-                        m.extent_m / radius;
-                    const double sv =
-                        ((static_cast<double>(j) + (static_cast<double>(k / local_sub) + 0.5) / local_sub) / n - 0.5) *
-                        m.extent_m / radius;
-                    directions.push_back(math::normalize(m.center + m.e1 * su + m.e2 * sv));
-                }
-            }
-        }
-        const std::vector<render::CloudColumn> fine =
-            sample(*model, w, directions, radius, f.uniform, planet.get(), sea_m, s_a, jobs, local_sub * local_sub);
-        std::vector<render::CloudColumn> mean = average(fine, local_sub * local_sub);
-        smooth_faces(mean, local_size);
-        x.local = std::make_shared<const std::vector<render::CloudColumn>>(std::move(mean));
-        x.local_tick = tick;
-        x.local_center = up;
-        x.local_extent = extent;
-        x.local_e1 = m.e1;
-        x.local_e2 = m.e2;
+    if (installs(x.local_build)) {
+        const CloudMapBuild& b = *x.local_build;
+        x.local = std::make_shared<const std::vector<render::CloudColumn>>(std::move(x.local_build->columns));
+        x.local_tick = b.tick;
+        x.local_center = b.center;
+        x.local_extent = b.extent;
+        x.local_e1 = b.e1;
+        x.local_e2 = b.e2;
         ++x.serial;
         x.local_key = x.serial;
+        x.local_build.reset();
+    }
+    const double away = x.local ? std::acos(std::clamp(math::dot(up, x.local_center), -1.0, 1.0)) * radius : 1e30;
+    if (!x.local_build &&
+        (!x.local || tick - x.local_tick >= local_every_ticks || tick < x.local_tick || away > 0.2 * x.local_extent ||
+         extent > 1.5 * x.local_extent || extent < 0.5 * x.local_extent)) {
+        math::dvec3 e1;
+        math::dvec3 e2;
+        render::ocean_shore_axes(up, e1, e2);
+        if (!x.local || jobs == nullptr) {
+            x.local = std::make_shared<const std::vector<render::CloudColumn>>(
+                local_columns(inputs_now(), up, e1, e2, extent, jobs));
+            x.local_tick = tick;
+            x.local_center = up;
+            x.local_extent = extent;
+            x.local_e1 = e1;
+            x.local_e2 = e2;
+            ++x.serial;
+            x.local_key = x.serial;
+        } else {
+            x.local_build =
+                launch_map(*jobs, x.extractions, tick, [inputs = inputs_now(), up, e1, e2, extent](JobSystem* j) {
+                    return local_columns(inputs, up, e1, e2, extent, j);
+                });
+            x.local_build->center = up;
+            x.local_build->e1 = e1;
+            x.local_build->e2 = e2;
+            x.local_build->extent = extent;
+        }
     }
     f.local = render::CloudWeatherMap{.size = local_size,
                                       .faces = 1,

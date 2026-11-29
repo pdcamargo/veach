@@ -24,10 +24,25 @@
 
 namespace slice {
 
-/// Per-run options. Scriptable.
+/// Per-run options. Scriptable. The defaults are the tests' run: in orbit over the flattest daylit land at 20° to 40°
+/// north. The playtest's bookmarks (scripts/slice_*.luau, docs/guides/playing-the-slice.md) start elsewhere.
 struct Slice {
     double orbit_altitude = 0.0;  ///< the craft starts this high over the landing site, m; 0: one radius
     bool autopilot = false;       ///< fly itself (the demo); VEACH_SLICE_AUTOPILOT=1 turns it on too
+    /// "orbit": in a circular orbit over the site; "ground": landed at the site, engine off.
+    std::string start = "orbit";
+    /// Where the site is. "auto": the flattest daylit land at 20° to 40° north; "near": the flattest land near
+    /// `latitude`, `longitude`; "coast": land by the sea, facing it; "rain" or "snow": on land under that falling
+    /// now; "canyon": in the eroded canyon country; "aurora": near the pole that is in night now, at local midnight.
+    std::string site = "auto";
+    double latitude = 0.0;     ///< degrees north: where "near" and "coast" look
+    double longitude = 0.0;    ///< degrees east
+    double local_time = -1.0;  ///< hours: when 0 to 24, the site's longitude moves to where this is the solar time
+    bool hud = true;           ///< the on-screen readout (ScreenText)
+    /// degrees: when in [-90, 90], the site's longitude moves to where the sun stands this high now (setting, or for
+    /// below -6 in the night's first half); it wins over local_time.
+    double sun_elevation = -1000.0;
+    double camera_pitch = 0.0;  ///< degrees: the camera starts looking this far up (the aurora, the night sky)
 };
 
 /// The logged readout, published every fixed step on the "slice" entity (Scriptable): what the player would see on
@@ -51,6 +66,19 @@ struct SliceReadout {
     double sun_elevation = 0.0;                         ///< degrees
     double wind = 0.0;                                  ///< the canonical wind at the craft, m/s (with gusts)
     double air_density = 0.0;                           ///< kg/m³ at the craft
+    double sea_altitude = 0.0;                          ///< above the sea's still level (the radius without a sea), m
+    double orbital_speed = 0.0;                         ///< inertial (the planet's non-rotating frame), m/s
+    double circular_speed = 0.0;                        ///< a circular orbit's speed here, m/s
+    double periapsis = 0.0;  ///< of the craft's two-body orbit, above the radius, m (negative: underground)
+    double apoapsis = 0.0;   ///< above the radius, m; -1 when not bound
+    std::int64_t warp = 1;   ///< universe ticks per fixed step (TimeWarp)
+    std::int64_t warp_requested = 1;
+    std::string warp_limited_by;  ///< why the warp is held back, if it is
+    bool boost = false;           ///< the afterburner is on
+    std::string weather;          ///< the condition at the subject ("clear", "rain"...)
+    double temperature = 0.0;     ///< °C at the subject
+    double precipitation = 0.0;   ///< mm/h at the subject
+    double wind_heading = 0.0;    ///< degrees, where the wind blows from (0 north, 90 east)
     bool engine = false;
     bool landed = false;
     double walked = 0.0;     ///< on foot: m from where the character got out
@@ -68,8 +96,12 @@ struct Controls {
     std::int32_t forward = 0;  ///< [-1, 1]: ahead (on foot: walk)
     std::int32_t yaw = 0;      ///< [-1, 1]: turn left
     std::int32_t engine = 0;   ///< [0, 1]: thrusters on above 0.5
-    bool exit = false;         ///< get out of the landed craft
+    bool exit = false;         ///< get out of the landed craft, or back in when standing next to it
     bool dig = false;          ///< dig in front of the character
+    bool boost = false;        ///< the afterburner (FlightAssist::boost_acceleration)
+    bool orbit = false;        ///< above the atmosphere: fly a circular orbit along the heading
+    bool warp_up = false;      ///< time warp one rung up (edge)
+    bool warp_down = false;    ///< one rung down (edge)
     bool operator==(const Controls&) const = default;
 };
 
@@ -93,6 +125,19 @@ struct ButtonAction {
 };
 inline constexpr ButtonAction exit_action{"slice_exit", veach::Key::gamepad_south, veach::Key::x};
 inline constexpr ButtonAction dig_action{"slice_dig", veach::Key::gamepad_west, veach::Key::g};
+inline constexpr ButtonAction boost_action{"slice_boost", veach::Key::gamepad_left_shoulder, veach::Key::left_shift};
+inline constexpr ButtonAction orbit_action{"slice_orbit", veach::Key::gamepad_north, veach::Key::o};
+inline constexpr ButtonAction warp_up_action{"slice_warp_up", veach::Key::gamepad_dpad_up, veach::Key::up};
+inline constexpr ButtonAction warp_down_action{"slice_warp_down", veach::Key::gamepad_dpad_down, veach::Key::down};
+/// Display only (never simulated): the full controls list, and the readout on or off.
+inline constexpr ButtonAction help_action{"slice_help", veach::Key::gamepad_back, veach::Key::f1};
+inline constexpr ButtonAction hud_action{"slice_hud", veach::Key::unknown, veach::Key::f2};
+inline constexpr ButtonAction quit_action{"slice_quit", veach::Key::unknown, veach::Key::escape};
+inline constexpr ButtonAction look_left_action{"slice_look_left", veach::Key::unknown, veach::Key::j};
+inline constexpr ButtonAction look_right_action{"slice_look_right", veach::Key::unknown, veach::Key::l};
+inline constexpr ButtonAction look_up_action{"slice_look_up", veach::Key::unknown, veach::Key::i};
+inline constexpr ButtonAction look_down_action{"slice_look_down", veach::Key::unknown, veach::Key::k};
+inline constexpr ButtonAction look_reset_action{"slice_look_reset", veach::Key::gamepad_right_stick, veach::Key::c};
 
 /// The controls as raw gamepad values: the inverse of each axis's dead zone, so the axis reads `c` back.
 [[nodiscard]] std::array<std::int32_t, 5> raw_axes(const Controls& c);

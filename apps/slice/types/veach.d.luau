@@ -123,6 +123,10 @@ export type Bloom = {
 	falloff: number,
 	source_max_stops: number,
 }
+export type Boardable = {
+	reach: number,
+	occupied: boolean,
+}
 export type Camera = {
 	fov_y: number,
 	near_plane: number,
@@ -189,6 +193,20 @@ export type DirectionalLight = {
 	color: vector,
 	illuminance: number,
 	angle: number,
+}
+export type FlightAssist = {
+	max_acceleration: number,
+	boost_acceleration: number,
+	assist_tau: number,
+	yaw_rate: number,
+	entry_braking: number,
+	drag_area: number,
+	landing_braking: number,
+	touchdown_speed: number,
+	landing_tau: number,
+	tau_near: number,
+	tau_cruise: number,
+	v_floor: number,
 }
 export type dquat = {
 	x: number,
@@ -424,6 +442,14 @@ export type SkyVisibility = {
 export type Slice = {
 	orbit_altitude: number,
 	autopilot: boolean,
+	start: string,
+	site: string,
+	latitude: number,
+	longitude: number,
+	local_time: number,
+	hud: boolean,
+	sun_elevation: number,
+	camera_pitch: number,
 }
 export type SliceReadout = {
 	tick: number,
@@ -448,6 +474,19 @@ export type SliceReadout = {
 	sun_elevation: number,
 	wind: number,
 	air_density: number,
+	sea_altitude: number,
+	orbital_speed: number,
+	circular_speed: number,
+	periapsis: number,
+	apoapsis: number,
+	warp: number,
+	warp_requested: number,
+	warp_limited_by: string,
+	boost: boolean,
+	weather: string,
+	temperature: number,
+	precipitation: number,
+	wind_heading: number,
 	engine: boolean,
 	landed: boolean,
 	walked: number,
@@ -492,6 +531,12 @@ export type SunShadows = {
 }
 export type Sway = {
 	response: number,
+}
+export type TimeWarp = {
+	requested: number,
+	limit: number,
+	limited_by: string,
+	rate: number,
 }
 export type quat = {
 	x: number,
@@ -593,6 +638,7 @@ export type Veach = {
 		read AntiAliasing: Component<AntiAliasing>,
 		read Aurora: Component<Aurora>,
 		read Bloom: Component<Bloom>,
+		read Boardable: Component<Boardable>,
 		read Camera: Component<Camera>,
 		read CelestialBody: Component<CelestialBody>,
 		read CelestialFrame: Component<CelestialFrame>,
@@ -600,6 +646,7 @@ export type Veach = {
 		read ContactShadows: Component<ContactShadows>,
 		read DarkAdaptation: Component<DarkAdaptation>,
 		read DirectionalLight: Component<DirectionalLight>,
+		read FlightAssist: Component<FlightAssist>,
 		read FrameSpin: Component<FrameSpin>,
 		read MeshBlend: Component<MeshBlend>,
 		read OceanLook: Component<OceanLook>,
@@ -635,6 +682,7 @@ export type Veach = {
 		read SunObserver: Component<SunObserver>,
 		read SunShadows: Component<SunShadows>,
 		read Sway: Component<Sway>,
+		read TimeWarp: Component<TimeWarp>,
 		read Transform: Component<Transform>,
 		read Universe: Component<Universe>,
 		read UniverseClock: Component<UniverseClock>,

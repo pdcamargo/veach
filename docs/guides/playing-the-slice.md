@@ -1,0 +1,117 @@
+# Playing the slice
+
+The first slice (`veach-slice`) is a small game on the engine and the space toolbox: a seed-generated star system,
+a craft on a planet you can fly to orbit and back, a pilot who gets out, walks and digs. This guide is for playing it:
+how to start it, every control, the places you can jump to, and what to look at.
+Design: [first slice spec](../specs/first-slice/spec.md), [ADR 0125](../adr/0125-rails-warp-in-play.md) (time warp),
+[text overlay](../specs/text-overlay/spec.md) (the readout).
+
+![Landed at the start, with the readout](../research/spikes/slice-playtest/ground_hud.jpg)
+
+## Start it
+
+Build once in release (a smooth frame rate), then run it in a window. It opens at 2560 x 1440 on Metal.
+
+```sh
+cmake --preset release && cmake --build --preset release --target veach-slice
+build/release/apps/slice/veach-slice --window                                     # landed, s = 0.1
+build/release/apps/slice/veach-slice --window --script scripts/slice_coast.luau   # a bookmark (below)
+```
+
+The first start of a seed builds its planet and erodes its canyon regions (cached under `.veach/cache` afterwards),
+so it takes longer than the next ones. Esc or closing the window quits. The rock, bark and leaf scans come from
+`local-assets/` next to the repository; without it the ground and trees use their procedural looks.
+
+`s` is the scale. At s = 0.1 the planet is a tenth of a real one (a 637 km radius, 31 km of air): quick to fly
+around. `slice_s1_ground.luau` is the real size (6,371 km, 99 km of air).
+
+## Controls
+
+The readout (top left) says where you are; the lines at the bottom show the main keys and, under them, what to do
+next. **F1** shows the full list on screen.
+
+| What | Keyboard | Gamepad |
+|---|---|---|
+| Engine on (hold) | Space | right trigger |
+| Up / down | R / F | right stick up / down |
+| Forward / back (walk on foot) | W / S | left stick up / down |
+| Slide left / right | A / D | left stick left / right |
+| Turn left / right | Q / E | right stick left / right |
+| Boost (hold, with the engine) | Left Shift | left shoulder |
+| Orbit drive (hold, above the air) | O | north button (Y / triangle) |
+| Get out / back in | X | south button (A / cross) |
+| Dig (on foot) | G | west button (X / square) |
+| Time faster / slower | Up / Down arrows | d-pad up / down |
+| Look around | mouse, or I / J / K / L | |
+| Look straight again | C | right stick click |
+| Controls list | F1 | view (back) |
+| Readout on / off | F2 | |
+| Quit | Esc | |
+
+How the craft flies: with the engine on, the assist holds the craft still; the keys ask for a speed up, forward or
+sideways, and it closes on it (it allows more speed the higher you are). Release Space and the craft falls, or
+coasts in space.
+
+## Ground to orbit and back
+
+1. **Take off:** hold Space and R. Add Left Shift (boost) for the climb.
+2. **Leave the air:** keep climbing. Past the top of the atmosphere the cruise drive takes over and you climb much
+   faster. From the ground to two and a half times the top takes about 45 s at s = 0.1 and 70 s at s = 1.
+3. **Orbit:** turn (Q/E) to face where you want to go, hold O for a moment, then release O and Space. You coast in a
+   circular orbit: the readout shows the orbital speed next to the circular one, and the apoapsis and periapsis (the
+   highest and lowest points of the orbit). Coasting in space, the camera pulls back to show the whole planet.
+4. **Speed up time:** Up arrow, one step per press: 10x, 100x, 1,000x, 10,000x. The craft follows its orbit at that
+   speed while the planet turns under it, day and night pass and the clouds move.
+5. **Come down:** Down arrow back to 1x, then hold Space and F. The craft drops into the air, slows at the top and
+   descends; keep F held and the assist brakes near the ground by itself (about 3.5 m/s at touchdown). From orbit to
+   the ground takes about 70 s at s = 0.1 and 2 minutes at s = 1. Release Space once you are down: the readout says
+   "landed".
+6. **Get out:** X. Walk with W/S and turn with Q/E; dig with G (three digs make a hole you can step into; more than
+   3 m from the last hole starts a new one). Walk back within about 7 m of the craft and press X to get back in.
+
+Time warp works on the ground, on foot (you walk in real time while the world runs fast) and coasting in an orbit
+above the air. While you fly under power or fall through the air it stays at 1x and the readout says why, for
+example "time x1 (x1000 held: flying)"; it picks the warp up again once you land or coast in orbit.
+
+![In orbit at s = 0.1](../research/spikes/slice-playtest/orbit_hud.jpg)
+
+## Bookmarks
+
+Each is a startup script in `apps/slice/scripts/`; run it with `--window --script scripts/<name>`. The place is
+picked when it starts, from the planet and the weather at that moment, so it is the same every run.
+
+| Script | Where you start | What to look at |
+|---|---|---|
+| `slice.luau` | Landed on flat land at 40°N, morning | pines, rocks and hills; take off from here |
+| `slice_orbit.luau` | Coasting in orbit, one planet radius up | the planet, its clouds and seas from space, the galaxy; F with Space to go down |
+| `slice_s1_ground.luau` | Landed at s = 1 | the real-size planet: a flatter horizon, a longer climb |
+| `slice_coast.luau` | 50 m inland of the nearest shore, facing the sea | grass, palms, the beach, waves and glint; fly out over the sea |
+| `slice_storm.luau` | Where rain falls hardest on land now, in daylight | grey decks, rain falling around you, wind |
+| `slice_snow.luau` | Where snow or sleet falls on land, in daylight (the clock skips ahead a day and a half to find it) | snow-covered ground in the far north |
+| `slice_canyon.luau` | In the eroded canyon country, 10:00 local (the clock skips ahead) | banded cliffs and mesas; fly low along the canyons |
+| `slice_aurora.luau` | 70° on the dark pole at midnight, looking up | the aurora's green and red curtains, the stars |
+| `slice_night.luau` | 40°S with the sun 25° down, looking up | the night sky, the moons when they are up |
+| `slice_dusk.luau` | 40°N where the sun is setting, 3° up | low sunlight and long shadows; speed up time to see dusk |
+
+![Rain](../research/spikes/slice-playtest/storm.jpg)
+![The coast](../research/spikes/slice-playtest/coast.jpg)
+![Canyon country](../research/spikes/slice-playtest/canyon.jpg)
+![The aurora](../research/spikes/slice-playtest/aurora.jpg)
+
+## What to look at
+
+- **Terrain:** hills and mountains; the canyon region's cliffs with their colored beds. Fly low over them.
+- **Scatter:** pine and broadleaf forests, undergrowth, rocks and boulders, grass meadows near the coast, desert scrub.
+- **Ocean:** from the coast bookmark, then fly out over the sea; waves follow the wind.
+- **Clouds:** from below, flying up through them, and from orbit (fronts and storms over the seas).
+- **Weather:** the readout's WEATHER line; rain or snow falls around you where the drawn clouds rain.
+- **Day and night:** speed up time on the ground: sunset, twilight, the night sky, the aurora near the poles.
+- **Moons and space:** from orbit and at night; the stars and the galaxy behind them.
+- **Particles:** the engine's exhaust, speed streaks low and fast in the air, dust at touchdown, the dig's debris.
+
+## Known limits
+
+- The craft is a plain box and the pilot a small orange box.
+- Time warp never applies while flying under power (ADR 0125): there is no physics warp yet.
+- Only home and its moons have terrain; other planets are points of light. Landing on the moon is not in yet.
+- Frame rates are not tuned yet (a performance pass comes later); on the ground expect lower ones than in space.

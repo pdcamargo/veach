@@ -9,7 +9,8 @@
 
 ```sh
 build/debug/apps/slice/veach-slice --script scripts/slice_s0.01.luau --window     # fly it yourself (s = 0.01)
-build/debug/apps/slice/veach-slice --window                                      # scripts/slice.luau: s = 0.1
+build/debug/apps/slice/veach-slice --window                                      # scripts/slice.luau: s = 0.1, landed
+build/debug/apps/slice/veach-slice --script scripts/slice_orbit.luau --window     # s = 0.1, in orbit (guides/playing-the-slice.md)
 VEACH_SLICE_AUTOPILOT=1 VEACH_SLICE_SHOTS=out build/release/apps/slice/veach-slice \
   --script scripts/slice_s1.luau --rhi metal --headless --frames 20000          # the demo: screenshots, frame times
 VEACH_SLICE_TOUR=10 VEACH_SLICE_SHOTS=out build/release/apps/slice/veach-slice \

@@ -81,8 +81,34 @@ Backlog: VCH-115, VCH-091.
   heading, and dig with brush ops whose colliders are swapped under the pilot (ADR 0077's install at t + 2).
 - MUST publish a `SliceReadout` (mode, frame, scene, altitude, height, speed, cap, local solar time and the sun's
   elevation where the subject is, latitude, longitude, scale, the canonical state hash) every step and log it.
-- MUST switch scale by configuration only: `scripts/slice_s0.01.luau`, `scripts/slice.luau` (0.1) and
+- MUST switch scale by configuration only: `scripts/slice_s0.01.luau`, `scripts/slice_orbit.luau` (0.1) and
   `scripts/slice_s1.luau` differ in the `scale` they set.
+
+**Playable (VCH-193, the owner's playtest; [guide](../../guides/playing-the-slice.md))**
+
+- MUST start where `Slice` says: `start` "orbit" (the tests' default) or "ground" (landed, engine off;
+  `scripts/slice.luau`, the playtest's default); `site` "auto" (the tests'), "near", "coast", "rain", "snow",
+  "canyon" or "aurora", with `latitude`, `longitude` and `local_time` (the longitude moves to where that is the
+  solar time). The bookmark scripts `scripts/slice_*.luau` use them.
+- MUST let a player with whole keys (and a gamepad) take off, climb out of the atmosphere, enter orbit and come back
+  down and land at s = 0.1 and s = 1: the craft's `FlightAssist` component (space, Scriptable) holds the tunables;
+  a boost (`boost_acceleration`, held) for the climb, an orbit drive (held above the atmosphere: the cruise drive
+  flies a circular orbit's speed along the heading, release to coast) and a landing limit near the ground (a full
+  stick down asks for at most min(√(2 a h) − a τ, h / `landing_tau`), at least `touchdown_speed`). The limit changed
+  the autopilot's descent, so the committed hashes were regenerated on purpose.
+- MUST let the pilot get back into the landed craft with the exit button within the craft's `Boardable` reach; the
+  controls and the camera hand over both ways.
+- MUST speed up the game clock with keys on the ladder 1, 10, 100, 1,000, 10,000 ([ADR 0125](../../adr/0125-rails-warp-in-play.md)):
+  `TimeWarp` on the universe; the slice allows it at rest (landed, or settled in the surface scene with the engine
+  off), on foot and coasting in a bound orbit above the air (on rails), holds it at 1 otherwise and says why.
+- MUST let the player look around the subject (mouse, I/J/K/L; C resets; display only) and keep the chase camera out
+  of the ground (pulled in along its line to the subject, then lifted).
+- Bookmarks that need a time of day at a fixed place (the canyon at 10:00) or weather that falls later (snow, rain)
+  skip the universe clock forward before the first step (ADR 0047's skip).
+- MUST show a readout on screen ([text overlay](../text-overlay/spec.md)): altitude above the sea and the ground,
+  surface and orbital speed (with the circular speed, apoapsis and periapsis), the mode, local solar time and the
+  sun, the warp, the weather where the subject is (condition, temperature, wind, rain rate), the scale and the frame
+  time; a one-line controls hint and a next-step hint; F1 the full controls list, F2 hides the readout; Esc quits.
 
 ## API sketch
 
@@ -127,17 +153,31 @@ VEACH_SLICE_AUTOPILOT=1 VEACH_SLICE_SHOTS=out veach-slice --script scripts/slice
   ground; the final hashes are committed.
 - **slice.AC7** — Screenshots of both scales (orbit, descent, near the ground, landed, the hole) and frame times at
   1440p on the M5 Max are in [docs/research/spikes/sp-15](../../research/spikes/sp-15-first-slice.md).
+- **slice.AC8** — Through the engine on the null RHI, with whole-key controls only, at s = 0.1 and s = 1: landed at
+  the start, a boosted climb into the cruise drive and the inertial frame, the orbit drive into a circular orbit
+  (orbital speed within 2 % of the circular one, periapsis above the air), then full stick down to a landing that
+  is under 10 m/s in the last 5 m and under 6 m/s at the ground, landed again; no error logged.
+- **slice.AC9** — In the same runs the pilot gets out, gets back in with the same button, gets out, walks 14 m away
+  where the button does nothing, walks back and gets in, and the craft takes off again.
+- **slice.AC10** — The warp ladder and rate (`warp_step`, `warp_rate`); landed, four rungs up advance 10,000 ticks a
+  step and the engine holds it at 1 ("flying"); in orbit at 100x the craft rides its ellipse (periapsis kept within
+  1 %); `propagate_two_body` is periodic, keeps energy and angular momentum, and its bits are committed.
+- **slice.AC11** — The readout and the hints are `ScreenText` blocks (`hud`, `hud_hint`, `hud_help`): landed, the
+  readout says so; F1 shows the controls list in place of the hint and hides it again; screenshots of the readout
+  from the ground and from orbit are in the [guide](../../guides/playing-the-slice.md).
 
-Tests: `[slice.AC1]` to `[slice.AC4]` in `tests/space_realization_tests.cpp`, `[slice.AC5] [slice.AC6]` in
-`tests/slice_tests.cpp` (one case per scale), all in `veach-tests`.
+Tests: `[slice.AC1]` to `[slice.AC4]` in `tests/space_realization_tests.cpp`, `[slice.AC5] [slice.AC6]` and
+`[slice.AC8]` to `[slice.AC11]` in `tests/slice_tests.cpp` (one case per scale), `[slice.AC10]`'s warp and
+two-body cases in `tests/space_tests.cpp`, all in `veach-tests`.
 
 ## Out of scope
 
-- Re-entering the craft, flying off again, other bodies than home and its moons drawn (they are frames on rails
-  with no terrain), the moon as a landing target: follow-ups in the backlog.
+- Other bodies than home and its moons drawn (they are frames on rails with no terrain), the moon as a landing
+  target: follow-ups in the backlog (VCH-123).
 - Entry heating (ADR 0059). Drag against the canonical wind is modeled since VCH-154
   ([weather](../weather/spec.md)); the assist closes on its target against it.
-- SOI handoffs between bodies (gravity answers per body frame), rails warp with physics (the clock runs at 1).
+- SOI handoffs between bodies (gravity answers per body frame); physics warp (several steps per frame); rails warp
+  while flying under power.
 - universe.json (ADR 0055): the `Universe` component stands in for the genesis file.
 - Measurements on M1 and M3 Pro hardware (SP-21, VCH-097).
 

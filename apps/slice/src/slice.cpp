@@ -13,11 +13,16 @@
 #include <veach/physics/module.hpp>
 #include <veach/platform/clock.hpp>
 #include <veach/render/scene_renderer.hpp>
+#include <veach/render/text.hpp>
 #include <veach/rhi/rhi.hpp>
 #include <veach/runtime/terrain_colliders.hpp>
 #include <veach/runtime/terrain_surface.hpp>
+#include <veach/space/clock.hpp>
+#include <veach/space/clouds.hpp>
 #include <veach/space/flight.hpp>
 #include <veach/space/mcp_tools.hpp>
+#include <veach/space/ocean.hpp>
+#include <veach/space/orbit.hpp>
 #include <veach/space/sun.hpp>
 #include <veach/space/surface.hpp>
 #include <veach/space/universe.hpp>
@@ -66,6 +71,8 @@ constexpr double exit_offset = 4.5;     ///< m to the craft's right, where the c
 constexpr double dig_ahead = 2.5;       ///< m ahead of the feet
 constexpr std::int32_t dig_radius_mm = 1600;
 constexpr std::uint32_t dig_count = 3;
+constexpr std::int64_t warp_top = 10'000;  ///< the time warp ladder's top: 1, 10, 100, 1000, 10000
+constexpr double hole_reach = 3.0;         ///< m: a dig this far from the last hole starts a new one
 
 double fixed(std::int32_t v) {
     return static_cast<double>(v) / veach::axis_one;
@@ -181,7 +188,17 @@ public:
             }
         }
 
+        options_ = options;
+        universe_entity_ = find_universe(world);
+        if (universe_entity_.is_valid() && !universe_entity_.has<vs::TimeWarp>()) {
+            universe_entity_.set(vs::TimeWarp{});
+        }
+        if (const auto planet = u.planet(home_->index)) {
+            sea_radius_ = vs::sea_level_radius(*home_, *planet);
+        }
+        ocean_ = u.ocean(home_->index);
         choose_site();
+        place_site(world, options);
         // The surface scene: in the body-fixed frame, on the LOD0 lattice point at the site (ADR 0077 decision 6).
         const std::array<std::int64_t, 3> lattice{
             static_cast<std::int64_t>(std::floor(site_.x / vx::lod0_cell_meters)),
@@ -203,32 +220,49 @@ public:
         colliders_ = std::make_unique<veach::TerrainColliders>(*physics_, surface_);
         terrain_->set_collider_sink(colliders_.get());
 
-        // The craft, in a circular orbit over the site, in the planet's inertial frame.
-        const double altitude = options.orbit_altitude > 0.0 ? options.orbit_altitude : home_->radius;
+        // The craft, in a circular orbit over the site, in the planet's inertial frame; or landed at the site, in the
+        // surface scene (the bookmarks' start).
+        const bool on_ground = options.start == "ground";
+        const double altitude = on_ground ? 0.0 : options.orbit_altitude > 0.0 ? options.orbit_altitude : home_->radius;
         const vs::Orientation o = orientation();
-        const dvec3 r_b = site_up_ * (home_->radius + altitude);
-        const dvec3 r_i = o.to_system(r_b);
-        const dvec3 v_i = o.to_system(site_east_) * std::sqrt(home_->gm / length(r_b));
-        physics_->set_frame(flight_, scene_frame(vs::FlightFrame::inertial));
-        physics_->set_origin(flight_, r_i, v_i);
         heading_ = {.up = site_up_, .forward = site_east_};
-        craft_ = *physics_->add_body(flight_, {.shape = ph::Shape::box(math::vec3(craft_half)),
-                                               .position = dvec3(0.0),
-                                               .rotation = quat_of(o) * heading_.rotation(),
-                                               .friction = 0.8f,
-                                               .linear_damping = 0.0f,
-                                               .angular_damping = 0.0f,
-                                               .max_linear_velocity = 30000.0f,
-                                               .mass = craft_mass,
-                                               .allow_sleeping = false,
-                                               .lock_rotation = true});
-        craft_frame_ = vs::FlightFrame::inertial;
-        craft_scene_ = vs::FlightScene::free_flight;
+        ph::BodySettings craft{.shape = ph::Shape::box(math::vec3(craft_half)),
+                               .position = dvec3(0.0),
+                               .rotation = quat_of(o) * heading_.rotation(),
+                               .friction = 0.8f,
+                               .linear_damping = 0.0f,
+                               .angular_damping = 0.0f,
+                               .max_linear_velocity = 30000.0f,
+                               .mass = craft_mass,
+                               .allow_sleeping = false,
+                               .lock_rotation = true};
+        dvec3 v_i{0.0};
+        if (on_ground) {
+            // Half a meter over the ground: the colliders under it are installed two ticks after the first request.
+            craft.position = site_ + site_up_ * (craft_half.y + 0.5) - physics_->origin_at(surface_);
+            craft.rotation = heading_.rotation();
+            craft_ = *physics_->add_body(surface_, craft);
+            craft_frame_ = vs::FlightFrame::body_fixed;
+            craft_scene_ = vs::FlightScene::surface;
+        } else {
+            const dvec3 r_b = site_up_ * (home_->radius + altitude);
+            const dvec3 r_i = o.to_system(r_b);
+            v_i = o.to_system(site_east_) * std::sqrt(home_->gm / length(r_b));
+            physics_->set_frame(flight_, scene_frame(vs::FlightFrame::inertial));
+            physics_->set_origin(flight_, r_i, v_i);
+            craft_ = *physics_->add_body(flight_, craft);
+            craft_frame_ = vs::FlightFrame::inertial;
+            craft_scene_ = vs::FlightScene::free_flight;
+        }
         start_tick_ = u.tick();
 
         // What the renderer draws: the craft, the character and the camera (TerrainViewer on a GPU only: a server or
         // a test on the null RHI streams nothing it would not draw, and colliders don't depend on it).
-        craft_entity_ = world.entity("craft").child_of(inertial_);
+        craft_entity_ = world.entity("craft").child_of(frame_entity(craft_frame_));
+        if (!craft_entity_.has<vs::FlightAssist>()) {
+            craft_entity_.set(vs::FlightAssist{});
+        }
+        craft_entity_.set(vs::Boardable{.occupied = true});
         pilot_entity_ = world.entity("pilot");
         camera_ = world.entity("camera").child_of(inertial_).set(veach::Camera{.near_plane = 0.3f, .active = true});
         auto* device = veach::services(world).find<veach::rhi::Device>();
@@ -251,12 +285,13 @@ public:
         const vs::UniverseWorld::LocalSun sun = u.local_sun(home_->index, site_, u.tick());
         veach::log::info("slice",
                          "landing site on {} at {:.3f}°{} {:.3f}°{}, ground {:.1f} m above the radius, local solar "
-                         "time {}, sun {:.1f}° up; craft in orbit {:.0f} m up at {:.1f} m/s (inertial); bands: "
+                         "time {}, sun {:.1f}° up; craft {} {:.0f} m up at {:.1f} m/s (inertial); bands: "
                          "body-fixed below {:.0f} m, inertial above {:.0f} m, surface scene {:.0f}/{:.0f} m",
                          home_->name, std::abs(sun.latitude / deg), sun.latitude >= 0.0 ? "N" : "S",
                          std::abs(sun.longitude / deg), sun.longitude >= 0.0 ? "E" : "W", length(site_) - home_->radius,
-                         clock_text(sun.local_solar_time), sun.elevation / deg, altitude, length(v_i),
-                         bands_.body_fixed_below, bands_.inertial_above, bands_.surface_below, bands_.surface_above);
+                         clock_text(sun.local_solar_time), sun.elevation / deg, on_ground ? "landed" : "in orbit",
+                         altitude, length(v_i), bands_.body_fixed_below, bands_.inertial_above, bands_.surface_below,
+                         bands_.surface_above);
     }
 
     /// One fixed step, Simulation phase: controls, handoffs at the tick boundary, colliders, forces.
@@ -272,9 +307,12 @@ public:
         // and the flight model (a transfer keeps the position).
         craft_ground_ = ground_radius(craft_body().r);
         boundary();
-        if (exit_edge && !on_foot_ && landed_) {
+        if (exit_edge && on_foot_ && within_reach()) {
+            get_in();
+        } else if (exit_edge && !on_foot_ && landed_) {
             get_out(world);
         }
+        time_warp(c);
         if (dig_edge && on_foot_ && digs_ < 16) {
             dig(world);
         }
@@ -288,8 +326,12 @@ public:
 
     /// PostSimulation, after the physics step and the universe's poses (the end of the step).
     void publish(veach::World world, veach::Entity e) {
+        look(world);
         write_entities(world);
         effects(world);
+        if (steps_ % 15 == 1 || conditions_.weather.empty()) {
+            sample_weather();
+        }
         SliceReadout r = readout();
         if (landed_ && landed_since_ >= 0 && steps_ - landed_since_ == 120 && landing_hash_ == 0) {
             landing_hash_ = hash();
@@ -301,6 +343,9 @@ public:
         r.hash_hi = static_cast<std::int64_t>(h >> 32);
         r.hash_lo = static_cast<std::int64_t>(h & 0xFFFFFFFFULL);
         e.set<SliceReadout>(r);
+        if (options_.hud) {
+            hud(world, r);
+        }
         if (steps_ % 300 == 0 || r.mode != last_mode_) {
             log_readout(r);
             last_mode_ = r.mode;
@@ -427,6 +472,399 @@ private:
         }
     }
 
+    // ---- The bookmarks' sites (Slice::site) -------------------------------------------------------------------
+
+    [[nodiscard]] static veach::Entity find_universe(veach::World world) {
+        veach::Entity found;
+        world.each([&](veach::Entity e, const vs::Universe&) {
+            if (!found.is_valid()) {
+                found = e;
+            }
+        });
+        return found;
+    }
+
+    /// Land: not the ocean (its mask: a basin below sea level inland is dry), or at least 2 m over the sea.
+    [[nodiscard]] bool dry(const dvec3& up) const {
+        return !sea_radius_ || ground_radius(up) >= *sea_radius_ + 2.0 || (ocean_ && !ocean_->has_water(up));
+    }
+
+    /// The steepest rise over 15 m around the ground under `f.up`.
+    [[nodiscard]] double slope_at(const vs::LocalFrame& f) const {
+        const double h0 = ground_radius(f.up);
+        double slope = 0.0;
+        for (const dvec3& d : {f.east, -f.east, f.north, -f.north}) {
+            slope = std::max(slope, std::abs(ground_radius(unit(f.up * h0 + d * 15.0)) - h0) / 15.0);
+        }
+        return slope;
+    }
+
+    /// The local frame at `up`, as vs::local_frame gives it for its latitude and longitude.
+    [[nodiscard]] static vs::LocalFrame frame_at(const dvec3& up) {
+        const double lat = dmath::asin(std::clamp(up.y, -1.0, 1.0));
+        const double lon = dmath::atan2(-up.z, up.x);
+        return vs::local_frame(lat, lon);
+    }
+
+    /// The flattest dry ground in a 9 x 9 grid `step` meters apart around `center`, nearer preferred.
+    [[nodiscard]] dvec3 flattest_near(const dvec3& center, double step) const {
+        const vs::LocalFrame f = frame_at(unit(center));
+        double best = 1e300;
+        dvec3 out = unit(center);
+        for (int j = -4; j <= 4; ++j) {
+            for (int i = -4; i <= 4; ++i) {
+                const dvec3 up = unit(f.up * home_->radius + f.east * (i * step) + f.north * (j * step));
+                if (!dry(up)) {
+                    continue;
+                }
+                const double score = slope_at(frame_at(up)) + 0.02 * std::sqrt(static_cast<double>(i * i + j * j));
+                if (score < best) {
+                    best = score;
+                    out = up;
+                }
+            }
+        }
+        return out;
+    }
+
+    /// The best rim in a square of side `size` around `center`: flat ground (15 x 15 candidates) with the deepest drop
+    /// 250 m away in one of 8 directions; that direction is the one to face.
+    [[nodiscard]] std::pair<dvec3, dvec3> rim_near(const dvec3& center, double size) const {
+        const vs::LocalFrame f = frame_at(unit(center));
+        const double step = std::max(size, 2000.0) / 14.0;
+        double best = -1e300;
+        std::pair<dvec3, dvec3> out{unit(center), unit(center) + f.east * 1e-3};
+        for (int j = -7; j <= 7; ++j) {
+            for (int i = -7; i <= 7; ++i) {
+                const dvec3 up = unit(f.up * home_->radius + f.east * (i * step) + f.north * (j * step));
+                if (!dry(up)) {
+                    continue;
+                }
+                const vs::LocalFrame g = frame_at(up);
+                const double h0 = ground_radius(up);
+                double drop = 0.0;
+                dvec3 toward = g.east;
+                for (int k = 0; k < 8; ++k) {
+                    const double a = 2.0 * pi * k / 8.0;
+                    const dvec3 d = g.east * dmath::cos(a) + g.north * dmath::sin(a);
+                    const double fall = h0 - ground_radius(unit(up * h0 + d * 250.0));
+                    if (fall > drop) {
+                        drop = fall;
+                        toward = d;
+                    }
+                }
+                const double score = drop - 400.0 * slope_at(g);
+                if (score > best) {
+                    best = score;
+                    out = {up, unit(up * h0 + toward * 250.0)};
+                }
+            }
+        }
+        return out;
+    }
+
+    /// Land next to the sea nearest `center`: march out along 32 directions ring by ring until one crosses the
+    /// shore, find the shore on that segment, and stand 50 m inland facing it. Nullopt without a shore within 20°.
+    [[nodiscard]] std::optional<std::pair<dvec3, dvec3>> coast_near(const dvec3& center) const {
+        if (!sea_radius_) {
+            return std::nullopt;
+        }
+        const vs::LocalFrame f = frame_at(unit(center));
+        const bool start_dry = dry(f.up);
+        for (int ring = 1; ring <= 80; ++ring) {
+            const double angle = 0.25 * deg * ring;
+            for (int k = 0; k < 32; ++k) {
+                const double a = 2.0 * pi * k / 32.0;
+                const dvec3 dir = f.east * dmath::cos(a) + f.north * dmath::sin(a);
+                const auto at = [&](double t) {
+                    return unit(f.up * dmath::cos(t) + dir * dmath::sin(t));
+                };
+                if (dry(at(angle)) == start_dry) {
+                    continue;
+                }
+                double lo = angle - 0.25 * deg;  // dry(at(lo)) == start_dry: the shore is between lo and hi
+                double hi = angle;
+                for (int b = 0; b < 24; ++b) {
+                    const double mid = 0.5 * (lo + hi);
+                    (dry(at(mid)) == start_dry ? lo : hi) = mid;
+                }
+                const double inland = 50.0 / home_->radius;
+                const double shore = 0.5 * (lo + hi);
+                const dvec3 land = at(start_dry ? shore - inland : shore + inland);
+                const dvec3 sea = at(start_dry ? shore + inland : shore - inland);
+                return std::pair{land, sea};
+            }
+        }
+        return std::nullopt;
+    }
+
+    /// Dry ground with `kind` ("rain" or "snow") falling now under the clouds drawn (what the particles show), the
+    /// heaviest, in daylight if any is. Nullopt when none falls on land anywhere on the grid.
+    [[nodiscard]] std::optional<dvec3> weather_site(veach::World world, std::string_view kind, std::int64_t tick,
+                                                    bool lit_only) const {
+        const double s_a = universe_->system().scale.s_a;
+        double best = 0.0;
+        std::optional<dvec3> out;
+        for (int i = -21; i <= 21; ++i) {
+            for (int j = 0; j < 72; ++j) {
+                const dvec3 up = vs::local_frame(4.0 * i * deg, 5.0 * j * deg).up;
+                const vs::WeatherSample w = weather_->sample(home_->index, up * home_->radius, 2.0, tick);
+                const bool snow =
+                    w.precipitation_kind == vs::Precipitation::snow || w.precipitation_kind == vs::Precipitation::sleet;
+                const bool rain = w.precipitation_kind == vs::Precipitation::rain ||
+                                  w.precipitation_kind == vs::Precipitation::acid_rain;
+                const double least = kind == "snow" ? 0.1 : 0.5;
+                if (w.precipitation < least || (kind == "snow" ? !snow : !rain) || !dry(up)) {
+                    continue;
+                }
+                const dvec3 ground = up * ground_radius(up);
+                const vs::WeatherSample drawn =
+                    vs::weather_under_clouds(world, *weather_, home_->index, ground, 2.0, tick, s_a);
+                if (drawn.precipitation < least) {
+                    continue;
+                }
+                const bool lit = universe_->local_sun(home_->index, up, tick).elevation > 5.0 * deg;
+                if (lit_only && !lit) {
+                    continue;
+                }
+                const double score = drawn.precipitation * (lit ? 4.0 : 1.0);
+                if (score > best) {
+                    best = score;
+                    out = up;
+                }
+            }
+        }
+        return out;
+    }
+
+    /// The longitude on `lat` where the sun stands at `elevation` now, in the afternoon (setting) or, with `evening`
+    /// false, in the night's first half: the nearest of 720 meridians.
+    [[nodiscard]] double longitude_for_sun(double lat, double elevation, bool evening) const {
+        const std::int64_t tick = universe_->tick();
+        double best = 1e300;
+        double out = 0.0;
+        for (int i = 0; i < 720; ++i) {
+            const double lon = 0.5 * i * deg;
+            const vs::UniverseWorld::LocalSun sun =
+                universe_->local_sun(home_->index, vs::local_frame(lat, lon).up, tick);
+            const bool side = evening ? sun.local_solar_time > 12.0 : sun.local_solar_time > 18.0;
+            const double miss = std::abs(sun.elevation - elevation) + (side ? 0.0 : 1.0);
+            if (miss < best) {
+                best = miss;
+                out = lon;
+            }
+        }
+        return out;
+    }
+
+    /// Moves the universe clock forward until the solar time at `up` is `hours` (ADR 0047's skip, before the first
+    /// step: every rail, the weather and the sky are functions of the tick).
+    void skip_to_local_time(const dvec3& up, double hours) {
+        auto* clock = universe_entity_.is_valid() ? universe_entity_.try_get_mut<vs::UniverseClock>() : nullptr;
+        if (clock == nullptr) {
+            return;
+        }
+        const std::int64_t tick = universe_->tick();
+        constexpr std::int64_t hour = 3600 * vs::ticks_per_second;
+        const double now = universe_->local_sun(home_->index, up, tick).local_solar_time;
+        double rate = universe_->local_sun(home_->index, up, tick + hour).local_solar_time - now;
+        rate = rate <= 0.0 ? rate + 24.0 : rate;  // local hours per hour
+        double ahead = hours - now;
+        ahead = ahead < 0.0 ? ahead + 24.0 : ahead;
+        const auto skip = static_cast<std::int64_t>(std::nearbyint(ahead / rate * static_cast<double>(hour)));
+        clock->tick += skip;
+        universe_entity_.modified<vs::UniverseClock>();
+        veach::log::info("slice", "the clock skips {:.1f} h ahead to {:.1f} h local time", ahead / rate, hours);
+    }
+
+    /// Moves the site for the bookmarks (Slice::site, latitude, longitude, local_time); "auto" keeps choose_site's.
+    void place_site(veach::World world, const Slice& o) {
+        const std::string& what = o.site;
+        const bool timed = o.local_time >= 0.0 && o.local_time <= 24.0;
+        if (what == "auto" && !timed && !(o.sun_elevation >= -90.0 && o.sun_elevation <= 90.0)) {
+            return;
+        }
+        const std::int64_t tick = universe_->tick();
+        double lat = o.latitude * deg;
+        double lon = o.longitude * deg;
+        double canyon_size = 0.0;
+        if (what == "auto" || (what == "coast" && o.latitude == 0.0 && o.longitude == 0.0)) {
+            lat = dmath::asin(std::clamp(site_up_.y, -1.0, 1.0));
+            lon = dmath::atan2(-site_up_.z, site_up_.x);
+        } else if (what == "canyon") {
+            const auto planet = universe_->planet(home_->index);
+            const auto regions = planet ? planet->erosion_regions() : std::span<const vs::ErosionRegionInfo>{};
+            if (regions.empty()) {
+                veach::log::warn("slice", "site 'canyon': {} has no eroded region; the default site", home_->name);
+                return;
+            }
+            const auto canyon = std::ranges::find_if(
+                regions, [](const vs::ErosionRegionInfo& r) { return r.name.find("canyon") != std::string::npos; });
+            const vs::ErosionRegionInfo& r = canyon != regions.end() ? *canyon : regions.front();
+            lat = r.latitude_deg * deg;
+            lon = r.longitude_deg * deg;
+            canyon_size = r.size_m;
+        } else if (what == "aurora") {
+            // The pole in night: the one whose 70° circle has the lower sun at local midnight.
+            lat = 70.0 * deg;
+            const auto midnight = [&](double latitude) {
+                const double l0 =
+                    universe_->local_sun(home_->index, vs::local_frame(latitude, 0.0).up, tick).local_solar_time;
+                return universe_->local_sun(home_->index, vs::local_frame(latitude, -l0 * 15.0 * deg).up, tick)
+                    .elevation;
+            };
+            if (midnight(-lat) < midnight(lat)) {
+                lat = -lat;
+            }
+        }
+        const double local_time = timed ? o.local_time : (what == "aurora" ? 0.0 : -1.0);
+        if (what == "canyon") {
+            // A fixed place: the clock skips ahead to the local time asked (10:00 by default) instead.
+            skip_to_local_time(vs::local_frame(lat, lon).up, timed ? o.local_time : 10.0);
+        } else if (o.sun_elevation >= -90.0 && o.sun_elevation <= 90.0) {
+            lon = longitude_for_sun(lat, o.sun_elevation * deg, o.sun_elevation >= -6.0);
+        } else if (local_time >= 0.0) {
+            const double now = universe_->local_sun(home_->index, vs::local_frame(lat, lon).up, tick).local_solar_time;
+            lon += (local_time - now) * 15.0 * deg;
+        }
+        dvec3 up = vs::local_frame(lat, lon).up;
+        std::optional<dvec3> facing;
+        if (what == "rain" || what == "snow") {
+            // Now, or the first of the next 60 days (every 36 hours) when it does: the clock skips there.
+            constexpr std::int64_t later = 36 * 3600 * vs::ticks_per_second;
+            // In daylight if it falls in daylight on any of those days.
+            std::optional<dvec3> found;
+            int k = 0;
+            for (const bool lit_only : {true, false}) {
+                for (k = 0; k < 40 && !found; ++k) {
+                    found = weather_site(world, what, tick + k * later, lit_only);
+                }
+                if (found) {
+                    break;
+                }
+            }
+            if (!found) {
+                veach::log::warn("slice", "site '{}': none falls on land in the next 60 days; the default site", what);
+                return;
+            }
+            if (k > 1) {
+                if (auto* clock = universe_entity_.try_get_mut<vs::UniverseClock>()) {
+                    clock->tick += (k - 1) * later;
+                    universe_entity_.modified<vs::UniverseClock>();
+                    veach::log::info("slice", "the clock skips {} hours ahead, to where {} falls", (k - 1) * 36, what);
+                }
+            }
+            up = *found;
+        } else if (what == "canyon") {
+            const auto rim = rim_near(up, canyon_size);
+            up = rim.first;
+            facing = rim.second;
+        } else if (what == "coast") {
+            const auto shore = coast_near(up);
+            if (!shore) {
+                veach::log::warn("slice", "site 'coast': no shore within 20 degrees; the default site");
+                return;
+            }
+            up = shore->first;
+            facing = shore->second;
+        }
+        if (!facing) {
+            up = flattest_near(up * home_->radius, what == "canyon" ? 60.0 : 40.0);
+        }
+        if (!dry(up)) {
+            // At sea: the nearest land instead, 50 m inland.
+            if (const auto land = coast_near(up)) {
+                up = land->first;
+            }
+        }
+        const vs::LocalFrame f = frame_at(up);
+        site_up_ = up;
+        site_east_ = f.east;
+        if (facing) {
+            const dvec3 toward = *facing - up * math::dot(*facing, up);
+            if (length(toward) > 1e-9) {
+                site_east_ = unit(toward);  // the craft faces the sea
+            }
+        }
+        site_ = up * ground_radius(up);
+        site_slope_ = slope_at(f);
+        const vs::UniverseWorld::LocalSun sun = universe_->local_sun(home_->index, up, tick);
+        veach::log::info("slice", "site '{}': {:.3f}° {:.3f}°, local solar time {}, sun {:.1f}° up", what,
+                         sun.latitude / deg, sun.longitude / deg, clock_text(sun.local_solar_time),
+                         sun.elevation / deg);
+    }
+
+    // ---- Time warp (ADR 0047, ADR 0125) -----------------------------------------------------------------------
+
+    /// The warp keys move the request a rung; the limit follows what the player is doing (at rest, on foot or in a
+    /// bound orbit above the air the world may warp; flying keeps real time); a craft coasting in orbit rides its
+    /// two-body ellipse for the extra ticks, so it keeps pace with the rails.
+    void time_warp(const Controls& c) {
+        const bool up = c.warp_up && !last_warp_up_;
+        const bool down = c.warp_down && !last_warp_down_;
+        last_warp_up_ = c.warp_up;
+        last_warp_down_ = c.warp_down;
+        const vs::TimeWarp* now = universe_entity_.is_valid() ? universe_entity_.try_get<vs::TimeWarp>() : nullptr;
+        if (now == nullptr) {
+            return;
+        }
+        vs::TimeWarp warp = *now;
+        if (up) {
+            warp.requested = vs::warp_step(warp.requested, 1, warp_top);
+        }
+        if (down) {
+            warp.requested = vs::warp_step(warp.requested, -1, warp_top);
+        }
+        const bool coasting = !on_foot_ && craft_scene_ == vs::FlightScene::free_flight &&
+                              craft_frame_ == vs::FlightFrame::inertial && fixed(c.engine) <= 0.5 && !c.orbit;
+        std::int64_t limit = warp_top;
+        std::string why;
+        const bool resting = craft_scene_ == vs::FlightScene::surface && fixed(c.engine) <= 0.5 &&
+                             length(craft_body().v) < 2.0 &&
+                             length(craft_body().r) - craft_ground_ - craft_half.y < 2.0;
+        if (on_foot_ || landed_ || resting) {
+            // At rest: the pilot walks in real time while the world runs fast (a gusty wind may rock the craft).
+        } else if (coasting) {
+            const Kin k = craft_kin();
+            const vs::Conic orbit = vs::conic_of({.position = k.r, .velocity = k.v}, home_->gm);
+            if (!orbit.bound()) {
+                limit = 1;
+                why = "escaping";
+            } else if (orbit.periapsis - home_->radius < bands_.inertial_above) {
+                limit = 1;
+                why = "orbit dips into the air";
+            }
+        } else {
+            limit = 1;
+            why = fixed(c.engine) > 0.5 || c.orbit ? "flying" : "not at rest";
+        }
+        warp.limit = limit;
+        warp.limited_by = warp.requested > limit ? why : "";
+        if (now->requested != warp.requested || now->limit != warp.limit || now->limited_by != warp.limited_by) {
+            universe_entity_.set(warp);
+        }
+        const std::int64_t rate = vs::warp_rate(warp);
+        if (rate > 1 && coasting) {
+            rails(static_cast<double>(rate - 1) * dt);
+        }
+    }
+
+    /// Moves the coasting craft `seconds` along its two-body ellipse about home (the physics step adds the last
+    /// 1/60 s).
+    void rails(double seconds) {
+        const ph::BodyMotion m = physics_->motion(craft_);
+        const auto next = vs::propagate_two_body({.position = m.position, .velocity = m.velocity}, home_->gm, seconds);
+        if (!next) {
+            return;
+        }
+        if (auto moved = physics_->transfer(
+                craft_, flight_, {.position = next->position, .velocity = next->velocity, .rotation = m.rotation},
+                {.recenter = true});
+            !moved) {
+            veach::log::error("slice", moved.error());
+        }
+    }
+
     // ---- Tick-boundary moves ---------------------------------------------------------------------------------
 
     void boundary() {
@@ -525,12 +963,35 @@ private:
         walker_ = *id;
         on_foot_ = true;
         exit_point_ = feet;
+        if (const vs::Boardable* b = craft_entity_.try_get<vs::Boardable>()) {
+            craft_entity_.set(vs::Boardable{.reach = b->reach, .occupied = false});
+        }
         pilot_entity_.child_of(fixed_);
         if (pilot_mesh_.is_valid()) {
             pilot_entity_.set(veach::RuntimeMeshInstance{pilot_mesh_});
         }
         veach::log::info("slice", "the pilot gets out {:.1f} m right of the craft", exit_offset);
         static_cast<void>(world);
+    }
+
+    /// The pilot stands within the craft's Boardable reach.
+    [[nodiscard]] bool within_reach() const {
+        if (!on_foot_ || craft_scene_ != vs::FlightScene::surface) {
+            return false;
+        }
+        const vs::Boardable* b = craft_entity_.try_get<vs::Boardable>();
+        const double reach = b != nullptr ? b->reach : vs::Boardable{}.reach;
+        return length(walker_body().r - craft_body().r) <= reach;
+    }
+
+    /// Back into the craft: the character goes, the controls and the camera return to the craft.
+    void get_in() {
+        physics_->remove_character(walker_);
+        walker_ = {};
+        on_foot_ = false;
+        pilot_entity_.remove<veach::RuntimeMeshInstance>();
+        craft_entity_.set(vs::Boardable{.reach = craft_entity_.get<vs::Boardable>().reach, .occupied = true});
+        veach::log::info("slice", "the pilot gets back into the craft");
     }
 
     [[nodiscard]] Kin walker_body() const {
@@ -540,8 +1001,11 @@ private:
 
     void dig(veach::World world) {
         const Kin k = walker_body();
-        const double depth = 0.5 + 0.8 * static_cast<double>(digs_ % dig_count);
-        if (digs_ == 0) {
+        if (digs_ > 0 && length(k.r + walker_heading_.forward * dig_ahead - dig_center_) > hole_reach) {
+            hole_digs_ = 0;  // walked away from the last hole: a new one here
+        }
+        const double depth = 0.5 + 0.8 * static_cast<double>(hole_digs_ % dig_count);
+        if (hole_digs_ == 0) {
             dig_center_ = k.r + walker_heading_.forward * dig_ahead;
             dig_ground_ = ground_radius(dig_center_);
         }
@@ -560,6 +1024,7 @@ private:
             return;
         }
         ++digs_;
+        ++hole_digs_;
         veach::log::info("slice",
                          "dig {}: {:.1f} m sphere {:.1f} m under the ground, {} LOD0 chunks changed, edits hash "
                          "{:016x}",
@@ -581,6 +1046,10 @@ private:
     // ---- Flight ----------------------------------------------------------------------------------------------
 
     void fly() {
+        if (const vs::FlightAssist* assist = craft_entity_.try_get<vs::FlightAssist>()) {
+            params_ = assist->params();
+            governor_ = assist->governor();
+        }
         const vs::Orientation o = orientation();
         const Kin kb = craft_body();
         const double altitude = length(kb.r) - home_->radius;
@@ -591,13 +1060,16 @@ private:
                                     .right = on_foot_ ? 0.0 : fixed(controls_.right),
                                     .forward = on_foot_ ? 0.0 : fixed(controls_.forward),
                                     .yaw = 0.0,
-                                    .engine = on_foot_ ? 0.0 : fixed(controls_.engine)};
+                                    .engine = on_foot_ ? 0.0 : fixed(controls_.engine),
+                                    .boost = !on_foot_ && controls_.boost ? 1.0 : 0.0,
+                                    .orbit = !on_foot_ && controls_.orbit ? 1.0 : 0.0};
         const vs::FlightState state{.position = kb.r,
                                     .velocity = kb.v,
                                     .heading = heading_,
                                     .altitude = altitude,
                                     .height = height,
-                                    .gravity = vs::gravity(*home_, kb.r)};
+                                    .gravity = vs::gravity(*home_, kb.r),
+                                    .spin = omega_b()};
         command_ = vs::fly(governor_, params_, fc, state, top_);
         // The air's drag against the canonical wind (ADR 0059; VCH-154): a force on the craft, not part of the
         // assist's command, so gusts buffet it and a steady wind drifts it by what the assist leaves.
@@ -654,7 +1126,11 @@ private:
                 .yaw = axis(3),
                 .engine = axis(4),
                 .exit = veach::action_down(world, exit_action.name),
-                .dig = veach::action_down(world, dig_action.name)};
+                .dig = veach::action_down(world, dig_action.name),
+                .boost = veach::action_down(world, boost_action.name),
+                .orbit = veach::action_down(world, orbit_action.name),
+                .warp_up = veach::action_down(world, warp_up_action.name),
+                .warp_down = veach::action_down(world, warp_down_action.name)};
     }
 
     // ---- Output ----------------------------------------------------------------------------------------------
@@ -692,8 +1168,12 @@ private:
             up_hint = y;
         } else {
             const dvec3 up = unit(subject.r);
+            // The player turns the camera around the subject (look_yaw_, look_pitch_; display only).
+            if (look_yaw_ != 0.0) {
+                h.forward = unit(h.forward * dmath::cos(look_yaw_) + h.right() * dmath::sin(look_yaw_));
+            }
             eye = subject.r - h.forward * (on_foot_ ? 5.0 : 28.0) + up * (on_foot_ ? 3.0 : 8.0);
-            if (on_foot_ && digs_ > 0) {
+            if (on_foot_ && digs_ > 0 && length(subject.r - dig_center_) < hole_reach + dig_ahead) {
                 // Over the hole, from where the pilot dug it: anchored at the undug ground, so the camera never
                 // follows the pilot underground.
                 const dvec3 n = unit(dig_center_);
@@ -709,6 +1189,29 @@ private:
                 look = subject.r + (h.forward * dmath::cos(pitch) - up * dmath::sin(pitch)) * 100.0;
             }
             up_hint = up;
+            if (look_pitch_ != 0.0) {
+                // Raise the view about the camera's right: a positive pitch looks up.
+                const dvec3 v = look - eye;
+                const dvec3 k = unit(math::cross(v, up));
+                const double c = dmath::cos(look_pitch_), sn = dmath::sin(look_pitch_);
+                look = eye + v * c + math::cross(k, v) * sn + k * (math::dot(k, v) * (1.0 - c));
+            }
+            // Never inside the ground: a hill behind the subject pulls the camera in along its line to the subject (a
+            // spring arm), then lifts it to 1.5 m over the ground if it is still under it.
+            {
+                const dvec3 from = subject.r + up * 1.5;
+                const dvec3 to = eye;
+                for (int i = 1; i <= 8; ++i) {
+                    const dvec3 p = from + (to - from) * (i / 8.0);
+                    if (length(p) < ground_radius(p) + 1.5) {
+                        eye = from + (to - from) * ((i - 1) / 8.0);
+                        break;
+                    }
+                }
+                if (const double g = ground_radius(eye); length(eye) < g + 1.5) {
+                    eye = unit(eye) * (g + 1.5);
+                }
+            }
             if (holding_) {
                 // A popping hold (VEACH_SLICE_HOLD): the camera stays where the hold began, in the body-fixed frame;
                 // terrain streams around where the chase camera would be, so its LOD keeps changing in view.
@@ -747,6 +1250,31 @@ private:
         static_cast<void>(world);
     }
 
+    /// The camera keys and the mouse (display only: read outside the simulation, never hashed).
+    void look(veach::World world) {
+        if (!look_started_) {
+            look_pitch_ = options_.camera_pitch * deg;
+            look_started_ = true;
+        }
+        const double rate = 1.5 * dt;  // rad per step with a key held
+        const auto down = [&](const ButtonAction& a) {
+            return veach::action_down(world, a.name) ? 1.0 : 0.0;
+        };
+        look_yaw_ += (down(look_right_action) - down(look_left_action)) * rate;
+        look_pitch_ += (down(look_up_action) - down(look_down_action)) * rate;
+        look_yaw_ += static_cast<double>(veach::axis_value(world, "slice_look_x"));
+        look_pitch_ += static_cast<double>(veach::axis_value(world, "slice_look_y"));
+        if (veach::action_down(world, look_reset_action.name)) {
+            look_yaw_ = 0.0;
+            look_pitch_ = 0.0;
+        }
+        look_yaw_ = std::remainder(look_yaw_, 2.0 * pi);
+        look_pitch_ = std::clamp(look_pitch_, -60.0 * deg, 75.0 * deg);
+    }
+
+    double look_yaw_ = 0.0, look_pitch_ = 0.0;
+    bool look_started_ = false;
+
     /// How open the camera's surroundings are to the sky, for the renderer's occluded aerial perspective (ADR 0082
     /// rule 5): hemisphere rays against the surface scene's static colliders (terrain with the dug hole), smoothed
     /// over a few frames. Display only: never hashed.
@@ -760,6 +1288,146 @@ private:
         sky_.reach += (open.reach - sky_.reach) * alpha;
         return sky_;
     }
+
+    // ---- The on-screen readout (ScreenText; display only) -----------------------------------------------------
+
+    [[nodiscard]] static std::string distance_text(double m) {
+        const double a = std::abs(m);
+        return a >= 100'000.0  ? std::format("{:.0f} km", m / 1000.0)
+               : a >= 10'000.0 ? std::format("{:.1f} km", m / 1000.0)
+               : a >= 1000.0   ? std::format("{:.2f} km", m / 1000.0)
+                               : std::format("{:.0f} m", m);
+    }
+    [[nodiscard]] static std::string speed_text(double v) {
+        return std::abs(v) >= 1000.0 ? std::format("{:.2f} km/s", v / 1000.0) : std::format("{:.0f} m/s", v);
+    }
+
+    /// The readout's lines: where and how fast, the orbit, the clock and the warp, the weather, the scale and the
+    /// frame time.
+    [[nodiscard]] std::string hud_text(const SliceReadout& r) const {
+        std::string t;
+        t += std::format("ALT   {} above sea   {} above ground\n", distance_text(r.sea_altitude),
+                         distance_text(std::max(r.height, 0.0)));
+        const bool high = r.altitude > 0.5 * r.top || r.frame == "inertial";
+        t += high ? std::format("SPEED {} over the ground   {} orbital (circular {})\n", speed_text(r.speed),
+                                speed_text(r.orbital_speed), speed_text(r.circular_speed))
+                  : std::format("SPEED {} over the ground   {} up\n", speed_text(r.speed),
+                                speed_text(std::abs(r.v_up) < 0.5 ? 0.0 : r.v_up));
+        if (high) {
+            const std::string periapsis = r.periapsis < 0.0     ? std::string("under the ground")
+                                          : r.periapsis < r.top ? distance_text(r.periapsis) + " (in the air)"
+                                                                : distance_text(r.periapsis);
+            t += r.apoapsis >= 0.0
+                     ? std::format("ORBIT apoapsis {}   periapsis {}\n", distance_text(r.apoapsis), periapsis)
+                     : std::string("ORBIT escaping\n");
+        }
+        std::string mode = r.mode;
+        std::ranges::replace(mode, '_', ' ');
+        t += std::format("MODE  {}{}\n", mode, r.boost ? "   BOOST" : "");
+        t += std::format("TIME  {} local   sun {:.0f}°   {}\n", clock_text(r.local_solar_time), r.sun_elevation,
+                         warp_text(r));
+        if (r.weather == "vacuum") {
+            t += "WEATHER none: no air\n";
+        } else if (r.altitude > r.top) {
+            t += "WEATHER none: above the air\n";
+        } else {
+            t += std::format("WEATHER {}   {:.0f} °C   wind {:.0f} m/s from {:.0f}°{}\n", r.weather, r.temperature,
+                             r.wind, r.wind_heading,
+                             r.precipitation >= 0.05 ? std::format("   {:.1f} mm/h", r.precipitation) : "");
+        }
+        t += std::format("SCALE s = {}   {:.0f} fps   {:.1f} ms (gpu {:.1f} ms)", r.scale,
+                         frame_ms_ > 0.0 ? 1000.0 / frame_ms_ : 0.0, frame_ms_, gpu_ms_);
+        return t;
+    }
+
+    [[nodiscard]] static std::string warp_text(const SliceReadout& r) {
+        if (r.warp_requested <= 1) {
+            return "time x1";
+        }
+        if (r.warp >= r.warp_requested) {
+            return std::format("time x{}", r.warp);
+        }
+        return std::format("time x{} (x{} held: {})", r.warp, r.warp_requested, r.warp_limited_by);
+    }
+
+    /// What to do next, from the state: one line under the controls hint.
+    [[nodiscard]] std::string hud_hint(const SliceReadout& r) const {
+        if (on_foot_) {
+            return within_reach() ? "Next to the craft: X to get in." : "On foot: W/S walk, Q/E turn, G dig.";
+        }
+        if (r.landed) {
+            return "Landed: hold Space and R to take off, X to get out, Up arrow to speed up time.";
+        }
+        if (r.mode == "orbit") {
+            return "Orbit drive: release O and Space to coast in this orbit.";
+        }
+        if (r.altitude > r.top && r.frame == "inertial" && !r.engine) {
+            return r.apoapsis >= 0.0 && r.periapsis > bands_.inertial_above
+                       ? "In orbit: Up arrow speeds up time; hold Space and F to go down."
+                       : "Above the air: hold O to fly a circular orbit.";
+        }
+        if (r.altitude > r.top) {
+            return "Above the air: hold O to fly a circular orbit, or keep climbing.";
+        }
+        if (!r.engine) {
+            return "Engine off: hold Space to fly.";
+        }
+        return r.height < 300.0 ? "Hold F to land (the assist brakes), release Space on the ground."
+                                : "Hold R and Left Shift to climb to orbit; F to go down.";
+    }
+
+    static constexpr const char* controls_hint =
+        "F1 all controls   Space engine   R/F up/down   W/S/A/D move   Q/E turn   Shift boost\n"
+        "O orbit   Up/Down time   X out/in   mouse or I/J/K/L look   Esc quit";
+
+    static constexpr const char* controls_list =
+        "CONTROLS                       KEYBOARD        GAMEPAD\n"
+        "Engine on (hold)               Space           right trigger\n"
+        "Up / down                      R / F           right stick up / down\n"
+        "Forward / back (walk on foot)  W / S           left stick up / down\n"
+        "Slide left / right             A / D           left stick left / right\n"
+        "Turn left / right              Q / E           right stick left / right\n"
+        "Boost (hold)                   Left Shift      left shoulder\n"
+        "Orbit drive (hold, above air)  O               north button (Y / triangle)\n"
+        "Get out / back in              X               south button (A / cross)\n"
+        "Dig (on foot)                  G               west button (X / square)\n"
+        "Time faster / slower           Up / Down       d-pad up / down\n"
+        "Look around (C: reset)         mouse, I/J/K/L  right stick click resets\n"
+        "This list                      F1              view (back)\n"
+        "Readout on / off               F2\n"
+        "Quit                           Esc";
+
+    /// The readout, the hint and (F1) the controls list as ScreenText entities. The keys are read here, outside the
+    /// fixed step: what is shown never feeds the simulation.
+    void hud(veach::World world, const SliceReadout& r) {
+        const bool help = veach::action_down(world, help_action.name);
+        const bool toggle = veach::action_down(world, hud_action.name);
+        if (help && !last_help_) {
+            show_help_ = !show_help_;
+        }
+        if (toggle && !last_hud_) {
+            show_hud_ = !show_hud_;
+        }
+        last_help_ = help;
+        last_hud_ = toggle;
+        if (!hud_.is_valid()) {
+            hud_ = world.entity("hud");
+            hud_hint_ = world.entity("hud_hint");
+            hud_help_ = world.entity("hud_help");
+        }
+        hud_.set(veach::ScreenText{.text = hud_text(r), .anchor = veach::TextAnchor::top_left, .visible = show_hud_});
+        hud_hint_.set(veach::ScreenText{.text = std::string(controls_hint) + "\n" + hud_hint(r),
+                                        .anchor = veach::TextAnchor::bottom_left,
+                                        .visible = show_hud_ && !show_help_});
+        hud_help_.set(veach::ScreenText{.text = controls_list,
+                                        .anchor = veach::TextAnchor::center,
+                                        .offset = {0.0f, 0.0f},
+                                        .background = 0.75f,
+                                        .visible = show_help_});
+    }
+
+    veach::Entity hud_, hud_hint_, hud_help_;
+    bool show_hud_ = true, show_help_ = false, last_help_ = false, last_hud_ = false;
 
     // ---- Effects: the engine's particle components, composed (ADR 0113, 0119) ----------------------------------
     // The exhaust follows the thrust, the streaks of speed grow with the dynamic pressure, the weather falls around
@@ -1240,6 +1908,26 @@ private:
         return unit(star.position - planet.position);
     }
 
+    /// The weather at the subject for the readout (display only: never hashed).
+    struct WeatherReadout {
+        std::string weather;
+        double temperature = 0.0, precipitation = 0.0, wind_heading = 0.0;
+    } conditions_;
+
+    void sample_weather() {
+        const Kin k = on_foot_ ? walker_body() : craft_body();
+        const double height = std::max(length(k.r) - ground_radius(k.r), 0.0);
+        const vs::WeatherSample w = weather_->sample(home_->index, k.r, std::max(height, 2.0), universe_->tick());
+        conditions_.weather = w.atmosphere ? std::string(vs::condition(w)) : "vacuum";
+        conditions_.temperature = w.temperature_c;
+        conditions_.precipitation = w.precipitation;
+        // Where the wind comes from, clockwise from north.
+        const vs::LocalFrame f = frame_at(unit(k.r));
+        const dvec3 from = -w.wind_mean;
+        const double heading = dmath::atan2(math::dot(from, f.east), math::dot(from, f.north)) / deg;
+        conditions_.wind_heading = heading < 0.0 ? heading + 360.0 : heading;
+    }
+
     [[nodiscard]] std::string mode() const {
         if (on_foot_) {
             return "on_foot";
@@ -1249,6 +1937,9 @@ private:
         }
         if (!command_.engine) {
             return "coasting";
+        }
+        if (command_.orbit) {
+            return "orbit";
         }
         return command_.cruise ? "cruise" : "assisted";
     }
@@ -1290,6 +1981,24 @@ private:
         r.sun_elevation = sun.elevation / deg;
         r.wind = length(air_.wind);
         r.air_density = air_.density;
+        r.sea_altitude = length(k.r) - (sea_radius_ ? *sea_radius_ : home_->radius) - lift;
+        // The orbit: inertial velocity in the body's axes (the planet's non-rotating frame at this tick).
+        const dvec3 v_inertial = k.v + math::cross(omega_b(), k.r);
+        r.orbital_speed = length(v_inertial);
+        r.circular_speed = std::sqrt(home_->gm / length(k.r));
+        const vs::Conic orbit = vs::conic_of({.position = k.r, .velocity = v_inertial}, home_->gm);
+        r.periapsis = orbit.periapsis - home_->radius;
+        r.apoapsis = orbit.bound() ? orbit.apoapsis - home_->radius : -1.0;
+        r.boost = command_.boost;
+        if (const vs::TimeWarp* w = universe_entity_.is_valid() ? universe_entity_.try_get<vs::TimeWarp>() : nullptr) {
+            r.warp = w->rate;
+            r.warp_requested = w->requested;
+            r.warp_limited_by = w->limited_by;
+        }
+        r.weather = conditions_.weather;
+        r.temperature = conditions_.temperature;
+        r.precipitation = conditions_.precipitation;
+        r.wind_heading = conditions_.wind_heading;
         if (on_foot_) {
             r.walked = length(k.r - exit_point_);
             r.depth = digs_ > 0 ? dig_ground_ - length(k.r) : ground - length(k.r);
@@ -1479,7 +2188,12 @@ private:
     vs::FlightCommand command_;
     vs::WeatherModel::Air air_;  ///< the air at the craft this step (canonical weather)
     Controls controls_;
-    bool last_exit_ = false, last_dig_ = false;
+    bool last_exit_ = false, last_dig_ = false, last_warp_up_ = false, last_warp_down_ = false;
+    Slice options_;
+    veach::Entity universe_entity_;
+    std::optional<double> sea_radius_;                  ///< the sea's still level from the center, if home has a sea
+    std::shared_ptr<const veach::water::Ocean> ocean_;  ///< home's ocean (its mask says where the sea is)
+    std::uint32_t hole_digs_ = 0;                       ///< brush ops in the current hole
     bool landed_ = false;
     std::int64_t landed_since_ = -1;
     std::uint64_t landing_hash_ = 0;
@@ -1564,6 +2278,14 @@ SliceModule::SliceModule(veach::World& world) {
     world.component<Slice>()
         .member(&Slice::orbit_altitude, "orbit_altitude")
         .member(&Slice::autopilot, "autopilot")
+        .member(&Slice::start, "start")
+        .member(&Slice::site, "site")
+        .member(&Slice::latitude, "latitude")
+        .member(&Slice::longitude, "longitude")
+        .member(&Slice::local_time, "local_time")
+        .member(&Slice::hud, "hud")
+        .member(&Slice::sun_elevation, "sun_elevation")
+        .member(&Slice::camera_pitch, "camera_pitch")
         .add<veach::Scriptable>();
     world.component<SliceReadout>()
         .member(&SliceReadout::tick, "tick")
@@ -1588,6 +2310,19 @@ SliceModule::SliceModule(veach::World& world) {
         .member(&SliceReadout::sun_elevation, "sun_elevation")
         .member(&SliceReadout::wind, "wind")
         .member(&SliceReadout::air_density, "air_density")
+        .member(&SliceReadout::sea_altitude, "sea_altitude")
+        .member(&SliceReadout::orbital_speed, "orbital_speed")
+        .member(&SliceReadout::circular_speed, "circular_speed")
+        .member(&SliceReadout::periapsis, "periapsis")
+        .member(&SliceReadout::apoapsis, "apoapsis")
+        .member(&SliceReadout::warp, "warp")
+        .member(&SliceReadout::warp_requested, "warp_requested")
+        .member(&SliceReadout::warp_limited_by, "warp_limited_by")
+        .member(&SliceReadout::boost, "boost")
+        .member(&SliceReadout::weather, "weather")
+        .member(&SliceReadout::temperature, "temperature")
+        .member(&SliceReadout::precipitation, "precipitation")
+        .member(&SliceReadout::wind_heading, "wind_heading")
         .member(&SliceReadout::engine, "engine")
         .member(&SliceReadout::landed, "landed")
         .member(&SliceReadout::walked, "walked")
@@ -1603,8 +2338,14 @@ SliceModule::SliceModule(veach::World& world) {
         veach::bind_axis(world, a.name,
                          {.source = a.axis, .negative = a.negative, .positive = a.positive, .dead_zone = a.dead_zone});
     }
-    veach::bind_action(world, exit_action.name, exit_action.pad, exit_action.key);
-    veach::bind_action(world, dig_action.name, dig_action.pad, dig_action.key);
+    for (const ButtonAction& b : {exit_action, dig_action, boost_action, orbit_action, warp_up_action, warp_down_action,
+                                  help_action, hud_action, quit_action, look_left_action, look_right_action,
+                                  look_up_action, look_down_action, look_reset_action}) {
+        veach::bind_action(world, b.name, b.key, b.pad);
+    }
+    // The mouse turns the camera too (radians per window point; up looks up).
+    veach::bind_axis(world, "slice_look_x", {.source = veach::Axis::mouse_x, .sensitivity = 0.004f});
+    veach::bind_axis(world, "slice_look_y", {.source = veach::Axis::mouse_y, .sensitivity = 0.004f});
 
     // The scene renderer (real-time and photo mode) with the standard and terrain materials: terrain chunks and the
     // craft are runtime meshes.
@@ -1642,7 +2383,11 @@ SliceModule::SliceModule(veach::World& world) {
         game->publish(w, w.lookup("slice"));
     });
     world.system("SliceFrameTime").kind<veach::phase::Render>().run([game](veach::Iter& it) {
-        game->time_frame(it.world());
+        veach::World w = it.world();
+        game->time_frame(w);
+        if (veach::action_down(w, quit_action.name)) {
+            w.quit();
+        }
     });
 }
 

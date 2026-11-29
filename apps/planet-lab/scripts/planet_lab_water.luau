@@ -1,7 +1,9 @@
 --!strict
--- The water spike (docs/specs/water/spec.md, VCH-155): the planet lab's planet at s = 0.1 with its sea level raised
--- (biomes/seas.planet.json), the canonical waves under a 10 m/s stub wind, the camera a few meters over the sea near
--- a coast in the late afternoon. Change WindStub on the universe entity to see the sea follow the wind.
+-- The sea (docs/specs/water/spec.md, docs/specs/visual-ocean/spec.md, VCH-155): the slice's planet at s = 0.1 with the
+-- built-in temperate type's seas, the camera 20 m over the water off a sandy beach before noon: surf on the shallows,
+-- swash running up the sand and back, wet sand, the sun's glitter. The wind is held at 10 m/s by WindStub; remove it
+-- to let the weather's wind drive the sea. Other views (docs/research/spikes/visual-ocean/README.md): pitch -1 at
+-- altitude 2 for the beach at eye height, altitude 200 at latitude -34.087, or altitude 2000000 to see the planet.
 local veach = require("@veach")
 local c = veach.components
 
@@ -13,5 +15,5 @@ universe:set(c.Universe, {
 	scale = 0.1,
 	start_tick = 0,
 })
-veach.spawn("lab"):set(c.PlanetLab, { planet_type = "lab:seas", hour = 16 })
-veach.spawn("camera"):set(c.PlanetCamera, { latitude = -24.19, longitude = -34.1, altitude = 6, heading = 90, pitch = -6 })
+veach.spawn("lab"):set(c.PlanetLab, { hour = 11 })
+veach.spawn("camera"):set(c.PlanetCamera, { latitude = -34.081, longitude = 43.8, altitude = 20, heading = 0, pitch = -5 })

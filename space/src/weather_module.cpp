@@ -480,6 +480,18 @@ Result<json> weather_systems(World& world, Weather& weather, const json& args) {
 
 }  // namespace
 
+math::dvec3 WeatherWind::wind_at(const math::dvec3& body_fixed, std::int64_t tick) const {
+    std::shared_ptr<const WeatherTick> w;
+    {
+        const std::lock_guard lock(mutex_);
+        if (!last_ || last_->tick != tick) {
+            last_ = std::make_shared<const WeatherTick>(model_->at(tick));
+        }
+        w = last_;
+    }
+    return model_->sample(*w, body_fixed, 10.0).wind_10m;
+}
+
 WeatherModule::WeatherModule(World& world) {
     world.module<WeatherModule>();
     Services& registry = services(world);
@@ -539,6 +551,23 @@ WeatherModule::WeatherModule(World& world) {
             }
         }
     }
+    // Home's sea follows the weather's wind (VCH-155), unless a WindStub on the universe holds it steady (labs, tests).
+    world.system<const Universe>("WeatherWindsTheSea").kind<phase::Input>().each([state](Entity e, const Universe&) {
+        World w = e.world();
+        auto* universe = services(w).find<UniverseWorld>();
+        if (universe == nullptr || !universe->ready() || e.has<WindStub>()) {
+            return;
+        }
+        const std::uint32_t home = universe->home().index;
+        if (universe->ocean(home) == nullptr) {
+            return;
+        }
+        const auto model = state->model(home);
+        const auto* current = dynamic_cast<const WeatherWind*>(universe->wind(home).get());
+        if (model != nullptr && (current == nullptr || current->model() != model.get())) {
+            universe->set_wind(home, std::make_shared<WeatherWind>(model));
+        }
+    });
     // A new universe drops every model (they are keyed by it anyway); the observer also keeps the service alive.
     world.observer<const Universe>("WeatherUniverseSet").event(OnSet).each([state](Entity, const Universe&) {
         state->clear();

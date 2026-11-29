@@ -149,6 +149,16 @@ export type FrameSpin = {
 	rate: number,
 	phase: number,
 }
+export type OceanLook = {
+	foam: number,
+	foam_decay: number,
+	surf: number,
+	swash: number,
+	clarity: number,
+	sediment: number,
+	tint: vector,
+	shore: boolean,
+}
 export type PhotoMode = {
 	samples_per_frame: number,
 	max_bounces: number,
@@ -278,6 +288,7 @@ export type Veach = {
 		read DarkAdaptation: Component<DarkAdaptation>,
 		read DirectionalLight: Component<DirectionalLight>,
 		read FrameSpin: Component<FrameSpin>,
+		read OceanLook: Component<OceanLook>,
 		read PhotoMode: Component<PhotoMode>,
 		read PointLight: Component<PointLight>,
 		read ReferenceFrame: Component<ReferenceFrame>,

@@ -17,6 +17,7 @@
 #include <veach/space/backdrop.hpp>
 #include <veach/space/biome_module.hpp>
 #include <veach/space/clock.hpp>
+#include <veach/space/flight.hpp>
 #include <veach/space/gen/address.hpp>
 #include <veach/space/ocean.hpp>
 #include <veach/space/orrery.hpp>
@@ -800,6 +801,24 @@ UniverseModule::UniverseModule(World& world) {
         .member(&WindStub::speed, "speed")
         .member(&WindStub::heading, "heading")
         .add<Scriptable>();
+    // Flight's components (flight.hpp): what flies a craft reads them each step.
+    world.component<FlightAssist>()
+        .member(&FlightAssist::max_acceleration, "max_acceleration")
+        .member(&FlightAssist::boost_acceleration, "boost_acceleration")
+        .member(&FlightAssist::assist_tau, "assist_tau")
+        .member(&FlightAssist::yaw_rate, "yaw_rate")
+        .member(&FlightAssist::entry_braking, "entry_braking")
+        .member(&FlightAssist::drag_area, "drag_area")
+        .member(&FlightAssist::landing_braking, "landing_braking")
+        .member(&FlightAssist::touchdown_speed, "touchdown_speed")
+        .member(&FlightAssist::tau_near, "tau_near")
+        .member(&FlightAssist::tau_cruise, "tau_cruise")
+        .member(&FlightAssist::v_floor, "v_floor")
+        .add<Scriptable>();
+    world.component<Boardable>()
+        .member(&Boardable::reach, "reach")
+        .member(&Boardable::occupied, "occupied")
+        .add<Scriptable>();
     world.component<CelestialFrame>()
         .member(&CelestialFrame::body, "body")
         .member(&CelestialFrame::index, "index")
@@ -817,7 +836,9 @@ UniverseModule::UniverseModule(World& world) {
         build(w, e, *state, u);
     });
 
-    // The pose source (ADR 0085 decision 5): one tick per fixed step, every body frame written for the end of it.
+    // The pose source (ADR 0085 decision 5): one tick per fixed step, or the rails warp's rate with a TimeWarp
+    // (ADR 0047, ADR 0125: the game holds its warp's limit at 1 while its player's bodies need real time), every body
+    // frame written for the end of it.
     world.system<UniverseClock>("UniversePoses")
         .kind<phase::PostSimulation>()
         .with<Universe>()
@@ -825,11 +846,17 @@ UniverseModule::UniverseModule(World& world) {
             if (!state->ready()) {
                 return;
             }
-            if (clock.tick + 1 >= tick_limit) {
+            TimeWarp* warp = e.try_get_mut<TimeWarp>();
+            const std::int64_t rate = warp != nullptr ? warp_rate(*warp) : 1;
+            if (clock.tick + rate >= tick_limit) {
                 return;
             }
-            clock.tick += 1;  // physics runs one step per tick: no warp while the universe has physics in it
-            clock.rate = 1;
+            clock.tick += rate;
+            clock.rate = rate;
+            if (warp != nullptr && warp->rate != rate) {
+                warp->rate = rate;
+                e.modified<TimeWarp>();
+            }
             World w = e.world();
             write_poses(w, *state, clock.tick);
         });

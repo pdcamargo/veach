@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 
 namespace veach::space {
 
@@ -102,6 +103,63 @@ double solve_kepler(double mean_anomaly, double e) {
         big_e -= (big_e - e * dmath::sin(big_e) - m) / (1.0 - e * dmath::cos(big_e));
     }
     return mean_anomaly < 0.0 ? -big_e : big_e;
+}
+
+Conic conic_of(const Pose& state, double gm) {
+    Conic c;
+    const double r = std::sqrt(math::dot(state.position, state.position));
+    const double v2 = math::dot(state.velocity, state.velocity);
+    const double energy = 0.5 * v2 - gm / r;
+    const math::dvec3 h = math::cross(state.position, state.velocity);
+    const double h2 = math::dot(h, h);
+    const math::dvec3 ev = math::cross(state.velocity, h) / gm - state.position / r;
+    c.e = std::sqrt(math::dot(ev, ev));
+    const double p = h2 / gm;  // the semi-latus rectum
+    c.periapsis = p / (1.0 + c.e);
+    if (energy < 0.0) {
+        c.a = -gm / (2.0 * energy);
+        c.apoapsis = c.e < 1.0 ? p / (1.0 - c.e) : std::numeric_limits<double>::infinity();
+        c.period = 2.0 * pi * std::sqrt(c.a * c.a * c.a / gm);
+    } else {
+        c.a = energy > 0.0 ? -gm / (2.0 * energy) : 0.0;
+        c.apoapsis = std::numeric_limits<double>::infinity();
+    }
+    return c;
+}
+
+std::optional<Pose> propagate_two_body(const Pose& state, double gm, double seconds) {
+    const math::dvec3& r0 = state.position;
+    const math::dvec3& v0 = state.velocity;
+    const double r0n = std::sqrt(math::dot(r0, r0));
+    const double a = 1.0 / (2.0 / r0n - math::dot(v0, v0) / gm);
+    if (!(a > 0.0) || !(r0n > 0.0)) {
+        return std::nullopt;
+    }
+    const double sqrt_gm_a = std::sqrt(gm * a);
+    const double e_cos = 1.0 - r0n / a;                  // e cos E0
+    const double e_sin = math::dot(r0, v0) / sqrt_gm_a;  // e sin E0
+    const double e = std::sqrt(e_cos * e_cos + e_sin * e_sin);
+    if (e > 0.9999) {
+        return std::nullopt;
+    }
+    const double n = std::sqrt(gm / (a * a * a));
+    const double e0 = e > 0.0 ? dmath::atan2(e_sin, e_cos) : 0.0;
+    // The mean anomaly then, wrapped to [−π, π] (whole turns change nothing).
+    double m = e0 - e_sin + n * seconds;
+    m -= 2.0 * pi * std::floor((m + pi) / (2.0 * pi));
+    const double big_e = solve_kepler(m, e);
+    const double de = big_e - e0;
+    const double sin_de = dmath::sin(de);
+    const double cos_de = dmath::cos(de);
+    // The time on the orbit that de stands for (seconds modulo the period), then Lagrange's f and g.
+    const double t = (de + e_sin - e * dmath::sin(big_e)) / n;
+    const double f = 1.0 - a / r0n * (1.0 - cos_de);
+    const double g = t - (de - sin_de) / n;
+    const math::dvec3 r = r0 * f + v0 * g;
+    const double rn = std::sqrt(math::dot(r, r));
+    const double fdot = -sqrt_gm_a / (rn * r0n) * sin_de;
+    const double gdot = 1.0 - a / rn * (1.0 - cos_de);
+    return Pose{.position = r, .velocity = r0 * fdot + v0 * gdot};
 }
 
 void perifocal_axes(double i, double node, double arg_periapsis, math::dvec3& p, math::dvec3& q) {

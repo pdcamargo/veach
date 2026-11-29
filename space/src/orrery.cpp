@@ -37,6 +37,12 @@ OrreryModule::OrreryModule(World& world) {
         .member(&UniverseClock::tick, "tick")
         .member(&UniverseClock::rate, "rate")
         .add<Scriptable>();
+    world.component<TimeWarp>()
+        .member(&TimeWarp::requested, "requested")
+        .member(&TimeWarp::limit, "limit")
+        .member(&TimeWarp::limited_by, "limited_by")
+        .member(&TimeWarp::rate, "rate")
+        .add<Scriptable>();
     world.component<Orrery>().member(&Orrery::system, "system").member(&Orrery::scale, "scale").add<Scriptable>();
     world.component<CelestialBody>()
         .member(&CelestialBody::name, "name")

@@ -350,3 +350,65 @@ TEST_CASE("[sp04.sun] noon elevations at 60°N follow the tilt, identically at s
         CHECK(highest < -13.0);
     }
 }
+
+TEST_CASE("[slice.AC10] the time warp's ladder and rate") {
+    CHECK(vs::warp_step(1, 1) == 10);
+    CHECK(vs::warp_step(10, 1) == 100);
+    CHECK(vs::warp_step(1000, 1) == 10'000);
+    CHECK(vs::warp_step(10'000, 1) == 10'000);  // the ladder's top
+    CHECK(vs::warp_step(10'000, 1, vs::max_warp) == 100'000);
+    CHECK(vs::warp_step(100, -1) == 10);
+    CHECK(vs::warp_step(1, -1) == 1);
+    CHECK(vs::warp_step(250, -1) == 100);  // off the ladder: down to the rung below, up to the one above
+    CHECK(vs::warp_step(250, 1) == 1000);
+    CHECK(vs::warp_rate({.requested = 1000, .limit = vs::max_warp}) == 1000);
+    CHECK(vs::warp_rate({.requested = 1000, .limit = 1}) == 1);
+    CHECK(vs::warp_rate({.requested = 0, .limit = 5}) == 1);
+    CHECK(vs::warp_rate({.requested = 10'000'000, .limit = 10'000'000}) == vs::max_warp);
+}
+
+TEST_CASE("[slice.AC10] a coasting craft rides its two-body ellipse: periodic, energy kept, the same bits everywhere") {
+    constexpr double gm = 3.986e13;  // the slice's home at s = 0.1 is about this
+    constexpr double r0 = 7.0e5;
+    const double v_circular = std::sqrt(gm / r0);
+    // A circular orbit: a quarter of the period later it is 90° on.
+    const vs::Pose circular{.position = {r0, 0.0, 0.0}, .velocity = {0.0, 0.0, -v_circular}};
+    const vs::Conic c = vs::conic_of(circular, gm);
+    CHECK(c.bound());
+    CHECK(c.e < 1e-12);
+    CHECK(std::abs(c.periapsis - r0) < 1e-6);
+    const auto quarter = vs::propagate_two_body(circular, gm, 0.25 * c.period);
+    REQUIRE(quarter.has_value());
+    CHECK(std::abs(quarter->position.x) < 1e-6 * r0);
+    CHECK(std::abs(quarter->position.z + r0) < 1e-6 * r0);
+    // An ellipse: back where it started after a whole period, its energy and angular momentum kept on the way.
+    const vs::Pose start{.position = {r0, 1000.0, 0.0}, .velocity = {300.0, 50.0, -1.15 * v_circular}};
+    const vs::Conic e = vs::conic_of(start, gm);
+    REQUIRE(e.bound());
+    CHECK(e.e > 0.2);
+    const auto energy = [&](const vs::Pose& p) {
+        return 0.5 * veach::math::dot(p.velocity, p.velocity) -
+               gm / std::sqrt(veach::math::dot(p.position, p.position));
+    };
+    veach::test::dmath_vectors::Hash h;
+    for (int i = 1; i <= 64; ++i) {
+        const double t = e.period * i / 17.0;
+        const auto p = vs::propagate_two_body(start, gm, t);
+        REQUIRE(p.has_value());
+        CHECK(std::abs(energy(*p) - energy(start)) < 1e-9 * std::abs(energy(start)));
+        const veach::math::dvec3 h0 = veach::math::cross(start.position, start.velocity);
+        const veach::math::dvec3 h1 = veach::math::cross(p->position, p->velocity);
+        CHECK(veach::math::length(h1 - h0) < 1e-9 * veach::math::length(h0));
+        hash_pose(h, *p);
+    }
+    const auto full = vs::propagate_two_body(start, gm, e.period);
+    REQUIRE(full.has_value());
+    CHECK(veach::math::length(full->position - start.position) < 1e-6 * r0);
+    // Not bound: no rails.
+    CHECK_FALSE(
+        vs::propagate_two_body({.position = {r0, 0.0, 0.0}, .velocity = {0.0, 0.0, -2.0 * v_circular}}, gm, 10.0)
+            .has_value());
+    // Regenerate only on purpose: the macOS gate and Windows CI must both print it.
+    INFO(std::format("two-body 0x{:016x}", h.value));
+    CHECK(h.value == 0x4579147897d65dcaULL);
+}

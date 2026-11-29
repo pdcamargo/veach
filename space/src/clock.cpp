@@ -5,6 +5,26 @@
 
 namespace veach::space {
 
+std::int64_t warp_rate(const TimeWarp& warp) {
+    const std::int64_t r = warp.requested < warp.limit ? warp.requested : warp.limit;
+    return r < 1 ? 1 : (r > max_warp ? max_warp : r);
+}
+
+std::int64_t warp_step(std::int64_t requested, int direction, std::int64_t top) {
+    // The rung at or below `requested`, then one up or down.
+    std::int64_t rung = 1;
+    while (rung * 10 <= requested && rung * 10 <= max_warp) {
+        rung *= 10;
+    }
+    if (direction > 0) {
+        rung *= 10;
+    } else if (direction < 0) {
+        rung = rung < requested ? rung : rung / 10;
+    }
+    const std::int64_t hi = top < 1 ? 1 : (top > max_warp ? max_warp : top);
+    return rung < 1 ? 1 : (rung > hi ? hi : rung);
+}
+
 std::int64_t period_q_from_seconds(double seconds) {
     return std::llround(seconds * static_cast<double>(ticks_per_second * period_q_per_tick));
 }

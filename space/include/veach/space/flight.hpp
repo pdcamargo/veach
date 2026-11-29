@@ -74,6 +74,11 @@ struct FlightControls {
     double forward = 0.0;
     double yaw = 0.0;
     double engine = 0.0;
+    /// [0, 1]: above 0.5 the thrusters' authority becomes CraftParams::boost_acceleration (an afterburner).
+    double boost = 0.0;
+    /// [0, 1]: above 0.5 and above the atmosphere top, the cruise drive flies the craft at a circular orbit's speed
+    /// along its heading, engine or not (release it and the engine to coast in that orbit).
+    double orbit = 0.0;
 };
 
 struct CraftParams {
@@ -87,6 +92,40 @@ struct CraftParams {
     /// is a force the physics applies, not part of the assist's command: the assist closes on its target velocity
     /// against it like against any other push, so wind drifts and buffets a craft by what its authority leaves.
     double drag_area = 8.0;
+    /// m/s²: the thrusters' authority with the boost held. The same as max_acceleration (no boost) unless set.
+    double boost_acceleration = 40.0;
+    /// m/s²: near the ground the assist asks for no faster descent than √(2 a h) − a · assist_tau (the craft trails
+    /// its target by a τ, so it flies the curve itself), so a full stick down lands instead of striking at the
+    /// governor's floor speed. 0: off.
+    double landing_braking = 0.0;
+    /// m/s: the slowest descent the landing limit asks for at the ground.
+    double touchdown_speed = 2.0;
+};
+
+/// A craft's flight assist as a component (Scriptable; VCH-173's direction): the tunables of the governor and the
+/// craft, read by whatever flies it each step, so Luau and MCP can change them. Defaults: the slice's craft, with an
+/// afterburner and the landing limit on.
+struct FlightAssist {
+    double max_acceleration = 40.0;     ///< m/s², CraftParams
+    double boost_acceleration = 160.0;  ///< m/s² with the boost held (about 16 g)
+    double assist_tau = 0.5;            ///< s
+    double yaw_rate = 0.6;              ///< rad/s
+    double entry_braking = 20.0;        ///< m/s²
+    double drag_area = 8.0;             ///< m²
+    double landing_braking = 20.0;      ///< m/s² (0: off)
+    double touchdown_speed = 2.0;       ///< m/s
+    double tau_near = 5.0;              ///< s, Governor
+    double tau_cruise = 7.0;            ///< s
+    double v_floor = 100.0;             ///< m/s
+    [[nodiscard]] CraftParams params() const;
+    [[nodiscard]] Governor governor() const;
+};
+
+/// A vehicle a character can get into and out of (Scriptable): how close the character must stand, and whether
+/// someone is in it now (written by the game).
+struct Boardable {
+    double reach = 7.0;  ///< m from the vehicle's center
+    bool occupied = false;
 };
 
 struct FlightState {
@@ -96,6 +135,7 @@ struct FlightState {
     double altitude = 0.0;  ///< above the radius
     double height = 0.0;    ///< above the ground
     math::dvec3 gravity{0.0};
+    math::dvec3 spin{0.0};  ///< the body's angular velocity (body-fixed, rad/s): the orbit drive's frame correction
 };
 
 struct FlightCommand {
@@ -104,7 +144,14 @@ struct FlightCommand {
     math::dvec3 velocity{0.0};      ///< cruise: the surface-relative velocity to fly at
     math::dvec3 acceleration{0.0};  ///< assisted: thrust per unit mass, body-fixed (gravity comes from the hook)
     double cap = 0.0;               ///< the governor's cap this step
+    bool orbit = false;             ///< cruise at a circular orbit's speed (FlightControls::orbit)
+    bool boost = false;             ///< the boost's authority was used
 };
+
+/// The surface-relative velocity of a circular orbit through `position` along `forward` (made horizontal), for a
+/// body whose gravity there is `gravity` and which spins at `spin` (body-fixed).
+[[nodiscard]] math::dvec3 circular_orbit_velocity(const math::dvec3& position, const math::dvec3& forward,
+                                                  const math::dvec3& gravity, const math::dvec3& spin);
 
 /// The cruise drive's speed limit at `altitude`: under the governor's cruise cap, and falling to the thrusters'
 /// entry speed at the atmosphere top (`top`, above the radius).

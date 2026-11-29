@@ -83,11 +83,46 @@ math::dvec3 drag_force(const CraftParams& p, double density, const math::dvec3& 
     return air * (-0.5 * density * p.drag_area * length(air));
 }
 
+CraftParams FlightAssist::params() const {
+    return {.max_acceleration = max_acceleration,
+            .assist_tau = assist_tau,
+            .yaw_rate = yaw_rate,
+            .entry_braking = entry_braking,
+            .drag_area = drag_area,
+            .boost_acceleration = boost_acceleration,
+            .landing_braking = landing_braking,
+            .touchdown_speed = touchdown_speed};
+}
+
+Governor FlightAssist::governor() const {
+    return {.tau_near = tau_near, .tau_cruise = tau_cruise, .v_floor = v_floor};
+}
+
+math::dvec3 circular_orbit_velocity(const math::dvec3& position, const math::dvec3& forward, const math::dvec3& gravity,
+                                    const math::dvec3& spin) {
+    const math::dvec3 up = unit(position);
+    math::dvec3 along = forward - up * math::dot(forward, up);
+    if (math::dot(along, along) < 1e-12) {
+        along = math::cross(up, math::dvec3(0.0, 1.0, 0.0));  // straight up or down: any horizontal direction
+        if (math::dot(along, along) < 1e-12) {
+            along = math::dvec3(1.0, 0.0, 0.0);
+        }
+    }
+    const double speed = std::sqrt(length(gravity) * length(position));  // v² = GM / r = |g| r
+    return unit(along) * speed - math::cross(spin, position);
+}
+
 FlightCommand fly(const Governor& g, const CraftParams& p, const FlightControls& c, const FlightState& s, double top) {
     FlightCommand out;
     out.engine = c.engine > 0.5;
     out.cruise = s.altitude > top;
     out.cap = out.cruise ? cruise_limit(g, p, s.altitude, s.height, top) : g.cap(s.height);
+    if (out.cruise && c.orbit > 0.5) {
+        out.engine = true;
+        out.orbit = true;
+        out.velocity = circular_orbit_velocity(s.position, s.heading.forward, s.gravity, s.spin);
+        return out;
+    }
     if (!out.engine) {
         return out;
     }
@@ -101,10 +136,22 @@ FlightCommand fly(const Governor& g, const CraftParams& p, const FlightControls&
         out.velocity = target;
         return out;
     }
+    if (p.landing_braking > 0.0) {
+        // Near the ground, no faster down than the braking curve allows, less the assist's lag behind a target that
+        // slows at a (a τ), so the craft itself follows the curve: a keyboard's full stick down lands.
+        const double down = -math::dot(target, h.up);
+        const double curve = std::sqrt(2.0 * p.landing_braking * std::max(s.height, 0.0));
+        const double limit = std::max(p.touchdown_speed, curve - p.landing_braking * p.assist_tau);
+        if (down > limit) {
+            target += h.up * (down - limit);
+        }
+    }
+    out.boost = c.boost > 0.5 && p.boost_acceleration > p.max_acceleration;
+    const double authority = out.boost ? p.boost_acceleration : p.max_acceleration;
     math::dvec3 a = (target - s.velocity) / p.assist_tau - s.gravity;
     const double magnitude = length(a);
-    if (magnitude > p.max_acceleration) {
-        a *= p.max_acceleration / magnitude;
+    if (magnitude > authority) {
+        a *= authority / magnitude;
     }
     out.acceleration = a;
     return out;

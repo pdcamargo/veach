@@ -13,6 +13,7 @@
 #include <veach/core/math.hpp>
 
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -138,6 +139,22 @@ struct Orientation {
 
 /// Pole rotation × R_y(phase0 + 2π × spin phase(tick)), ADR 0048.
 [[nodiscard]] Orientation orientation(const Spin& spin, std::int64_t tick);
+
+/// A two-body orbit's shape from a state about a body of gravitational parameter `gm` (relative position and velocity):
+/// what a display shows and what decides whether a coasting craft can go on rails (ADR 0125).
+struct Conic {
+    double a = 0.0;          ///< semi-major axis, m (negative: hyperbolic)
+    double e = 0.0;          ///< eccentricity
+    double periapsis = 0.0;  ///< m from the center
+    double apoapsis = 0.0;   ///< m from the center; +inf when not bound
+    double period = 0.0;     ///< s; 0 when not bound
+    [[nodiscard]] bool bound() const { return a > 0.0 && e < 1.0; }
+};
+[[nodiscard]] Conic conic_of(const Pose& state, double gm);
+
+/// The state `seconds` later on its two-body ellipse (Kepler's equation through solve_kepler, the f and g functions;
+/// + − × ÷ √ and veach::dmath, so canonical). Nullopt when the orbit is not bound or too eccentric (e > 0.9999).
+[[nodiscard]] std::optional<Pose> propagate_two_body(const Pose& state, double gm, double seconds);
 
 /// The sidereal period from a solar day and the orbital period, prograde: 1/P_sid = 1/P_sol + 1/P_orb.
 [[nodiscard]] double sidereal_from_solar(double solar_day_seconds, double orbit_seconds);

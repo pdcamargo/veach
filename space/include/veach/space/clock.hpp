@@ -9,6 +9,7 @@
 // ratios stay locked forever.
 
 #include <cstdint>
+#include <string>
 
 namespace veach::space {
 
@@ -25,6 +26,25 @@ struct UniverseClock {
     std::int64_t tick = 0;  ///< universe ticks since the universe epoch, in [0, 2^53)
     std::int64_t rate = 1;  ///< ticks advanced per fixed step: 1 normally, W under rails warp, 0 paused
 };
+
+/// The most ticks a fixed step may advance under rails warp (ADR 0047).
+inline constexpr std::int64_t max_warp = 100'000;
+
+/// Rails warp in play (ADR 0047, ADR 0125): what the player asks for and what the game allows now. On the universe's
+/// entity, next to its UniverseClock; the universe advances its clock by warp_rate() ticks per fixed step. Reflected
+/// and Scriptable by OrreryModule. Without one the clock runs at 1.
+struct TimeWarp {
+    std::int64_t requested = 1;     ///< ticks per step the player asked for (1, 10, 100...)
+    std::int64_t limit = max_warp;  ///< what the game allows this step (1 while its player flies under power)
+    std::string limited_by;         ///< why `limit` holds `requested` back, for a display; empty when it does not
+    std::int64_t rate = 1;          ///< what the clock advanced by at the last step (written by the universe)
+};
+
+/// The ticks a step advances under `warp`: min(requested, limit) within [1, max_warp].
+[[nodiscard]] std::int64_t warp_rate(const TimeWarp& warp);
+
+/// One rung of the ladder 1, 10, 100, ... up (direction > 0) or down (< 0) from `requested`, within [1, top].
+[[nodiscard]] std::int64_t warp_step(std::int64_t requested, int direction, std::int64_t top = 10'000);
 
 /// A period in seconds as period_q, rounded to nearest. `seconds` must be positive and below about 74,000 years.
 [[nodiscard]] std::int64_t period_q_from_seconds(double seconds);

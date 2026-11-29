@@ -100,6 +100,11 @@ running window. Look at screenshots you take; a successful call is not a correct
   before writing ECS code. Reflection is `.member(&T::field, "field")`, with the member pointer first.
 - **No `flecs::` outside `engine/`.** Apps, tools and games use `veach::World`, `veach::Entity`, `veach::Iter`...
   and `veach::ecs::` for anything raw. CI greps for it.
+- **Features are components, apps compose** ([ADR 0113](docs/adr/0113-features-are-reusable-components.md)). A
+  behavior or effect a game might want (buoyancy, wind drag, a character, flight, digging, particles) ships as
+  reflected, Scriptable components plus their module, from the first commit; the C++ API sits underneath. Code in
+  `apps/` only wires components and holds game rules: if another game would want it, it belongs in `space/` or
+  `engine/`. A feature without its component isn't done.
 - **Reflect every component.** Every field, with `.member`. Add `.add<veach::Scriptable>()` to expose it to Luau,
   then regenerate types. The engine refuses to start with unreflected components.
 - **Luau is `--!strict`, always.** Scripts see only `require("@veach")`. API: [docs/guides/luau-api.md](docs/guides/luau-api.md).

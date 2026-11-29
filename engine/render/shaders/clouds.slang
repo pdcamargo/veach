@@ -470,7 +470,7 @@ float3 aurora_emission(CloudGpu c, float3 up, float alt) {
     // The lower edge is sharp near 100 km; green fades over tens of km, red lives above 200 km.
     const float bottom = 95.0 + 10.0 * (1.0 - activity);
     const float green = smoothstep(bottom - 4.0, bottom + 2.0, km) * exp(-max(km - bottom, 0.0) / 35.0);
-    const float red = smoothstep(150.0, 230.0, km) * exp(-max(km - 230.0, 0.0) / 60.0) * (0.35 + 0.65 * activity);
+    const float red = smoothstep(150.0, 230.0, km) * exp(-max(km - 230.0, 0.0) / 60.0) * (0.12 + 0.3 * activity);
     const float violet = smoothstep(bottom - 6.0, bottom, km) * (1.0 - smoothstep(bottom, bottom + 6.0, km));
     const float3 color = c.aurora_green.xyz * green + c.aurora_red.xyz * red + float3(0.45, 0.2, 1.0) * violet * 0.6;
     // A bright display: about 0.1 nits through ~40 km of curtain, so 2.5e-6 nits/m at s_a = 1 (scaled to keep the

@@ -188,7 +188,12 @@ void ShoreMaps::update(const PlanetTerrain& terrain, const RealizedBody& body, d
             continue;
         }
         if (level.pending) {
-            level.pending->group->wait();  // a stale bake: let it finish, then bake where the camera is
+            // A stale bake: let it finish in the background, then bake where the camera is (a frame waits for it only
+            // once the camera has left the square).
+            if (level.pending->left.load(std::memory_order_acquire) != 0 && !outside) {
+                continue;
+            }
+            level.pending->group->wait();
             level.pending.reset();
         }
         std::vector<math::dvec3> positions = render::ocean_shore_directions(n, extent, sea_radius);
@@ -208,7 +213,7 @@ void ShoreMaps::update(const PlanetTerrain& terrain, const RealizedBody& body, d
         auto bake = std::make_unique<Bake>();
         bake->center = n;
         bake->ground.assign(positions.size(), 0.0f);
-        bake->group = std::make_unique<TaskGroup>(*jobs);
+        bake->group = std::make_unique<TaskGroup>(*jobs, JobPriority::soon);  // wanted within a second or two
         constexpr std::size_t rows_per_job = 16;
         const std::size_t job_count = (render::ocean_shore_size + rows_per_job - 1) / rows_per_job;
         bake->left.store(static_cast<std::uint32_t>(job_count), std::memory_order_release);

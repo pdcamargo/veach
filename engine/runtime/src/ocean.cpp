@@ -186,7 +186,10 @@ render::OceanFrame OceanFrames::build(const water::Ocean& ocean, const OceanView
         f.raisers.emplace_back(math::vec3(r.direction), static_cast<float>(r.amplitude_m));
     }
     if (d.mask && d.mask->cells > 0) {
-        const std::uint64_t h = d.mask->hash();
+        // The mask is immutable: hash it (a pass over every cell) only when the ocean holds a different one.
+        const bool same = mask_ && mask_source_ == d.mask;
+        const std::uint64_t h = same ? mask_hash_ : d.mask->hash();
+        mask_source_ = d.mask;
         if (!mask_ || h != mask_hash_) {
             // Where water reaches, then the ground above sea level (float bits): the coastline seen from far away.
             auto reach_bits = std::make_shared<std::vector<std::uint32_t>>(d.mask->reach.begin(), d.mask->reach.end());

@@ -57,6 +57,7 @@ public:
 private:
     std::shared_ptr<const std::vector<std::uint32_t>> mask_;
     std::uint64_t mask_hash_ = 0;
+    std::shared_ptr<const water::OceanMask> mask_source_;  ///< the mask mask_ was made from: immutable, hashed once
     /// The visual band of each sea state drawn lately (by the slot's key), and its bands' slope variances.
     struct Visual {
         std::shared_ptr<const std::array<std::vector<render::OceanWave>, 2>> waves;

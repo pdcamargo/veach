@@ -128,6 +128,24 @@ export type AssemblyInfo = {
 	errors: string,
 	warnings: string,
 }
+export type quat = {
+	x: number,
+	y: number,
+	z: number,
+	w: number,
+}
+export type AssemblyJoint = {
+	role: string,
+	angle_deg: number,
+	angle2_deg: number,
+	min_deg: number,
+	max_deg: number,
+	min2_deg: number,
+	max2_deg: number,
+	axis: vector,
+	axis2: vector,
+	rest: quat,
+}
 export type AssemblyPart = {
 	slot: string,
 	generator: string,
@@ -249,6 +267,13 @@ export type FlightAssist = {
 	tau_cruise: number,
 	v_floor: number,
 	orbit_thrust: number,
+	accel_right: number,
+	accel_left: number,
+	accel_up: number,
+	accel_down: number,
+	accel_forward: number,
+	accel_back: number,
+	pitch_rate: number,
 }
 export type dquat = {
 	x: number,
@@ -527,6 +552,12 @@ export type Ship = {
 	slots: string,
 	derive_flight: boolean,
 }
+export type ShipArticulation = {
+	mode: string,
+	beat_hz: number,
+	beat_deg: number,
+	fold_rate: number,
+}
 export type ShipGenerate = {
 	type: string,
 	style: string,
@@ -547,6 +578,18 @@ export type ShipStats = {
 	mass_kg: number,
 	thrust_n: number,
 	acceleration: number,
+	accel_right: number,
+	accel_left: number,
+	accel_up: number,
+	accel_down: number,
+	accel_forward: number,
+	accel_back: number,
+	com_x: number,
+	com_y: number,
+	com_z: number,
+	inertia_xx: number,
+	inertia_yy: number,
+	inertia_zz: number,
 	lift_area_m2: number,
 	hover_margin: number,
 	length_m: number,
@@ -554,6 +597,7 @@ export type ShipStats = {
 	boost_acceleration: number,
 	orbit_thrust: number,
 	yaw_rate: number,
+	pitch_rate: number,
 	drag_area: number,
 	effects: string,
 }
@@ -628,6 +672,12 @@ export type SliceReadout = {
 	warp_requested: number,
 	warp_limited_by: string,
 	boost: boolean,
+	limited_by: string,
+	braking: number,
+	craft_length: number,
+	craft_width: number,
+	craft_height: number,
+	engine_swaps: number,
 	weather: string,
 	weather_forced: string,
 	forecast: string,
@@ -694,12 +744,6 @@ export type TimeWarp = {
 	limit: number,
 	limited_by: string,
 	rate: number,
-}
-export type quat = {
-	x: number,
-	y: number,
-	z: number,
-	w: number,
 }
 export type Transform = {
 	translation: Position,
@@ -819,6 +863,7 @@ export type Veach = {
 		read AntiAliasing: Component<AntiAliasing>,
 		read Assembly: Component<Assembly>,
 		read AssemblyInfo: Component<AssemblyInfo>,
+		read AssemblyJoint: Component<AssemblyJoint>,
 		read AssemblyPart: Component<AssemblyPart>,
 		read AssemblySocket: Component<AssemblySocket>,
 		read Aurora: Component<Aurora>,
@@ -867,6 +912,7 @@ export type Veach = {
 		read ScreenText: Component<ScreenText>,
 		read SealedInterior: Component<SealedInterior>,
 		read Ship: Component<Ship>,
+		read ShipArticulation: Component<ShipArticulation>,
 		read ShipGenerate: Component<ShipGenerate>,
 		read ShipInfo: Component<ShipInfo>,
 		read ShipStats: Component<ShipStats>,

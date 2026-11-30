@@ -83,6 +83,8 @@ struct ShapeLanguage {
     std::string canopy = "bubble";  ///< bubble, faceted
     std::string tips = "raked";     ///< wing tips: raked, cut
     bool chines = true;             ///< side strakes along the hull
+    /// Hull generators the style builds with, in preference: a type's hulls are narrowed to these (empty: any).
+    std::vector<std::string> hulls;
 };
 
 struct Style {
@@ -114,7 +116,17 @@ struct ShipType {
     std::array<double, 2> cockpit_length{0.25, 0.32};  ///< of the length
     std::array<std::uint32_t, 2> pods{0, 0};           ///< cargo pod pairs (brick hulls)
     std::string fins = "tail";                         ///< tail, tips, none
-    double hover_min = 1.2;                            ///< the least thrust to weight at 1 g (validation)
+    double hover_min = 1.2;                            ///< the least upward thrust to weight at 1 g (validation)
+    /// The lift jets' thrust to weight at 1 g the generator sizes the thruster pods for, and each maneuvering
+    /// nozzle's area over a pod's lift area.
+    std::array<double, 2> lift{2.2, 2.8};
+    std::array<double, 2> rcs{0.45, 0.6};
+    /// The wing generator: "space:wing.swept@1" (wings and tip fins), or "space:wing.dragonfly@1" (a hub per side with
+    /// `blade_pairs` jointed dragonfly blades `blade_length` of the ship's length; the ornithopter set).
+    std::string wings = "space:wing.swept@1";
+    std::array<std::uint32_t, 2> blade_pairs{2, 2};
+    std::array<double, 2> blade_length{0.6, 0.75};
+    std::string set;  ///< the set every generated part belongs to (rules data), "" none
 };
 
 [[nodiscard]] std::vector<std::string> ship_types();
@@ -176,27 +188,45 @@ struct ShipRules {
     std::map<std::string, double, std::less<>> tier_thrust;  ///< thrust factor per tier
     std::map<std::string, double, std::less<>> tier_mass;    ///< mass factor per tier
     double thrust_per_m2 = 1.2e6;                            ///< N per m² of nozzle exit at tier factor 1
-    /// FlightAssist from the stats (VCH-207): the maneuvering thrusters' share of the main engines' acceleration, the
-    /// orbit drive's share, the yaw law's constant and limits (rad/s), and the drag coefficient on frontal area.
-    double assist_share = 0.25;
-    double orbit_share = 0.0625;
-    double yaw_k = 0.45;
-    double yaw_min = 0.2;
-    double yaw_max = 1.2;
+    /// FlightAssist from the stats (VCH-207): the boost (every nozzle in overdrive: its thrust times this), the turn
+    /// law (rate = turn_k √(torque / inertia), within [turn_min, turn_max] rad/s) and the drag coefficient on the
+    /// frontal area.
+    double boost = 2.0;
+    double turn_k = 0.5;
+    double turn_min = 0.2;
+    double turn_max = 1.4;
     double drag_coefficient = 0.8;
+    /// The gravity hover margins and warnings are measured against (m/s²).
+    double reference_gravity = 9.81;
     std::map<std::string, UniquePart, std::less<>> uniques;
     std::map<std::string, PartSet, std::less<>> sets;
 };
 
 [[nodiscard]] const ShipRules& ship_rules();
 
-/// The stat sheet SP-ship-1 computes (VCH-207 grows it: thrust per axis, inertia, FlightAssist).
+/// The ship's six directions of thrust, in its own axes (+X right, +Y up, -Z the nose).
+enum class ShipAxis : std::uint8_t { right, left, up, down, forward, back };
+inline constexpr std::size_t ship_axes = 6;
+
+/// The stat sheet (ADR 0134 decision 7; docs/research/ships/03-stats.md): what the parts' physical quantities become
+/// through the rules. Root space, the hull's origin; every force and torque at the tier's factors and effects.
 struct ShipStatSheet {
-    double mass_kg = 0.0;
-    double thrust_n = 0.0;      ///< main engines along the nose
-    double acceleration = 0.0;  ///< thrust / mass, m/s²
+    double mass_kg = 0.0;  ///< every part's mass times its tier's factor, then the mass effects
+    parts::dvec3 center_of_mass{0.0};
+    /// About the center of mass (kg m²): xx, yy, zz, xy, xz, yz.
+    std::array<double, 6> inertia{};
+    double thrust_n = 0.0;      ///< the main engines along the nose
+    double acceleration = 0.0;  ///< thrust_n / mass, m/s²
+    /// Every nozzle's thrust summed along each ShipAxis (N) and over the mass (m/s²): what the assist has per axis.
+    std::array<double, ship_axes> axis_thrust_n{};
+    std::array<double, ship_axes> axis_acceleration{};
+    /// The maneuvering thrusters' alone along the nose (m/s²): direct thrust while coasting above the air.
+    double rcs_forward_acceleration = 0.0;
+    /// The maneuvering thrusters' torque about the center of mass over the inertia, about X (pitch), Y (yaw) and Z
+    /// (roll), rad/s² (the weaker of the two senses).
+    std::array<double, 3> angular_acceleration{};
     double lift_area_m2 = 0.0;
-    double hover_margin = 0.0;     ///< thrust / (mass x 9.81)
+    double hover_margin = 0.0;     ///< upward thrust / (mass x the rules' reference gravity)
     double frontal_area_m2 = 0.0;  ///< the hull's widest section
     double length_m = 0.0;         ///< nose to tail of the assembled ship
     std::vector<std::string>
@@ -207,11 +237,14 @@ struct ShipStatSheet {
 /// What a ship can do in flight, from its stats and the rules (ADR 0134 decision 8): FlightAssist's authority
 /// fields. Feel fields (assist_tau, landing_tau, touchdown_speed, the governor) stay authored.
 struct FlightStrength {
-    double max_acceleration = 0.0;    ///< the assist's stick authority: the maneuvering thrusters
-    double boost_acceleration = 0.0;  ///< the main engines
-    double orbit_thrust = 0.0;        ///< the orbit drive along the nose
-    double yaw_rate = 0.0;            ///< rad/s
-    double drag_area = 0.0;           ///< m², drag coefficient x frontal area
+    /// The assist's authority per ShipAxis (m/s²): every nozzle at normal thrust.
+    std::array<double, ship_axes> axis_acceleration{};
+    double max_acceleration = 0.0;    ///< the weakest of right, left, up and down (the assist's scalar fallback)
+    double boost_acceleration = 0.0;  ///< max_acceleration x the rules' boost: every axis scales by that ratio
+    double orbit_thrust = 0.0;  ///< direct thrust coasting above the air: the maneuvering thrusters' along the nose
+    double yaw_rate = 0.0;      ///< rad/s
+    double pitch_rate = 0.0;    ///< rad/s
+    double drag_area = 0.0;     ///< m², drag coefficient x frontal area
 };
 [[nodiscard]] FlightStrength flight_strength(const ShipStatSheet& stats);
 

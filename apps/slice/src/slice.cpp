@@ -172,12 +172,12 @@ public:
         return p;
     }
 
-    /// Builds the scene once the universe is realized: the landing site, the physics scenes, the craft in orbit.
-    /// A generated ship for Slice::craft == "ship": its record, its stats, and the box around its parts (the collider
-    /// until convex compounds exist, VCH-207). Anything else, or a ship that fails: the box craft.
+    /// A generated ship for Slice::craft == "ship": its record, its stats, and its collider, a compound of its parts'
+    /// convex hulls (the gear's feet are what it stands on). Anything else, or a ship that fails: the box craft.
     void make_ship(veach::World& world, const Slice& options) {
         craft_half_ = box_half;
         craft_mass_ = box_mass;
+        craft_shape_ = ph::Shape::box(math::vec3(box_half));
         ship_.reset();
         if (options.craft != "ship") {
             return;
@@ -194,19 +194,15 @@ public:
             veach::log::error("slice", check.errors.empty() ? veach::Error{} : check.errors.front());
             return;
         }
-        dvec3 lo(1e300), hi(-1e300);
-        for (const veach::parts::PlacedPart& p : check.assembled->parts) {
-            const auto& m = p.part->model;
-            for (int c = 0; c < 8; ++c) {
-                const dvec3 q((c & 1) ? m.bounds_max[0] : m.bounds_min[0], (c & 2) ? m.bounds_max[1] : m.bounds_min[1],
-                              (c & 4) ? m.bounds_max[2] : m.bounds_min[2]);
-                const dvec3 r = p.to_root(q);
-                lo = math::min(lo, r);
-                hi = math::max(hi, r);
-            }
+        // The collider: the parts' hulls, centered on the body (the drawn ship is offset to match).
+        auto collider = veach::assembly_collider(*check.assembled);
+        if (!collider) {
+            veach::log::error("slice", collider.error());
+            return;
         }
-        craft_half_ = 0.5 * (hi - lo);
-        ship_offset_ = -0.5 * (hi + lo);
+        craft_half_ = collider->half;
+        ship_offset_ = -collider->center;
+        craft_shape_ = collider->shape;
         craft_mass_ = check.stats.mass_kg;
         ship_stats_ = check.stats;
         ship_ = std::move(*record);
@@ -214,6 +210,72 @@ public:
                          "craft: {} {} seed {}, {:.0f} kg, {:.1f} x {:.1f} x {:.1f} m, {:.0f} m/s2 with the boost",
                          options.ship_type, options.ship_style, seed, craft_mass_, 2.0 * craft_half_.x,
                          2.0 * craft_half_.y, 2.0 * craft_half_.z, check.stats.acceleration);
+    }
+
+    /// F4, landed: the main engines swapped for the next in the hangar's list (the same nozzle a tier up, its bell
+    /// flipped; after S, back to C). A record edit in the fixed step: the stats, FlightAssist, the collider and the
+    /// mass change for the next step, and a recording replays it.
+    void swap_engine(veach::World world) {
+        if (!ship_ || !landed_) {
+            return;
+        }
+        vs::ShipRecord edited = *ship_;
+        vs::ShipPart* engine = nullptr;
+        for (vs::ShipPart& p : edited.slots) {
+            if (p.mirror.empty() && p.generator == "space:engine.nozzle@1" && p.unique.empty()) {
+                if (engine == nullptr) {
+                    engine = &p;
+                }
+            }
+        }
+        if (engine == nullptr) {
+            return;
+        }
+        static constexpr std::array<std::string_view, 4> tiers{"C", "B", "A", "S"};
+        const auto at = std::ranges::find(tiers, std::string_view(engine->tier));
+        const std::string tier(at == tiers.end() || at + 1 == tiers.end() ? tiers.front() : *(at + 1));
+        for (vs::ShipPart& p : edited.slots) {
+            if (p.mirror.empty() && p.generator == engine->generator && p.params == engine->params &&
+                p.unique.empty()) {
+                p.tier = tier;
+                const double bell = p.params.value("bell", 0.5);
+                p.params["bell"] = bell < 0.5 ? bell + 0.3 : bell - 0.3;
+            }
+        }
+        auto& assemblies = veach::services(world).get<veach::Assemblies>();
+        const vs::ShipCheck check = vs::check_ship(edited, assemblies.generators(), assemblies.cache());
+        if (!check.valid() || !check.assembled) {
+            veach::log::warn("slice", "engine swap refused: {}",
+                             check.errors.empty() ? std::string("no assembly") : check.errors.front().to_string());
+            return;
+        }
+        // The new collider in the same body space as the old one (the body and the drawn ship stay put).
+        auto collider = veach::assembly_collider(*check.assembled);
+        if (!collider) {
+            veach::log::warn("slice", "engine swap refused: {}", collider.error().to_string());
+            return;
+        }
+        const ph::ShapeChild moved{.shape = collider->shape, .position = math::vec3(collider->center + ship_offset_)};
+        auto shape = ph::Shape::compound(std::span(&moved, 1));
+        if (!shape) {
+            veach::log::warn("slice", "engine swap refused: {}", shape.error().to_string());
+            return;
+        }
+        if (auto changed = physics_->reshape(craft_, *shape, check.stats.mass_kg); !changed) {
+            veach::log::error("slice", changed.error());
+            return;
+        }
+        craft_shape_ = *shape;
+        craft_mass_ = check.stats.mass_kg;
+        ship_stats_ = check.stats;
+        ship_ = std::move(edited);
+        ship_entity_.set(vs::ship_component(*ship_));
+        vs::FlightAssist assist = craft_entity_.get<vs::FlightAssist>();
+        vs::set_flight_strength(assist, vs::flight_strength(ship_stats_));
+        craft_entity_.set(assist);
+        ++engine_swaps_;
+        veach::log::info("slice", "engines swapped to tier {}: {:.0f} kg, {:.1f} m/s2 forward, {:.1f} up", tier,
+                         craft_mass_, assist.accel_forward, assist.accel_up);
     }
 
     void start(veach::World world, const Slice& options) {
@@ -301,7 +363,7 @@ public:
         const vs::Orientation o = orientation();
         heading_ = {.up = site_up_, .forward = site_east_};
         make_ship(world, options);
-        ph::BodySettings craft{.shape = ph::Shape::box(math::vec3(craft_half_)),
+        ph::BodySettings craft{.shape = craft_shape_,
                                .position = dvec3(0.0),
                                .rotation = quat_of(o) * heading_.rotation(),
                                .friction = 0.8f,
@@ -337,19 +399,16 @@ public:
         if (!craft_entity_.has<vs::FlightAssist>()) {
             craft_entity_.set(vs::FlightAssist{});
         }
-        craft_entity_.set(vs::Boardable{.occupied = true});
+        exit_offset_ = std::max(exit_offset, craft_half_.x + 1.5);
+        craft_entity_.set(
+            vs::Boardable{.reach = std::max(vs::Boardable{}.reach, exit_offset_ + 3.0), .occupied = true});
         if (ship_) {
             // The generated ship: drawn by a child (its parts centered on the collider), flown by its parts' authority.
             ship_entity_ = world.entity("ship").child_of(craft_entity_);
             ship_entity_.set(veach::Transform{.translation = ship_offset_});
             ship_entity_.set(vs::ship_component(*ship_));
             vs::FlightAssist assist = craft_entity_.get<vs::FlightAssist>();
-            const vs::FlightStrength f = vs::flight_strength(ship_stats_);
-            assist.max_acceleration = f.max_acceleration;
-            assist.boost_acceleration = f.boost_acceleration;
-            assist.orbit_thrust = f.orbit_thrust;
-            assist.yaw_rate = f.yaw_rate;
-            assist.drag_area = f.drag_area;
+            vs::set_flight_strength(assist, vs::flight_strength(ship_stats_));
             craft_entity_.set(assist);
         }
         pilot_entity_ = world.entity("pilot");
@@ -437,6 +496,13 @@ public:
         }
         time_warp(c);
         force_weather(world);
+        {
+            const bool swap = veach::action_down(world, swap_action.name);
+            if (swap && !last_swap_ && !on_foot_) {
+                swap_engine(world);
+            }
+            last_swap_ = swap;
+        }
         if (dig_edge && on_foot_ && digs_ < 16) {
             dig(world);
         }
@@ -565,6 +631,23 @@ private:
     }
     [[nodiscard]] Kin craft_body() const { return to_body(craft_frame_, craft_kin(), orientation()); }
     [[nodiscard]] double ground_radius(const dvec3& r) const { return vs::surface_radius(*density_, unit(r)); }
+
+    /// The ground's normal under the craft: the plane through the ground at its nose and its two rear corners.
+    [[nodiscard]] dvec3 ground_normal(const dvec3& r) const {
+        const dvec3 f = heading_.forward * craft_half_.z;
+        const dvec3 s = heading_.right() * craft_half_.x;
+        const auto ground = [&](const dvec3& p) {
+            return unit(p) * ground_radius(p);
+        };
+        const dvec3 a = ground(r + f), b = ground(r - f - s), c = ground(r - f + s);
+        dvec3 n = math::cross(c - a, b - a);
+        const double l = length(n);
+        if (l < 1e-9) {
+            return unit(r);
+        }
+        n /= l;
+        return math::dot(n, r) < 0.0 ? -n : n;
+    }
 
     // ---- The landing site ------------------------------------------------------------------------------------
 
@@ -1089,7 +1172,7 @@ private:
     void get_out(veach::World world) {
         const Kin kb = craft_body();
         const dvec3 up = unit(kb.r);
-        const dvec3 side = kb.r + heading_.right() * exit_offset;
+        const dvec3 side = kb.r + heading_.right() * exit_offset_;
         const dvec3 feet = unit(side) * ground_radius(side);
         walker_heading_ = vs::transport({.up = up, .forward = heading_.forward}, unit(feet), 1.0, 0.0);
         const dvec3 origin = physics_->origin_at(surface_);
@@ -1117,7 +1200,7 @@ private:
             pilot_entity_.set(veach::RuntimeMeshInstance{pilot_mesh_});
         }
         pilot_entity_.set(veach::GrassInteractor{.radius_m = 0.55f, .strength = 0.95f, .reach_m = 1.4f});
-        veach::log::info("slice", "the pilot gets out {:.1f} m right of the craft", exit_offset);
+        veach::log::info("slice", "the pilot gets out {:.1f} m right of the craft", exit_offset_);
         static_cast<void>(world);
     }
 
@@ -1214,18 +1297,29 @@ private:
         if (const vs::FlightAssist* assist = craft_entity_.try_get<vs::FlightAssist>()) {
             params_ = assist->params();
             governor_ = assist->governor();
+            pitch_rate_ = assist->pitch_rate > 0.0 ? assist->pitch_rate : assist->yaw_rate;
         }
         const vs::Orientation o = orientation();
         const Kin kb = craft_body();
         const double altitude = length(kb.r) - home_->radius;
         const double height = length(kb.r) - craft_ground_ - craft_half_.y;
         const double yaw = on_foot_ ? 0.0 : fixed(controls_.yaw) * params_.yaw_rate * dt;
-        heading_ = vs::transport(heading_, unit(kb.r), up_alpha_, yaw);
+        // Up follows gravity, and the ground's slope when the craft settles onto it (low and slow): a landed ship
+        // stands on all its feet on a hillside instead of on its downhill hull, and stays so while the pilot is out.
+        dvec3 target_up = unit(kb.r);
+        if (craft_scene_ == vs::FlightScene::surface) {
+            const double settle =
+                std::clamp((6.0 - height) / 4.0, 0.0, 1.0) * std::clamp((5.0 - length(kb.v)) / 3.0, 0.0, 1.0);
+            if (settle > 0.0) {
+                target_up = unit(target_up * (1.0 - settle) + ground_normal(kb.r) * settle);
+            }
+        }
+        heading_ = vs::transport(heading_, target_up, up_alpha_, yaw);
         // The nose: pitched by T/G coasting above the air (the direct thrust's axes), levelled by the assist anywhere
         // else. Exactly 0 unless pitched, so the craft's rotation is the heading's.
         const bool coast = !on_foot_ && altitude > top_ && fixed(controls_.engine) <= 0.5 && !controls_.orbit;
         if (coast) {
-            pitch_ = std::clamp(pitch_ + fixed(controls_.pitch) * params_.yaw_rate * dt, -0.5 * pi, 0.5 * pi);
+            pitch_ = std::clamp(pitch_ + fixed(controls_.pitch) * pitch_rate_ * dt, -0.5 * pi, 0.5 * pi);
         } else if (pitch_ != 0.0) {
             pitch_ -= pitch_ * level_alpha_;
             pitch_ = std::abs(pitch_) < 1e-4 ? 0.0 : pitch_;
@@ -1427,7 +1521,10 @@ private:
                 look = pivot + back * 4.0;
                 pitched = true;
             };
-            eye = subject.r - h.forward * (on_foot_ ? 5.0 : 28.0) + up * (on_foot_ ? 3.0 : 8.0);
+            // The chase view and the orbit view stand back by the craft's size (the 4 m box: 28 m and 35 m).
+            const double size = 2.0 * std::max(craft_half_.x, craft_half_.z);
+            const double chase = std::max(28.0, 2.2 * size + 6.0);
+            eye = subject.r - h.forward * (on_foot_ ? 5.0 : chase) + up * (on_foot_ ? 3.0 : chase * (8.0 / 28.0));
             if (on_foot_ && digs_ > 0 && length(subject.r - dig_center_) < hole_reach + dig_ahead) {
                 // Over the hole, from where the pilot dug it: anchored at the undug ground, so the camera never
                 // follows the pilot underground.
@@ -1443,7 +1540,7 @@ private:
             } else if (coast_view) {
                 // Coasting in orbit: around the craft, behind and above it (the planet below), the mouse looking
                 // all around it.
-                orbit_around(subject.r, 35.0, std::clamp(0.95 - look_pitch_, -1.45, 1.45));
+                orbit_around(subject.r, std::max(35.0, 2.6 * size + 8.0), std::clamp(0.95 - look_pitch_, -1.45, 1.45));
                 look = subject.r;
             } else {
                 const double altitude = std::max(length(subject.r) - home_->radius, 1.0);
@@ -1628,7 +1725,8 @@ private:
         }
         std::string mode = r.mode;
         std::ranges::replace(mode, '_', ' ');
-        t += std::format("MODE  {}{}\n", mode, r.boost ? "   BOOST" : "");
+        t += std::format("MODE  {}{}{}\n", mode, r.boost ? "   BOOST" : "",
+                         r.limited_by.empty() ? std::string() : "   " + r.limited_by);
         t += std::format("TIME  {} local   sun {:.0f}°   {}\n", clock_text(r.local_solar_time), r.sun_elevation,
                          warp_text(r));
         if (r.weather == "vacuum") {
@@ -1756,6 +1854,7 @@ private:
                "Boost (hold)                   Left Shift      left shoulder\n"
                "Orbit drive (hold, above air)  O               north button (Y / triangle)\n"
                "Get out / back in              X               south button (A / cross)\n"
+               "Swap the engines (landed)      F4\n"
                "Time faster / slower           Up / Down       d-pad up / down\n"
                "Look around (C: reset)         mouse, I/J/K/L  right stick click resets\n"
                "This list                      F1              view (back)\n"
@@ -1804,6 +1903,21 @@ private:
     void effects(veach::World world) {
         if (!exhaust_) {
             make_effects(world);
+        }
+        // A ship's articulated parts (dragonfly blades) follow the flight: folded landed, beating in a slow, low
+        // hover, spread in flight.
+        if (ship_entity_.is_valid()) {
+            const Kin kb = craft_body();
+            const double height = length(kb.r) - craft_ground_ - craft_half_.y;
+            const char* mode = landed_ || on_foot_                                        ? "landed"
+                               : command_.engine && length(kb.v) < 25.0 && height < 300.0 ? "hover"
+                                                                                          : "flight";
+            const vs::ShipArticulation* now = ship_entity_.try_get<vs::ShipArticulation>();
+            if (now == nullptr || now->mode != mode) {
+                vs::ShipArticulation a = now != nullptr ? *now : vs::ShipArticulation{};
+                a.mode = mode;
+                ship_entity_.set(a);
+            }
         }
         const vs::Orientation o = orientation();
         // The exhaust: opposite the commanded acceleration, in the craft's frame, as strong as the thrust.
@@ -2435,6 +2549,17 @@ private:
         r.periapsis = orbit.periapsis - home_->radius;
         r.apoapsis = orbit.bound() ? orbit.apoapsis - home_->radius : -1.0;
         r.boost = command_.boost;
+        r.limited_by = command_.engine && command_.underpowered ? "underpowered: the lift is below the weight" : "";
+        // What the assist brakes a descent with here (a ship: 0.8 of its lift over gravity, at most the authored).
+        r.braking = params_.landing_braking;
+        if (params_.per_axis() && !on_foot_) {
+            const double g = length(vs::gravity(*home_, craft_body().r));
+            r.braking = std::min(r.braking, 0.8 * std::max(params_.axis_acceleration[2] - g, 0.0));
+        }
+        r.craft_length = 2.0 * craft_half_.z;
+        r.craft_width = 2.0 * craft_half_.x;
+        r.craft_height = 2.0 * craft_half_.y;
+        r.engine_swaps = engine_swaps_;
         if (const vs::TimeWarp* w = universe_entity_.is_valid() ? universe_entity_.try_get<vs::TimeWarp>() : nullptr) {
             r.warp = w->rate;
             r.warp_requested = w->requested;
@@ -2507,6 +2632,9 @@ private:
             h.add(walker_heading_.forward);
         }
         h.add(static_cast<std::uint64_t>(digs_));
+        if (ship_) {
+            h.add(vs::ship_record_hash(*ship_));  // a part swapped mid-run is in the state
+        }
         h.add(terrain_->edits().hash());
         for (const ph::ColliderInfo& c : physics_->colliders(surface_)) {
             h.add(static_cast<std::uint64_t>(c.key.level));
@@ -2658,7 +2786,12 @@ private:
     Controls controls_;
     bool last_exit_ = false, last_dig_ = false, last_warp_up_ = false, last_warp_down_ = false, last_weather_ = false;
     Slice options_;
-    dvec3 craft_half_ = box_half;  ///< the craft's collider (a box)
+    dvec3 craft_half_ = box_half;       ///< half the craft collider's box
+    ph::Shape craft_shape_;             ///< the box, or a ship's compound of its parts' hulls
+    double exit_offset_ = exit_offset;  ///< m right of the craft's center where the pilot gets out
+    double pitch_rate_ = 0.6;           ///< rad/s, FlightAssist::pitch_rate (or its yaw rate)
+    bool last_swap_ = false;
+    std::uint32_t engine_swaps_ = 0;
     double craft_mass_ = box_mass;
     std::optional<vs::ShipRecord> ship_;  ///< Slice::craft == "ship"
     vs::ShipStatSheet ship_stats_;
@@ -2815,6 +2948,12 @@ SliceModule::SliceModule(veach::World& world) {
         .member(&SliceReadout::warp_requested, "warp_requested")
         .member(&SliceReadout::warp_limited_by, "warp_limited_by")
         .member(&SliceReadout::boost, "boost")
+        .member(&SliceReadout::limited_by, "limited_by")
+        .member(&SliceReadout::braking, "braking")
+        .member(&SliceReadout::craft_length, "craft_length")
+        .member(&SliceReadout::craft_width, "craft_width")
+        .member(&SliceReadout::craft_height, "craft_height")
+        .member(&SliceReadout::engine_swaps, "engine_swaps")
         .member(&SliceReadout::weather, "weather")
         .member(&SliceReadout::weather_forced, "weather_forced")
         .member(&SliceReadout::forecast, "forecast")
@@ -2847,9 +2986,10 @@ SliceModule::SliceModule(veach::World& world) {
                          {.source = a.axis, .negative = a.negative, .positive = a.positive, .dead_zone = a.dead_zone});
     }
     for (const ButtonAction& b :
-         {exit_action, dig_action, boost_action, orbit_action, warp_up_action, warp_down_action, jump_action,
-          pitch_up_action, pitch_down_action, help_action, hud_action, quit_action, look_left_action, look_right_action,
-          look_up_action, look_down_action, look_reset_action, view_action, weather_action}) {
+         {exit_action,      dig_action,        boost_action,     orbit_action,      warp_up_action,
+          warp_down_action, jump_action,       pitch_up_action,  pitch_down_action, help_action,
+          hud_action,       quit_action,       look_left_action, look_right_action, look_up_action,
+          look_down_action, look_reset_action, view_action,      weather_action,    swap_action}) {
         veach::bind_action(world, b.name, b.key, b.pad);
     }
     // The mouse turns the camera too (radians per window point; up looks up).

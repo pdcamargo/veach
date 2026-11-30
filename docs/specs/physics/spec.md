@@ -69,7 +69,8 @@ transfers and characters it can drive. Backlog: VCH-113.
 **Bodies and characters**
 
 - Bodies are static, kinematic or dynamic, with Jolt's parameters (friction, restitution, damping, max speed, mass
-  override, sleeping, locked rotation) and shapes (box, sphere, capsule, offset, triangle mesh, height field). Rotations
+  override, sleeping, locked rotation) and shapes (box, sphere, capsule, offset, triangle mesh, height field, convex
+  hull, compound; `reshape` swaps a body's shape and mass in place). Rotations
   enter Jolt as `dquat` rounded to float32 and normalized; state is read back as Jolt stores it (double position,
   float32 rotation and velocities).
 - A character controller MUST work with any up: each step gameplay gives up, rotation and an optional walking
@@ -192,6 +193,11 @@ world.entity("crate").child_of(planet).set(veach::Transform{...}).set(veach::Rig
   unknown scene is `mcp.invalid_arguments`.
 - **physics.AC11** — `veach-bench-physics` reports ms per step of the pile per body and thread count on the engine's
   job system, with the Jolt state hash equal on every line of a body count (measured, not a test; see the guide).
+- **physics.AC12** — `Shape::convex_hull` and `Shape::compound` (VCH-207, ships' colliders from their parts): a
+  rotation-locked compound of a plate and a leg stands on the leg, and every contact's sub-shape names the leg's child
+  (`Shape::compound_child`); `PhysicsWorld::reshape` gives a body a new shape and mass with the same pose and
+  velocity; fewer than four points or coplanar ones, an empty compound and an empty shape are
+  `physics.shape_invalid`.
 
 ## Out of scope
 

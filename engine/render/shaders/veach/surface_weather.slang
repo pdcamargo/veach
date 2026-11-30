@@ -176,8 +176,8 @@ void apply_surface_weather(SkyFrame sky, WeatherSurface w, inout SurfaceSample s
         s.base_color = lerp(base, saturated * lerp(1.0, 0.5, porosity), k);
         // A film: glossier, bumps filled. Far away (a footprint of centimeters) a floor keeps the film from glinting
         // off normal-mapped detail no pixel resolves.
-        const float wet_roughness = w.thin ? 0.5 : lerp(0.15, 0.42, porosity);
-        const float floor_far = saturate(w.footprint / 0.03) * 0.5;
+        const float wet_roughness = w.thin ? 0.5 : lerp(0.15, 0.6, porosity);
+        const float floor_far = saturate(w.footprint / 0.03) * 0.55;
         s.roughness = lerp(s.roughness, max(min(s.roughness, wet_roughness), floor_far), w.thin ? 0.35 * wet : wet);
         if (!w.thin) {
             s.normal = normalize(lerp(s.normal, nv, 0.5 * wet));

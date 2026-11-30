@@ -136,7 +136,7 @@ void style(Falling f, ParticleEmitter& e, ParticleForces& forces, ParticleLook& 
             e.velocity = {0.0f, -1.2f, 0.0f};
             e.speed_jitter = 0.3f;
             e.lifetime = 10.0f;
-            look.size_start = look.size_mid = look.size_end = 0.028f;  // flakes a few pixels wide: visible
+            look.size_start = look.size_mid = look.size_end = 0.015f;  // flakes a few pixels wide: visible
             look.size_jitter = 0.4f;
             look.color_start = look.color_mid = look.color_end = {0.9f, 0.92f, 0.95f};
             look.alpha_start = 0.0f;
@@ -178,6 +178,38 @@ void style(Falling f, ParticleEmitter& e, ParticleForces& forces, ParticleLook& 
             break;
         case Falling::none: break;
     }
+}
+
+/// The splashes' emitter, look and forces (WeatherSplashes): droplets thrown up and out of where a drop lands, a
+/// fifth of a second in the air, thin streaks along their flight.
+void splash_style(double radius, ParticleEmitter& e, ParticleForces& forces, ParticleLook& look) {
+    e.shape = ParticleShape::surface;
+    e.axes = ParticleAxes::up;
+    e.wrap = false;
+    const auto r = static_cast<float>(std::max(radius, 1.0));
+    e.extent = math::vec3(r, 1.5f * r, r);  // tall: a chase camera is meters above the ground
+    e.velocity = {0.0f, 1.8f, 0.0f};
+    e.spread = 0.4f;
+    e.speed_jitter = 0.45f;
+    e.inherit_velocity = 0.0f;
+    e.lifetime = 0.16f;
+    e.lifetime_jitter = 0.4f;
+    forces = {};
+    look = {};
+    look.facing = ParticleFacing::velocity;
+    look.camera_motion = 0.0f;
+    look.stretch = 0.03f;
+    look.size_start = look.size_mid = look.size_end = 0.015f;
+    look.size_jitter = 0.3f;
+    look.color_start = look.color_mid = look.color_end = {0.95f, 0.97f, 1.0f};
+    look.alpha_start = 0.85f;
+    look.alpha_mid = 0.7f;
+    look.alpha_end = 0.0f;
+    look.mid = 0.5f;
+    look.lit = 1.0f;
+    look.shadows = false;
+    look.softness = 0.0f;
+    look.sort = false;
 }
 
 /// What falls on the ground under the camera, for the ground's weather (veach::SurfaceWeather, ADR 0143): the drawn
@@ -286,6 +318,13 @@ WeatherParticlesModule::WeatherParticlesModule(World& world) {
         .member(&WeatherParticles::override_kind, "override_kind")
         .member(&WeatherParticles::kind, "kind")
         .add<Scriptable>();
+    world.component<WeatherSplashes>()
+        .member(&WeatherSplashes::rate, "rate")
+        .member(&WeatherSplashes::max_rate, "max_rate")
+        .member(&WeatherSplashes::radius, "radius")
+        .member(&WeatherSplashes::override_mm_h, "override_mm_h")
+        .member(&WeatherSplashes::rain, "rain")
+        .add<Scriptable>();
 
     Services& registry = services(world);
     const auto* universe = registry.find<UniverseWorld>();
@@ -299,6 +338,52 @@ WeatherParticlesModule::WeatherParticlesModule(World& world) {
     if (auto* ground = registry.find<SurfaceWeatherSystem>()) {
         ground->set_source(std::make_shared<GroundWeatherSource>(*universe, *weather));
     }
+
+    // The splashes: the rain under the clouds at the entity, as droplets where it lands.
+    world.system<WeatherSplashes, const FrameTransform>("WeatherSplashesStep")
+        .kind<phase::PostSimulation>()
+        .each([universe, weather](Iter& it, std::size_t row, WeatherSplashes& ws, const FrameTransform& pose) {
+            Entity e = it.entity(row);
+            if (!e.has<ParticleEmitter>()) {
+                return;
+            }
+            const World w = it.world();
+            double rain = 0.0;
+            if (ws.override_mm_h >= 0.0) {
+                rain = ws.override_mm_h;
+            } else if (const auto place = place_of(w, *universe, frame_of(w, e))) {
+                const math::dvec3 p = place->fixed_from_frame.point(pose.translation);
+                const double height = std::max(math::length(p) - weather->ground_radius(place->body->index, p), 0.0);
+                const WeatherSample s = weather_under_clouds(w, *weather, place->body->index, p, height,
+                                                             universe->tick(), universe->system().scale.s_a);
+                const bool liquid = s.precipitation_kind == Precipitation::rain ||
+                                    s.precipitation_kind == Precipitation::sleet ||
+                                    s.precipitation_kind == Precipitation::acid_rain ||
+                                    s.precipitation_kind == Precipitation::methane_rain;
+                rain = liquid ? s.precipitation : 0.0;
+            }
+            ParticleEmitter emitter = e.get<ParticleEmitter>();
+            bool changed = emitter.shape != ParticleShape::surface;
+            if (changed) {
+                ParticleForces forces;
+                ParticleLook look;
+                splash_style(ws.radius, emitter, forces, look);
+                e.set<ParticleForces>(forces);
+                e.set<ParticleLook>(look);
+            }
+            const auto rate = static_cast<float>(std::clamp(rain * ws.rate, 0.0, ws.max_rate));
+            changed = changed || emitter.rate != rate || emitter.enabled != (rate > 0.0f);
+            emitter.rate = rate;
+            emitter.enabled = rate > 0.0f;
+            ws.rain = rain;
+            if (const ParticleStats* stats = e.try_get<ParticleStats>();
+                stats != nullptr && w.has<Time>() && w.get<Time>().fixed_step % 300 == 0) {
+                log::debug("space", "splashes: rain {:.1f} mm/h, rate {:.0f}/s, {} alive", rain, rate, stats->alive);
+            }
+            if (changed) {
+                e.set<ParticleEmitter>(emitter);
+            }
+        });
 
     world.system<WeatherParticles, const FrameTransform>("WeatherParticlesStep")
         .kind<phase::PostSimulation>()

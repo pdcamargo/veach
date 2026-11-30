@@ -34,6 +34,23 @@ struct WeatherParticles {
     std::string kind;  ///< written each step: "rain", "snow", "dust", "ash" or "none"
 };
 
+/// Drives the entity's ParticleEmitter as the rain's splashes (VCH-189, docs/specs/surface-weather/spec.md): a
+/// `surface` emitter around the entity (usually the camera) spawning droplets that leap from where drops land on the
+/// ground, rocks and the craft, at a rate from the rain falling under the clouds there. Snow, dust and dry weather:
+/// none. Scriptable.
+///
+///   world.entity("splashes").child_of(camera).set(veach::Transform{}).set(veach::ParticleEmitter{.capacity = 8000})
+///        .set(veach::space::WeatherSplashes{});
+struct WeatherSplashes {
+    /// Points tried per second per mm/h of rain: those the camera sees landing on a surface in the box become droplets
+    /// (a few percent around a chase camera; the rest cost a thread for one frame).
+    double rate = 15000.0;
+    double max_rate = 300000.0;   ///< the most per second
+    double radius = 18.0;         ///< m around the entity (the box's half width; its half height is 1.5 times it)
+    double override_mm_h = -1.0;  ///< >= 0: the rain (mm/h) instead of the weather's (demos and tests)
+    double rain = 0.0;            ///< written each step: the rain driving it, mm/h
+};
+
 struct WeatherParticlesModule {
     explicit WeatherParticlesModule(World& world);
 };

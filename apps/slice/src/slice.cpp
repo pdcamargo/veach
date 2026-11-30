@@ -1942,6 +1942,15 @@ private:
                 colon == std::string::npos ? 2.0 : std::strtod(forced->c_str() + colon + 1, nullptr);
         }
         weather_effect_.set(weather);
+        // Where the rain lands: droplets leaping from the ground, rocks and the craft around the camera (VCH-189).
+        splashes_ = world.entity("splashes").child_of(camera_);
+        splashes_.set(veach::Transform{});
+        splashes_.set(veach::ParticleEmitter{.capacity = 12000, .seed = 17});
+        vs::WeatherSplashes splashes;
+        if (weather.override_mm_h >= 0.0 && weather.override_kind == "rain") {
+            splashes.override_mm_h = weather.override_mm_h;
+        }
+        splashes_.set(splashes);
 
         // The touchdown's dust, and the dig's debris, dust and sparks, in the body-fixed frame.
         const veach::ParticleLook dust_look{.size_start = 0.6f,
@@ -2058,7 +2067,7 @@ private:
                                             .sort = false});
     }
 
-    veach::Entity exhaust_, streaks_, weather_effect_, touchdown_, dig_dust_, dig_debris_, dig_sparks_;
+    veach::Entity exhaust_, streaks_, weather_effect_, splashes_, touchdown_, dig_dust_, dig_debris_, dig_sparks_;
     bool touched_down_ = false;
     std::uint32_t effect_digs_ = 0;
 

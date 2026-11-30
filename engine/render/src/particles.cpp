@@ -478,6 +478,9 @@ void ParticleRenderer::Impl::record_emitter(RenderGraph& graph, const FrameConte
                 b.write(counters);
                 b.write(lists);
                 b.write(state);
+                if (depth) {
+                    b.read(*depth);  // a surface emitter spawns on it
+                }
             },
             [=, pipeline = emit](PassContext& ctx) {
                 ctx.cmd.set_pipeline(pipeline);

@@ -30,6 +30,7 @@ import veach.scene;
 import veach.shadows;
 import veach.sky_lights;
 import veach.sky_occlusion;
+import veach.surface_weather;  // the rings rain makes (VCH-189)
 
 static const uint max_slots = 8;
 static const uint max_raisers = 4;
@@ -1143,12 +1144,26 @@ OceanOut ocean_fs(OceanVertex in) {
             visual_slope += (b == 0 ? local0.yz : local1.yz) * pixel;
         }
     }
+    // Rain: rings where drops land (veach/surface_weather.slang), faded before their crests are three pixels apart;
+    // farther away a little more roughness.
+    float rain_variance = 0.0;
+    if (sky.weather_origin.w > 0.5 && sky.weather_state.w > 0.0) {
+        const float rain = sky.weather_state.w;
+        const float rings = saturate(1.0 - footprint / 0.03) * sky.weather_look.y * rain;
+        if (rings > 0.0) {
+            const float rate = saturate(0.25 + rain);
+            visual_slope += (weather_rings(x1, 0.42, 0.75, sky.weather_look.w, rate, 31u) +
+                             weather_rings(x1 + float2(0.17, 0.31), 0.31, 0.6, sky.weather_look.w, rate, 47u)) *
+                            (0.3 * rings);
+        }
+        rain_variance = 0.004 * rain * (1.0 - rings);
+    }
     const float3 ex = to_render(c, local.s.xyz);
     const float3 ey = to_render(c, local.t.xyz);
     const float calm = 1.0 - 0.85 * swash;  // the swash sheet is thin: its short waves are small
     float3 normal = normalize(in.normal.xyz - (ex * visual_slope.x + ey * visual_slope.y) * calm);
     normal = normalize(lerp(normal, up_render, swash * 0.7));
-    const float unresolved = max(c.sea.x - ripple_variance, 0.15 * c.sea.x) + unresolved_long +
+    const float unresolved = max(c.sea.x - ripple_variance, 0.15 * c.sea.x) + unresolved_long + rain_variance +
                              c.slope_variance.z * (1.0 - detail2) +
                              c.slope_variance.w * (1.0 - detail3);
     const float alpha = clamp(sqrt(2.0 * unresolved), 0.025, 0.5);

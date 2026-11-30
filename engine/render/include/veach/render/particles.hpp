@@ -34,6 +34,10 @@ enum class ParticleShape : std::uint8_t {
     sphere,  ///< inside a sphere of radius extent.x
     box,     ///< inside a box of half extents `extent`
     disc,    ///< on a disc of radius extent.x in the local XZ plane
+    /// On the surfaces the camera sees inside the box of half extents `extent`, facing up (local +Y) by at least
+    /// half: a point of the box carried along the camera's ray onto the depth buffer, kept if it lands in the box.
+    /// Where rain lands (WeatherSplashes), dust is kicked. GPU only (a CPU emitter spawns in the box).
+    surface,
 };
 
 /// The axes an emitter's shape, velocity and wrap box are in.

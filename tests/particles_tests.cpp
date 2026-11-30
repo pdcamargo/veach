@@ -330,6 +330,63 @@ TEST_CASE("[particles.AC5] GPU emitters: counts by rate and lifetime, bursts, an
     engine.shutdown();
 }
 
+TEST_CASE("[surface_weather.AC6] a surface emitter spawns on the surfaces the camera sees in its box, none elsewhere" *
+          doctest::test_suite("gpu")) {
+    if (!test::gpu_device()) {
+        return;
+    }
+    test::TempProject project("particles-surface");
+    project.write("veach.project.json", R"({"name": "particles-surface"})");
+    EngineConfig config = test::headless_config(project.path(), {}, 0);
+#if defined(__APPLE__)
+    config.project.rhi = rhi::Backend::metal;
+#elif defined(_WIN32)
+    config.project.rhi = rhi::Backend::dx12;
+#endif
+    Engine engine(config);
+    engine.import<TestSceneModule>();
+    REQUIRE(engine.init().has_value());
+    World& world = engine.world();
+    render::MeshStore& meshes = services(world).get<render::MeshStore>();
+    render::MeshData ground = ground_mesh(200.0f);
+    ground.materials = {meshes.add_material({.name = "ground", .base_color = {0.5f, 0.5f, 0.5f, 1.0f}})};
+    world.entity("ground").set(Transform{}).set(RuntimeMeshInstance{*meshes.add(ground)});
+    world.entity("camera")
+        .set(Transform{.translation = {0.0, 6.0, 12.0},
+                       .rotation = math::quatLookAt(math::normalize(math::vec3(0.0f, -0.4f, -1.0f)),
+                                                    math::vec3(0.0f, 1.0f, 0.0f))})
+        .set(Camera{.fov_y = 1.0f, .near_plane = 0.1f, .ev100 = 12.0f});
+    const auto emitter = [&](const char* name, math::dvec3 at) {
+        return world.entity(name)
+            .set(Transform{.translation = at})
+            .set(ParticleEmitter{.capacity = 4000,
+                                 .rate = 3000.0f,
+                                 .shape = ParticleShape::surface,
+                                 .axes = ParticleAxes::up,
+                                 .extent = {4.0f, 3.0f, 4.0f},
+                                 .lifetime = 0.5f,
+                                 .seed = 5})
+            .set(ParticleForces{.gravity = 0.0f});
+    };
+    const Entity seen = emitter("seen", {0.0, 1.0, 0.0});       // the ground in view, inside its box
+    const Entity sky = emitter("sky", {0.0, 40.0, -10.0});      // nothing but sky in its box
+    const Entity behind = emitter("behind", {0.0, 1.0, 40.0});  // ground behind the camera: unseen
+    for (int i = 0; i < 90; ++i) {
+        REQUIRE(engine.frame());
+    }
+    services(world).get<render::Renderer>().readbacks().flush();
+    REQUIRE(engine.frame());
+    const auto alive = [](Entity e) {
+        return e.get<ParticleStats>().alive;
+    };
+    MESSAGE("seen ", alive(seen), ", sky ", alive(sky), ", behind ", alive(behind));
+    CHECK(alive(seen) > 50);    // a share of the box's points land on the ground it holds
+    CHECK(alive(seen) < 1500);  // rate x lifetime is the most
+    CHECK(alive(sky) == 0);
+    CHECK(alive(behind) == 0);
+    engine.shutdown();
+}
+
 TEST_CASE(
     "[clouds.AC12] [particles.AC10] the clouds are composited before temporal AA: particles in front of them "
     "show, particles beyond them are hidden" *

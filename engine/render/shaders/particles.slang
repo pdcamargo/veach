@@ -94,7 +94,9 @@ struct ParticleConstants {
     float4 look;              ///< mid, emissive (nits), lit, softness (m)
     float4 look2;             ///< stretch (s), hardness, facing (0 camera, 1 velocity), blend (0 alpha, 1 additive)
     float4 viewport;          ///< xy: this frame's jitter in UV; zw: 1 / the target's size
-    float4 projection;        ///< x: the projection's vertical scale (cot of half the field of view); yzw unused
+    /// x: the projection's vertical scale (cot of half the field of view); y: the share of the camera's motion a
+    /// streak counts (ParticleLook::camera_motion); zw unused
+    float4 projection;
     uint4 counts;             ///< spawn this frame, spawned before (low 32 bits), seed, capacity
     uint4 options;            ///< CPU particles this frame (0: GPU-simulated), shadows, sort, wrap
 };
@@ -564,7 +566,9 @@ ParticleVertex particles_vs(uint vertex: SV_VertexID, uint instance: SV_Instance
     float coverage = d.velocity.w;
     float3 right;
     float3 up;
-    float3 relative = d.velocity.xyz - c.camera_velocity.xyz;
+    // What the eye sees move: the particle's motion less the camera's share (speed lines count all of it; rain and
+    // snow none, so their streaks stay along their fall however the camera swings about).
+    float3 relative = d.velocity.xyz - c.camera_velocity.xyz * c.projection.y;
     relative -= view * dot(relative, view);  // across the view: what the eye sees move
     const float across = length(relative);
     const bool streak = c.look2.z > 0.5 && across > 1e-3;

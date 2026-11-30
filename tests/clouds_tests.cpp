@@ -11,6 +11,7 @@
 #include <veach/space/universe.hpp>
 #include <veach/space/weather_module.hpp>
 #include <veach/space/weather_override.hpp>
+#include <veach/space/weather_particles.hpp>
 
 #include <doctest/doctest.h>
 
@@ -433,4 +434,30 @@ TEST_CASE("[clouds.AC11] forced weather draws over the maps: a WeatherOverride b
                                                          universe.tick(), universe.system().scale.s_a);
     CHECK(s.precipitation_kind != vs::Precipitation::none);
     CHECK(s.precipitation > 10.0);
+}
+
+TEST_CASE("[particles.AC11] rain and snow streak along their fall in the world, whatever the camera does") {
+    // The slice's weather emitter on its camera, made to rain, then to snow: the look counts none of the camera's
+    // motion (a chase camera swung around the craft turned the streaks sideways, the 2026-11-30 playtest).
+    CloudRun run;
+    World& world = run.engine->world();
+    int found = 0;
+    for (const char* kind : {"rain", "snow"}) {
+        world.each([&](Entity e, vs::WeatherParticles& w) {
+            w.override_mm_h = 6.0;
+            w.override_kind = kind;
+            e.modified<vs::WeatherParticles>();
+        });
+        REQUIRE(run.engine->frame());
+        REQUIRE(run.engine->frame());
+        world.each([&](Entity e, const vs::WeatherParticles& w) {
+            REQUIRE(e.has<ParticleLook>());
+            CHECK(w.kind == kind);
+            CHECK(e.get<ParticleLook>().camera_motion == 0.0f);
+            ++found;
+        });
+    }
+    CHECK(found >= 2);
+    // Every other look keeps the camera's motion by default (speed lines, sparks).
+    CHECK(ParticleLook{}.camera_motion == 1.0f);
 }

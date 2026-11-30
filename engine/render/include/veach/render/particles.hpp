@@ -122,6 +122,10 @@ struct ParticleLook {
     bool shadows = true;    ///< receive the sun's shadow (one lookup per particle)
     float softness = 0.5f;  ///< m: fade where the particle nears the opaque surface behind it (0: hard)
     float stretch = 0.02f;  ///< velocity facing: the streak is this many seconds of relative motion long
+    /// Velocity facing: the share of the camera's motion the streak counts, 0 to 1. 1 streaks the motion relative to
+    /// the camera (speed lines, sparks flying past); 0 the particle's own, in the world (rain and snow fall along
+    /// their path however the camera moves or swings around).
+    float camera_motion = 1.0f;
     float hardness = 0.0f;  ///< the disc's edge: 0 soft (a puff), 1 hard (a spark)
     bool sort = true;       ///< alpha: draw back to front
 };

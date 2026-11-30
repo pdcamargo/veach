@@ -111,6 +111,9 @@ void style(Falling f, ParticleEmitter& e, ParticleForces& forces, ParticleLook& 
     look.lit = 1.0f;
     look.softness = 0.0f;
     look.sort = false;  // thousands of small particles of one color: their order does not show
+    // Streaks along the fall in the world: counting the camera's motion, a chase camera swung around the craft turned
+    // the rain sideways (the 2026-11-30 playtest).
+    look.camera_motion = 0.0f;
     switch (f) {
         case Falling::rain:
             forces.drag = 1.4f;  // terminal 7 m/s

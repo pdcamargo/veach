@@ -385,6 +385,7 @@ ParticleModule::ParticleModule(World& world) {
         .member(&ParticleLook::shadows, "shadows")
         .member(&ParticleLook::softness, "softness")
         .member(&ParticleLook::stretch, "stretch")
+        .member(&ParticleLook::camera_motion, "camera_motion")
         .member(&ParticleLook::hardness, "hardness")
         .member(&ParticleLook::sort, "sort")
         .add<Scriptable>();

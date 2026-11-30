@@ -266,6 +266,7 @@ export type ParticleLook = {
 	shadows: boolean,
 	softness: number,
 	stretch: number,
+	camera_motion: number,
 	hardness: number,
 	sort: boolean,
 }

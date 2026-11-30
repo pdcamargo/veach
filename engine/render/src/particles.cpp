@@ -350,7 +350,7 @@ void ParticleRenderer::Impl::record_emitter(RenderGraph& graph, const FrameConte
                look.facing == ParticleFacing::velocity ? 1.0f : 0.0f, additive ? 1.0f : 0.0f};
     c.viewport = {stage.jitter_uv.x, stage.jitter_uv.y, 1.0f / static_cast<float>(stage.width),
                   1.0f / static_cast<float>(stage.height)};
-    c.projection = {view.projection[1][1], 0.0f, 0.0f, 0.0f};
+    c.projection = {view.projection[1][1], std::clamp(f.look.camera_motion, 0.0f, 1.0f), 0.0f, 0.0f};
     c.counts = {cpu ? 0u : f.spawn, static_cast<std::uint32_t>(f.spawned), f.emitter.seed, e.capacity};
     c.options = {cpu ? cpu_count + 1 : 0u, look.shadows ? 1u : 0u, sort ? 1u : 0u, wrap ? 1u : 0u};
     const rhi::BufferHandle constants_buffer = e.constants.at(info.slot % e.constants.size());

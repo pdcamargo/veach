@@ -26,7 +26,8 @@ indirect GPU work (ADR 0089) are in place.
   renderer): `ParticleEmitter` (spawn shape, axes, rate, capacity, lifetime, velocity and its spread, inherited
   velocity, wrap box, seed, GPU or CPU), `ParticleForces` (gravity scale, acceleration, drag toward the wind, wind
   scale, swirls), `ParticleCollision` (none, bounce, stick, die against the depth buffer; against physics on the CPU),
-  `ParticleLook` (alpha or additive, camera-facing or streaked along motion relative to the camera, three-key size,
+  `ParticleLook` (alpha or additive, camera-facing or streaked along motion, relative to the camera's by
+  `camera_motion` (rain and snow: their own), three-key size,
   color and alpha curves, emission, lit share, shadows, softness, hardness, sort), `ParticleBurst` (a one-shot count)
   and `ParticleStats` (alive and spawned, written by the module).
 - MUST simulate GPU emitters on the GPU each rendered frame: spawn from a dead list, update and compact into the
@@ -90,6 +91,9 @@ local listed = veach.call("particles", { entity = "dust" })  -- also the MCP too
 - **particles.AC8** — The slice's landing and dig hashes are unchanged (particles are visual).
 - **particles.AC9** — GPU ms at 2560 x 1440 on the M5 Max for 10k, 100k and 1M particles per emitter, measured
   through `tools/scripts/bench.sh` with `scripts/particles_bench_*.luau`, in the findings.
+- **particles.AC11** — `ParticleLook.camera_motion` is the share of the camera's motion a velocity streak counts
+  (default 1); the weather's rain and snow set 0, so their streaks stay along their fall in the world however the
+  camera moves or swings around.
 
 ## Out of scope
 

@@ -44,7 +44,7 @@ An ADR records one decision: the context, what we chose, what it costs, and what
 | 0031 | [Image comparison with FLIP, and one shared set of golden images](0031-image-comparison-and-goldens.md) | Accepted |
 | 0032 | [Windows is verified only through GitHub-hosted CI](0032-windows-verified-in-hosted-ci.md) | Accepted |
 | 0033 | [DX12 is verified on WARP in hosted CI, on a pinned Agility SDK](0033-dx12-on-warp-in-ci.md) | Accepted |
-| 0034 | [No self-hosted GPU runner; real-GPU tests run in the pre-push gate](0034-pre-push-gate-no-gpu-runner.md) | Accepted |
+| 0034 | [No self-hosted GPU runner; real-GPU tests run in the pre-push gate](0034-pre-push-gate-no-gpu-runner.md) | Accepted; test sets superseded by 0137 |
 | 0035 | [Material model: Slang interfaces with overridable defaults](0035-material-model.md) | Accepted |
 | 0036 | [Lights are components in photometric units](0036-lights-in-photometric-units.md) | Accepted |
 | 0037 | [Physical camera exposure and the AgX tonemapper](0037-exposure-and-agx.md) | Accepted |
@@ -147,3 +147,4 @@ An ADR records one decision: the context, what we chose, what it costs, and what
 | 0134 | [A ship is a record of generated parts at sockets; stats come from the parts](0134-ships-are-records-of-generated-parts-at-sockets.md) | Accepted |
 | 0135 | [Ship parts are lofted hard-surface sections meshed by one shared mesher](0135-ship-parts-are-lofted-hard-surface-sections.md) | Accepted |
 | 0136 | [Ships with interiors are frames with their own physics scene; interiors are a build grid stored whole once edited](0136-capital-ships-are-frames-with-their-own-scene-and-a-build-grid.md) | Accepted |
+| 0137 | [CPU tests run in hosted CI on every branch; the local gate runs only the GPU tests](0137-cpu-tests-in-hosted-ci-gpu-tests-in-the-local-gate.md) | Accepted |

@@ -5,7 +5,9 @@ Date: 2026-11-27
 ## Status
 
 Accepted. Carried over from the pathtracer-era series (old ADR 0036), updated with `tools/push.sh` and the fast and
-full test sets.
+full test sets. The gate's test sets and when it runs them are superseded by
+[0137](0137-cpu-tests-in-hosted-ci-gpu-tests-in-the-local-gate.md) (CPU tests in hosted CI on every branch, only the
+GPU tests in the gate); no self-hosted runner stands.
 
 ## Context
 

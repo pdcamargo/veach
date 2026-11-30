@@ -242,8 +242,9 @@ Route ground_orbit_ground(const char* script, slice::Slice options = {}) {
                 return;
             }
         }
-        FAIL(what << " not reached in " << max << " frames: mode " << r.mode << ", altitude " << r.altitude
-                  << " m, height " << r.height << " m, speed " << r.speed << " m/s");
+        FAIL(std::string(what) << " not reached in " << max << " frames: mode " << r.mode << ", altitude " << r.altitude
+                               << " m, height " << r.height << " m, speed " << r.speed
+                               << " m/s; errors: " << run.logs.errors());
     };
     const auto press = [&](slice::Controls c, bool slice::Controls::* button) {
         c.*button = true;
@@ -730,13 +731,23 @@ TEST_CASE("[slice.AC14] [scatter.AC8] the pilot and the craft collide with trees
     auto& bodies = p.run.engine->services().get<ScatterBodies>();
     REQUIRE(frame.has<ScatterCollision>());
 
-    // The nearest tree with a collider around the pilot.
+    // The nearest tree with a collider around the pilot whose way does not pass the craft (a ship is wide).
+    math::dvec3 parked{0.0};
+    p.run.engine->world().each(
+        [&](Entity, const veach::space::FlightAssist&, const Transform& t) { parked = t.translation; });
+    const double craft_reach = 0.5 * p.r.craft_width + 0.5;  // the pilot got out beside its widest point
+    const auto clear_of_craft = [&](const math::dvec3& from, const math::dvec3& to) {
+        const math::dvec3 ab = to - from;
+        const double k = std::clamp(math::dot(parked - from, ab) / math::dot(ab, ab), 0.0, 1.0);
+        return math::length(parked - (from + ab * k)) > craft_reach;
+    };
     const auto tree_near = [&](const math::dvec3& at, double lo, double hi) {
         std::optional<nature::ScatterInstance> best;
         bodies.place_now(frame, at, hi);
         for (const nature::ScatterInstance& s : bodies.near(frame, at, hi)) {
             const double d = math::length(s.position - at);
-            if (s.size_m > 6.0 && d > lo && (!best || d < math::length(best->position - at))) {
+            if (s.size_m > 6.0 && d > lo && clear_of_craft(at, s.position) &&
+                (!best || d < math::length(best->position - at))) {
                 best = s;
             }
         }
@@ -824,7 +835,7 @@ TEST_CASE("[slice.AC14] [scatter.AC8] the pilot and the craft collide with trees
         p.step(c);
         fastest = std::max(fastest, p.r.speed);
         const double off = from_axis(p.position(), target->position, target->up);
-        if (off < 3.0 && impact == 0.0) {
+        if (off < 0.5 * std::max(p.r.craft_length, p.r.craft_width) + 2.5 && impact == 0.0) {
             impact = last_speed;  // the speed the step before it met the trunk
         }
         last_speed = p.r.speed;
@@ -865,13 +876,23 @@ TEST_CASE(
         const ScatterItemSpec& item = source->layers()[s.layer].items[s.item];
         return item.collides && (item.preset == "veach:boulder" || item.preset == "veach:chipped");
     };
-    // The nearest rock of 2 m or more, 6 to 80 m from the pilot.
+    // The nearest rock of 2 m or more, 6 to 80 m from the pilot, whose way does not pass the craft (a ship is wide).
     const math::dvec3 start = p.position();
+    math::dvec3 parked{0.0};
+    p.run.engine->world().each(
+        [&](Entity, const veach::space::FlightAssist&, const Transform& t) { parked = t.translation; });
+    const double craft_reach = 0.5 * p.r.craft_width + 0.5;  // the pilot got out beside its widest point
+    const auto clear_of_craft = [&](const math::dvec3& to) {
+        const math::dvec3 ab = to - start;
+        const double k = std::clamp(math::dot(parked - start, ab) / math::dot(ab, ab), 0.0, 1.0);
+        return math::length(parked - (start + ab * k)) > craft_reach;
+    };
     bodies.place_now(frame, start, 80.0);
     std::optional<nature::ScatterInstance> rock;
     for (const nature::ScatterInstance& s : bodies.near(frame, start, 80.0)) {
         const double d = math::length(s.position - start);
-        if (is_rock(s) && s.size_m >= 2.0 && d > 6.0 && (!rock || d < math::length(rock->position - start))) {
+        if (is_rock(s) && s.size_m >= 2.0 && d > 6.0 && clear_of_craft(s.position) &&
+            (!rock || d < math::length(rock->position - start))) {
             rock = s;
         }
     }

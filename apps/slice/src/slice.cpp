@@ -1305,9 +1305,9 @@ private:
         const double height = length(kb.r) - craft_ground_ - craft_half_.y;
         const double yaw = on_foot_ ? 0.0 : fixed(controls_.yaw) * params_.yaw_rate * dt;
         // Up follows gravity, and the ground's slope when the craft settles onto it (low and slow): a landed ship
-        // stands on all its feet on a hillside instead of on its downhill hull.
+        // stands on all its feet on a hillside instead of on its downhill hull, and stays so while the pilot is out.
         dvec3 target_up = unit(kb.r);
-        if (!on_foot_ && craft_scene_ == vs::FlightScene::surface) {
+        if (craft_scene_ == vs::FlightScene::surface) {
             const double settle =
                 std::clamp((6.0 - height) / 4.0, 0.0, 1.0) * std::clamp((5.0 - length(kb.v)) / 3.0, 0.0, 1.0);
             if (settle > 0.0) {
@@ -2550,6 +2550,12 @@ private:
         r.apoapsis = orbit.bound() ? orbit.apoapsis - home_->radius : -1.0;
         r.boost = command_.boost;
         r.limited_by = command_.engine && command_.underpowered ? "underpowered: the lift is below the weight" : "";
+        // What the assist brakes a descent with here (a ship: 0.8 of its lift over gravity, at most the authored).
+        r.braking = params_.landing_braking;
+        if (params_.per_axis() && !on_foot_) {
+            const double g = length(vs::gravity(*home_, craft_body().r));
+            r.braking = std::min(r.braking, 0.8 * std::max(params_.axis_acceleration[2] - g, 0.0));
+        }
         r.craft_length = 2.0 * craft_half_.z;
         r.craft_width = 2.0 * craft_half_.x;
         r.craft_height = 2.0 * craft_half_.y;
@@ -2943,6 +2949,7 @@ SliceModule::SliceModule(veach::World& world) {
         .member(&SliceReadout::warp_limited_by, "warp_limited_by")
         .member(&SliceReadout::boost, "boost")
         .member(&SliceReadout::limited_by, "limited_by")
+        .member(&SliceReadout::braking, "braking")
         .member(&SliceReadout::craft_length, "craft_length")
         .member(&SliceReadout::craft_width, "craft_width")
         .member(&SliceReadout::craft_height, "craft_height")

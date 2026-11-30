@@ -107,7 +107,8 @@ Backlog: VCH-115, VCH-091.
   is canonical state read in the fixed step (`Controls::look`, the mouse's x quantized); Shift runs, Space (the
   pad's east button) jumps from the ground. In a window the cursor is captured for mouse look.
 - Coasting above the atmosphere top with the engine off, the flight controls MUST work as direct thrust
-  (`FlightAssist::orbit_thrust`, 10 m/s²; the boost four times it): W/S prograde and retrograde along the nose, R/F
+  (`FlightAssist::orbit_thrust`: the box's 10 m/s², a ship's maneuvering thrusters along its nose; the boost
+  `boost_acceleration / max_acceleration` times it): W/S prograde and retrograde along the nose, R/F
   radial out and in, A/D sideways, Q/E turn, T/G pitch the nose (the assist levels it again once the engine or the
   air takes over); a burn holds the warp at 1. Space and F (the engine with the stick down) still descend. The
   camera orbits the craft there (mouse look); V shows the wide view of the planet.
@@ -193,12 +194,13 @@ VEACH_SLICE_AUTOPILOT=1 VEACH_SLICE_SHOTS=out veach-slice --script scripts/slice
   pilot turned 90° to face it, A and S likewise, E for a second turns the view 1.5 rad and W then walks along it,
   Shift runs over 9 m/s, a jump leaves the ground by more than 0.5 m and lands; the hint and F1 list are the on-foot
   ones.
-- **slice.AC13** — Coasting in orbit at s = 0.1: the camera is 35 m from the craft and V swaps in the wide view; W
-  for a second adds 10 m/s of orbital speed (mode `thrust`) and raises the apoapsis, S takes it back, Shift with W
-  adds 20 m/s in half a second; R raises the vertical speed, Q turns the heading 0.6 rad, T pitches the nose 0.6 rad
-  and W then climbs; Space and F take the craft down in the cruise drive with the nose levelled; the hint and F1 list
+- **slice.AC13** — Coasting in orbit at s = 0.1: the camera is 35 m from the craft (2.6 lengths and 8 m for a craft
+  longer than 10 m) and V swaps in the wide view; W for a second adds the craft's orbit thrust in orbital speed (mode
+  `thrust`) and raises the apoapsis, S takes it back, Shift with W adds half a second of it times the boost ratio; R
+  raises the vertical speed, Q turns the heading by the craft's yaw rate in a second, T pitches the nose by its pitch
+  rate and W then climbs; Space and F take the craft down in the cruise drive with the nose levelled; the hint and F1 list
   are the orbit ones.
-- **slice.AC14** — At s = 0.1 the pilot walking at a tree stops at its bark and walks through it with
+- **slice.AC14** — At s = 0.1 the pilot walking at a tree (one whose way does not pass the craft) stops at its bark and walks through it with
   `ScatterCollision.enabled` off; the craft flown at a tall tree at up to 85 m/s has its trunk's collider 60 m ahead
   of it or more, meets it and never passes through it.
 - **slice.AC15** — At s = 0.1 the pilot walking at the nearest boulder of 2 m or more stops at it or climbs onto it,

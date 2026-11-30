@@ -87,6 +87,7 @@ struct SliceReadout {
     std::string warp_limited_by;  ///< why the warp is held back, if it is
     bool boost = false;           ///< the afterburner is on
     std::string limited_by;       ///< why the assist cannot do what is asked ("underpowered: ..."), "" when it can
+    double braking = 0.0;         ///< m/s²: what the assist brakes a descent with near the ground (the craft's)
     double craft_length = 0.0, craft_width = 0.0, craft_height = 0.0;  ///< the craft collider's box, m
     std::uint32_t engine_swaps = 0;                                    ///< F4 engine swaps so far
     std::string weather;         ///< the condition at the subject ("clear", "rain"...), forced weather included

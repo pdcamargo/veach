@@ -23,7 +23,7 @@ is still loading (the planet, the ground, trees and rocks, the clouds, the landi
 craft is held on the spot until the ground around it is in, then the cover fades and the far ground keeps sharpening
 for a few seconds. The first start of a seed builds its planet and erodes its canyon regions, and the first start at a
 place works out where its ground is; both are cached under `apps/slice/.veach/cache` afterwards, so later starts are
-quicker ([times per bookmark](../research/spikes/loading/README.md)). The window keeps responding the whole time; Esc
+quicker ([times per bookmark](../research/spikes/loading/README.md)). The window keeps responding the whole time; Shift+Esc
 or closing the window quits. The rock, bark and leaf scans come from
 `local-assets/` next to the repository; without it the ground and trees use their procedural looks.
 
@@ -34,7 +34,7 @@ around. `slice_s1_ground.luau` is the real size (6,371 km, 99 km of air).
 
 The readout (top left) says where you are; the lines at the bottom show the keys for what you are doing now (flying,
 coasting in orbit, on foot) and, under them, what to do next. **F1** shows the full list for that mode on screen. In
-the window the cursor is captured for mouse look; Esc quits.
+the window the cursor is captured for mouse look; Esc frees it (a click in the window takes it back), Shift+Esc or Cmd+Q quits.
 
 **Flying** (on the ground, in the air, climbing out):
 
@@ -85,7 +85,7 @@ the window the cursor is captured for mouse look; Esc quits.
 | Time faster / slower | Up / Down arrows | d-pad up / down |
 
 Everywhere: F1 the controls list (view / back on the pad), F2 the readout on or off, F3 forces the weather (clear,
-partly cloudy, overcast, rain, thunderstorm, snow, then the natural weather again), Esc quits. Landed in a ship, F4
+partly cloudy, overcast, rain, thunderstorm, snow, then the natural weather again), Esc frees the mouse, Shift+Esc quits. Landed in a ship, F4
 swaps its main engines for the same nozzle a tier up (its numbers change at once: the HUD's speeds, the climb).
 
 The craft is a generated ship (an industrial shuttle; `ship_type`, `ship_style`, `ship_seed` on `Slice` pick

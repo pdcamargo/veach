@@ -91,11 +91,16 @@ struct ScatterItem {
     std::uint32_t variants = 3;              ///< seeds of the model a planet shares (a forest is a handful of meshes)
     double align = 0.0;                      ///< 0 upright, 1 along the ground's normal
     double sink_m = 0.0;                     ///< how far below the ground the model's origin goes
-    bool collides = false;                   ///< promoted near players with a collider (trees, boulders)
-    bool harvestable = false;                ///< can be removed for good (a canonical edit)
-    double wind = 1.0;                       ///< sway response: 0 rigid, 1 a tree, more for bushes and flowers
-    double blend_m = 0.0;                    ///< MeshBlend seam width at its base (rocks, trunks)
-    double draw_m = 0.0;  ///< drawn out to this distance (small things); 0: the scatter's mid distance
+    /// Footing (ADR 0137): the radius of what touches the ground as a share of the size (0: placed as before), a share
+    /// of the size buried, and the steepest ground it stands on (degrees; 0: any).
+    double footprint = 0.0;
+    double bury = 0.0;
+    double max_slope_deg = 0.0;
+    bool collides = false;     ///< promoted near players with a collider (trees, boulders)
+    bool harvestable = false;  ///< can be removed for good (a canonical edit)
+    double wind = 1.0;         ///< sway response: 0 rigid, 1 a tree, more for bushes and flowers
+    double blend_m = 0.0;      ///< MeshBlend seam width at its base (rocks, trunks)
+    double draw_m = 0.0;       ///< drawn out to this distance (small things); 0: the scatter's mid distance
 };
 
 struct ScatterSpec {

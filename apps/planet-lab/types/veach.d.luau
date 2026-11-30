@@ -452,6 +452,7 @@ export type ScatterCollision = {
 	lookahead_s: number,
 	keep_m: number,
 	trunk_height: number,
+	min_size_m: number,
 }
 export type ScatterPromoted = {
 	id: string,

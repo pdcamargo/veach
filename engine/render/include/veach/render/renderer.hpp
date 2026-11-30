@@ -258,7 +258,9 @@ struct BatchInstance {
     math::vec4 rotation{0.0f, 0.0f, 0.0f, 1.0f};  ///< a unit quaternion, x y z w
     std::uint32_t id = 0;  ///< any stable key's low bits: temporal AA's surface id and the sway's phase derive from it
     std::uint32_t flags = 0;  ///< batch_instance_hidden
-    float pad0 = 0.0f;
+    /// How far its data's ground lies above its origin along the batch's up, m (InstanceBatch::ground: the ground it
+    /// was placed on, which a coarser drawn ground differs from).
+    float ground_m = 0.0f;
     float pad1 = 0.0f;
 };
 static_assert(sizeof(BatchInstance) == 48);
@@ -306,6 +308,11 @@ struct InstanceBatch {
     /// Sit every instance on the ground as drawn (MeshDraw::ground) near the camera, instead of where its data puts it:
     /// visual-tier cover over terrain chunks that are coarser than the surface its placement read.
     bool snap = false;
+    /// Follow the ground as drawn (trees, rocks: ADR 0137): near the camera each instance moves by how far the drawn
+    /// ground (the ground map) is from the ground its data stood it on (BatchInstance::ground_m), within -2 and +0.5 m;
+    /// past the map, where coarser terrain chunks sit up to about a thousandth of the distance off the surface, it
+    /// goes down by that much so it never floats. Visual only: its data and colliders stay where placement put them.
+    bool ground = false;
     /// Beyond this camera distance (m) an instance's shadow comes from its next coarser LOD, drawn into the shadow maps
     /// alone (ADR 0133): a far cascade's texels are coarser than the difference. 0: shadows from the LOD the camera
     /// sees.

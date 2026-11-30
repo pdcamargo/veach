@@ -284,7 +284,13 @@ std::vector<ScatterInstance> place(const ScatterGrid& grid, const ScatterCell& c
     // 3. The weights, then the survivors' choices.
     std::vector<double> weights(points.size() * layers.size());
     sampler.weights(cell, points, layers.size(), weights);
-    std::vector<ScatterInstance> out;
+    struct Survivor {
+        std::size_t candidate = 0;
+        std::uint32_t item = 0;
+        double radius = 0.0;  ///< the ground under it, refined when the item has a footing
+        bool keep = true;
+    };
+    std::vector<Survivor> survivors;
     for (std::size_t i = 0; i < candidates.size(); ++i) {
         const Candidate& c = candidates[i];
         const double weight = std::clamp(weights[i * layers.size() + c.layer], 0.0, 1.0);
@@ -307,22 +313,103 @@ std::vector<ScatterInstance> place(const ScatterGrid& grid, const ScatterCell& c
                 break;
             }
         }
-        const ScatterChoice& choice = layer.items[item];
-        const ScatterPoint& p = points[i];
+        survivors.push_back({i, item, points[i].radius_m, true});
+    }
+
+    // 4. Footing (ADR 0137): the ground under each item with a footprint, found on the distance field by secant steps
+    // from the radii's (a field with 3D detail leaves those off by up to meters), then rock under it. Batched per
+    // step: every footed survivor's point at once.
+    std::vector<std::size_t> footed;
+    for (std::size_t k = 0; k < survivors.size(); ++k) {
+        const Survivor& v = survivors[k];
+        if (layers[candidates[v.candidate].layer].items[v.item].footprint > 0.0) {
+            footed.push_back(k);
+        }
+    }
+    if (!footed.empty()) {
+        std::vector<math::dvec3> at(footed.size());
+        std::vector<double> d(footed.size());
+        std::vector<double> r_prev(footed.size());
+        std::vector<double> d_prev(footed.size());
+        const auto measure = [&] {
+            for (std::size_t f = 0; f < footed.size(); ++f) {
+                const Survivor& v = survivors[footed[f]];
+                at[f] = candidates[v.candidate].direction * v.radius;
+            }
+            return sampler.distances(at, d);
+        };
+        if (measure()) {
+            constexpr int secant_steps = 4;
+            for (int round = 0; round < secant_steps; ++round) {
+                for (std::size_t f = 0; f < footed.size(); ++f) {
+                    Survivor& v = survivors[footed[f]];
+                    double move = -d[f];
+                    if (round > 0 && std::abs(d[f] - d_prev[f]) > 1e-9) {
+                        move = -d[f] * (v.radius - r_prev[f]) / (d[f] - d_prev[f]);
+                    }
+                    move = std::clamp(move, -4.0, 4.0);
+                    r_prev[f] = v.radius;
+                    d_prev[f] = d[f];
+                    v.radius += move;
+                }
+                measure();
+            }
+            // On the surface (within 5 cm), and rock under it: a cave's mouth or an overhang's lip has air there.
+            std::vector<math::dvec3> below(2 * footed.size());
+            std::vector<double> solid(2 * footed.size());
+            for (std::size_t f = 0; f < footed.size(); ++f) {
+                const Survivor& v = survivors[footed[f]];
+                const math::dvec3& dir = candidates[v.candidate].direction;
+                below[2 * f] = dir * (v.radius - 0.5);
+                below[2 * f + 1] = dir * (v.radius - 2.0);
+            }
+            sampler.distances(below, solid);
+            for (std::size_t f = 0; f < footed.size(); ++f) {
+                Survivor& v = survivors[footed[f]];
+                v.keep = std::abs(d[f]) <= 0.05 && solid[2 * f] < 0.0 && solid[2 * f + 1] < 0.0;
+            }
+        }
+    }
+
+    // 5. The survivors' instances.
+    std::vector<ScatterInstance> out;
+    for (const Survivor& v : survivors) {
+        if (!v.keep) {
+            continue;
+        }
+        const Candidate& c = candidates[v.candidate];
+        const ScatterChoice& choice = layers[c.layer].items[v.item];
+        const ScatterPoint& p = points[v.candidate];
+        if (choice.max_slope_deg > 0.0 &&
+            dot(p.normal, p.direction) < dmath::cos(choice.max_slope_deg * (pi / 180.0))) {
+            continue;
+        }
         const double align = std::clamp(choice.align, 0.0, 1.0);
         const math::dvec3 up = normalized(p.direction * (1.0 - align) + p.normal * align);
         const double yaw = 2.0 * pi * unit_double(mix64(c.hash ^ 0x54u));
         ScatterInstance s;
         s.id = mix64(c.hash ^ 0x1D5u);
         s.layer = c.layer;
-        s.item = item;
+        s.item = v.item;
         s.variant = choice.variants > 1
                         ? static_cast<std::uint32_t>(mix64(c.hash ^ 0x53u) % std::uint64_t{choice.variants})
                         : 0u;
         s.size_m = choice.size_m[0] + (choice.size_m[1] - choice.size_m[0]) * unit_double(mix64(c.hash ^ 0x52u));
-        s.position = p.direction * (p.radius_m - choice.sink_m);
+        double sink = choice.sink_m;
+        if (choice.bury > 0.0) {
+            sink += choice.bury * s.size_m;
+        }
+        if (choice.footprint > 0.0) {
+            // A base turned off the ground's plane by the tilt between its up and the normal drops by the footprint's
+            // radius times the tangent of that tilt on the downhill side: it goes down by that.
+            const double cosine = std::clamp(dot(up, p.normal), 0.25, 1.0);
+            const double tangent = std::sqrt(std::max(1.0 - cosine * cosine, 0.0)) / cosine;
+            sink += choice.footprint * s.size_m * tangent;
+        }
+        s.position = p.direction * (v.radius - sink);
         s.rotation = orientation(up, yaw);
         s.up = p.direction;
+        s.sink_m = sink;
         out.push_back(s);
     }
     return out;

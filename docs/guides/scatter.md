@@ -39,6 +39,18 @@ placed, not drawn yet); `weight`; `size_m` (the model's largest extent is scaled
 shares); `align` (0 upright, 1 along the ground); `sink_m`; `collides`, `harvestable`; `wind` (sway response: 1 a tree,
 2-3 grass, 0 rocks); `blend_m` (MeshBlend seam width at its base); `draw_m` (small things: drawn out to here).
 
+**Footing** ([ADR 0137](../adr/0137-scatter-footing-and-rock-colliders.md)): `footprint` (the radius of what touches the
+ground as a share of the size: a trunk 0.03, a rock 0.35), `bury` (a share of the size below the ground, added to
+`sink_m`; a rock's origin is its center) and `max_slope` (degrees: none on steeper ground). An item with a footprint
+stands on the voxel surface itself (the ground is refined on the distance field, which the biome height and two Newton
+steps missed by up to meters), is skipped where there is no rock under it (a cave's mouth, an overhang's lip), and goes
+down by its footprint's drop across the slope, so a trunk's downhill side never shows air. Without these keys an item
+is placed as before. The built-in biomes give trees `"align": 0.08, "footprint": 0.03, "max_slope": 35` and rocks
+`"align": 0.9, "bury": 0.12, "footprint": 0.35, "max_slope": 40`.
+
+Trees and rocks also follow the ground as drawn (visual only): near the camera by the ground map, farther down by about
+the coarse chunks' error (a thousandth of the distance), so a coarser chunk on a hilltop never leaves one floating.
+
 Species differ per planet: an item's seed is `hash(body seed, set, item)`, variant k draws seed + k.
 
 ## Tiers
@@ -79,7 +91,9 @@ scatter.update_colliders(planet_frame, physics, surface_scene, probes);   // bod
 ```
 
 Every `collides` instance within `radius_m` of a probe's path (to where its velocity takes it in `lookahead_s`) gets
-a static collider in that scene: a trunk capsule up to `trunk_height` of the tree's size, a sphere for a rock. It is
+a static collider in that scene: a trunk capsule up to `trunk_height` of the tree's size, a rock its model's coarsest
+mesh at its size and turn (a box rests on a boulder's top, the pilot stops at it or climbs it); instances under
+`min_size_m` (0.4 m) get none, so pebbles never collide. It is
 canonical (cells placed on the spot when the stream has not yet, colliders added in id order), so recordings replay
 and machines agree. Settings on the body's frame entity (`ScatterCollision`, Scriptable):
 
@@ -90,6 +104,7 @@ and machines agree. Settings on the body's frame entity (`ScatterCollision`, Scr
 | `lookahead_s` | 1 | the path's length in time: a craft at 100 m/s gets the trunks 100 m ahead |
 | `keep_m` | 10 | a collider goes once it is this much farther than `radius_m` from every path |
 | `trunk_height` | 0.7 | a trunk collider's height as a share of the tree's |
+| `min_size_m` | 0.4 | smaller `collides` instances get no collider |
 
 `ScatterReadout.colliders` counts them. With a `ScatterCollision` on the frame, the viewers' promotion below makes
 no colliders (its entities still draw the near trees). The slice sets it on home's body-fixed frame; over MCP:

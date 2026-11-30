@@ -8,6 +8,7 @@
 #include <veach/core/hash.hpp>
 #include <veach/nature/scatter.hpp>
 #include <veach/physics/module.hpp>
+#include <veach/platform/clock.hpp>
 #include <veach/runtime/scatter.hpp>
 #include <veach/veach.hpp>
 
@@ -34,7 +35,8 @@ constexpr double radius = 60'000.0;
 /// grows on gentle slopes, the second everywhere.
 class TestGround final : public ScatterSource {
 public:
-    TestGround() {
+    /// `rocks_collide`: the rocks layer's boulders get colliders too (0.5 to 2 m: the smallest under min_size_m).
+    explicit TestGround(bool rocks_collide = false) {
         ScatterLayerSpec trees;
         trees.name = "test/trees";
         trees.placement = {.id = hash_id(trees.name),
@@ -51,7 +53,7 @@ public:
                            .density = 0.01,
                            .spacing_m = 5.0,
                            .items = {{.weight = 1.0, .size_m = {0.5, 2.0}, .align = 1.0, .sink_m = 0.2}}};
-        rocks.items = {{.preset = "veach:boulder"}};
+        rocks.items = {{.preset = "veach:boulder", .collides = rocks_collide}};
         ScatterLayerSpec grass;
         grass.name = "test/grass";
         grass.placement = {.id = hash_id(grass.name),
@@ -233,7 +235,7 @@ struct ColliderRun {
     ScatterBodies* bodies = nullptr;
     physics::PhysicsWorld* physics = nullptr;
 
-    ColliderRun() {
+    explicit ColliderRun(bool rocks_collide = false) {
         project.write("veach.project.json", R"({"name": "scatter"})");
         engine = std::make_unique<Engine>(test::headless_config(project.path(), {}, 0));  // the null RHI
         engine->import<PhysicsModule>();
@@ -244,7 +246,7 @@ struct ColliderRun {
         bodies = &services(world).get<ScatterBodies>();
         physics = &physics_world(world);
         frame = world.entity("planet");
-        bodies->add(frame, std::make_shared<TestGround>());
+        bodies->add(frame, std::make_shared<TestGround>(rocks_collide));
         scene = *physics->create_scene({.name = "pad", .frame = {.frame = frame.id()}, .origin = {0.0, radius, 0.0}});
     }
 };
@@ -402,4 +404,179 @@ TEST_CASE("[scatter.AC8] colliders along the probes' paths: canonical, ahead of 
     CHECK(ahead_of_trunk < -1.5);  // its center never got past the bark's near side less its half depth
     CHECK(ahead_of_trunk > -4.0);  // and it did reach the trunk
     CHECK(speed < 20.0);
+}
+
+namespace {
+
+/// The test ground's hills as a distance field with 3D detail, as a planet's is: the radii answer 0.8 m above the
+/// surface (the biome height before what only the density adds), the field grows 1.4 per meter along the radius, and
+/// over a band of the land (direction.z above 0.02) a cave runs 0.4 to 6 m below the surface.
+class FootingGround final : public nature::ScatterSampler {
+public:
+    static double surface(const math::dvec3& d) {
+        return radius + 40.0 * dmath::sin(d.x * 300.0) * dmath::sin(d.z * 270.0) + 8.0 * dmath::sin(d.y * 2100.0);
+    }
+    void radii(std::span<const math::dvec3> directions, std::span<double> out) const override {
+        for (std::size_t i = 0; i < directions.size(); ++i) {
+            out[i] = surface(directions[i]) + 0.8;
+        }
+    }
+    void weights(const nature::ScatterCell&, std::span<const nature::ScatterPoint> points, std::size_t layer_count,
+                 std::span<double> out) const override {
+        std::fill(out.begin(), out.begin() + static_cast<std::ptrdiff_t>(points.size() * layer_count), 1.0);
+    }
+    bool distances(std::span<const math::dvec3> points, std::span<double> out) const override {
+        for (std::size_t i = 0; i < points.size(); ++i) {
+            const double r = math::length(points[i]);
+            const math::dvec3 d = points[i] / r;
+            const double depth = surface(d) - r;
+            out[i] = -1.4 * depth;
+            if (d.z > 0.02 && depth > 0.4 && depth < 6.0) {
+                out[i] = std::min(depth - 0.4, 6.0 - depth);  // air in the cave
+            }
+        }
+        return true;
+    }
+};
+
+}  // namespace
+
+TEST_CASE(
+    "[scatter.AC11] footing: on the distance field, rock under it, no steeper than its limit, sunk by the slope") {
+    const FootingGround ground;
+    const nature::ScatterChoice rock{
+        .weight = 1.0, .size_m = {1.0, 3.0}, .align = 0.6, .footprint = 0.35, .bury = 0.1, .max_slope_deg = 12.0};
+    const std::vector<nature::ScatterLayer> footed{
+        {.id = hash_id("test/footed"), .density = 0.02, .spacing_m = 4.0, .items = {rock}}};
+    nature::ScatterChoice plain_rock = rock;
+    plain_rock.footprint = 0.0;
+    plain_rock.bury = 0.0;
+    plain_rock.max_slope_deg = 0.0;
+    const std::vector<nature::ScatterLayer> plain{
+        {.id = hash_id("test/footed"), .density = 0.02, .spacing_m = 4.0, .items = {plain_rock}}};
+    const nature::ScatterGrid grid(radius, 64.0);
+    // Across the cave's edge (z = 0.02 of the radius is 1.2 km from the equator).
+    const math::dvec3 center = math::normalize(math::dvec3(0.3, 0.8, 0.0171)) * radius;
+    std::size_t placed = 0, without = 0, cave_plain = 0, steep_plain = 0;
+    double most_sink = 0.0;
+    std::uint64_t h = 0;
+    for (const nature::ScatterCell& c : grid.cells_near(center, 300.0)) {
+        const auto with = nature::place(grid, c, footed, ground, 7);
+        h = hash(h, nature::instances_hash(with));
+        for (const nature::ScatterInstance& s : with) {
+            ++placed;
+            const math::dvec3 dir = math::normalize(s.position);
+            const double foot = math::length(s.position) + s.sink_m;
+            std::array<double, 3> d{};
+            const std::array<math::dvec3, 3> at{dir * foot, dir * (foot - 0.5), dir * (foot - 2.0)};
+            ground.distances(at, d);
+            CHECK(std::abs(d[0]) < 0.05);  // on the field's surface, not the radii's 0.8 m above it
+            CHECK(d[1] < 0.0);             // rock under it: never over the cave
+            CHECK(d[2] < 0.0);
+            CHECK(s.sink_m >= 0.1 * s.size_m - 1e-9);
+            most_sink = std::max(most_sink, s.sink_m / s.size_m);
+        }
+        for (const nature::ScatterInstance& s : nature::place(grid, c, plain, ground, 7)) {
+            ++without;
+            const math::dvec3 dir = math::normalize(s.position);
+            const double r = math::length(s.position);
+            std::array<double, 1> d{};
+            const std::array<math::dvec3, 1> below{dir * (r - 2.5)};
+            ground.distances(below, d);
+            cave_plain += d[0] > 0.0 ? 1 : 0;
+            // The slope the placement read, from three radii 1.5 m apart.
+            const math::dvec3 ref = std::abs(dir.y) < 0.9 ? math::dvec3(0, 1, 0) : math::dvec3(1, 0, 0);
+            const math::dvec3 e1 = math::normalize(math::cross(dir, ref));
+            const math::dvec3 e2 = math::cross(dir, e1);
+            const std::array<math::dvec3, 3> dirs{dir, math::normalize(dir + e1 * (1.5 / radius)),
+                                                  math::normalize(dir + e2 * (1.5 / radius))};
+            std::array<double, 3> rr{};
+            ground.radii(dirs, rr);
+            const math::dvec3 n =
+                math::normalize(math::cross(dirs[1] * rr[1] - dirs[0] * rr[0], dirs[2] * rr[2] - dirs[0] * rr[0]));
+            steep_plain +=
+                d[0] <= 0.0 && std::abs(math::dot(n, dir)) < dmath::cos(8.0 * 3.14159265358979323846 / 180.0) ? 1 : 0;
+        }
+    }
+    MESSAGE(placed << " footed rocks, " << without << " without footing (" << cave_plain << " over the cave, "
+                   << steep_plain << " steeper than 8 degrees); deepest sink " << most_sink << " of the size");
+    REQUIRE(placed > 100);
+    CHECK(cave_plain > 10);                               // the plain placement does put rocks over the cave...
+    CHECK(steep_plain > 10);                              // ...and on steep ground,
+    CHECK(placed + cave_plain + steep_plain >= without);  // which the footing skips, and nothing else
+    CHECK(most_sink > 0.1 + 0.01);                        // tilted bases sink by their footprint's drop
+    std::printf("scatter AC11: hash %016llx\n", static_cast<unsigned long long>(h));
+    CHECK(h == 0xb2bfe6e5e005a353ull);
+}
+
+TEST_CASE("[scatter.AC12] rocks collide as their mesh: a ray meets the rock's top, a box rests on it, pebbles never") {
+    ColliderRun run(true);
+    const math::dvec3 top(0.0, radius, 0.0);
+    run.bodies->place_now(run.frame, top, 400.0);
+    const std::vector<nature::ScatterInstance> all = run.bodies->near(run.frame, top, 400.0);
+    // The biggest rock near the top, and a small one.
+    std::optional<nature::ScatterInstance> big;
+    std::optional<nature::ScatterInstance> small;
+    for (const nature::ScatterInstance& s : all) {
+        if (s.layer == 1 && (!big || s.size_m > big->size_m)) {
+            big = s;
+        }
+        if (s.layer == 1 && s.size_m < 0.9 && !small) {
+            small = s;
+        }
+    }
+    REQUIRE(big.has_value());
+    REQUIRE(small.has_value());
+    REQUIRE(big->size_m > 1.6);
+
+    // At rest beside each: the big one gets a collider, the one under min_size_m (1 m here; 0.4 by default) none.
+    run.frame.set(ScatterCollision{.min_size_m = 1.0});
+    const std::array<ScatterProbe, 2> probes{
+        {{.position = big->position + big->up * 2.0}, {.position = small->position + small->up * 2.0}}};
+    double total_ms = 0.0;
+    const double begin = clock::now_seconds();
+    run.bodies->update_colliders(run.frame, *run.physics, run.scene, probes);
+    total_ms += (clock::now_seconds() - begin) * 1e3;
+    const std::vector<std::uint64_t> ids = run.bodies->collider_ids(run.frame);
+    CHECK(std::ranges::binary_search(ids, big->id));
+    CHECK_FALSE(std::ranges::binary_search(ids, small->id));
+    run.physics->step();
+
+    // A ray straight down onto the big rock meets its top within the model's height (a boulder's is 0.72 of its size,
+    // its center sunk 0.2 m), not the sphere the colliders used to be (0.67 of the size over the center).
+    const math::dvec3 origin = run.physics->origin_at(run.scene);
+    const math::dvec3 above = big->position + big->up * (2.0 * big->size_m);
+    const auto hit = run.physics->cast_ray(run.scene, above - origin, math::vec3(-big->up * (3.0 * big->size_m)),
+                                           physics::RayFilter::static_only);
+    REQUIRE(hit.has_value());
+    const double top_over_center = 2.0 * big->size_m - hit->fraction * 3.0 * big->size_m;
+    MESSAGE("the " << big->size_m << " m boulder's collider top is " << top_over_center << " m over its center");
+    CHECK(top_over_center > 0.15 * big->size_m);
+    CHECK(top_over_center < 0.45 * big->size_m);
+
+    // A 2 x 1 x 2 m box dropped on it comes to rest on the rock (no terrain collider here: it would fall past it).
+    const auto box =
+        run.physics->add_body(run.scene, {.shape = physics::Shape::box(math::vec3(1.0f, 0.5f, 1.0f)),
+                                          .position = big->position + big->up * (top_over_center + 3.0) - origin,
+                                          .rotation = math::normalize(math::dquat(big->rotation[3], big->rotation[0],
+                                                                                  big->rotation[1], big->rotation[2])),
+                                          .friction = 0.8f,
+                                          .mass = 2'000.0});
+    REQUIRE(box.has_value());
+    run.physics->set_gravity([](const physics::GravityQuery& q) { return -math::normalize(q.position) * 9.81; });
+    for (int i = 0; i < 240; ++i) {
+        const physics::BodyMotion m = run.physics->motion(*box);
+        const std::array<ScatterProbe, 1> p{{{.position = m.position, .velocity = m.velocity}}};
+        const double t0 = clock::now_seconds();
+        run.bodies->update_colliders(run.frame, *run.physics, run.scene, p);
+        total_ms += (clock::now_seconds() - t0) * 1e3;
+        run.physics->step();
+    }
+    const physics::BodyMotion rest = run.physics->motion(*box);
+    const double height = math::dot(rest.position - big->position, big->up);
+    MESSAGE("the box rests " << height << " m over the rock's center at " << math::length(rest.velocity)
+                             << " m/s; update_colliders averaged " << total_ms / 241.0 << " ms a step");
+    CHECK(math::length(rest.velocity) < 0.5);
+    CHECK(height > 0.0);
+    CHECK(height < top_over_center + 1.5);
 }

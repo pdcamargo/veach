@@ -423,9 +423,10 @@ Result<BiomeSpec> biome_of(const Where& at, const json& doc) {
                 return at.invalid(std::format("scatter set '{}': 'items' must be a non-empty array", set.id));
             }
             for (const json& i : s["items"]) {
-                if (auto ok = only_keys(at, i, "a scatter item",
-                                        {"model", "preset", "generator", "params", "weight", "size_m", "variants",
-                                         "align", "sink_m", "collides", "harvestable", "wind", "blend_m", "draw_m"});
+                if (auto ok = only_keys(
+                        at, i, "a scatter item",
+                        {"model", "preset", "generator", "params", "weight", "size_m", "variants", "align", "sink_m",
+                         "footprint", "bury", "max_slope", "collides", "harvestable", "wind", "blend_m", "draw_m"});
                     !ok) {
                     return std::unexpected(ok.error());
                 }
@@ -445,6 +446,17 @@ Result<BiomeSpec> biome_of(const Where& at, const json& doc) {
                 item.variants = i.value("variants", 3u);
                 item.align = i.value("align", 0.0);
                 item.sink_m = i.value("sink_m", 0.0);
+                item.footprint = i.value("footprint", 0.0);
+                item.bury = i.value("bury", 0.0);
+                item.max_slope_deg = i.value("max_slope", 0.0);
+                if (item.footprint < 0.0 || item.footprint > 1.0 || item.bury < 0.0 || item.bury > 1.0 ||
+                    item.max_slope_deg < 0.0 || item.max_slope_deg > 90.0) {
+                    return at.invalid(
+                        std::format("scatter set '{}': an item's footprint and bury are 0 to 1, max_slope 0 to 90",
+                                    set.id),
+                        "footprint: the radius of what touches the ground as a share of the size (a trunk 0.03, a "
+                        "rock 0.3); bury: the share of the size below the ground; max_slope: degrees (0: any)");
+                }
                 item.harvestable = i.value("harvestable", false);
                 item.wind = i.value("wind", 1.0);
                 item.blend_m = i.value("blend_m", 0.0);

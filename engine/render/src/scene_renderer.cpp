@@ -1034,10 +1034,10 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
             h.wind_reach = batch.wind_reach_m;
             h.wind_phase = batch.wind_phase_s;
             h.blend_m = batch.blend_m;
-            h.flags = batch.snap ? batch_snaps : 0u;
+            h.flags = (batch.snap ? batch_snaps : 0u) | (batch.ground ? batch_grounds : 0u);
             h.shadow_lod_from = batch.shadow_lod_m;
             blends = blends || batch.blend_m > 0.0f;
-            snaps = snaps || batch.snap;
+            snaps = snaps || batch.snap || batch.ground;
             const auto index = static_cast<std::uint32_t>(headers.size());
             headers.push_back(h);
             group_batch.insert(group_batch.end(), (count + 63) / 64, index);

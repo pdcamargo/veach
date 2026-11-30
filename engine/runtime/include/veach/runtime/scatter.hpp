@@ -98,8 +98,11 @@ struct ScatterCollision {
     double radius_m = 30.0;    ///< around a probe's path
     double lookahead_s = 1.0;  ///< the path's length in time (a craft at 100 m/s: 100 m ahead)
     double keep_m = 10.0;      ///< a collider goes once it is radius_m + keep_m from every path (no flicker)
-    /// A tree's trunk collider reaches this share of its height (a capsule from the ground); rocks are a sphere.
+    /// A tree's trunk collider reaches this share of its height (a capsule from the ground); a rock's is its model's
+    /// coarsest mesh at its size and turn (ADR 0137).
     double trunk_height = 0.7;
+    /// `collides` instances smaller than this (m) get none: a pebble or a hand-sized stone stops nothing.
+    double min_size_m = 0.4;
 };
 
 /// A body that collides with the scatter: where it is and how fast it moves, in the body frame (m, m/s).
@@ -165,6 +168,8 @@ public:
     /// Removes instance `id` for good (scatter.unknown_body when the frame has none). Idempotent.
     Result<> remove_instance(Entity frame, std::uint64_t id, std::uint64_t tick);
     [[nodiscard]] std::span<const ScatterEdit> journal(Entity frame) const;
+    /// The body's source (its layers: which item an instance is), or null.
+    [[nodiscard]] const ScatterSource* source(Entity frame) const;
     /// Integer hash of the journal (canonical: what saves and the server compare).
     [[nodiscard]] std::uint64_t journal_hash(Entity frame) const;
     /// The instances within `radius_m` of `point` (body frame) among the cells placed so far, edits applied.

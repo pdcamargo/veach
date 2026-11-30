@@ -16,7 +16,7 @@ struct BatchInstance {
     float4 rotation;  ///< quaternion x y z w
     uint id;
     uint flags;
-    float pad0;
+    float ground_m;  ///< how far its data's ground lies above its origin (batch_grounds)
     float pad1;
 };
 
@@ -40,7 +40,7 @@ struct BatchHeader {
     float wind_reach;
     float wind_phase;
     float blend_m;
-    uint flags;             ///< batch_snaps
+    uint flags;             ///< batch_snaps, batch_grounds
     float shadow_lod_from;  ///< beyond this camera distance (m) the shadow comes from the next LOD; 0: never
     uint pad0;
     uint pad1;
@@ -70,10 +70,13 @@ struct BatchExpandParams {
 [[vk::push_constant]] ConstantBuffer<BatchExpandParams> params;
 
 static const uint batch_instance_hidden = 1u;
-static const uint batch_snaps = 1u;  ///< BatchHeader::flags: instances sit on the drawn ground (the ground map)
+static const uint batch_snaps = 1u;    ///< BatchHeader::flags: instances sit on the drawn ground (the ground map)
+static const uint batch_grounds = 2u;  ///< BatchHeader::flags: instances follow the drawn ground (InstanceBatch::ground)
 
 /// How far to move a render-space point along the ground map's up so it sits on the drawn ground; 0 off the map.
-float ground_offset(float3 p) {
+/// `inside`: how far inside the map it is, 1 well inside, falling to 0 at its edge (0 off it or where nothing is drawn).
+float ground_offset(float3 p, out float inside) {
+    inside = 0.0;
     if (params.ground_e2.w == 0.0) {
         return 0.0;
     }
@@ -87,8 +90,24 @@ float ground_offset(float3 p) {
     if (depth <= 0.0) {
         return 0.0;  // no ground drawn there
     }
+    inside = 1.0 - smoothstep(0.8, 0.96, max(abs(xy.x), abs(xy.y)));
     const float height = params.ground_up.w - (1.0 - depth) * params.ground_e1.w;
     return height - dot(p, params.ground_up.xyz);
+}
+
+float ground_offset(float3 p) {
+    float inside;
+    return ground_offset(p, inside);
+}
+
+/// How far a tree or rock moves along the ground map's up to follow the ground as drawn (batch_grounds): on the map,
+/// by the drawn ground's offset from the ground its data stands on; past it, down by about the coarse chunks' error
+/// (a thousandth of the distance, at most 1.5 m), so it is sunk a little rather than floating.
+float ground_follow(float3 p, float ground_m, float distance) {
+    float inside;
+    const float drawn = clamp(ground_offset(p, inside) - ground_m, -2.0, 0.5);
+    const float far = -min(distance * 0.001, 1.5);
+    return lerp(far, drawn, inside);
 }
 static const uint groups_per_row = 32768;
 static const float wind_period = 600.0;
@@ -146,7 +165,16 @@ void batch_expand(uint3 group_id: SV_GroupID, uint3 thread: SV_GroupThreadID) {
     float4 before[3];
     compose(h.world, r, b.scale, b.position, now);
     compose(h.previous, r, b.scale, b.position, before);
-    if ((h.flags & batch_snaps) != 0) {
+    if ((h.flags & batch_grounds) != 0) {
+        const float3 origin = float3(now[0].w, now[1].w, now[2].w);
+        const float3 lift = params.ground_up.xyz * ground_follow(origin, b.ground_m, length(origin - params.camera.xyz));
+        now[0].w += lift.x;
+        now[1].w += lift.y;
+        now[2].w += lift.z;
+        before[0].w += lift.x;
+        before[1].w += lift.y;
+        before[2].w += lift.z;
+    } else if ((h.flags & batch_snaps) != 0) {
         // Visual-tier cover follows the ground as drawn (a coarse terrain chunk sits a little off the canonical
         // surface its placement read), so a carpet never sinks into a far chunk or floats over it.
         const float3 lift = params.ground_up.xyz * ground_offset(float3(now[0].w, now[1].w, now[2].w));

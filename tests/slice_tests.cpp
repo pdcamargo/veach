@@ -44,10 +44,11 @@ struct Expected {
 // mask read the eroded heights), VCH-185 (the canyon region moved inland: the weather and the ocean mask again),
 // VCH-193 (the flight assist's landing limit near the ground changes the autopilot's descent), VCH-199 (rocks and
 // trees along the descent get colliders in the surface scene, ADR 0128; with VEACH_SLICE_SCATTER_COLLISION=0 the run
-// gives VCH-193's values, so the new controls changed no bits).
+// gives VCH-193's values, so the new controls changed no bits), VCH-212 (the scatter's footing moved and dropped
+// trees and rocks, and the rocks collide as their meshes, ADR 0137).
 constexpr Expected expected[] = {
     {0.01, "scripts/slice_s0.01.luau", 0x66764da6ae71d040ULL, 0xb7b7cc3d1967dc60ULL},
-    {1.0, "scripts/slice_s1.luau", 0xcefe29024caafaddULL, 0xd2dd109f30609928ULL},
+    {1.0, "scripts/slice_s1.luau", 0xe17907f02363d7d2ULL, 0x78b6e10c58ff80f0ULL},
 };
 
 std::string hex(std::uint64_t v) {
@@ -762,6 +763,62 @@ TEST_CASE("[slice.AC14] [scatter.AC8] the pilot and the craft collide with trees
     CHECK(impact > 5.0);
     CHECK(nearest > 1.8);
     CHECK(nearest < 4.0);
+    p.run.engine->shutdown();
+    CHECK_MESSAGE(p.run.logs.errors().empty(), p.run.logs.errors());
+}
+
+TEST_CASE("[slice.AC15] [scatter.AC12] the pilot stops at a boulder at the start, and walks into it with the colliders off") {
+    Player p("scripts/slice.luau", "ground");
+    p.get_out();
+    auto& u = p.run.engine->services().get<veach::space::UniverseWorld>();
+    const Entity frame = u.fixed_frame(u.home().index);
+    auto& bodies = p.run.engine->services().get<ScatterBodies>();
+    const ScatterSource* source = bodies.source(frame);
+    REQUIRE(source != nullptr);
+    const auto is_rock = [&](const nature::ScatterInstance& s) {
+        const ScatterItemSpec& item = source->layers()[s.layer].items[s.item];
+        return item.collides && (item.preset == "veach:boulder" || item.preset == "veach:chipped");
+    };
+    // The nearest rock of 2 m or more, 6 to 80 m from the pilot.
+    const math::dvec3 start = p.position();
+    bodies.place_now(frame, start, 80.0);
+    std::optional<nature::ScatterInstance> rock;
+    for (const nature::ScatterInstance& s : bodies.near(frame, start, 80.0)) {
+        const double d = math::length(s.position - start);
+        if (is_rock(s) && s.size_m >= 2.0 && d > 6.0 && (!rock || d < math::length(rock->position - start))) {
+            rock = s;
+        }
+    }
+    REQUIRE_MESSAGE(rock.has_value(), "no boulder of 2 m within 80 m of the start");
+
+    // Walk at its center: the pilot stops at the rock (or climbs onto it), never inside it.
+    const auto steer = [&](double speed) {
+        slice::Controls c;
+        const double error = turn(p.r.view_heading, bearing(p.position(), rock->position));
+        const bool close = from_axis(p.position(), rock->position, rock->up) < 0.3;
+        c.yaw = close ? 0 : static_cast<std::int32_t>(std::clamp(-error / 20.0, -1.0, 1.0) * one);
+        c.forward = static_cast<std::int32_t>((std::abs(error) < 30.0 ? speed : 0.2) * one);
+        return c;
+    };
+    double closest = 1e9;
+    for (int i = 0; i < 60 * 25; ++i) {
+        p.step(steer(1.0));
+        closest = std::min(closest, math::length(p.position() - rock->position));
+    }
+    MESSAGE("the pilot came within " << closest << " m of the " << rock->size_m << " m rock's center ("
+                                     << p.r.scatter_colliders << " colliders around)");
+    CHECK(closest > 0.3 * rock->size_m);
+    CHECK(closest < 0.5 * rock->size_m + 1.5);
+    const double over = math::dot(p.position() - rock->position, rock->up);
+    MESSAGE("the pilot ended " << over << " m over the rock's center");
+    // The colliders off: the same walk goes into the rock.
+    frame.set(ScatterCollision{.enabled = false});
+    double through = 1e9;
+    for (int i = 0; i < 60 * 6; ++i) {
+        p.step(steer(1.0));
+        through = std::min(through, from_axis(p.position(), rock->position, rock->up));
+    }
+    CHECK(through < 0.3);
     p.run.engine->shutdown();
     CHECK_MESSAGE(p.run.logs.errors().empty(), p.run.logs.errors());
 }

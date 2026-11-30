@@ -2,7 +2,7 @@
   "$schema": "../../schemas/biome.schema.json",
   "veach_biome": 1,
   "id": "space:coast",
-  "version": 3,
+  "version": 4,
   "name": "Coast",
   "description": "Warm shores at sea level: the ground on both sides of the waterline pulled toward it, so sandy beaches rise gently out of shallow sandy shelves.",
   "envelope": { "priority": 20, "altitude": { "above": [-0.06, -0.03], "below": [0.012, 0.03] }, "temperature": { "above": [1, 4] } },
@@ -25,7 +25,7 @@
       "cluster": {"wavelength_m": 220, "cover": 0.5, "edge": 0.15, "floor": 0.1},
       "rules": [{"slope": {"below": [0.06, 0.14]}, "depth": "surface", "temperature": {"above": [12, 18]}}],
       "items": [
-        {"preset": "veach:palm", "weight": 1, "size_m": [7, 13], "variants": 4, "sink_m": 0.1, "collides": true, "harvestable": true, "wind": 1.4, "blend_m": 0.15}
+        {"preset": "veach:palm", "weight": 1, "size_m": [7, 13], "variants": 4, "align": 0.05, "sink_m": 0.1, "footprint": 0.03, "max_slope": 30, "collides": true, "harvestable": true, "wind": 1.4, "blend_m": 0.15}
       ]
     },
     {
@@ -36,7 +36,7 @@
       "cluster": {"wavelength_m": 200, "cover": 0.5, "edge": 0.15, "floor": 0.1},
       "rules": [{"slope": {"below": [0.06, 0.14]}, "depth": "surface"}],
       "items": [
-        {"preset": "veach:alien_bulb", "weight": 1, "size_m": [1.5, 3.5], "variants": 3, "wind": 1.4}
+        {"preset": "veach:alien_bulb", "weight": 1, "size_m": [1.5, 3.5], "variants": 3, "footprint": 0.08, "max_slope": 40, "wind": 1.4}
       ]
     }
   ]

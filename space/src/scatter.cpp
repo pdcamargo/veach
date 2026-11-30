@@ -36,7 +36,10 @@ PlanetScatter::PlanetScatter(std::shared_ptr<const PlanetTerrain> planet, std::u
                                              .size_m = item.size_m,
                                              .align = item.align,
                                              .sink_m = item.sink_m,
-                                             .variants = item.variants});
+                                             .variants = item.variants,
+                                             .footprint = item.footprint,
+                                             .bury = item.bury,
+                                             .max_slope_deg = item.max_slope_deg});
             ScatterItemSpec draw;
             draw.preset = item.preset;
             draw.generator = item.generator;
@@ -85,6 +88,17 @@ void PlanetScatter::radii(std::span<const math::dvec3> directions, std::span<dou
         }
         out[i] = r;
     }
+}
+
+bool PlanetScatter::distances(std::span<const math::dvec3> points, std::span<double> out) const {
+    const voxel::ProgramDensity* density = planet_->density().get();
+    if (density == nullptr) {
+        return false;
+    }
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        out[i] = density->distance(points[i].x, points[i].y, points[i].z);
+    }
+    return true;
 }
 
 void PlanetScatter::weights(const nature::ScatterCell& /*cell*/, std::span<const nature::ScatterPoint> points,

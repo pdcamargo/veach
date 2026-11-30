@@ -20,7 +20,10 @@ agrees across machines. VCH-159, VCH-184, VCH-181, VCH-177, VCH-178, VCH-180 (fa
 
 - Placement MUST be a pure, canonical function of the seed, the layers and the ground, per cell, with stable,
   unique instance ids (ADR 0043: hashes committed).
-- Instances MUST stand on the voxel surface the terrain is meshed from.
+- Instances MUST stand on the voxel surface the terrain is meshed from. Items with a footing
+  ([ADR 0137](../../adr/0137-scatter-footing-and-rock-colliders.md)) MUST stand on its distance field within 5 cm with
+  rock under them, never on steeper ground than their `max_slope`, sunk by their footprint's drop across the slope; trees
+  and rocks MUST follow the ground as drawn (visual only), never floating over a coarser chunk.
 - Drawing MUST NOT need an entity or a CPU-written record per instance per frame; LOD changes and distance windows MUST
   cross-fade with the terrain's dither.
 - `collides` instances near a viewer MUST become entities with colliders where the frame simulates physics, and go
@@ -28,7 +31,8 @@ agrees across machines. VCH-159, VCH-184, VCH-181, VCH-177, VCH-178, VCH-180 (fa
 - The bodies a game simulates MUST collide with `collides` instances canonically ([ADR 0128](../../adr/0128-scatter-colliders-follow-the-simulated-bodies.md)):
   `ScatterBodies::update_colliders(frame, physics, scene, probes)` in the fixed step gives every such instance within
   `ScatterCollision::radius_m` of a probe's path (its velocity over `lookahead_s`) a static collider (a trunk capsule
-  `trunk_height` of the tree's size, a sphere for a rock), placing the cells it needs on the spot, in instance-id
+  `trunk_height` of the tree's size, a rock's coarsest mesh at its size, none under `min_size_m`), placing the cells
+  it needs on the spot, in instance-id
   order; never from the camera or the frame rate. A frame with a `ScatterCollision` gets no colliders from the
   viewers' promotion.
 - A removal MUST be a canonical edit in a hashed journal that every tier and every later placement respects.
@@ -85,6 +89,13 @@ camera.set(veach::ContactShadows{.length_m = 0.6f});
   a mean FLIP under 0.035 with under 200 pixels above 0.5 (they were 0.049 and 3,000), and the forest renders in under
   16.6 ms of GPU at 50% (dynamic resolution's floor); measured in the
   [foliage findings](../../research/spikes/foliage/README.md) (VCH-204).
+
+- **scatter.AC11** — Items with a footing stand on the sampler's distance field within 5 cm (where the radii are 0.8 m
+  off and the field grows 1.4 per meter), never over a cave (rock 0.5 and 2 m under them), never steeper than their
+  `max_slope`, sink by at least `bury` of their size; the plain placement of the same layer does put rocks over the cave
+  and on steep ground; the hash is committed.
+- **scatter.AC12** — A `collides` rock gets its mesh as a collider: a ray down meets its top within 0.15 to 0.45 of its
+  size over its center, a 2 t box dropped on it comes to rest on it; a rock under `min_size_m` gets none.
 
 ## Out of scope
 

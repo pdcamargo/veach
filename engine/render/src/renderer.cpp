@@ -369,6 +369,14 @@ Renderer::Renderer(rhi::Device& device) : device_(device), pool_(device), readba
             timing_report_ = std::move(report);
         }
     }
+    if (const std::optional<std::string> path = env("VEACH_GPU_PASS_CSV")) {
+        pass_csv_.reset(std::fopen(path->c_str(), "w"));
+        if (pass_csv_) {
+            std::fputs("frame,pass,gpu_ms\n", pass_csv_.get());
+        } else {
+            log::warn("render", "VEACH_GPU_PASS_CSV: cannot write {}", *path);
+        }
+    }
     add_extractor("frame", [](const World& world, RenderWorld& out) {
         if (const Time* time = world.try_get<Time>()) {
             out.frame = time->frame;
@@ -876,6 +884,16 @@ void Renderer::resolve_render_scale() {
 }
 
 void Renderer::collect_timings() {
+    if (pass_csv_) {
+        const rhi::FrameTimings t = device_.last_frame_timings();
+        if (t.frame != 0 && t.frame != pass_csv_frame_) {
+            pass_csv_frame_ = t.frame;
+            for (const rhi::PassTiming& p : t.passes) {
+                std::fprintf(pass_csv_.get(), "%llu,%s,%.4f\n", static_cast<unsigned long long>(t.frame),
+                             p.name.c_str(), p.gpu_ms);
+            }
+        }
+    }
     if (!timing_report_ || timing_report_->samples == 0) {
         return;
     }

@@ -30,10 +30,17 @@ local s = ship:get(c.Ship)   -- type, style, style_seed, paint, hull (JSON), slo
 ```
 
 The module checks the record and writes `ShipInfo` (record hash, `valid`, errors with fixes, warnings, tiers, the
-canonical record JSON), `ShipStats` (mass, thrust, acceleration, lift area, hover margin, the effects applied) and an
+canonical record JSON), `ShipStats` (mass, thrust, acceleration, lift area, hover margin, length, what it gives
+`FlightAssist`, the effects applied) and an
 `Assembly` whose child entities draw the parts (`AssemblyPart`: slot, generator, mesh key, mirrored) and mark the
 sockets (`AssemblySocket`: slot, kind, size, filled) where a game attaches lights, particles or weapons. Ships with the
 same parts share meshes; two ships differ only in paint.
+
+With `Ship.derive_flight` on (the default) and a `FlightAssist` on the entity, its authority follows the parts:
+`boost_acceleration` is the main engines' thrust over the mass, `max_acceleration` and `orbit_thrust` are the rules'
+shares of it (a quarter, a sixteenth), `yaw_rate` grows with the assist over the length, `drag_area` is the rules'
+drag coefficient times the hull's frontal area. The feel fields (`assist_tau`, `landing_tau`, `touchdown_speed`, the
+governor) stay as set. A hauler climbs at about 2.5 g where a sleek fighter does 12 g.
 
 `Assembly` works without ships: any game registers its own part generators in `Assemblies::generators()` and sets
 `Assembly { root, parts, paint, lod, colliders }` (a rover, a base module, furniture).
@@ -76,7 +83,7 @@ same parts share meshes; two ships differ only in paint.
 |---|---|
 | `types.json` | `space:shuttle`, `space:fighter`, `space:hauler`, `space:explorer`: hull generators, proportions of the length, engines, wing span and chord, cockpit length, cargo pods, fins, the least thrust to weight |
 | `styles.json` | `space:style.industrial@1` (boxy chamfered profiles, slab wings, block nozzles, faceted canopies, dense greebles, worn muted paint with safety accents, patchwork panels) and `space:style.sleek@1` (rounded wedges, thin lens wings swept far back, chines, bell nozzles, bubble canopies, clean glossy paint, a two-tone belly) |
-| `rules.json` | thrust and mass per tier, thrust per m² of nozzle, unique parts (`space:unique.ember_drive`: thrust x1.15 and a colored trail), sets (`space:set.kestrel`: 2 parts lift +5 %, 4 parts thrust +10 %) |
+| `rules.json` | thrust and mass per tier, thrust per m² of nozzle, the flight shares (`flight`), unique parts (`space:unique.ember_drive`: thrust x1.15 and a colored trail), sets (`space:set.kestrel`: 2 parts lift +5 %, 4 parts thrust +10 %) |
 
 A style's **shape language** (exponent, chamfer, top scale, wing profile, sweep and taper ranges, greebles, nozzle,
 canopy and tip shapes) is written into each part's parameters when a ship is generated, so a part keeps its shape on

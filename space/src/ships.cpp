@@ -427,6 +427,13 @@ const ShipRules& ship_rules() {
             r.tier_mass[tier] = v.value("mass", 1.0);
         }
         r.thrust_per_m2 = j.value("thrust_per_m2", r.thrust_per_m2);
+        const nlohmann::json flight = j.value("flight", nlohmann::json::object());
+        r.assist_share = flight.value("assist_share", r.assist_share);
+        r.orbit_share = flight.value("orbit_share", r.orbit_share);
+        r.yaw_k = flight.value("yaw_k", r.yaw_k);
+        r.yaw_min = flight.value("yaw_min", r.yaw_min);
+        r.yaw_max = flight.value("yaw_max", r.yaw_max);
+        r.drag_coefficient = flight.value("drag_coefficient", r.drag_coefficient);
         for (const auto& [id, v] : j["uniques"].items()) {
             UniquePart u;
             u.id = id;
@@ -457,6 +464,19 @@ const ShipRules& ship_rules() {
         return r;
     }();
     return rules;
+}
+
+FlightStrength flight_strength(const ShipStatSheet& stats) {
+    const ShipRules& r = ship_rules();
+    FlightStrength f;
+    f.boost_acceleration = stats.acceleration;
+    f.max_acceleration = stats.acceleration * r.assist_share;
+    f.orbit_thrust = stats.acceleration * r.orbit_share;
+    // Yaw: the maneuvering thrusters' push at the ends of the hull over its length (a slender rod's inertia).
+    f.yaw_rate =
+        std::clamp(r.yaw_k * std::sqrt(f.max_acceleration / std::max(stats.length_m, 1.0)), r.yaw_min, r.yaw_max);
+    f.drag_area = r.drag_coefficient * stats.frontal_area_m2;
+    return f;
 }
 
 std::map<std::string, EffectHook, std::less<>>& effect_hooks() {
@@ -879,6 +899,22 @@ ShipCheck check_ship(const ShipRecord& record, const parts::PartGenerators& gene
                 }
             }
         }
+    }
+    // The ship's length and its hull's frontal area (drag).
+    {
+        double z0 = 1e300, z1 = -1e300;
+        for (const parts::PlacedPart& p : a.parts) {
+            const auto& m = p.part->model;
+            for (int c = 0; c < 8; ++c) {
+                const dvec3 q((c & 1) ? m.bounds_max[0] : m.bounds_min[0], (c & 2) ? m.bounds_max[1] : m.bounds_min[1],
+                              (c & 4) ? m.bounds_max[2] : m.bounds_min[2]);
+                const double z = p.to_root(q).z;
+                z0 = std::min(z0, z);
+                z1 = std::max(z1, z);
+            }
+        }
+        st.length_m = a.parts.empty() ? 0.0 : z1 - z0;
+        st.frontal_area_m2 = a.parts.empty() ? 0.0 : a.parts.front().part->part.physical.frontal_area_m2;
     }
     st.acceleration = st.mass_kg > 0.0 ? st.thrust_n / st.mass_kg : 0.0;
     st.hover_margin = st.mass_kg > 0.0 ? st.thrust_n / (st.mass_kg * 9.81) : 0.0;

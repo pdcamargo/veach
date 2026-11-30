@@ -7,7 +7,8 @@
     "S": { "thrust": 1.25, "mass": 0.9 },
     "U": { "thrust": 1.25, "mass": 0.9 }
   },
-  "thrust_per_m2": 250000.0,
+  "thrust_per_m2": 1000000.0,
+  "flight": { "assist_share": 0.25, "orbit_share": 0.0625, "yaw_k": 0.45, "yaw_min": 0.2, "yaw_max": 1.2, "drag_coefficient": 0.8 },
   "uniques": {
     "space:unique.ember_drive": {
       "name": "Ember Drive",

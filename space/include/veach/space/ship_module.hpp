@@ -50,13 +50,21 @@ struct ShipInfo {
     std::string record;            ///< the canonical record JSON (the share code's content)
 };
 
-/// The stat sheet (Scriptable; VCH-207 grows it into thrust per axis and the FlightAssist derivation).
+/// The stat sheet and what it gives FlightAssist (Scriptable; VCH-207 grows it into thrust per axis).
 struct ShipStats {
     double mass_kg = 0.0;
     double thrust_n = 0.0;
     double acceleration = 0.0;
     double lift_area_m2 = 0.0;
     double hover_margin = 0.0;
+    double length_m = 0.0;
+    /// FlightAssist's authority from the stats (flight_strength); written into the entity's FlightAssist when
+    /// Ship.derive_flight is on and it has one.
+    double max_acceleration = 0.0;
+    double boost_acceleration = 0.0;
+    double orbit_thrust = 0.0;
+    double yaw_rate = 0.0;
+    double drag_area = 0.0;
     std::string effects;  ///< every tier, unique and set effect applied, one per line
 };
 

@@ -7,8 +7,10 @@
 
 #include <veach/core/hash.hpp>
 #include <veach/parts/parts.hpp>
+#include <veach/space/flight.hpp>
 #include <veach/space/ship_module.hpp>
 #include <veach/space/ships.hpp>
+#include <veach/space/universe.hpp>
 #include <veach/veach.hpp>
 
 #include <doctest/doctest.h>
@@ -25,6 +27,7 @@
 #include <vector>
 
 using namespace veach;
+namespace ships = veach::space;
 
 namespace {
 
@@ -50,9 +53,9 @@ TEST_CASE("[ships.AC1] the 24 generated ships are valid, and their records and p
             for (const std::uint64_t seed : seeds) {
                 const std::string name = label(type, style, seed);
                 CAPTURE(name);
-                auto record = space::generate_ship(type, style, seed);
+                auto record = ships::generate_ship(type, style, seed);
                 REQUIRE_MESSAGE(record.has_value(), (record ? "" : record.error().to_string()));
-                const space::ShipCheck check = space::check_ship(*record, space::ship_part_generators(), cache);
+                const ships::ShipCheck check = ships::check_ship(*record, ships::ship_part_generators(), cache);
                 for (const Error& e : check.errors) {
                     MESSAGE(e.to_string());
                 }
@@ -61,7 +64,7 @@ TEST_CASE("[ships.AC1] the 24 generated ships are valid, and their records and p
                 for (const parts::PlacedPart& p : check.assembled->parts) {
                     parts_hash = hash(parts_hash, parts::part_hash(*p.part), p.mirrored ? 1u : 0u);
                 }
-                const std::uint64_t record_hash = space::ship_record_hash(*record);
+                const std::uint64_t record_hash = ships::ship_record_hash(*record);
                 if (print) {
                     std::printf("    {\"%s record\", 0x%016llxULL},\n    {\"%s parts\", 0x%016llxULL},\n", name.c_str(),
                                 static_cast<unsigned long long>(record_hash), name.c_str(),
@@ -78,14 +81,14 @@ TEST_CASE("[ships.AC1] the 24 generated ships are valid, and their records and p
 
 namespace {
 
-space::ShipRecord fighter(std::string_view style = "space:style.sleek@1", std::uint64_t seed = 1) {
-    auto r = space::generate_ship("space:fighter", style, seed);
+ships::ShipRecord fighter(std::string_view style = "space:style.sleek@1", std::uint64_t seed = 1) {
+    auto r = ships::generate_ship("space:fighter", style, seed);
     REQUIRE(r.has_value());
     return *r;
 }
 
-space::ShipPart* slot(space::ShipRecord& r, std::string_view name) {
-    for (space::ShipPart& p : r.slots) {
+ships::ShipPart* slot(ships::ShipRecord& r, std::string_view name) {
+    for (ships::ShipPart& p : r.slots) {
         if (p.slot == name) {
             return &p;
         }
@@ -93,11 +96,11 @@ space::ShipPart* slot(space::ShipRecord& r, std::string_view name) {
     return nullptr;
 }
 
-bool has_code(const space::ShipCheck& c, ErrorCode code) {
+bool has_code(const ships::ShipCheck& c, ErrorCode code) {
     return std::ranges::any_of(c.errors, [&](const Error& e) { return e.code == code && !e.hint.empty(); });
 }
 
-std::string first_message(const space::ShipCheck& c, ErrorCode code) {
+std::string first_message(const ships::ShipCheck& c, ErrorCode code) {
     for (const Error& e : c.errors) {
         if (e.code == code) {
             return e.message + " | " + e.hint;
@@ -115,7 +118,7 @@ TEST_CASE(
 #include "ship_part_hashes.inl"
     };
     const bool print = test::env_is_one("VEACH_PRINT_SHIP_HASHES");
-    const parts::PartGenerators& g = space::ship_part_generators();
+    const parts::PartGenerators& g = ships::ship_part_generators();
     for (const std::string& id : g.ids()) {
         CAPTURE(id);
         auto part = g.make(id, nlohmann::json::object(), 7);
@@ -144,9 +147,9 @@ TEST_CASE(
 TEST_CASE(
     "[ships.AC3] a mirrored twin is the exact mirror, and a swap "
     "regenerates only that part") {
-    space::ShipRecord r = fighter();
+    ships::ShipRecord r = fighter();
     parts::PartCache cache;
-    const space::ShipCheck first = space::check_ship(r, space::ship_part_generators(), cache);
+    const ships::ShipCheck first = ships::check_ship(r, ships::ship_part_generators(), cache);
     REQUIRE(first.valid());
     const parts::PlacedPart* left = first.assembled->find("wing.l");
     const parts::PlacedPart* right = first.assembled->find("wing.r");
@@ -169,7 +172,7 @@ TEST_CASE(
     // Swap one slot: only that part is made again.
     const auto parts_before = static_cast<std::uint32_t>(first.assembled->parts.size());
     slot(r, "cockpit")->seed += 1;
-    const space::ShipCheck second = space::check_ship(r, space::ship_part_generators(), cache);
+    const ships::ShipCheck second = ships::check_ship(r, ships::ship_part_generators(), cache);
     REQUIRE(second.valid());
     CHECK(second.assembled->generated == 1);
     CHECK(second.assembled->cache_hits == parts_before - 1);
@@ -177,26 +180,26 @@ TEST_CASE(
 
 TEST_CASE("[ships.AC4] bad records give errors that name the fix") {
     parts::PartCache cache;
-    const parts::PartGenerators& g = space::ship_part_generators();
+    const parts::PartGenerators& g = ships::ship_part_generators();
     SUBCASE("a size-mismatched part") {
-        space::ShipRecord r = fighter();
+        ships::ShipRecord r = fighter();
         const std::int64_t size = slot(r, "wing.l")->params["size"].get<std::int64_t>();
         slot(r, "wing.l")->params["size"] = size + 1;
-        const space::ShipCheck c = space::check_ship(r, g, cache);
+        const ships::ShipCheck c = ships::check_ship(r, g, cache);
         CHECK(has_code(c, ErrorCode::parts_socket_mismatch));
         CHECK(first_message(c, ErrorCode::parts_socket_mismatch).find("the socket takes size") != std::string::npos);
     }
     SUBCASE("a part in a socket of another kind") {
-        space::ShipRecord r = fighter();
+        ships::ShipRecord r = fighter();
         slot(r, "cockpit")->generator = "space:engine.nozzle@1";
-        const space::ShipCheck c = space::check_ship(r, g, cache);
+        const ships::ShipCheck c = ships::check_ship(r, g, cache);
         CHECK(has_code(c, ErrorCode::parts_socket_mismatch));
         CHECK(first_message(c, ErrorCode::parts_socket_mismatch).find("space:cockpit.canopy@1") != std::string::npos);
     }
     SUBCASE("a missing cockpit") {
-        space::ShipRecord r = fighter();
-        std::erase_if(r.slots, [](const space::ShipPart& p) { return p.slot == "cockpit"; });
-        const space::ShipCheck c = space::check_ship(r, g, cache);
+        ships::ShipRecord r = fighter();
+        std::erase_if(r.slots, [](const ships::ShipPart& p) { return p.slot == "cockpit"; });
+        const ships::ShipCheck c = ships::check_ship(r, g, cache);
         CHECK(has_code(c, ErrorCode::parts_missing_part));
         CHECK(first_message(c, ErrorCode::parts_missing_part).find("space:cockpit.canopy@1") != std::string::npos);
     }
@@ -204,33 +207,33 @@ TEST_CASE("[ships.AC4] bad records give errors that name the fix") {
         // The wing pair grown into each other's way: span pulled inward is
         // impossible, so the cockpit is widened over the wing roots' neighbors
         // instead: a cockpit as wide as the ship overlaps both wings.
-        space::ShipRecord r = fighter();
+        ships::ShipRecord r = fighter();
         slot(r, "cockpit")->params["width_m"] = 6.0;
         slot(r, "cockpit")->params["length_m"] = 12.0;
         slot(r, "cockpit")->params["height_m"] = 4.0;
-        const space::ShipCheck c = space::check_ship(r, g, cache);
+        const ships::ShipCheck c = ships::check_ship(r, g, cache);
         CHECK(has_code(c, ErrorCode::parts_part_overlap));
         CHECK(first_message(c, ErrorCode::parts_part_overlap).find("overlap by") != std::string::npos);
     }
     SUBCASE("an unknown socket, and a mirror of an empty slot") {
-        space::ShipRecord r = fighter();
+        ships::ShipRecord r = fighter();
         slot(r, "wing.l")->slot = "wing.left";
-        const space::ShipCheck c = space::check_ship(r, g, cache);
+        const ships::ShipCheck c = ships::check_ship(r, g, cache);
         CHECK(has_code(c, ErrorCode::parts_unknown_socket));
         CHECK(has_code(c, ErrorCode::parts_missing_part));
     }
     SUBCASE("an asymmetric pair where the hull asks for a mirror") {
-        space::ShipRecord r = fighter();
-        space::ShipPart* right = slot(r, "wing.r");
+        ships::ShipRecord r = fighter();
+        ships::ShipPart* right = slot(r, "wing.r");
         *right = *slot(r, "wing.l");
         right->slot = "wing.r";
-        const space::ShipCheck c = space::check_ship(r, g, cache);
+        const ships::ShipCheck c = ships::check_ship(r, g, cache);
         CHECK(first_message(c, ErrorCode::parts_socket_mismatch).find(R"("mirror": "wing.l")") != std::string::npos);
     }
     SUBCASE("bad tiers, uniques, sets and types") {
-        nlohmann::json j = space::ship_record_json(fighter());
+        nlohmann::json j = ships::ship_record_json(fighter());
         const auto error = [&] {
-            auto r = space::parse_ship_record(j);
+            auto r = ships::parse_ship_record(j);
             REQUIRE(!r.has_value());
             return r.error();
         };
@@ -253,20 +256,20 @@ TEST_CASE(
     // A wing (and its tip fin) from an industrial fighter onto a sleek one whose
     // wing socket has the same size.
     for (std::uint64_t a = 1; a <= 6; ++a) {
-        space::ShipRecord from = fighter("space:style.industrial@1", a);
+        ships::ShipRecord from = fighter("space:style.industrial@1", a);
         for (std::uint64_t b = 1; b <= 6; ++b) {
-            space::ShipRecord to = fighter("space:style.sleek@1", b);
+            ships::ShipRecord to = fighter("space:style.sleek@1", b);
             if (slot(from, "wing.l")->params["size"] != slot(to, "wing.l")->params["size"]) {
                 continue;
             }
             parts::PartCache cache;
-            const parts::PartGenerators& g = space::ship_part_generators();
-            const space::ShipCheck before = space::check_ship(from, g, cache);
+            const parts::PartGenerators& g = ships::ship_part_generators();
+            const ships::ShipCheck before = ships::check_ship(from, g, cache);
             *slot(to, "wing.l") = *slot(from, "wing.l");
             if (slot(from, "wing.l/tip") != nullptr && slot(to, "wing.l/tip") != nullptr) {
                 *slot(to, "wing.l/tip") = *slot(from, "wing.l/tip");
             }
-            const space::ShipCheck after = space::check_ship(to, g, cache);
+            const ships::ShipCheck after = ships::check_ship(to, g, cache);
             for (const Error& e : after.errors) {
                 MESSAGE(e.to_string());
             }
@@ -274,8 +277,8 @@ TEST_CASE(
             const std::uint64_t key = before.assembled->find("wing.l")->part->key;
             CHECK(after.assembled->find("wing.l")->part->key == key);
             CHECK(after.assembled->find("wing.r")->part->key == key);
-            const parts::Paint host = *space::ship_paint(to);
-            const parts::Paint origin = *space::ship_paint(from);
+            const parts::Paint host = *ships::ship_paint(to);
+            const parts::Paint origin = *ships::ship_paint(from);
             CHECK(parts::paint_key(host) != parts::paint_key(origin));
             // Drawn with the host's paint: the hull region's color is the host's
             // base.
@@ -291,16 +294,16 @@ TEST_CASE(
 TEST_CASE(
     "[ships.AC6] tiers, a unique part and a set change the stats through "
     "the effect hook") {
-    space::ShipRecord r = fighter("space:style.sleek@1", 1);
+    ships::ShipRecord r = fighter("space:style.sleek@1", 1);
     parts::PartCache cache;
-    const parts::PartGenerators& g = space::ship_part_generators();
-    const space::ShipCheck plain = space::check_ship(r, g, cache);
+    const parts::PartGenerators& g = ships::ship_part_generators();
+    const ships::ShipCheck plain = ships::check_ship(r, g, cache);
     REQUIRE(plain.valid());
     CHECK(plain.stats.mass_kg > 0.0);
     CHECK(plain.stats.thrust_n > 0.0);
-    space::ShipPart* engine = slot(r, "engine.main") != nullptr ? slot(r, "engine.main") : slot(r, "engine.l");
+    ships::ShipPart* engine = slot(r, "engine.main") != nullptr ? slot(r, "engine.main") : slot(r, "engine.l");
     REQUIRE(engine != nullptr);
-    nlohmann::json j = space::ship_record_json(r);
+    nlohmann::json j = ships::ship_record_json(r);
     for (nlohmann::json& s : j["slots"]) {
         if (s["slot"] == engine->slot) {
             s = {{"slot", engine->slot},
@@ -319,10 +322,10 @@ TEST_CASE(
             s["set"] = "space:set.kestrel";
         }
     }
-    auto special = space::parse_ship_record(j);
+    auto special = ships::parse_ship_record(j);
     REQUIRE_MESSAGE(special.has_value(), (special ? "" : special.error().to_string()));
     CHECK(slot(*special, engine->slot)->tier == "U");
-    const space::ShipCheck c = space::check_ship(*special, g, cache);
+    const ships::ShipCheck c = ships::check_ship(*special, g, cache);
     for (const Error& e : c.errors) {
         MESSAGE(e.to_string());
     }
@@ -347,20 +350,20 @@ TEST_CASE(
     test::LogCapture logs;
     Engine engine(test::headless_config(project.path(), {},
                                         0));  // the null RHI: a MeshStore, no GPU
-    engine.import<space::ShipModule>();
+    engine.import<ships::ShipModule>();
     REQUIRE(engine.init().has_value());
     World& world = engine.world();
     const Entity a =
         world.entity()
             .set(Transform{})
-            .set(space::ShipGenerate{.type = "space:hauler", .style = "space:style.industrial@1", .seed = "2"});
-    CHECK(!a.has<space::ShipGenerate>());
-    REQUIRE(a.try_get<space::Ship>() != nullptr);
-    const space::ShipInfo& info = a.get<space::ShipInfo>();
+            .set(ships::ShipGenerate{.type = "space:hauler", .style = "space:style.industrial@1", .seed = "2"});
+    CHECK(!a.has<ships::ShipGenerate>());
+    REQUIRE(a.try_get<ships::Ship>() != nullptr);
+    const ships::ShipInfo& info = a.get<ships::ShipInfo>();
     CHECK(info.valid);
     CHECK(info.errors.empty());
-    const auto expected = space::generate_ship("space:hauler", "space:style.industrial@1", 2);
-    CHECK(info.record_hash == std::format("{:016x}", space::ship_record_hash(*expected)));
+    const auto expected = ships::generate_ship("space:hauler", "space:style.industrial@1", 2);
+    CHECK(info.record_hash == std::format("{:016x}", ships::ship_record_hash(*expected)));
     REQUIRE(a.try_get<AssemblyInfo>() != nullptr);
     CHECK(a.get<AssemblyInfo>().valid);
     CHECK(a.get<AssemblyInfo>().triangles > 0);
@@ -371,17 +374,17 @@ TEST_CASE(
     });
     CHECK(drawn == a.get<AssemblyInfo>().parts);
     CHECK(sockets > 0);
-    CHECK(a.get<space::ShipStats>().mass_kg > 0.0);
+    CHECK(a.get<ships::ShipStats>().mass_kg > 0.0);
     // A second ship of the same record shares every part: nothing new is
     // generated.
-    const Entity twin = world.entity().set(Transform{}).set(a.get<space::Ship>());
-    CHECK(twin.get<space::ShipInfo>().generated == 0);
+    const Entity twin = world.entity().set(Transform{}).set(a.get<ships::Ship>());
+    CHECK(twin.get<ships::ShipInfo>().generated == 0);
     // A bad record: the info says why and what to do; nothing is drawn.
-    space::Ship bad = a.get<space::Ship>();
+    ships::Ship bad = a.get<ships::Ship>();
     bad.style = "space:style.sleak@1";
     const Entity b = world.entity().set(Transform{}).set(bad);
-    CHECK(!b.get<space::ShipInfo>().valid);
-    CHECK(b.get<space::ShipInfo>().errors.find("space:style.sleek@1") != std::string::npos);
+    CHECK(!b.get<ships::ShipInfo>().valid);
+    CHECK(b.get<ships::ShipInfo>().errors.find("space:style.sleek@1") != std::string::npos);
     CHECK(b.try_get<Assembly>() == nullptr);
     CHECK(logs.has_code("ship.invalid_record"));
 }
@@ -390,7 +393,7 @@ TEST_CASE(
     "[ships.AC8] generation time per part and per ship, and triangles "
     "per LOD (VEACH_PRINT_SHIP_STATS=1)") {
     const bool print = test::env_is_one("VEACH_PRINT_SHIP_STATS");
-    const parts::PartGenerators& g = space::ship_part_generators();
+    const parts::PartGenerators& g = ships::ship_part_generators();
     for (const std::string& id : g.ids()) {
         auto part = g.make(id, nlohmann::json::object(), 7);
         REQUIRE(part.has_value());
@@ -406,11 +409,11 @@ TEST_CASE(
     for (const std::string& type : types) {
         for (const std::string& style : styles) {
             const auto t0 = std::chrono::steady_clock::now();
-            auto record = space::generate_ship(type, style, 1);
+            auto record = ships::generate_ship(type, style, 1);
             const auto t1 = std::chrono::steady_clock::now();
             REQUIRE(record.has_value());
             parts::PartCache cache;
-            const space::ShipCheck c = space::check_ship(*record, g, cache);
+            const ships::ShipCheck c = ships::check_ship(*record, g, cache);
             const auto t2 = std::chrono::steady_clock::now();
             REQUIRE(c.valid());
             std::array<std::size_t, 4> tris{};
@@ -430,4 +433,57 @@ TEST_CASE(
             CHECK(tris[3] < tris[0]);
         }
     }
+}
+
+TEST_CASE(
+    "[ships.AC10] FlightAssist's authority comes from the parts: a "
+    "hauler is slower than a fighter") {
+    std::map<std::string, ships::FlightStrength> strength;
+    const bool print = test::env_is_one("VEACH_PRINT_SHIP_STATS");
+    for (const std::string& type : types) {
+        for (const std::string& style : styles) {
+            auto record = ships::generate_ship(type, style, 1);
+            REQUIRE(record.has_value());
+            parts::PartCache cache;
+            const ships::ShipCheck c = ships::check_ship(*record, ships::ship_part_generators(), cache);
+            REQUIRE(c.valid());
+            const ships::FlightStrength f = ships::flight_strength(c.stats);
+            CHECK(f.boost_acceleration > 9.81);  // every generated ship can hover at 1 g
+            CHECK(f.max_acceleration < f.boost_acceleration);
+            CHECK(f.drag_area > 0.0);
+            strength[type + " " + style] = f;
+            if (print) {
+                std::printf(
+                    "%-15s %-25s mass %8.0f kg  thrust %9.0f N  boost %6.1f  "
+                    "assist %5.1f  orbit %5.2f m/s2  "
+                    "yaw %4.2f rad/s  drag %5.1f m2  length %5.1f m\n",
+                    type.c_str(), style.c_str(), c.stats.mass_kg, c.stats.thrust_n, f.boost_acceleration,
+                    f.max_acceleration, f.orbit_thrust, f.yaw_rate, f.drag_area, c.stats.length_m);
+            }
+        }
+    }
+    for (const std::string& style : styles) {
+        CHECK(strength.at("space:hauler " + style).boost_acceleration <
+              strength.at("space:fighter " + style).boost_acceleration);
+        CHECK(strength.at("space:hauler " + style).yaw_rate < strength.at("space:fighter " + style).yaw_rate);
+    }
+    // Through the module: the derived fields land in FlightAssist, the feel
+    // stays; derive_flight off leaves it.
+    test::TempProject project("ship-flight");
+    project.write("veach.project.json", R"({"name": "ships"})");
+    Engine engine(test::headless_config(project.path(), {}, 0));
+    engine.import<ships::UniverseModule>();
+    engine.import<ships::ShipModule>();
+    REQUIRE(engine.init().has_value());
+    World& world = engine.world();
+    const ships::Ship ship = ships::ship_component(*ships::generate_ship("space:fighter", "space:style.sleek@1", 1));
+    const Entity a = world.entity().set(ships::FlightAssist{.assist_tau = 0.7}).set(ship);
+    const ships::ShipStats& stats = a.get<ships::ShipStats>();
+    CHECK(a.get<ships::FlightAssist>().boost_acceleration == stats.boost_acceleration);
+    CHECK(a.get<ships::FlightAssist>().max_acceleration == stats.max_acceleration);
+    CHECK(a.get<ships::FlightAssist>().assist_tau == 0.7);
+    ships::Ship manual = ship;
+    manual.derive_flight = false;
+    const Entity b = world.entity().set(ships::FlightAssist{}).set(manual);
+    CHECK(b.get<ships::FlightAssist>().boost_acceleration == ships::FlightAssist{}.boost_acceleration);
 }

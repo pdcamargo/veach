@@ -9,6 +9,7 @@
 #include <veach/ecs/services.hpp>
 #include <veach/runtime/assembly.hpp>
 #include <veach/runtime/mcp_tools.hpp>
+#include <veach/space/flight.hpp>
 
 #include <nlohmann/json.hpp>
 
@@ -148,6 +149,12 @@ ShipModule::ShipModule(World& world) {
         .member(&ShipStats::acceleration, "acceleration")
         .member(&ShipStats::lift_area_m2, "lift_area_m2")
         .member(&ShipStats::hover_margin, "hover_margin")
+        .member(&ShipStats::length_m, "length_m")
+        .member(&ShipStats::max_acceleration, "max_acceleration")
+        .member(&ShipStats::boost_acceleration, "boost_acceleration")
+        .member(&ShipStats::orbit_thrust, "orbit_thrust")
+        .member(&ShipStats::yaw_rate, "yaw_rate")
+        .member(&ShipStats::drag_area, "drag_area")
         .member(&ShipStats::effects, "effects")
         .add<Scriptable>();
 
@@ -212,8 +219,25 @@ ShipModule::ShipModule(World& world) {
         for (const std::string& line : check.stats.effects) {
             stats.effects += (stats.effects.empty() ? "" : "\n") + line;
         }
+        stats.length_m = check.stats.length_m;
+        const FlightStrength f = flight_strength(check.stats);
+        stats.max_acceleration = f.max_acceleration;
+        stats.boost_acceleration = f.boost_acceleration;
+        stats.orbit_thrust = f.orbit_thrust;
+        stats.yaw_rate = f.yaw_rate;
+        stats.drag_area = f.drag_area;
         e.set(info);
         e.set(stats);
+        // FlightAssist's authority follows the parts (ADR 0134 decision 8); its feel stays as authored.
+        if (ship.derive_flight && check.valid() && e.has<FlightAssist>()) {
+            FlightAssist assist = e.get<FlightAssist>();
+            assist.max_acceleration = f.max_acceleration;
+            assist.boost_acceleration = f.boost_acceleration;
+            assist.orbit_thrust = f.orbit_thrust;
+            assist.yaw_rate = f.yaw_rate;
+            assist.drag_area = f.drag_area;
+            e.set(assist);
+        }
         // Draw it: the record's parts as an Assembly, in the style's paint with the record's overrides.
         const auto paint = ship_paint(*record);
         const parts::AssemblySpec spec = ship_assembly_spec(*record);

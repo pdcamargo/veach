@@ -35,6 +35,8 @@ them: [ADR 0138](../../adr/0138-ship-parts-sp-ship-1-amendments.md).
 - The style's shape language MUST be written into each part's parameters (it travels with the part); the paint MUST be
   the host ship's.
 - Tiers, unique parts and set bonuses MUST change the stat sheet through one effect hook, from rules data.
+- `FlightAssist`'s authority (assist, boost and orbit acceleration, yaw rate, drag area) MUST come from the stat
+  sheet and the rules when `Ship.derive_flight` is on (VCH-207's first step).
 - `Ship`, `ShipGenerate`, `ShipInfo`, `ShipStats`, `Assembly`, `AssemblyInfo`, `AssemblySocket` and `AssemblyPart`
   MUST be reflected and Scriptable (C++, Luau and MCP alike).
 - The ship lab MUST lay out a specimens file, rebuild on save, orbit a focus, and change the focused ship's type,
@@ -73,11 +75,14 @@ Guide: [ships](../../guides/ships.md). Findings: [SP-ship-1](../../research/spik
   record gives `ShipInfo.errors` with the fix and logs `ship.invalid_record`.
 - **ships.AC8**: Generation time per part and per ship and triangles per LOD are printed with
   `VEACH_PRINT_SHIP_STATS=1`; every ship's LOD 3 is smaller than its LOD 0.
+- **ships.AC10**: `flight_strength` gives every one of the 8 seed-1 ships a main-engine acceleration above 1 g and a
+  smaller assist; a hauler's is lower than a fighter's, and so is its yaw rate; through `ShipModule` the derived
+  fields land in the entity's `FlightAssist` and its feel fields stay, unless `Ship.derive_flight` is off.
 - **ships.AC9** (by eye): the 24-ship sheet and close-ups read as one designed ship each, and the two styles are told
   apart ([findings](../../research/spikes/ship-1/README.md)).
 
 ## Out of scope
 
-Stats for flight (`ShipStats` per axis, `FlightAssist` derived, convex colliders in physics: VCH-207), greebles as
+Stats per axis, convex colliders in physics and the ship flying the slice's route (the rest of VCH-207), greebles as
 instances, a per-vertex wear channel, impostors for far ships, Luau part generators and effect hooks, project
 overrides of the ship data, share codes (VCH-209), interiors (VCH-208).

@@ -176,6 +176,14 @@ struct ShipRules {
     std::map<std::string, double, std::less<>> tier_thrust;  ///< thrust factor per tier
     std::map<std::string, double, std::less<>> tier_mass;    ///< mass factor per tier
     double thrust_per_m2 = 1.2e6;                            ///< N per m² of nozzle exit at tier factor 1
+    /// FlightAssist from the stats (VCH-207): the maneuvering thrusters' share of the main engines' acceleration, the
+    /// orbit drive's share, the yaw law's constant and limits (rad/s), and the drag coefficient on frontal area.
+    double assist_share = 0.25;
+    double orbit_share = 0.0625;
+    double yaw_k = 0.45;
+    double yaw_min = 0.2;
+    double yaw_max = 1.2;
+    double drag_coefficient = 0.8;
     std::map<std::string, UniquePart, std::less<>> uniques;
     std::map<std::string, PartSet, std::less<>> sets;
 };
@@ -188,11 +196,24 @@ struct ShipStatSheet {
     double thrust_n = 0.0;      ///< main engines along the nose
     double acceleration = 0.0;  ///< thrust / mass, m/s²
     double lift_area_m2 = 0.0;
-    double hover_margin = 0.0;  ///< thrust / (mass x 9.81)
+    double hover_margin = 0.0;     ///< thrust / (mass x 9.81)
+    double frontal_area_m2 = 0.0;  ///< the hull's widest section
+    double length_m = 0.0;         ///< nose to tail of the assembled ship
     std::vector<std::string>
         effects;  ///< every effect applied, in order ("unique space:unique.ember_drive: thrust x1.15")
     nlohmann::json hooks = nlohmann::json::array();  ///< named hooks applied, with their arguments
 };
+
+/// What a ship can do in flight, from its stats and the rules (ADR 0134 decision 8): FlightAssist's authority
+/// fields. Feel fields (assist_tau, landing_tau, touchdown_speed, the governor) stay authored.
+struct FlightStrength {
+    double max_acceleration = 0.0;    ///< the assist's stick authority: the maneuvering thrusters
+    double boost_acceleration = 0.0;  ///< the main engines
+    double orbit_thrust = 0.0;        ///< the orbit drive along the nose
+    double yaw_rate = 0.0;            ///< rad/s
+    double drag_area = 0.0;           ///< m², drag coefficient x frontal area
+};
+[[nodiscard]] FlightStrength flight_strength(const ShipStatSheet& stats);
 
 /// A named effect hook (C++ for now; Luau hooks come with the generator sandbox's part hooks).
 using EffectHook = std::function<void(ShipStatSheet& stats, const nlohmann::json& args)>;

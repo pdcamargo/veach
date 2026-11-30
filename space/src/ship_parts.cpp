@@ -499,7 +499,7 @@ Result<Part> generate_brick(const nlohmann::json& j, std::uint64_t seed) {
         at_z(z1, prof(hw * 0.9, hh * 0.88, shape, 0.0), true),
     };
     Part part;
-    part.sections.push_back(section("body", body.stations, Region::hull, 110.0));
+    part.sections.push_back(section("body", body.stations, Region::hull, 160.0));
     const double scale = std::clamp(L / 18.0, 0.7, 3.0);
     // Hoops around the bay.
     const auto ribs = r.i("ribs");

@@ -58,6 +58,7 @@ acceptance criteria (`[area.ACn] ...`) → status Implemented.
 | [Particles: components on the GPU, a CPU path for gameplay](particles/spec.md) | render, runtime, space, apps | Implemented |
 | [Screen-space text overlay](text-overlay/spec.md) | render | Implemented |
 | [Loading screen](loading-screen/spec.md) | runtime | Implemented |
+| [Render interpolation: frames between fixed steps, paced by the display](render-interpolation/spec.md) | runtime, ecs, render, space | Implemented |
 
 Specs of the raytracing-first era (the real-time renderer v0, temporal direct lighting, soft shadows, real-time GI)
 were removed at the reset ([ADR 0001](../adr/0001-reset.md)); they live in the `pathtracer-era` tag.

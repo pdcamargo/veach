@@ -2,6 +2,7 @@
 #include <veach/core/log.hpp>
 #include <veach/core/profile.hpp>
 #include <veach/ecs/components.hpp>
+#include <veach/ecs/interpolation.hpp>
 #include <veach/render/atmosphere.hpp>
 #include <veach/render/clouds.hpp>
 
@@ -306,7 +307,11 @@ Extractor cloud_extractor() {
             f.camera_body = math::dvec3(camera.x, 6360000.0 + camera.y, camera.z);
         }
         const std::int64_t tick = world.has<Time>() ? static_cast<std::int64_t>(world.get<Time>().fixed_step) : 0;
-        f.time_s = static_cast<double>(tick) / 60.0;
+        const std::pair<std::int64_t, double> shown = render_tick(world);  // the moment the frame shows
+        f.time_s = (static_cast<double>(shown.first) + shown.second) / 60.0;
+        if (const RenderTime* r = world.try_get<RenderTime>()) {
+            f.frame_s = static_cast<float>(r->delta);
+        }
         math::dvec3 wind = cloud_component_wind(*look).value_or(math::dvec3(6.0, 0.0, 0.0));
         // Keep it horizontal at the camera.
         const math::dvec3 up = math::normalize(f.camera_body);
@@ -869,7 +874,7 @@ CloudShadowInfo CloudRenderer::record_shadow(RenderGraph& graph, const FrameCont
                           view.auto_exposure ? 1.0f : 0.0f);
     const float top_alt = std::max(highest, static_cast<float>(1000.0 * hs));
     const float pixel = now.height > 0 ? 2.0f / (view.projection[1][1] * static_cast<float>(now.height)) : 1e-3f;
-    g.far_layer = math::vec4(6.0f * top_alt, 12.0f * top_alt, pixel, 0.0f);
+    g.far_layer = math::vec4(6.0f * top_alt, 12.0f * top_alt, pixel, std::clamp(cf->frame_s, 0.0f, 0.25f));
     if (env("VEACH_CLOUDS_LOG")) {
         log::info("render", "clouds: layer {} .. {} m, altitude {} m, period {} m, far from {} m", lowest, highest,
                   altitude_m, period, 6.0f * top_alt);

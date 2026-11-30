@@ -7,6 +7,7 @@
 #include <veach/core/time.hpp>
 #include <veach/ecs/components.hpp>
 #include <veach/ecs/frames.hpp>
+#include <veach/ecs/interpolation.hpp>
 #include <veach/ecs/phases.hpp>
 #include <veach/ecs/services.hpp>
 #include <veach/ecs/transform.hpp>
@@ -466,7 +467,7 @@ ParticleModule::ParticleModule(World& world) {
             if (out.views.empty()) {
                 return;
             }
-            const double elapsed = w.get<Time>().elapsed;
+            const double elapsed = render_elapsed(w);  // the moment the frame shows (RenderTime)
             const double dt =
                 clock->elapsed < 0.0 ? fixed_delta_seconds : std::clamp(elapsed - clock->elapsed, 0.0, 0.1);
             clock->elapsed = elapsed;

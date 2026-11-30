@@ -8,6 +8,7 @@
 #include <veach/core/hash.hpp>
 #include <veach/core/jobs.hpp>
 #include <veach/core/log.hpp>
+#include <veach/ecs/interpolation.hpp>
 #include <veach/platform/platform.hpp>
 #include <veach/render/clouds.hpp>
 #include <veach/render/ocean.hpp>
@@ -498,7 +499,11 @@ void extract_clouds(const World& world, const UniverseWorld& u, CloudExtraction&
     f.render_from_body = best_pose->rotation;
     f.camera_body = math::transpose(best_pose->rotation) * (camera - best_pose->position);
     f.scale = static_cast<float>(s_a);
-    f.time_s = static_cast<double>(u.tick()) / 60.0;
+    const std::pair<std::int64_t, double> shown = shown_tick(world, u);  // the moment the frame shows
+    f.time_s = (static_cast<double>(shown.first) + shown.second) / 60.0;
+    if (const RenderTime* r = world.try_get<RenderTime>()) {
+        f.frame_s = static_cast<float>(r->delta);
+    }
     f.uniform = render::CloudColumn{.cover = 0.0f,
                                     .kind = 0.5f,
                                     .rain = 0.0f,

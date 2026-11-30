@@ -56,6 +56,8 @@ public:
     /// need to be applied; `previous` is what was applied last time.
     virtual void update_window(std::uint32_t id, const Window& desc, const Window& previous) = 0;
     [[nodiscard]] virtual NativeWindowHandle native_handle(std::uint32_t id) const = 0;
+    /// The refresh rate (Hz) of the display a window is on: 120 on a ProMotion display, 0 when unknown (headless).
+    [[nodiscard]] virtual double refresh_rate(std::uint32_t /*id*/) const { return 0.0; }
     /// Relative mouse mode for a window (RelativeMouse). Headless: nothing to do.
     virtual void set_relative_mouse(std::uint32_t /*id*/, bool /*enabled*/) {}
 

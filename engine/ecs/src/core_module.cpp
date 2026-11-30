@@ -1,5 +1,6 @@
 #include <veach/ecs/components.hpp>
 #include <veach/ecs/frames.hpp>
+#include <veach/ecs/interpolation.hpp>
 #include <veach/ecs/phases.hpp>
 #include <veach/ecs/reflection.hpp>
 
@@ -82,6 +83,20 @@ CoreModule::CoreModule(World& world) {
         .member(&Time::delta, "delta")
         .member(&Time::elapsed, "elapsed")
         .add(flecs::Singleton);
+
+    world.component<RenderInterpolation>()
+        .member(&RenderInterpolation::enabled, "enabled")
+        .member(&RenderInterpolation::max_fps, "max_fps")
+        .member(&RenderInterpolation::snap_distance_m, "snap_distance_m")
+        .member(&RenderInterpolation::snap_angle, "snap_angle")
+        .add<Scriptable>();
+    world.component<RenderTime>()
+        .member(&RenderTime::alpha, "alpha")
+        .member(&RenderTime::elapsed, "elapsed")
+        .member(&RenderTime::delta, "delta")
+        .member(&RenderTime::frame, "frame")
+        .add(flecs::Singleton)
+        .add<DisplayOnly>();
 
     world.component<Rng>().member(&Rng::state, "state").member(&Rng::increment, "increment");
     world.component<FrameTransform>()

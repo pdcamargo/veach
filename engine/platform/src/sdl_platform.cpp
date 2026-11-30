@@ -221,6 +221,15 @@ NativeWindowHandle SdlPlatform::native_handle(std::uint32_t id) const {
     return handle;
 }
 
+double SdlPlatform::refresh_rate(std::uint32_t id) const {
+    const auto it = impl_->windows.find(id);
+    if (it == impl_->windows.end()) {
+        return 0.0;
+    }
+    const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(it->second.window));
+    return mode != nullptr ? static_cast<double>(mode->refresh_rate) : 0.0;
+}
+
 void SdlPlatform::poll_events(std::vector<PlatformEvent>& out) {
     SDL_Event event;
     while (SDL_PollEvent(&event)) {

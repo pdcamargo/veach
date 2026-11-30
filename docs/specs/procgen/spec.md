@@ -174,6 +174,10 @@ auto built = sandbox.build_graph(graph_source, "terrain.graph.luau");      // th
 - **procgen.AC16** — A program specialized to a box (`specialize`, VCH-168) gives outputs equal to the program's at
   every point of 60 boxes of several sizes, and on most of them, far from a mask's window, evaluates fewer noise
   octaves. Chunk samples are compared on the real terrain by `[biomes.AC15]` and `veach-bench-planet stream`.
+- **procgen.AC18** — Arbitrary positions evaluate (`evaluate` on positions) bit-equal to one-point lattices at them;
+  `evaluate_local` on 40 clusters of 300 points (lattice points and positions between them) under a mask, with
+  `veach:cells@1`, `veach:blocks@1` and `veach:spots@1` (their cell hashes made in steps, `hash_step`, and their
+  neighbor searches pruned, VCH-198), gives the same values as the whole program; `hash_step` is `hash`.
 
 ## Out of scope
 

@@ -895,3 +895,83 @@ TEST_CASE("[procgen.AC17] veach:blocks@1: a value per joint block, flat inside, 
         "outputs": {"c": "c"}})")
               .message.find("joint") != std::string::npos);
 }
+
+TEST_CASE(
+    "[procgen.AC18] points evaluate as one-point lattices, a cluster's "
+    "specialized program gives the same values") {
+    // Cells, blocks and spots (their hashes now made in steps, their neighbor
+    // searches pruned) under a biome-like mask.
+    const pg::BodyConstants body{.seed = 9, .radius_planet_m = 6.0e6, .planet_m_per_m = 100.0};
+    const std::string_view json = R"({"veach_graph": 1, "id": "t",
+        "inputs": {"p": "p_planet", "q": "p_local", "qs": "sphere_local"},
+        "nodes": [
+        {"id": "base", "type": "veach:fbm@1", "inputs": {"p": "p"}, "params": {"wavelength": {"planet_m": 900000}, "octaves": 3}},
+        {"id": "belt", "type": "veach:fbm@1", "inputs": {"p": "p"}, "params": {"wavelength": {"planet_m": 2000000}, "octaves": 1}},
+        {"id": "mask", "type": "veach:window@1", "inputs": {"x": "belt"}, "params": {"above": [0.2, 0.3]}},
+        {"id": "joints", "type": "veach:cells@1", "inputs": {"p": "q"}, "params": {"cell": {"m": 3}}},
+        {"id": "blocks", "type": "veach:blocks@1", "inputs": {"p": "qs"}, "params": {"cell": {"m": 2}, "joint": 0.2}},
+        {"id": "spots", "type": "veach:spots@1", "inputs": {"p": "qs"}, "params": {"cell": {"m": 5}, "radius": [0.2, 0.45], "chance": 0.7}},
+        {"id": "rock", "type": "veach:add@1", "inputs": {"a": "joints", "b": "blocks"}},
+        {"id": "rough", "type": "veach:add@1", "inputs": {"a": "rock", "b": "spots"}},
+        {"id": "masked", "type": "veach:mul@1", "inputs": {"a": "rough", "b": "mask"}},
+        {"id": "height", "type": "veach:add@1", "inputs": {"a": "base", "b": "masked"}}],
+        "outputs": {"height": "height", "rough": "rough"}})";
+    const pg::FieldProgram p = program_of(json, body);
+    // The factored hash is the hash.
+    CHECK(hash_step(hash_step(hash_step(hash_start(77), hash_word(5)), hash_word(~std::uint64_t{0})), hash_word(9)) ==
+          hash(77, 5, ~std::uint64_t{0}, 9));
+
+    HashStream pick = HashStream::make(18, "procgen.local", 0);
+    int lighter = 0;
+    for (int k = 0; k < 40; ++k) {
+        // A cluster (a scatter cell's ground queries): lattice points, and
+        // positions between lattice points.
+        const pg::LatticePoint c{pick.range(-120'000, 120'000), pick.range(-120'000, 120'000), 120'000};
+        const std::int64_t spread = std::int64_t{1} << pick.range(2, 9);
+        std::vector<pg::LatticePoint> points;
+        std::vector<std::array<double, 3>> positions;
+        for (int i = 0; i < 300; ++i) {
+            const pg::LatticePoint q{c[0] + pick.range(-spread, spread), c[1] + pick.range(-spread, spread),
+                                     c[2] + pick.range(-spread, spread)};
+            points.push_back(q);
+            positions.push_back({static_cast<double>(q[0]) * 0.5 + static_cast<double>(pick.range(0, 999)) * 1.0e-3,
+                                 static_cast<double>(q[1]) * 0.5 - static_cast<double>(pick.range(0, 999)) * 1.0e-3,
+                                 static_cast<double>(q[2]) * 0.5 + 0.25});
+        }
+        // Positions: as one-point lattices (what voxel's distance() asks), in a
+        // batch, bit for bit.
+        const std::size_t n = positions.size();
+        std::vector<float> one(p.outputs.size() * n);
+        for (std::size_t i = 0; i < n; ++i) {
+            const pg::Lattice at{.spacing_m = 1.0, .origin_m = positions[i]};
+            const pg::LatticePoint zero{0, 0, 0};
+            std::array<float, 2> v{};
+            pg::evaluate(p, at, std::span(&zero, 1), v);
+            for (std::size_t o = 0; o < p.outputs.size(); ++o) {
+                one[o * n + i] = v[o];
+            }
+        }
+        std::vector<float> batch(one.size()), local(one.size());
+        pg::evaluate(p, positions, batch);
+        CHECK(bit_equal(one, batch));
+        pg::evaluate_local(p, positions, local);
+        int differ = 0;
+        for (std::size_t i = 0; i < one.size(); ++i) {
+            differ += one[i] == local[i] ? 0 : 1;  // equal as floats (a zero may lose its sign)
+        }
+        CHECK(differ == 0);
+        // Lattice points.
+        std::vector<float> whole(p.outputs.size() * points.size()), near(whole.size());
+        pg::evaluate(p, lod0, points, whole);
+        pg::evaluate_local(p, lod0, points, near);
+        differ = 0;
+        for (std::size_t i = 0; i < whole.size(); ++i) {
+            differ += whole[i] == near[i] ? 0 : 1;
+        }
+        CHECK(differ == 0);
+        const double radius = std::sqrt(3.0) * static_cast<double>(spread) * lod0.spacing_m;
+        lighter += pg::specialize(p, lod0, c, radius).noise_octaves < p.noise_octaves ? 1 : 0;
+    }
+    INFO("lighter " << lighter);
+    CHECK(lighter > 5);  // far from the belt the cells, blocks and spots are gone
+}

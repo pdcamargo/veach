@@ -71,3 +71,56 @@ across the valley):
 - Terrain sampling is now most of a start (VCH-198): 100 to 250 ms per chunk through the whole biome program.
 - After the cover goes the far ground refines from lambda 2 to 4 over a few seconds, behind the LOD fade.
 - Quitting during a cold genesis still waits for the erosion to finish.
+
+## VCH-198 and VCH-196, round 1: cheaper samples, batched scatter queries, models on jobs
+
+Measured the same way (release, windowed 2560 x 1440 on Metal, the owner's `local-assets`, `VEACH_LOADING_QUIT=1`,
+the landing screen's "ready in"), every run through `tools/scripts/bench.sh`. The machine was shared with two other
+engineers the whole time and no idle window came: the load average beside each run, and the before runs took place
+at a higher load (30 to 66) than the after runs (10 to 34), so part of the drop below is the machine, not the code.
+The load-independent measures are under the table.
+
+| Bookmark | Cold before | Cold after | Warm before | Warm after | Load cold before / after | Load warm before / after |
+|---|---|---|---|---|---|---|
+| `slice.luau` | 119.4 s | 43.6 s | 44.6 s | 8.7 s | 32.5 / 10.0 | 51.7 / 13.9 |
+| `slice_meadow.luau` | 180.9 s (timed out) | 50.3 s | 61.7 s | 13.0 s | 59.3 / 16.0 | 62.7 / 22.3 |
+| `slice_coast.luau` | 166.9 s | 77.6 s | 29.2 s | 17.2 s | 66.7 / 24.6 | 42.6 / 29.4 |
+| `slice_storm.luau` | 94.5 s | 77.7 s | 26.0 s | 12.6 s | 38.8 / 34.4 | 35.5 / 33.8 |
+| `slice_snow.luau` | 97.0 s | 55.0 s | 17.3 s | 8.7 s | 38.3 / 31.9 | 35.5 / 26.4 |
+| `slice_canyon.luau` | 149.7 s | 112.4 s | 32.6 s | 22.6 s | 36.9 / 26.8 | 34.7 / 33.1 |
+| `slice_aurora.luau` | 86.1 s | 53.1 s | 22.6 s | 9.6 s | 34.0 / 33.3 | 30.6 / 28.1 |
+| `slice_night.luau` | 79.3 s | 69.6 s | 30.1 s | 11.4 s | 33.9 / 28.5 | 32.0 / 24.5 |
+| `slice_dusk.luau` | 143.2 s | 53.8 s | 52.3 s | 14.1 s | 39.0 / 25.6 | 43.8 / 23.4 |
+| `slice_orbit.luau` | 171.3 s | 63.1 s | 2.6 s | 2.1 s | 49.3 / 28.1 | 40.9 / 26.1 |
+| `slice_s1_ground.luau` | 180.0 s (timed out) | 56.5 s | 40.2 s | 11.9 s | 41.7 / 26.2 | 45.6 / 21.3 |
+
+Every after run exited with 0 and none timed out. Cold is still mostly the erosion genesis (unchanged here).
+
+Where a warm start went (the canyon, `sample` on the workers, classes not yet on disk): about 60 % of the
+workers' time classifying, 38 % placing scatter cells (of that, 55 % the two Newton steps onto the voxel ground,
+each the whole planet program for one point), then chunk sampling once the classes were in. A chunk's sampling is
+73 % the interpreter's noise and simple ops, 13 % spots, the rest cells and blocks; coarse chunks (levels 5 to 14)
+cost 4 to 7 times a level-0 chunk and are most of a selection's time.
+
+What each change bought, load-independent where it can be:
+
+- **Chunks in specialized parts** (`ProgramDensitySettings::tile` = 9): 535 to 475 M instructions per chunk on
+  one thread over 40 chunks of the default start's selection (`veach-bench-planet chunks`), the samples hash the
+  same; the coarse chunks gain most.
+- **Cell hashes in steps, pruned spot and block searches**: level-0 to level-4 chunks about 20 % less CPU
+  (13.5 to 10.7 ms); coarse chunks unchanged (their samples each land in a new cell).
+- **The scatter's ground queries batched on specialized programs**: the Newton steps and footing distances were
+  single points through the whole program; now one batch per step on the cell's program. In the canyon's warm
+  start the trees and rocks now finish within about 3 s of the ground instead of 6.
+- **Models on jobs** (VCH-196): every scatter item's models are made on `soon` jobs when the body's source
+  arrives; the main thread only uploads them (the log says "on a job"), so the start's first cells no longer
+  generate about 1 s of rocks and trees in one frame.
+
+Hashes: the procgen, voxel, biome, scatter and nature committed hashes and the slice's s = 0.01 replay are
+unchanged (procgen.AC18, biomes.AC16 and nature.AC8 check the new paths against the old ones bit for bit).
+
+Left: warm starts are 8.7 to 22.6 s at loads of 13 to 34, not yet "well under 10 s" measured; an idle-machine
+run is still owed (the before table's own note puts idle at a half to a third of these). The next costs, in order:
+the interpreter's noise itself (explicit SIMD, VCH-121); classifying a place seen for the first time (a moon, a jump:
+the canyon's took 52 s at a load of 50), where the recursion could specialize per level as the chunk parts do; and
+the slice benchmark's 50 ms frame bound for VCH-196, not re-measured here.

@@ -219,6 +219,23 @@ void evaluate(const FieldProgram& program, const Lattice& lattice, const Lattice
 void evaluate(JobSystem& jobs, const FieldProgram& program, const Lattice& lattice, const LatticeBox& box,
               std::span<float> out);
 void evaluate(const FieldProgram& program, const FaceRegion& region, std::span<float> out, EvalOptions options = {});
+/// Arbitrary body-fixed positions in meters (the lattice domain without a lattice): position k gives exactly what
+/// evaluate(program, Lattice{.spacing_m = 1, .origin_m = positions[k]}, {{0, 0, 0}}) gives, the way one-point
+/// queries ask (voxel::ProgramDensity::distance), so a batch of them is bit-equal to asking one at a time.
+void evaluate(const FieldProgram& program, std::span<const std::array<double, 3>> positions, std::span<float> out,
+              EvalOptions options = {});
+
+/// evaluate() with `program` first specialized to the ball holding all the points (specialize(), VCH-198): the same
+/// values (specialize's guarantee: at most a zero's sign), with only the ops that can matter there when the points
+/// lie close together (a scatter cell's ground queries). Below `local_min_points` points, or with points spread over
+/// more than `local_max_radius_m` (a whole planet's mask, where nothing folds), the program runs as it is:
+/// specializing costs about as much as a hundred samples of a planet's program.
+inline constexpr std::size_t local_min_points = 48;
+inline constexpr double local_max_radius_m = 4000.0;
+void evaluate_local(const FieldProgram& program, const Lattice& lattice, std::span<const LatticePoint> points,
+                    std::span<float> out);
+void evaluate_local(const FieldProgram& program, std::span<const std::array<double, 3>> positions,
+                    std::span<float> out);
 /// The cube-face domain on any unit directions (the same values as a FaceRegion sample at the same direction).
 void evaluate(const FieldProgram& program, std::span<const std::array<float, 3>> unit_directions, std::span<float> out,
               EvalOptions options = {});

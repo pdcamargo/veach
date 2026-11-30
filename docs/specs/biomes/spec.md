@@ -118,6 +118,10 @@ Components (planet lab): `PlanetLab {planet_type, disabled_biomes, disabled_feat
   with their box's specialized program as with the whole one (VCH-168), and every one of them evaluates fewer noise
   octaves; the streaming numbers and the screenshots against the owner's references are in the
   [findings](../../research/spikes/biomes/README.md#phase-3-canyon-systems-mountain-chains-pruned-chunks).
+- **biomes.AC16** — Chunks at a canyon and plain grassland, at levels 0, 5, 8 and 11, sample the same bit for bit (grid
+  and every face) in parts specialized again from the chunk's program (`ProgramDensitySettings::tile`, VCH-198) as
+  with the chunk's program over the whole grid; `ProgramDensity::distances` (one batch, specialized to the points'
+  ball) gives every distance bit-equal to `distance()` one point at a time on 400 points around each place.
 
 ## Out of scope
 

@@ -28,6 +28,69 @@ std::int64_t floor_half(std::int64_t v) {
     return v >= 0 ? v / 2 : -((-v + 1) / 2);
 }
 
+/// The points [at, at + count) of `box` (per axis, in points) with `program` specialized to them, into planar `out`
+/// (out[o * box.size() + i]); while a part has more than `leaf` points along an axis it is halved there and each half
+/// specialized again from its parent's program (VCH-198). A coarse chunk spans biomes, features and ramps its parts do
+/// not, so each part evaluates fewer ops, and a part's program is specialized from its parent's, already smaller one.
+/// At each point every output is the program's (procgen::specialize's guarantee, by induction): the values are the
+/// same as one evaluation of the whole box.
+void evaluate_split(const procgen::FieldProgram& program, const procgen::Lattice& lattice,
+                    const procgen::LatticeBox& box, std::array<std::uint32_t, 3> at, std::array<std::uint32_t, 3> count,
+                    std::uint32_t leaf, std::span<float> out) {
+    procgen::LatticeBox sub{.step = box.step, .count = count};
+    procgen::LatticePoint center{};
+    double r2 = 0.0;
+    for (std::size_t a = 0; a < 3; ++a) {
+        sub.first[a] = box.first[a] + box.step * static_cast<std::int64_t>(at[a]);
+        // The center on the lattice (rounded down) and the farthest point's offset from it, in meters.
+        const std::int64_t span = box.step * static_cast<std::int64_t>(count[a] - 1);
+        center[a] = sub.first[a] + floor_half(span);
+        const double reach = static_cast<double>(std::max(center[a] - sub.first[a], sub.first[a] + span - center[a])) *
+                             lattice.spacing_m;
+        r2 += reach * reach;
+    }
+    const procgen::FieldProgram local = procgen::specialize(program, lattice, center, std::sqrt(r2));
+    if (count[0] > leaf || count[1] > leaf || count[2] > leaf) {
+        // Halve every axis longer than a leaf; the parts in z, y, x order.
+        std::array<std::uint32_t, 3> parts{};
+        for (std::size_t a = 0; a < 3; ++a) {
+            parts[a] = count[a] > leaf ? 2u : 1u;
+        }
+        for (std::uint32_t z = 0; z < parts[2]; ++z) {
+            for (std::uint32_t y = 0; y < parts[1]; ++y) {
+                for (std::uint32_t x = 0; x < parts[0]; ++x) {
+                    const std::array<std::uint32_t, 3> part{x, y, z};
+                    std::array<std::uint32_t, 3> part_at{}, part_count{};
+                    for (std::size_t a = 0; a < 3; ++a) {
+                        const std::uint32_t low = parts[a] == 2 ? (count[a] + 1) / 2 : count[a];
+                        part_at[a] = at[a] + (part[a] == 0 ? 0u : low);
+                        part_count[a] = part[a] == 0 ? low : count[a] - low;
+                    }
+                    evaluate_split(local, lattice, box, part_at, part_count, leaf, out);
+                }
+            }
+        }
+        return;
+    }
+    thread_local std::vector<float> part;
+    const std::size_t outputs = local.outputs.size();
+    const std::size_t total = box.size();
+    const std::size_t n = sub.size();
+    part.resize(outputs * n);
+    procgen::evaluate(local, lattice, sub, part);
+    // The part's rows (x runs) into the box's planar arrays.
+    for (std::size_t o = 0; o < outputs; ++o) {
+        std::size_t k = 0;
+        for (std::uint32_t z = 0; z < count[2]; ++z) {
+            for (std::uint32_t y = 0; y < count[1]; ++y) {
+                const std::size_t row = (std::size_t{at[2] + z} * box.count[1] + (at[1] + y)) * box.count[0] + at[0];
+                std::copy_n(part.data() + o * n + k, count[0], out.data() + o * total + row);
+                k += count[0];
+            }
+        }
+    }
+}
+
 }  // namespace
 
 Result<std::shared_ptr<const ProgramDensity>> ProgramDensity::make(procgen::FieldProgram program,
@@ -178,6 +241,19 @@ double ProgramDensity::distance(double x, double y, double z) const {
     return carve(d, cave_index_ >= 0 ? values[static_cast<std::size_t>(cave_index_)] : 0.0f);
 }
 
+void ProgramDensity::distances(std::span<const std::array<double, 3>> points, std::span<double> out) const {
+    thread_local std::vector<float> values;
+    const std::size_t n = points.size();
+    values.resize(program_.outputs.size() * n);
+    procgen::evaluate_local(program_, points, values);
+    for (std::size_t i = 0; i < n; ++i) {
+        const std::array<double, 3>& p = points[i];
+        const double d =
+            shape_at(p[0], p[1], p[2]) + settings_.density_scale * static_cast<double>(values[density_index_ * n + i]);
+        out[i] = carve(d, cave_index_ >= 0 ? values[static_cast<std::size_t>(cave_index_) * n + i] : 0.0f);
+    }
+}
+
 void ProgramDensity::sample(const ChunkKey& key, std::uint8_t face_mask, ChunkSamples& out) const {
     VEACH_ZONE("voxel: sample chunk");
     constexpr int n = ChunkSamples::grid_n;
@@ -220,7 +296,21 @@ void ProgramDensity::sample(const ChunkKey& key, std::uint8_t face_mask, ChunkSa
     const procgen::LatticeBox grid{.first = {o[0] - s, o[1] - s, o[2] - s}, .step = s, .count = {n, n, n}};
     const std::size_t count = grid.size();
     values.resize(outputs * count);
-    procgen::evaluate(program, lod0_lattice, grid, values);
+    if (settings_.specialize && settings_.tile > 0) {
+        // The chunk's program is specialized already: its parts start from it.
+        const std::array<std::uint32_t, 3> half{(n + 1) / 2, (n + 1) / 2, (n + 1) / 2};
+        for (std::uint32_t part = 0; part < 8; ++part) {
+            std::array<std::uint32_t, 3> at{}, size{};
+            for (std::size_t a = 0; a < 3; ++a) {
+                const bool upper = ((part >> a) & 1u) != 0;
+                at[a] = upper ? half[a] : 0u;
+                size[a] = upper ? static_cast<std::uint32_t>(n) - half[a] : half[a];
+            }
+            evaluate_split(program, lod0_lattice, grid, at, size, settings_.tile, values);
+        }
+    } else {
+        procgen::evaluate(program, lod0_lattice, grid, values);
+    }
     out.grid.resize(count);
     std::size_t i = 0;
     for (int z = -1; z <= chunk_cells + 1; ++z) {
@@ -252,7 +342,11 @@ void ProgramDensity::sample(const ChunkKey& key, std::uint8_t face_mask, ChunkSa
         box.count[c] = fn;
         const std::size_t face_count = box.size();
         values.resize(outputs * face_count);
-        procgen::evaluate(program, lod0_lattice, box, values);
+        if (settings_.specialize && settings_.tile > 0) {
+            evaluate_split(program, lod0_lattice, box, {0, 0, 0}, box.count, settings_.tile, values);
+        } else {
+            procgen::evaluate(program, lod0_lattice, box, values);
+        }
         face.resize(face_count);
         std::size_t j = 0;
         std::array<std::uint32_t, 3> at{};

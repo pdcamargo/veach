@@ -77,6 +77,8 @@ CMake: `veach_add_nature_materials(<target>)` registers `NatureBark`, `NatureLea
 - **nature.AC7** — A leaf card whose normals lean away from the camera (the crown's far side) shades within 25 % of
   one leaning toward it and stays green; lit from behind, a leaf is over 1.3 times as bright as an opaque sheet of its
   color (`tests/foliage_tests.cpp`).
+- **nature.AC8** — A model made on a job (`NatureModels::prefetch`, VCH-196) has the model hash, LOD meshes (indices,
+  slots, meshlets, vertices) and materials of the one `get()` makes without it; asking twice makes it once.
 
 ## Out of scope
 

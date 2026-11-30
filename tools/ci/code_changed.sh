@@ -51,7 +51,10 @@ if [ -z "$base" ] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
     exit 0
 fi
 
-if git diff --name-only "$base" HEAD | grep -qvE '^docs/|\.md$|^LICENSE'; then
+# Not `git diff | grep -q`: grep stops at the first match, git dies of SIGPIPE on a long list, and pipefail turned
+# that into "docs only" (a branch run skipped every build).
+changed=$(git diff --name-only "$base" HEAD)
+if printf '%s\n' "$changed" | grep -vE '^docs/|\.md$|^LICENSE' >/dev/null; then
     echo "code=true"
 else
     echo "code=false"

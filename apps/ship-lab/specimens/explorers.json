@@ -1,0 +1,30 @@
+{
+  "$comment": "The ship lab: the explorers of the 24-ship sheet (industrial, then sleek; seeds 1 to 3).",
+  "gap_m": 4,
+  "row_gap_m": 8,
+  "ground": {
+    "color": [
+      0.15,
+      0.145,
+      0.14
+    ]
+  },
+  "rows": [
+    {
+      "items": [
+        {
+          "type": "space:explorer",
+          "style": "space:style.industrial@1",
+          "seed": 1,
+          "variants": 3
+        },
+        {
+          "type": "space:explorer",
+          "style": "space:style.sleek@1",
+          "seed": 1,
+          "variants": 3
+        }
+      ]
+    }
+  ]
+}

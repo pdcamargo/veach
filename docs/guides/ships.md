@@ -1,0 +1,152 @@
+# Ships from generated parts
+
+How to put a generated ship in a world, read and write ship records, steer parts and styles from data, Luau or MCP,
+and iterate on ships in the ship lab. Decisions: [ADR 0134](../adr/0134-ships-are-records-of-generated-parts-at-sockets.md),
+[ADR 0135](../adr/0135-ship-parts-are-lofted-hard-surface-sections.md),
+[ADR 0138](../adr/0138-ship-parts-sp-ship-1-amendments.md); spec: [ships](../specs/ships/spec.md); research:
+[ships](../research/ships/00-synthesis.md); findings: [SP-ship-1](../research/spikes/ship-1/README.md).
+
+## Drawing one
+
+Import the toolbox's ship module (it imports the engine's `AssemblyModule`) and register the part material:
+
+```cpp
+engine.import<veach::space::ShipModule>();
+```
+
+```cmake
+veach_add_part_materials(my-game-lib)
+veach_add_scene_shaders(my-game-lib NAMESPACE my_game_shaders)
+```
+
+Ask for a generated ship, or set a record:
+
+```lua
+local ship = veach.spawn("ship")
+ship:set(c.Transform, { translation = veach.position(0, 0, 0), rotation = veach.quat.identity(), scale = vector.one })
+ship:set(c.ShipGenerate, { type = "space:fighter", style = "space:style.sleek@1", seed = "7" })
+-- ShipGenerate is replaced by the Ship that space:ship@1 made; edit it like any component:
+local s = ship:get(c.Ship)   -- type, style, style_seed, paint, hull (JSON), slots (JSON), derive_flight
+```
+
+The module checks the record and writes `ShipInfo` (record hash, `valid`, errors with fixes, warnings, tiers, the
+canonical record JSON), `ShipStats` (mass, thrust, acceleration, lift area, hover margin, length, what it gives
+`FlightAssist`, the effects applied) and an
+`Assembly` whose child entities draw the parts (`AssemblyPart`: slot, generator, mesh key, mirrored) and mark the
+sockets (`AssemblySocket`: slot, kind, size, filled) where a game attaches lights, particles or weapons. Ships with the
+same parts share meshes; two ships differ only in paint.
+
+With `Ship.derive_flight` on (the default) and a `FlightAssist` on the entity, its authority follows the parts:
+`boost_acceleration` is the main engines' thrust over the mass, `max_acceleration` and `orbit_thrust` are the rules'
+shares of it (a quarter, a sixteenth), `yaw_rate` grows with the assist over the length, `drag_area` is the rules'
+drag coefficient times the hull's frontal area. The feel fields (`assist_tau`, `landing_tau`, `touchdown_speed`, the
+governor) stay as set. A hauler climbs at about 2.5 g where a sleek fighter does 12 g.
+
+`Assembly` works without ships: any game registers its own part generators in `Assemblies::generators()` and sets
+`Assembly { root, parts, paint, lod, colliders }` (a rover, a base module, furniture).
+
+## The record
+
+```json
+{
+  "format": 1,
+  "type": "space:fighter",
+  "style": { "family": "space:style.sleek@1", "seed": "77", "paint": { "accent": [0.9, 0.4, 0.1] } },
+  "hull": { "generator": "space:hull.dart@1", "seed": "9481", "params": { "length_m": 12 }, "tier": "B" },
+  "slots": [
+    { "slot": "cockpit", "generator": "space:cockpit.canopy@1", "seed": "12", "params": {}, "tier": "A" },
+    { "slot": "wing.l", "generator": "space:wing.swept@1", "seed": "4", "params": { "span_m": 6 }, "tier": "C" },
+    { "slot": "wing.r", "mirror": "wing.l" },
+    { "slot": "wing.l/tip", "generator": "space:fin.blade@1", "seed": "5", "params": {}, "tier": "C", "set": "space:set.kestrel" },
+    { "slot": "wing.r/tip", "mirror": "wing.l/tip" },
+    { "slot": "engine.main", "unique": "space:unique.ember_drive", "params": { "size": 3 } }
+  ],
+  "requires": [{ "mod": "space", "version": "0.1.0" }]
+}
+```
+
+- Slots are paths through the socket tree: `wing.l` is a socket of the hull, `wing.l/tip` a socket of the wing.
+- A socket pair is symmetric: fill one side and write `{"slot": "wing.r", "mirror": "wing.l"}` for the other.
+- `params` override the generator's defaults; `size` is the part's size class and must equal its socket's
+  (`space:ship@1` writes it; left out, it is the socket's).
+- Tiers are `C`, `B`, `A`, `S`, or `U` for a unique part (`unique` names it; its generator, seed and parameters are
+  fixed by the rules and may be left out). `set` marks a part as one of a set.
+- Errors name the fix: `parts.unknown_socket`, `parts.socket_mismatch` (kind, size, or a broken pair),
+  `parts.missing_part` (a required socket such as the cockpit or the main engines), `parts.part_overlap`,
+  `parts.invalid_params`, `ship.invalid_record` ([errors](../reference/errors.md)).
+
+## Types, styles and rules (data)
+
+`space/ships/*.json`, compiled in:
+
+| File | What |
+|---|---|
+| `types.json` | `space:shuttle`, `space:fighter`, `space:hauler`, `space:explorer`: hull generators, proportions of the length, engines, wing span and chord, cockpit length, cargo pods, fins, the least thrust to weight |
+| `styles.json` | `space:style.industrial@1` (boxy chamfered profiles, slab wings, block nozzles, faceted canopies, dense greebles, worn muted paint with safety accents, patchwork panels) and `space:style.sleek@1` (rounded wedges, thin lens wings swept far back, chines, bell nozzles, bubble canopies, clean glossy paint, a two-tone belly) |
+| `rules.json` | thrust and mass per tier, thrust per m² of nozzle, the flight shares (`flight`), unique parts (`space:unique.ember_drive`: thrust x1.15 and a colored trail), sets (`space:set.kestrel`: 2 parts lift +5 %, 4 parts thrust +10 %) |
+
+A style's **shape language** (exponent, chamfer, top scale, wing profile, sweep and taper ranges, greebles, nozzle,
+canopy and tip shapes) is written into each part's parameters when a ship is generated, so a part keeps its shape on
+any ship; its **paint** is always the host's. Effects are `{"stat": "thrust", "mul": 1.1}` or a named hook
+(`{"hook": "trail", "args": {...}}`; C++ hooks in `veach::space::effect_hooks()`).
+
+## Part generators
+
+Every generator takes the shape language (`exponent`, `chamfer`, `top_scale`, `greebles`) and `size`; the
+`parts_list` MCP tool lists every parameter with its range and doc.
+
+| Generator | Fits | Main parameters |
+|---|---|---|
+| `space:hull.dart@1` | root | `length_m`, `width_m`, `height_m`, `nose`, `tail`, `droop`, `engines` (1, 2), `engine_radius_m`, `wing_z`, `wing_y`, `cockpit_z`, `cockpit_m`, `fins` (none, tail, twin), `spine`, `chines` |
+| `space:hull.brick@1` | root | `length_m`, `width_m`, `height_m`, `cab`, `slope`, `pods`, `ribs`, `engines` (2, 4), `engine_radius_m`, `cockpit_m`, `fins` |
+| `space:cockpit.canopy@1` | cockpit | `length_m`, `width_m`, `height_m`, `canopy` (bubble, faceted), `glass`, `droop` |
+| `space:wing.swept@1` | wing | `span_m`, `root_chord_m`, `taper`, `sweep_deg`, `dihedral_deg`, `thickness`, `root_depth_m`, `tips` (raked, cut, pod), `accent`, `tip_size`; a `tip` socket for a fin |
+| `space:fin.blade@1` | fin | as the wing, smaller |
+| `space:engine.nozzle@1` | engine | `length_m`, `radius_m`, `nacelle`, `bell`, `nozzle` (bell, block), `glow` |
+| `space:gear.strut@1` | gear | `length_m`, `width_m`, `foot` (pad, ski), `foot_m` |
+
+Parts are generated in their own space: +Z out of the socket, +Y the socket's up. Hulls are the ship's space (+Y up,
+-Z forward).
+
+## In the slice
+
+`Slice { craft = "ship", ship_type, ship_style, ship_seed }` flies a generated ship instead of the box
+(`apps/slice/scripts/slice_ship.luau`): drawn by its parts, its collider the box around them for now, its mass and
+`FlightAssist` authority from its parts. `craft = "box"` (the default) is the first slice's craft.
+
+## MCP
+
+`parts_list` (generators, parameters, types, styles), `ship_generate {type, style, seed}` (a record and its check, the
+world unchanged), `ship_validate {record}` (errors, warnings, stats). To build one, `set_component` a `ShipGenerate` or
+a `Ship` on an entity, then read `ShipInfo` and `AssemblyInfo`.
+
+## The ship lab
+
+`veach-ship-lab` (apps/ship-lab) lays out a specimens file in rows: `ships.json` (the 24-ship sheet) by default, or
+`specimens/shuttles.json`, `fighters.json`, `haulers.json`, `explorers.json`. Each item is a `type`, `style`, `seed`
+and `variants` for `space:ship@1`, or a whole `record`, with an optional `label`; the file also sets `gap_m`,
+`row_gap_m` and the `ground` color. Save it and the rows rebuild; only changed parts regenerate.
+
+Keys: arrows or left-drag orbit, Q/E or the wheel zoom, N/B next and previous ship, 0 the overview, L the next LOD,
+R reload. On the focused ship: T next type, Y next style, S/A seed up and down, Tab next slot, X swap the slot's part
+(its seed + 1), P next parameter, K/J tune it up and down by a tenth of its range. Its state is `ShipLab` (file, live,
+hour, focus, lod, slot, param) and `ShipLabCamera` (yaw, pitch, distance); `ShipLabReadout` reports the focus, the
+selected slot and parameter and the triangles drawn. Views for screenshots are in `apps/ship-lab/scripts/shots/`:
+
+```sh
+build/debug/apps/ship-lab/veach-ship-lab --rhi metal --headless --frames 30 --script scripts/shots/sheet.luau --screenshot sheet.png
+```
+
+## Adding a part generator
+
+A generator is a `veach::parts::Generator`: an id with a version (`mygame:wing.delta@1`), what it fits, its
+`ParamSpec`s (checked and described for you), and `generate(resolved, seed)` returning sections (lofts of superellipse
+profiles at stations), sockets and physical quantities, canonically (only `+ - * /`, `sqrt`, `floor`,
+`veach::dmath` and `veach::hash`). Register it before entities ask for it:
+
+```cpp
+veach::services(world).get<veach::Assemblies>().generators().add(my_generator);
+```
+
+Commit a hash of its default part in a test (as tests/ship_tests.cpp does) so Windows CI checks it. Changing what a
+version generates breaks every saved ship that uses it: bump the version instead.

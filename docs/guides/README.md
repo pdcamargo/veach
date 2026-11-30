@@ -14,6 +14,7 @@
 - [weather.md](weather.md) — the canonical weather of every body with air: reading it from Luau, MCP and C++, what makes it, and the planet lab's overlay.
 - [grass.md](grass.md) — meadows and carpets of geometric blades: blade tiles in biome data, `Grass` and `GrassInteractor`, wind, trampling, thinning into the terrain.
 - [procedural-nature.md](procedural-nature.md) — procedural plants, rocks and ground cover: the ProceduralModel component, presets and every parameter, scans, the plant lab, adding a generator.
+- [ships.md](ships.md) — ships from generated parts: ShipGenerate and Ship, the record, types, styles and rules, the part generators, the MCP tools, the ship lab, adding a part generator.
 - [playing-the-slice.md](playing-the-slice.md) — playing `veach-slice`: running it, every control, the bookmark scripts and what to look at.
 - [space-realization.md](space-realization.md) — the space toolbox: a universe from a seed and scale settings, `UniverseModule`, flight policy, and running the first slice.
 - [voxel-terrain.md](voxel-terrain.md) — terrain bodies in `engine/voxel`: density from field programs, streaming, edits, colliders, and `TerrainModule`.

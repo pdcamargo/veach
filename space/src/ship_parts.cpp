@@ -1,0 +1,955 @@
+// veach: canonical
+// The toolbox's ship part generators (veach/space/ships.hpp, ADR 0135): hulls (dart, brick), the canopy cockpit,
+// swept wings and blade fins, nozzle engines and gear struts. Each emits lofted sections in its part space (+Z out
+// of its socket, +Y the socket's up), the sockets its children fit, and physical quantities from its parameters.
+// The style's shape language arrives as parameters (exponent, chamfer, top_scale, greebles...), so a part keeps its
+// shape on any ship. Accents repeat across parts (wing tips, engine rings, fin tips, canopy frames) so a ship of
+// independently generated parts reads as one design.
+
+#include <veach/space/ships.hpp>
+
+#include <veach/core/dmath.hpp>
+#include <veach/core/hash.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <format>
+
+namespace veach::space {
+
+namespace {
+
+using parts::dvec3;
+using parts::Fit;
+using parts::ParamSpec;
+using parts::Part;
+using parts::Profile;
+using parts::Region;
+using parts::Section;
+using parts::Socket;
+using parts::Station;
+
+constexpr double pi = 3.14159265358979323846;
+
+// ---- Parameter specs --------------------------------------------------------------------------------------------
+
+ParamSpec num(std::string key, double lo, double hi, double fallback, std::string doc) {
+    return ParamSpec{.key = std::move(key),
+                     .kind = ParamSpec::Kind::number,
+                     .lo = lo,
+                     .hi = hi,
+                     .fallback = fallback,
+                     .options = {},
+                     .doc = std::move(doc)};
+}
+
+ParamSpec whole(std::string key, double lo, double hi, double fallback, std::string doc) {
+    return ParamSpec{.key = std::move(key),
+                     .kind = ParamSpec::Kind::integer,
+                     .lo = lo,
+                     .hi = hi,
+                     .fallback = static_cast<std::int64_t>(fallback),
+                     .options = {},
+                     .doc = std::move(doc)};
+}
+
+ParamSpec pick(std::string key, std::vector<std::string> options, std::string fallback, std::string doc) {
+    return ParamSpec{.key = std::move(key),
+                     .kind = ParamSpec::Kind::choice,
+                     .lo = 0.0,
+                     .hi = 0.0,
+                     .fallback = std::move(fallback),
+                     .options = std::move(options),
+                     .doc = std::move(doc)};
+}
+
+ParamSpec flag(std::string key, bool fallback, std::string doc) {
+    return ParamSpec{.key = std::move(key),
+                     .kind = ParamSpec::Kind::flag,
+                     .lo = 0.0,
+                     .hi = 0.0,
+                     .fallback = fallback,
+                     .options = {},
+                     .doc = std::move(doc)};
+}
+
+/// The shape-language parameters every part takes (a style writes them; they travel with the part).
+void shape_params(std::vector<ParamSpec>& p, double exponent, double chamfer, double top_scale) {
+    p.push_back(num("exponent", 0.8, 16.0, exponent, "profile superellipse exponent: 2 round, larger boxier"));
+    p.push_back(num("chamfer", 0.0, 0.6, chamfer, "how much of each profile corner is cut"));
+    p.push_back(num("top_scale", 0.3, 1.3, top_scale, "profile width at the top over the middle (a wedge below 1)"));
+    p.push_back(num("greebles", 0.0, 1.0, 0.3, "density of vents, panels, lights and antennas"));
+}
+
+struct Read {
+    const nlohmann::json& j;
+    [[nodiscard]] double n(const char* k) const { return j.at(k).get<double>(); }
+    [[nodiscard]] std::int64_t i(const char* k) const { return j.at(k).get<std::int64_t>(); }
+    [[nodiscard]] std::string s(const char* k) const { return j.at(k).get<std::string>(); }
+    [[nodiscard]] bool b(const char* k) const { return j.at(k).get<bool>(); }
+    [[nodiscard]] std::uint32_t size() const { return static_cast<std::uint32_t>(i("size")); }
+};
+
+// ---- Geometry helpers -------------------------------------------------------------------------------------------
+
+struct Shape {
+    double exponent = 2.0;
+    double chamfer = 0.0;
+    double top_scale = 1.0;
+};
+
+Shape shape_of(const Read& r) {
+    return {r.n("exponent"), r.n("chamfer"), r.n("top_scale")};
+}
+
+Profile prof(double hw, double hh, const Shape& s, double oy = 0.0, double ox = 0.0) {
+    return Profile{.half_width = hw,
+                   .half_height = hh,
+                   .exponent = s.exponent,
+                   .chamfer = s.chamfer,
+                   .top_scale = s.top_scale,
+                   .bottom_scale = 1.0,
+                   .offset_x = ox,
+                   .offset_y = oy};
+}
+
+Station at_z(double z, const Profile& p, bool crease = false) {
+    return Station{.origin = dvec3(0.0, 0.0, z),
+                   .right = dvec3(1.0, 0.0, 0.0),
+                   .up = dvec3(0.0, 1.0, 0.0),
+                   .profile = p,
+                   .crease = crease};
+}
+
+Station at(const dvec3& origin, const Profile& p, bool crease = false, dvec3 right = dvec3(1.0, 0.0, 0.0),
+           dvec3 up = dvec3(0.0, 1.0, 0.0)) {
+    return Station{.origin = origin, .right = right, .up = up, .profile = p, .crease = crease};
+}
+
+Section section(std::string name, std::vector<Station> stations, Region region, double density,
+                Region cap = Region::hull) {
+    Section s;
+    s.name = std::move(name);
+    s.stations = std::move(stations);
+    s.region = region;
+    s.cap_region = cap == Region::hull ? region : cap;
+    s.density = density;
+    return s;
+}
+
+/// A small box along +Z of `length` at `center` (a vent, a panel, a light, a pod).
+Section box(std::string name, const dvec3& center, double hw, double hh, double length, Region region,
+            const Shape& shape, std::uint32_t max_lod = 1) {
+    Section s = section(std::move(name),
+                        {at(center - dvec3(0.0, 0.0, 0.5 * length), prof(hw, hh, shape), true),
+                         at(center + dvec3(0.0, 0.0, 0.5 * length), prof(hw, hh, shape), true)},
+                        region, 0.0);
+    s.max_lod = max_lod;
+    s.collide = false;
+    return s;
+}
+
+/// A ring (lathe) about +Z from z0 to z1 at radius r centered at (x, y).
+Section ring(std::string name, double x, double y, double z0, double z1, double r, Region region, const Shape& shape,
+             Region cap = Region::hull) {
+    return section(std::move(name),
+                   {at(dvec3(x, y, z0), prof(r, r, shape), true), at(dvec3(x, y, z1), prof(r, r, shape), true)}, region,
+                   0.0, cap);
+}
+
+/// Counter-based draws for one purpose.
+struct Draws {
+    std::uint64_t seed;
+    std::uint64_t domain;
+    std::uint64_t n = 0;
+    double unit() { return unit_double(hash(seed, domain, n++)); }
+    double range(double lo, double hi) { return lo + (hi - lo) * unit(); }
+};
+
+Socket socket(std::string name, std::string kind, std::uint32_t size, const dvec3& origin, const dvec3& out,
+              const dvec3& up, parts::Envelope envelope, bool required = false, std::string mirror = "") {
+    Socket s;
+    s.name = std::move(name);
+    s.kind = std::move(kind);
+    s.size = size;
+    s.origin = origin;
+    s.out = out;
+    s.up = up;
+    s.envelope = envelope;
+    s.required = required;
+    s.mirror = std::move(mirror);
+    return s;
+}
+
+/// Adds a socket and its twin reflected across x = 0 (the left one named first).
+void pair(Part& part, Socket left, std::string right_name) {
+    Socket right = parts::mirror_socket(left, std::move(right_name));
+    left.mirror = right.name;
+    part.sockets.push_back(std::move(left));
+    part.sockets.push_back(std::move(right));
+}
+
+void finish_physics(Part& part) {
+    const parts::Physical sections = parts::section_physics(part.sections);
+    part.physical.mass_kg = sections.mass_kg;
+    part.physical.center_of_mass = sections.center_of_mass;
+    part.physical.inertia = sections.inertia;
+    part.physical.volume_m3 = sections.volume_m3;
+}
+
+double lerp(double a, double b, double t) {
+    return a + (b - a) * t;
+}
+
+// ---- Hulls ------------------------------------------------------------------------------------------------------
+
+/// A hull's body as stations; the helpers read its width, height and center line anywhere along it.
+struct Body {
+    std::vector<Station> stations;
+    [[nodiscard]] std::size_t segment(double z) const {
+        std::size_t i = 0;
+        while (i + 2 < stations.size() && stations[i + 1].origin.z < z) {
+            ++i;
+        }
+        return i;
+    }
+    [[nodiscard]] double t(double z, std::size_t i) const {
+        const double z0 = stations[i].origin.z;
+        const double z1 = stations[i + 1].origin.z;
+        return std::clamp((z - z0) / std::max(z1 - z0, 1e-9), 0.0, 1.0);
+    }
+    [[nodiscard]] double hw(double z) const {
+        const std::size_t i = segment(z);
+        return lerp(stations[i].profile.half_width, stations[i + 1].profile.half_width, t(z, i));
+    }
+    [[nodiscard]] double hh(double z) const {
+        const std::size_t i = segment(z);
+        return lerp(stations[i].profile.half_height, stations[i + 1].profile.half_height, t(z, i));
+    }
+    [[nodiscard]] double oy(double z) const {
+        const std::size_t i = segment(z);
+        return lerp(stations[i].profile.offset_y, stations[i + 1].profile.offset_y, t(z, i));
+    }
+    [[nodiscard]] double top(double z) const { return oy(z) + hh(z); }
+    [[nodiscard]] double bottom(double z) const { return oy(z) - hh(z); }
+};
+
+/// Greebles on a hull's top and sides, mirrored: vents (dark), raised panels (trim), lights (emissive), an antenna.
+void hull_greebles(Part& part, const Body& body, double z_from, double z_to, double density, const Shape& shape,
+                   std::uint64_t seed, double scale) {
+    Draws d{seed, hash_id("space:greebles")};
+    const Shape boxy{8.0, 0.2, 1.0};
+    const auto vents = static_cast<int>(std::floor(density * 5.0 + 0.5));
+    for (int k = 0; k < vents; ++k) {
+        const double z = d.range(z_from, z_to);
+        const double x = d.range(0.15, 0.45) * body.hw(z) * shape.top_scale;
+        const double w = d.range(0.12, 0.22) * scale;
+        const double l = d.range(0.35, 0.8) * scale;
+        const double y =
+            body.top(z) - 0.25 * body.hh(z) * (x / std::max(body.hw(z), 1e-6)) * (x / std::max(body.hw(z), 1e-6));
+        for (const double sx : {-1.0, 1.0}) {
+            part.sections.push_back(
+                box(std::format("vent.{}", k), dvec3(sx * x, y, z), w, 0.05 * scale, l, Region::dark, boxy));
+        }
+    }
+    const auto panels = static_cast<int>(std::floor(density * 4.0 + 0.5));
+    for (int k = 0; k < panels; ++k) {
+        const double z = d.range(z_from, z_to);
+        const double l = d.range(0.6, 1.6) * scale;
+        const double h = d.range(0.12, 0.3) * body.hh(z);
+        for (const double sx : {-1.0, 1.0}) {
+            Section s = box(std::format("panel.{}", k), dvec3(sx * body.hw(z), body.oy(z) + 0.15 * body.hh(z), z),
+                            0.04 * scale, h, l, Region::trim, boxy);
+            part.sections.push_back(std::move(s));
+        }
+    }
+    // Navigation lights at the widest point and the tail: red left, green right are paint's; here, emissive.
+    const double zl = lerp(z_from, z_to, 0.7);
+    for (const double sx : {-1.0, 1.0}) {
+        part.sections.push_back(box("light", dvec3(sx * body.hw(zl) * 1.0, body.oy(zl), zl), 0.05 * scale, 0.05 * scale,
+                                    0.18 * scale, Region::emissive, Shape{2.0, 0.0, 1.0}, 2));
+    }
+    if (density > 0.15) {
+        const double z = lerp(z_from, z_to, d.range(0.2, 0.6));
+        const double h = d.range(0.4, 1.0) * scale;
+        Section mast =
+            section("antenna",
+                    {at(dvec3(0.0, body.top(z) - 0.05, z), prof(0.025 * scale, 0.025 * scale, Shape{2, 0, 1}), true,
+                        dvec3(1.0, 0.0, 0.0), dvec3(0.0, 0.0, 1.0)),
+                     at(dvec3(0.0, body.top(z) + h, z), prof(0.012 * scale, 0.012 * scale, Shape{2, 0, 1}), true,
+                        dvec3(1.0, 0.0, 0.0), dvec3(0.0, 0.0, 1.0))},
+                    Region::dark, 0.0);
+        mast.max_lod = 1;
+        mast.collide = false;
+        part.sections.push_back(std::move(mast));
+    }
+}
+
+std::vector<ParamSpec> dart_params() {
+    std::vector<ParamSpec> p{
+        whole("size", 1, 8, 5, "the hull's size class"),
+        num("length_m", 4.0, 60.0, 12.0, "nose to tail"),
+        num("width_m", 1.0, 16.0, 3.4, "widest"),
+        num("height_m", 0.6, 10.0, 1.9, "tallest"),
+        num("nose", 0.15, 0.7, 0.38, "the nose's share of the length"),
+        num("tail", 0.35, 1.1, 0.72, "the tail's width over the widest"),
+        num("droop", -0.3, 0.4, 0.12, "how far the nose tip sits below the center line, of the height"),
+        whole("engines", 1, 2, 1, "main engines: one on the center line or a mirrored pair"),
+        num("engine_radius_m", 0.15, 4.0, 0.5, "the engine sockets' collar radius"),
+        whole("engine_size", 1, 8, 3, "engine socket size class"),
+        num("wing_z", 0.25, 0.85, 0.58, "wing roots along the length (0 nose, 1 tail)"),
+        num("wing_y", -0.8, 0.6, -0.2, "wing roots above the center line, of the half height"),
+        whole("wing_size", 1, 8, 3, "wing socket size class"),
+        num("cockpit_z", 0.04, 0.5, 0.14, "the cockpit's front along the length"),
+        num("cockpit_m", 0.8, 12.0, 3.2, "the cockpit's expected length (its socket sits at its back)"),
+        whole("cockpit_size", 1, 8, 2, "cockpit socket size class"),
+        pick("fins", {"none", "tail", "twin"}, "tail", "tail fin sockets"),
+        whole("fin_size", 1, 8, 2, "fin socket size class"),
+        num("spine", 0.0, 1.0, 0.4, "a dorsal ridge's height"),
+        flag("chines", true, "sharp strakes along the nose's sides"),
+    };
+    shape_params(p, 2.6, 0.0, 0.7);
+    return p;
+}
+
+Result<Part> generate_dart(const nlohmann::json& j, std::uint64_t seed) {
+    const Read r{j};
+    const Shape shape = shape_of(r);
+    const double L = r.n("length_m"), W = r.n("width_m"), H = r.n("height_m");
+    const double hw = 0.5 * W, hh = 0.5 * H, N = r.n("nose") * L, tail = r.n("tail"), droop = r.n("droop") * H;
+    const double z0 = -0.5 * L, z1 = 0.5 * L;
+    Body body;
+    body.stations = {
+        at_z(z0, prof(hw * 0.05, hh * 0.05, shape, -droop)),
+        at_z(z0 + 0.22 * N, prof(hw * 0.34, hh * 0.40, shape, -droop * 0.75)),
+        at_z(z0 + 0.5 * N, prof(hw * 0.66, hh * 0.68, shape, -droop * 0.4)),
+        at_z(z0 + 0.78 * N, prof(hw * 0.88, hh * 0.88, shape, -droop * 0.12)),
+        at_z(z0 + N, prof(hw * 0.97, hh * 0.97, shape, 0.0)),
+        at_z(lerp(z0 + N, z1, 0.5), prof(hw, hh, shape, 0.0)),
+        at_z(z1 - 0.12 * L, prof(hw * tail, hh * 0.9, shape, 0.03 * H)),
+        at_z(z1, prof(hw * tail * 0.9, hh * 0.8, shape, 0.05 * H), true),
+    };
+    Part part;
+    part.sections.push_back(section("body", body.stations, Region::hull, 140.0));
+    const double scale = std::clamp(L / 12.0, 0.6, 2.5);
+    // Chines: thin sharp blades along the nose's sides (trim), the sleek styles' signature line.
+    if (r.b("chines")) {
+        const Shape blade{1.3, 0.0, 1.0};
+        std::vector<Station> left, right;
+        const double zc0 = z0 + 0.18 * N, zc1 = lerp(z0 + N, z1, 0.25);
+        for (int k = 0; k <= 4; ++k) {
+            const double z = lerp(zc0, zc1, k / 4.0);
+            const double reach = (0.08 + 0.14 * dmath::sin(pi * k / 8.0)) * hw;
+            const double y = body.oy(z) - 0.12 * body.hh(z);
+            const double x = body.hw(z) * 0.92;
+            left.push_back(at(dvec3(-x, y, z), prof(reach, 0.035 * hh + 0.01, blade)));
+            right.push_back(at(dvec3(x, y, z), prof(reach, 0.035 * hh + 0.01, blade)));
+        }
+        Section a = section("chine.l", left, Region::trim, 0.0);
+        Section b = section("chine.r", right, Region::trim, 0.0);
+        a.collide = b.collide = false;
+        part.sections.push_back(std::move(a));
+        part.sections.push_back(std::move(b));
+    }
+    // The cockpit sits on the nose; the spine runs from behind it to the tail.
+    const double zc_front = z0 + r.n("cockpit_z") * L;
+    const double zc_back = std::min(zc_front + r.n("cockpit_m"), z1 - 0.2 * L);
+    if (r.n("spine") > 0.0) {
+        const double sh = r.n("spine") * 0.22 * H;
+        const Shape ridge{shape.exponent, shape.chamfer, std::min(shape.top_scale, 0.7)};
+        const double za = zc_back - 0.1 * L, zb = z1 - 0.04 * L;
+        std::vector<Station> st;
+        for (int k = 0; k <= 3; ++k) {
+            const double z = lerp(za, zb, k / 3.0);
+            const double f = k == 0 ? 0.25 : k == 3 ? 0.55 : 1.0;
+            st.push_back(at_z(z, prof(0.16 * hw, sh * f + 0.02, ridge, body.top(z) - 0.15 * body.hh(z)), k == 3));
+        }
+        part.sections.push_back(section("spine", st, Region::trim, 120.0));
+    }
+    // Sockets.
+    const double ze = z1 - 0.02;
+    const double er = r.n("engine_radius_m");
+    const auto engine_env = parts::Envelope{dvec3(-er * 1.6, -er * 1.6, -0.45 * L), dvec3(er * 1.6, er * 1.6, 0.6 * L)};
+    const Shape collar{std::max(shape.exponent, 2.0), shape.chamfer, 1.0};
+    if (r.i("engines") == 1) {
+        const double y = body.oy(ze);
+        part.sockets.push_back(socket("engine.main", "engine", static_cast<std::uint32_t>(r.i("engine_size")),
+                                      dvec3(0.0, y, ze), dvec3(0.0, 0.0, 1.0), dvec3(0.0, 1.0, 0.0), engine_env, true));
+        part.sections.push_back(
+            ring("collar.engine", 0.0, y, ze - 0.12, ze + 0.06, er * 1.22, Region::trim, collar, Region::dark));
+    } else {
+        const double x = std::min(body.hw(ze) * 0.62, body.hw(ze) - er * 0.6);
+        const double y = body.oy(ze);
+        pair(part,
+             socket("engine.l", "engine", static_cast<std::uint32_t>(r.i("engine_size")), dvec3(-x, y, ze),
+                    dvec3(0.0, 0.0, 1.0), dvec3(0.0, 1.0, 0.0), engine_env, true),
+             "engine.r");
+        for (const double sx : {-1.0, 1.0}) {
+            part.sections.push_back(
+                ring("collar.engine", sx * x, y, ze - 0.12, ze + 0.06, er * 1.22, Region::trim, collar, Region::dark));
+        }
+    }
+    {
+        const double zs = zc_back;
+        const double y = body.top(zs) - 0.18 * body.hh(zs);
+        const double cm = r.n("cockpit_m");
+        part.sockets.push_back(
+            socket("cockpit", "cockpit", static_cast<std::uint32_t>(r.i("cockpit_size")), dvec3(0.0, y, zs),
+                   dvec3(0.0, 0.0, -1.0), dvec3(0.0, 1.0, 0.0),
+                   parts::Envelope{dvec3(-hw * 1.2, -hh * 1.5, -0.6), dvec3(hw * 1.2, hh * 2.0, cm + 0.8)}, true));
+    }
+    {
+        const double zw = lerp(z0, z1, r.n("wing_z"));
+        const double y = body.oy(zw) + r.n("wing_y") * body.hh(zw);
+        const double x = body.hw(zw) * 0.82;
+        pair(part,
+             socket("wing.l", "wing", static_cast<std::uint32_t>(r.i("wing_size")), dvec3(-x, y, zw),
+                    dvec3(-1.0, 0.0, 0.0), dvec3(0.0, 1.0, 0.0),
+                    parts::Envelope{dvec3(-0.6 * L, -0.4 * L, -hw), dvec3(0.6 * L, 0.4 * L, 1.2 * L)}),
+             "wing.r");
+        // A fairing over the wing roots (the wings' collar).
+        const Shape fair{shape.exponent, shape.chamfer, 1.0};
+        for (const double sx : {-1.0, 1.0}) {
+            Section s = section("collar.wing",
+                                {at(dvec3(sx * x * 0.95, y, zw - 0.22 * L), prof(0.04 * hw, 0.05 * hh, fair)),
+                                 at(dvec3(sx * x * 1.02, y, zw - 0.05 * L), prof(0.14 * hw, 0.16 * hh, fair)),
+                                 at(dvec3(sx * x * 1.02, y, zw + 0.12 * L), prof(0.14 * hw, 0.16 * hh, fair)),
+                                 at(dvec3(sx * x * 0.95, y, zw + 0.2 * L), prof(0.07 * hw, 0.1 * hh, fair), true)},
+                                Region::hull, 0.0);
+            s.collide = false;
+            part.sections.push_back(std::move(s));
+        }
+    }
+    {
+        const std::string fins = r.s("fins");
+        const auto size = static_cast<std::uint32_t>(r.i("fin_size"));
+        const double zf = z1 - 0.2 * L;
+        const auto env = parts::Envelope{dvec3(-0.5 * L, -0.5, -0.3), dvec3(0.5 * L, 0.5, 0.6 * L)};
+        if (fins == "tail") {
+            part.sockets.push_back(socket("fin", "fin", size, dvec3(0.0, body.top(zf) - 0.05 * H, zf),
+                                          dvec3(0.0, 1.0, 0.0), dvec3(1.0, 0.0, 0.0), env));
+        } else if (fins == "twin") {
+            const double cant = 0.35;
+            const double x = body.hw(zf) * 0.55;
+            const dvec3 out = math::normalize(dvec3(-dmath::sin(cant), dmath::cos(cant), 0.0));
+            const dvec3 up(dmath::cos(cant), dmath::sin(cant), 0.0);
+            pair(part, socket("fin.l", "fin", size, dvec3(-x, body.top(zf) - 0.12 * H, zf), out, up, env), "fin.r");
+        }
+    }
+    {
+        const auto env = parts::Envelope{dvec3(-0.5, -0.5, -0.2), dvec3(0.5, 0.5, 2.0 * H + 1.0)};
+        const double zf = z0 + 0.95 * N;
+        part.sockets.push_back(socket("gear.front", "gear", 1, dvec3(0.0, body.bottom(zf) + 0.05, zf),
+                                      dvec3(0.0, -1.0, 0.0), dvec3(0.0, 0.0, -1.0), env));
+        const double zr = lerp(z0, z1, 0.72);
+        pair(part,
+             socket("gear.l", "gear", 1, dvec3(-body.hw(zr) * 0.45, body.bottom(zr) + 0.08, zr), dvec3(0.0, -1.0, 0.0),
+                    dvec3(0.0, 0.0, -1.0), env),
+             "gear.r");
+    }
+    hull_greebles(part, body, zc_back + 0.3, z1 - 0.15 * L, r.n("greebles"), shape, seed, scale);
+    finish_physics(part);
+    part.physical.frontal_area_m2 = parts::profile_area(body.stations[5].profile);
+    return part;
+}
+
+std::vector<ParamSpec> brick_params() {
+    std::vector<ParamSpec> p{
+        whole("size", 1, 8, 6, "the hull's size class"),
+        num("length_m", 6.0, 80.0, 20.0, "nose to tail"),
+        num("width_m", 2.0, 24.0, 5.5, "widest"),
+        num("height_m", 1.5, 20.0, 4.4, "tallest"),
+        num("cab", 0.12, 0.5, 0.26, "the cab's share of the length"),
+        num("slope", 0.0, 1.0, 0.55, "how much the cab's nose slopes back"),
+        whole("pods", 0, 4, 2, "cargo pods along each side"),
+        whole("ribs", 0, 8, 3, "reinforcing hoops around the bay"),
+        whole("engines", 2, 4, 2, "main engines: a mirrored pair or two"),
+        num("engine_radius_m", 0.2, 5.0, 0.8, "the engine sockets' collar radius"),
+        whole("engine_size", 1, 8, 4, "engine socket size class"),
+        whole("wing_size", 1, 8, 2, "stub wing socket size class"),
+        num("cockpit_m", 0.8, 14.0, 3.0, "the cockpit's expected length"),
+        whole("cockpit_size", 1, 8, 3, "cockpit socket size class"),
+        pick("fins", {"none", "tail", "twin"}, "twin", "tail fin sockets"),
+        whole("fin_size", 1, 8, 2, "fin socket size class"),
+    };
+    shape_params(p, 6.0, 0.25, 0.92);
+    return p;
+}
+
+Result<Part> generate_brick(const nlohmann::json& j, std::uint64_t seed) {
+    const Read r{j};
+    const Shape style = shape_of(r);
+    // Haulers are boxier than the style's fighters, in the same language.
+    const Shape shape{std::clamp(style.exponent * 1.6, 3.0, 14.0), std::max(style.chamfer, 0.06),
+                      std::max(style.top_scale, 0.72)};
+    const double L = r.n("length_m"), W = r.n("width_m"), H = r.n("height_m");
+    const double hw = 0.5 * W, hh = 0.5 * H, cab = r.n("cab") * L, slope = r.n("slope");
+    const double z0 = -0.5 * L, z1 = 0.5 * L;
+    const double zb = z0 + cab;
+    Body body;
+    body.stations = {
+        at_z(z0, prof(hw * 0.82, hh * lerp(0.6, 0.3, slope), shape, -hh * lerp(0.35, 0.62, slope)), true),
+        at_z(z0 + 0.3 * cab, prof(hw * 0.93, hh * lerp(0.8, 0.62, slope), shape, -hh * lerp(0.18, 0.36, slope))),
+        at_z(z0 + 0.7 * cab, prof(hw * 0.99, hh * 0.92, shape, -hh * 0.06)),
+        at_z(zb, prof(hw, hh, shape, 0.0), true),
+        at_z(lerp(zb, z1, 0.5), prof(hw, hh, shape, 0.0)),
+        at_z(z1 - 0.05 * L, prof(hw, hh, shape, 0.0)),
+        at_z(z1, prof(hw * 0.9, hh * 0.88, shape, 0.0), true),
+    };
+    Part part;
+    part.sections.push_back(section("body", body.stations, Region::hull, 160.0));
+    const double scale = std::clamp(L / 18.0, 0.7, 3.0);
+    // Hoops around the bay.
+    const auto ribs = r.i("ribs");
+    for (std::int64_t k = 0; k < ribs; ++k) {
+        const double z = lerp(zb + 0.4, z1 - 0.06 * L, (static_cast<double>(k) + 0.5) / static_cast<double>(ribs));
+        const double t = 0.18 * scale;
+        part.sections.push_back(section(std::format("rib.{}", k),
+                                        {at_z(z - t, prof(hw * 1.035, hh * 1.035, shape), true),
+                                         at_z(z + t, prof(hw * 1.035, hh * 1.035, shape), true)},
+                                        Region::trim, 0.0));
+        part.sections.back().collide = false;
+    }
+    // Cargo pods along the sides, with an accent band at each pod's front.
+    const auto pods = r.i("pods");
+    double hold = 0.6 * (z1 - zb) * W * H;
+    if (pods > 0) {
+        const double pw = 0.26 * hw, ph = 0.62 * hh;
+        const double span = (z1 - 0.08 * L) - (zb + 0.3);
+        const double gap = 0.25 * scale;
+        const double pl = (span - gap * static_cast<double>(pods - 1)) / static_cast<double>(pods);
+        const Shape pod{std::min(shape.exponent * 1.3, 16.0), std::max(shape.chamfer, 0.12), 1.0};
+        for (std::int64_t k = 0; k < pods; ++k) {
+            const double za = zb + 0.3 + static_cast<double>(k) * (pl + gap);
+            for (const double sx : {-1.0, 1.0}) {
+                const double x = sx * (hw + pw * 0.7);
+                part.sections.push_back(section(std::format("pod.{}", k),
+                                                {at(dvec3(x, -hh * 0.18, za), prof(pw, ph, pod), true),
+                                                 at(dvec3(x, -hh * 0.18, za + 0.12 * pl), prof(pw, ph, pod), true)},
+                                                Region::accent, 60.0));
+                part.sections.back().cap_end = false;
+                part.sections.push_back(section(std::format("pod.{}", k),
+                                                {at(dvec3(x, -hh * 0.18, za + 0.12 * pl), prof(pw, ph, pod), true),
+                                                 at(dvec3(x, -hh * 0.18, za + pl), prof(pw, ph, pod), true)},
+                                                Region::trim, 60.0));
+                part.sections.back().cap_start = false;
+                hold += 4.0 * pw * ph * pl * 0.8;
+            }
+        }
+    }
+    // Sockets.
+    const double ze = z1 - 0.02;
+    const double er = r.n("engine_radius_m");
+    const auto engine_env = parts::Envelope{dvec3(-er * 1.6, -er * 1.6, -0.3 * L), dvec3(er * 1.6, er * 1.6, 0.5 * L)};
+    const Shape collar{std::max(style.exponent, 2.0), style.chamfer, 1.0};
+    const double ex = std::min(hw * 0.52, hw * 0.9 - er);
+    const double ey = r.i("engines") == 4 ? hh * 0.42 : 0.0;
+    pair(part,
+         socket("engine.l", "engine", static_cast<std::uint32_t>(r.i("engine_size")), dvec3(-ex, ey, ze),
+                dvec3(0.0, 0.0, 1.0), dvec3(0.0, 1.0, 0.0), engine_env, true),
+         "engine.r");
+    if (r.i("engines") == 4) {
+        pair(part,
+             socket("engine.l2", "engine", static_cast<std::uint32_t>(r.i("engine_size")), dvec3(-ex, -ey, ze),
+                    dvec3(0.0, 0.0, 1.0), dvec3(0.0, 1.0, 0.0), engine_env, true),
+             "engine.r2");
+    }
+    for (const double sx : {-1.0, 1.0}) {
+        for (const double sy : r.i("engines") == 4 ? std::vector<double>{-1.0, 1.0} : std::vector<double>{0.0}) {
+            part.sections.push_back(ring("collar.engine", sx * ex, sy * ey, ze - 0.15, ze + 0.08, er * 1.2,
+                                         Region::trim, collar, Region::dark));
+        }
+    }
+    {
+        const double zs = z0 + 0.92 * cab;
+        const double y = body.top(zs) - 0.12 * body.hh(zs);
+        const double cm = r.n("cockpit_m");
+        part.sockets.push_back(
+            socket("cockpit", "cockpit", static_cast<std::uint32_t>(r.i("cockpit_size")), dvec3(0.0, y, zs),
+                   dvec3(0.0, 0.0, -1.0), dvec3(0.0, 1.0, 0.0),
+                   parts::Envelope{dvec3(-hw * 1.1, -hh * 1.2, -0.6), dvec3(hw * 1.1, hh * 1.5, cm + 1.0)}, true));
+    }
+    {
+        const double zw = lerp(zb, z1, 0.45);
+        pair(part,
+             socket("wing.l", "wing", static_cast<std::uint32_t>(r.i("wing_size")), dvec3(-hw * 0.95, -hh * 0.55, zw),
+                    dvec3(-1.0, 0.0, 0.0), dvec3(0.0, 1.0, 0.0),
+                    parts::Envelope{dvec3(-0.4 * L, -0.3 * L, -hw), dvec3(0.4 * L, 0.3 * L, 0.6 * L)}),
+             "wing.r");
+    }
+    {
+        const std::string fins = r.s("fins");
+        const auto size = static_cast<std::uint32_t>(r.i("fin_size"));
+        const double zf = z1 - 0.1 * L;
+        const auto env = parts::Envelope{dvec3(-0.4 * L, -0.5, -0.3), dvec3(0.4 * L, 0.5, 0.5 * L)};
+        if (fins == "tail") {
+            part.sockets.push_back(
+                socket("fin", "fin", size, dvec3(0.0, hh - 0.05, zf), dvec3(0.0, 1.0, 0.0), dvec3(1.0, 0.0, 0.0), env));
+        } else if (fins == "twin") {
+            const double cant = 0.2;
+            const dvec3 out = math::normalize(dvec3(-dmath::sin(cant), dmath::cos(cant), 0.0));
+            const dvec3 up(dmath::cos(cant), dmath::sin(cant), 0.0);
+            pair(part, socket("fin.l", "fin", size, dvec3(-hw * 0.7, hh - 0.08, zf), out, up, env), "fin.r");
+        }
+    }
+    {
+        const auto env = parts::Envelope{dvec3(-0.8, -0.8, -0.2), dvec3(0.8, 0.8, H + 1.5)};
+        const double zf = lerp(z0, z1, 0.2), zr = lerp(z0, z1, 0.82);
+        pair(part,
+             socket("gear.fl", "gear", 2, dvec3(-hw * 0.6, -hh + 0.06, zf), dvec3(0.0, -1.0, 0.0),
+                    dvec3(0.0, 0.0, -1.0), env),
+             "gear.fr");
+        pair(part,
+             socket("gear.bl", "gear", 2, dvec3(-hw * 0.6, -hh + 0.06, zr), dvec3(0.0, -1.0, 0.0),
+                    dvec3(0.0, 0.0, -1.0), env),
+             "gear.br");
+    }
+    hull_greebles(part, body, zb + 0.3, z1 - 0.1 * L, r.n("greebles"), style, seed, scale);
+    finish_physics(part);
+    part.physical.hold_volume_m3 = hold;
+    part.physical.frontal_area_m2 = parts::profile_area(body.stations[4].profile);
+    return part;
+}
+
+// ---- Cockpit ----------------------------------------------------------------------------------------------------
+
+std::vector<ParamSpec> canopy_params() {
+    std::vector<ParamSpec> p{
+        whole("size", 1, 8, 2, "socket size class"),
+        num("length_m", 0.8, 12.0, 3.2, "back (the socket) to the front"),
+        num("width_m", 0.5, 6.0, 1.4, "widest"),
+        num("height_m", 0.3, 4.0, 0.9, "tallest above the hull"),
+        pick("canopy", {"bubble", "faceted"}, "bubble", "the glass: one smooth bubble or flat framed panes"),
+        num("glass", 0.3, 0.95, 0.72, "the glass's share of the length"),
+        num("droop", 0.0, 1.0, 0.5, "how far the front dips into the hull"),
+    };
+    shape_params(p, 2.6, 0.0, 0.8);
+    return p;
+}
+
+Result<Part> generate_canopy(const nlohmann::json& j, std::uint64_t) {
+    const Read r{j};
+    const Shape shape = shape_of(r);
+    const double L = r.n("length_m"), hw = 0.5 * r.n("width_m"), hh = 0.5 * r.n("height_m");
+    const double droop = r.n("droop");
+    Part part;
+    // The pod: +Z is forward along the ship, its back sunk into the hull at the socket.
+    part.sections.push_back(
+        section("pod",
+                {at_z(-0.5, prof(hw * 0.9, hh * 0.8, shape, -0.2 * hh)), at_z(0.0, prof(hw, hh * 0.95, shape, 0.0)),
+                 at_z(0.42 * L, prof(hw, hh, shape, 0.0)),
+                 at_z(0.78 * L, prof(hw * 0.7, hh * lerp(0.8, 0.55, droop), shape, -hh * 0.6 * droop)),
+                 at_z(L, prof(hw * 0.18, hh * 0.18, shape, -hh * 1.3 * droop))},
+                Region::hull, 120.0));
+    // The glass rides on the pod's top, protruding.
+    const bool faceted = r.s("canopy") == "faceted";
+    const Shape pane = faceted ? Shape{7.0, 0.42, 0.55} : Shape{2.0, 0.0, 0.85};
+    const double g = r.n("glass");
+    const double za = 0.5 * (1.0 - g) * L * 0.6, zb = za + g * L;
+    std::vector<Station> glass{
+        at_z(za, prof(hw * 0.6, hh * 0.4, pane, hh * 0.62), faceted),
+        at_z(lerp(za, zb, 0.4), prof(hw * 0.8, hh * 0.62, pane, hh * 0.55), faceted),
+        at_z(lerp(za, zb, 0.75), prof(hw * 0.62, hh * 0.5, pane, hh * 0.32), faceted),
+        at_z(zb, prof(hw * 0.2, hh * 0.15, pane, hh * 0.1 - hh * 0.6 * droop * (zb / L)), faceted),
+    };
+    part.sections.push_back(section("glass", glass, Region::glass, 0.0));
+    part.sections.back().collide = false;
+    // Frames: a bow across the glass (faceted panes have one at every crease) and a sill.
+    const Shape bar{pane.exponent, pane.chamfer, pane.top_scale};
+    const auto bow = [&](double t, double thickness) {
+        const double z = lerp(za, zb, t);
+        const std::size_t i = t < 0.4 ? 0 : t < 0.75 ? 1 : 2;
+        const double u = i == 0 ? t / 0.4 : i == 1 ? (t - 0.4) / 0.35 : (t - 0.75) / 0.25;
+        const Profile& p0 = glass[i].profile;
+        const Profile& p1 = glass[i + 1].profile;
+        const Profile p = prof(lerp(p0.half_width, p1.half_width, u) * 1.06,
+                               lerp(p0.half_height, p1.half_height, u) * 1.06, bar, lerp(p0.offset_y, p1.offset_y, u));
+        Section s = section("frame", {at_z(z - thickness, p, true), at_z(z + thickness, p, true)}, Region::trim, 0.0);
+        s.collide = false;
+        s.max_lod = 2;
+        part.sections.push_back(std::move(s));
+    };
+    if (faceted) {
+        bow(0.4, 0.04);
+        bow(0.75, 0.04);
+    } else {
+        bow(0.12, 0.035);
+    }
+    finish_physics(part);
+    part.physical.seat = dvec3(0.0, 0.2 * hh, 0.45 * L);
+    part.physical.boarding = dvec3(-hw * 2.0, 0.0, 0.45 * L);
+    part.physical.frontal_area_m2 = parts::profile_area(part.sections.front().stations[2].profile);
+    return part;
+}
+
+// ---- Wings and fins ---------------------------------------------------------------------------------------------
+
+std::vector<ParamSpec> wing_params(double span, double chord, double taper, double sweep, double thickness,
+                                   std::string kind) {
+    std::vector<ParamSpec> p{
+        whole("size", 1, 8, kind == "fin" ? 2 : 3, "socket size class"),
+        num("span_m", 0.3, 30.0, span, "root (the socket) to tip"),
+        num("root_chord_m", 0.3, 20.0, chord, "chord at the root"),
+        num("taper", 0.05, 1.0, taper, "tip chord over root chord"),
+        num("sweep_deg", -20.0, 75.0, sweep, "leading edge sweep"),
+        num("dihedral_deg", -30.0, 40.0, kind == "fin" ? 0.0 : 4.0, "the tip's rise"),
+        num("thickness", 0.015, 0.25, thickness, "of the chord"),
+        num("root_depth_m", 0.0, 3.0, 0.35, "how deep the root sinks into the parent"),
+        pick("tips", {"raked", "cut", "pod"}, "raked", "the tip: swept back, square, or a pod"),
+        num("accent", 0.0, 0.4, 0.14, "the tip's accent band, of the span"),
+        whole("tip_size", 1, 8, 2, "the tip socket's size class (fins)"),
+    };
+    shape_params(p, 1.4, 0.0, 1.0);
+    return p;
+}
+
+Result<Part> generate_wing(const nlohmann::json& j, std::uint64_t, bool fin) {
+    const Read r{j};
+    const Shape shape{r.n("exponent"), r.n("chamfer"), r.n("top_scale")};
+    const double span = r.n("span_m"), root = r.n("root_chord_m"), tip_chord = root * r.n("taper");
+    const double sweep = r.n("sweep_deg") * (pi / 180.0), dihedral = r.n("dihedral_deg") * (pi / 180.0);
+    const double th = r.n("thickness"), depth = r.n("root_depth_m");
+    const std::string tips = r.s("tips");
+    const double accent = r.n("accent");
+    const double tan_sweep = dmath::tan(sweep);
+    const double tan_dihedral = dmath::tan(dihedral);
+    // Span along +Z, chord along +X (the leading edge at -X), thickness along +Y.
+    const auto station = [&](double z, double chord_scale, bool crease) {
+        const double t = std::clamp(z / span, 0.0, 1.0);
+        double chord = lerp(root, tip_chord, t) * chord_scale;
+        double le = -0.5 * root + tan_sweep * z;
+        if (tips == "raked" && t > 0.8) {
+            const double k = (t - 0.8) / 0.2;
+            le += 0.35 * k * k * root;  // the leading edge sweeps back toward the tip
+            chord *= 1.0 - 0.45 * k * k;
+        }
+        const double cx = le + 0.5 * chord;
+        const double y = tan_dihedral * std::max(z, 0.0);
+        return at(dvec3(cx, y, z), prof(0.5 * chord, 0.5 * th * chord + 0.005, shape), crease);
+    };
+    Part part;
+    const double za = (1.0 - accent) * span;
+    std::vector<Station> main{station(-depth, 1.0, false), station(0.0, 1.0, false), station(0.45 * span, 1.0, false)};
+    if (tips == "raked") {
+        main.push_back(station(0.8 * std::min(za, span), 1.0, false));
+    }
+    main.push_back(station(za, 1.0, accent > 0.0));
+    Section body = section(fin ? "fin" : "wing", main, Region::hull, 260.0);
+    body.cap_end = accent <= 0.0;
+    part.sections.push_back(std::move(body));
+    if (accent > 0.0) {
+        std::vector<Station> band{station(za, 1.0, true)};
+        if (tips == "raked") {
+            band.push_back(station(lerp(za, span, 0.5), 1.0, false));
+            band.push_back(station(lerp(za, span, 0.85), 1.0, false));
+        }
+        band.push_back(station(span, tips == "raked" ? 0.6 : 1.0, true));
+        Section s = section("tip", band, Region::accent, 260.0);
+        s.cap_start = false;
+        part.sections.push_back(std::move(s));
+    }
+    const Station tip = station(span, 1.0, true);
+    if (tips == "pod") {
+        // A boxy pod (a rail or a tank) at the tip, along the chord.
+        const double pr = std::max(0.9 * th * tip_chord, 0.08);
+        const Shape pod{std::max(r.n("exponent"), 3.0), std::max(r.n("chamfer"), 0.2), 1.0};
+        const dvec3 c = tip.origin;
+        part.sections.push_back(section("pod",
+                                        {at(c + dvec3(-0.75 * tip_chord, 0.0, 0.0), prof(pr * 0.3, pr * 0.3, pod), true,
+                                            dvec3(0.0, 0.0, 1.0), dvec3(0.0, 1.0, 0.0)),
+                                         at(c + dvec3(-0.45 * tip_chord, 0.0, 0.0), prof(pr, pr, pod), false,
+                                            dvec3(0.0, 0.0, 1.0), dvec3(0.0, 1.0, 0.0)),
+                                         at(c + dvec3(0.7 * tip_chord, 0.0, 0.0), prof(pr, pr, pod), true,
+                                            dvec3(0.0, 0.0, 1.0), dvec3(0.0, 1.0, 0.0))},
+                                        Region::trim, 300.0, Region::dark));
+    }
+    if (!fin) {
+        part.sockets.push_back(socket("tip", "fin", static_cast<std::uint32_t>(r.i("tip_size")),
+                                      tip.origin + dvec3(0.0, 0.5 * th * tip_chord, 0.0), dvec3(0.0, 1.0, 0.0),
+                                      dvec3(0.0, 0.0, -1.0),
+                                      parts::Envelope{dvec3(-2.0 * root, -0.3, -0.2), dvec3(2.0 * root, 0.3, span)}));
+    }
+    finish_physics(part);
+    part.physical.span_m = span;
+    part.physical.planform_area_m2 = 0.5 * (root + tip_chord) * span;
+    return part;
+}
+
+// ---- Engines ----------------------------------------------------------------------------------------------------
+
+std::vector<ParamSpec> nozzle_params() {
+    std::vector<ParamSpec> p{
+        whole("size", 1, 8, 3, "socket size class"),
+        num("length_m", 0.4, 20.0, 2.6, "embedded front to the nozzle's exit"),
+        num("radius_m", 0.1, 4.0, 0.5, "the nozzle throat's radius"),
+        num("nacelle", 0.2, 0.85, 0.55, "the housing's share of the length"),
+        num("bell", 0.0, 1.0, 0.5, "how much the nozzle flares"),
+        pick("nozzle", {"bell", "block"}, "bell", "a round bell or a square block nozzle"),
+        num("glow", 0.0, 1.0, 1.0, "how bright the exhaust's core is"),
+    };
+    shape_params(p, 2.6, 0.0, 1.0);
+    return p;
+}
+
+Result<Part> generate_nozzle(const nlohmann::json& j, std::uint64_t) {
+    const Read r{j};
+    const Shape housing = shape_of(r);
+    const double len = r.n("length_m"), R = r.n("radius_m"), bell = r.n("bell");
+    const double embed = 0.35 * len;
+    const double a = r.n("nacelle") * len;
+    const double ring_len = std::max(0.06 * len, 0.05);
+    const bool block = r.s("nozzle") == "block";
+    Part part;
+    part.sections.push_back(section(
+        "nacelle",
+        {at_z(-embed, prof(R * 1.02, R * 1.02, housing)), at_z(0.6 * (a - ring_len), prof(R * 1.14, R * 1.14, housing)),
+         at_z(a - ring_len, prof(R * 1.1, R * 1.1, housing), true)},
+        Region::hull, 500.0));
+    part.sections.back().cap_end = false;
+    const Shape band{std::max(housing.exponent, 2.0), housing.chamfer, 1.0};
+    part.sections.push_back(section(
+        "ring",
+        {at_z(a - ring_len, prof(R * 1.17, R * 1.17, band), true), at_z(a, prof(R * 1.17, R * 1.17, band), true)},
+        Region::accent, 0.0, Region::dark));
+    const Shape bell_shape = block ? Shape{5.0, 0.28, 1.0} : Shape{2.0, 0.0, 1.0};
+    std::vector<Station> outer, inner;
+    for (int k = 0; k <= 3; ++k) {
+        const double t = k / 3.0;
+        const double z = lerp(a, len, t);
+        const double rr = R * (0.9 + bell * 0.38 * t * std::sqrt(t));
+        outer.push_back(at_z(z, prof(rr, rr, bell_shape), k == 0));
+        inner.push_back(at_z(z, prof(rr * 0.95, rr * 0.95, bell_shape), k == 0));
+    }
+    Section o = section("nozzle", outer, Region::nozzle, 900.0);
+    o.cap_start = o.cap_end = false;
+    part.sections.push_back(std::move(o));
+    Section in = section("nozzle.inner", inner, Region::nozzle, 0.0);
+    in.inward = true;
+    in.collide = false;
+    part.sections.push_back(std::move(in));
+    if (r.n("glow") > 0.0) {
+        Section core = section("core",
+                               {at_z(a + 0.03, prof(R * 0.86, R * 0.86, bell_shape)),
+                                at_z(a + 0.05, prof(R * 0.86, R * 0.86, bell_shape))},
+                               Region::emissive, 0.0);
+        core.cap_start = false;
+        core.collide = false;
+        part.sections.push_back(std::move(core));
+    }
+    // Feed pipes along the housing (industrial looks).
+    if (r.n("greebles") > 0.45) {
+        const Shape pipe{2.0, 0.0, 1.0};
+        for (const double sx : {-1.0, 1.0}) {
+            Section p =
+                section("pipe",
+                        {at(dvec3(sx * R * 0.8, R * 0.95, -0.1 * embed), prof(0.09 * R, 0.09 * R, pipe), true),
+                         at(dvec3(sx * R * 0.8, R * 0.95, a - ring_len - 0.02), prof(0.09 * R, 0.09 * R, pipe), true)},
+                        Region::dark, 0.0);
+            p.collide = false;
+            p.max_lod = 1;
+            part.sections.push_back(std::move(p));
+        }
+    }
+    finish_physics(part);
+    const double exit = R * (0.9 + bell * 0.38);
+    part.physical.nozzle_area_m2 = block ? 4.0 * exit * exit * 0.9 : pi * exit * exit;
+    part.physical.thrust_axis = dvec3(0.0, 0.0, -1.0);
+    return part;
+}
+
+// ---- Gear -------------------------------------------------------------------------------------------------------
+
+std::vector<ParamSpec> strut_params() {
+    std::vector<ParamSpec> p{
+        whole("size", 1, 8, 1, "socket size class"),
+        num("length_m", 0.2, 6.0, 0.9, "socket to the ground"),
+        num("width_m", 0.06, 1.0, 0.14, "the strut's thickness"),
+        pick("foot", {"pad", "ski"}, "pad", "a round pad or a ski"),
+        num("foot_m", 0.1, 2.0, 0.32, "the foot's radius (pad) or half length (ski)"),
+    };
+    shape_params(p, 6.0, 0.25, 1.0);
+    return p;
+}
+
+Result<Part> generate_strut(const nlohmann::json& j, std::uint64_t) {
+    const Read r{j};
+    const Shape shape = shape_of(r);
+    const double len = r.n("length_m"), w = r.n("width_m"), f = r.n("foot_m");
+    Part part;
+    part.sections.push_back(
+        section("strut",
+                {at_z(-0.25, prof(w * 1.3, w * 1.6, shape)), at_z(0.45 * len, prof(w, w * 1.3, shape)),
+                 at_z(len, prof(w * 0.8, w * 1.0, shape))},
+                Region::dark, 2000.0));
+    const Shape round{2.0, 0.0, 1.0};
+    part.sections.push_back(ring("oleo", 0.0, 0.0, 0.42 * len, 0.5 * len, w * 1.25, Region::trim, round));
+    const double pad = std::max(0.06, 0.15 * f);
+    if (r.s("foot") == "pad") {
+        part.sections.push_back(section(
+            "foot", {at_z(len - 0.02, prof(f * 0.7, f * 0.7, round), true), at_z(len + pad, prof(f, f, round), true)},
+            Region::trim, 1500.0));
+    } else {
+        const Shape ski{6.0, 0.3, 1.0};
+        part.sections.push_back(section(
+            "foot", {at_z(len - 0.02, prof(w * 1.2, f, ski), true), at_z(len + pad, prof(w * 1.4, f, ski), true)},
+            Region::trim, 1500.0));
+    }
+    finish_physics(part);
+    part.physical.contacts = {dvec3(0.0, 0.0, len + pad)};
+    return part;
+}
+
+void add_all(parts::PartGenerators& g) {
+    g.add({.id = "space:hull.dart@1",
+           .summary = "A pointed fuselage: fighters, explorers, light shuttles",
+           .fits = {{"hull", 1, 8}},
+           .params = dart_params(),
+           .generate = generate_dart});
+    g.add({.id = "space:hull.brick@1",
+           .summary = "A boxy cab and bay with cargo pods: haulers and shuttles",
+           .fits = {{"hull", 1, 8}},
+           .params = brick_params(),
+           .generate = generate_brick});
+    g.add({.id = "space:cockpit.canopy@1",
+           .summary = "A pod with a glass canopy, bubble or faceted",
+           .fits = {{"cockpit", 1, 8}},
+           .params = canopy_params(),
+           .generate = generate_canopy});
+    g.add({.id = "space:wing.swept@1",
+           .summary = "A swept, tapered wing with an accent tip and a fin socket",
+           .fits = {{"wing", 1, 8}},
+           .params = wing_params(5.0, 3.4, 0.35, 38.0, 0.07, "wing"),
+           .generate = [](const nlohmann::json& j, std::uint64_t s) { return generate_wing(j, s, false); }});
+    g.add({.id = "space:fin.blade@1",
+           .summary = "A thin swept blade: tail and wing-tip fins",
+           .fits = {{"fin", 1, 8}},
+           .params = wing_params(1.4, 1.6, 0.35, 45.0, 0.06, "fin"),
+           .generate = [](const nlohmann::json& j, std::uint64_t s) { return generate_wing(j, s, true); }});
+    g.add({.id = "space:engine.nozzle@1",
+           .summary = "A main engine: a housing, an accent ring and a bell or block nozzle with a glowing core",
+           .fits = {{"engine", 1, 8}},
+           .params = nozzle_params(),
+           .generate = generate_nozzle});
+    g.add({.id = "space:gear.strut@1",
+           .summary = "A landing leg with a pad or ski",
+           .fits = {{"gear", 1, 8}},
+           .params = strut_params(),
+           .generate = generate_strut});
+}
+
+}  // namespace
+
+void register_ship_parts(parts::PartGenerators& generators) {
+    add_all(generators);
+}
+
+const parts::PartGenerators& ship_part_generators() {
+    static const parts::PartGenerators generators = [] {
+        parts::PartGenerators g;
+        add_all(g);
+        return g;
+    }();
+    return generators;
+}
+
+}  // namespace veach::space

@@ -607,6 +607,72 @@ The message names the parameter by its path (`leaves.size_m`), what it was and t
 did-you-mean. `ProceduralModel.params` is a JSON object merged over the preset's. Every parameter and its range:
 [procedural nature](../guides/procedural-nature.md).
 
+## parts.unknown_generator
+
+**A part names a part generator no one registered.**
+
+A part's `generator` (in an `Assembly`'s root or parts, or a ship record's hull and slots) must be a registered id,
+`<namespace>:<name>@<version>`; the toolbox's ship parts are `space:hull.dart@1`, `space:wing.swept@1` and the others
+in the [ships guide](../guides/ships.md); a game registers more in `Assemblies::generators()`. The message suggests the
+closest id.
+
+## parts.invalid_params
+
+**A part's parameters or a paint are malformed or out of range.**
+
+The message names the parameter, what it was and the range; unknown keys get a did-you-mean. Every generator lists
+its parameters with `describe` (the `parts_list` MCP tool). Paint keys: `base`, `secondary`, `accent`, `emissive`
+(linear colors), `emissive_nits`, `metallic`, `roughness`, `wear`, `dirt`, `panel_m`, `pattern`. Guide:
+[ships](../guides/ships.md).
+
+## parts.invalid_part
+
+**A part generator returned sections the mesher cannot loft.**
+
+A section needs at least two stations. A bug in the generator, not in the record: fix the generator (and bump its
+version if it was released).
+
+## parts.unknown_socket
+
+**An assembly fills a socket its parent part does not have.**
+
+Slots are paths through the socket tree: `wing.l` is a socket of the root, `wing.l/tip` a socket of the part in
+`wing.l`. The parent must hold a part, and the message suggests the closest socket path. Every slot appears once.
+
+## parts.socket_mismatch
+
+**A part does not fit its socket's kind or size, or breaks the socket pair's symmetry.**
+
+A generator fits socket kinds and size classes (`fits`); a part's `size` parameter is its size class and must equal
+the socket's. The hint lists the generators that fit. A socket with a mirrored twin takes the same part on both sides:
+write `{"slot": "wing.r", "mirror": "wing.l"}` unless the parent marks the pair `asymmetric_allowed`.
+
+## parts.missing_part
+
+**A required socket is empty, or a mirror names an empty slot.**
+
+A hull marks the sockets a ship cannot do without (`required`: its cockpit, its main engines). The hint lists the
+generators that fit the socket. A mirror entry must name a slot that holds a part, and that slot's socket must be this
+socket's twin.
+
+## parts.part_overlap
+
+**Two parts of an assembly overlap.**
+
+Parts that do not hang from one another (siblings, or parts on different branches) may not interpenetrate beyond a few
+centimeters; a part and its parent meet at the parent's collar and are not checked. Make one of them smaller (its
+length, span or radius), or leave one socket empty.
+
+## ship.invalid_record
+
+**A ship record is malformed or names an unknown type, style or tier.**
+
+A record is `{format, type, style: {family, seed, paint}, hull, slots, requires}` (ADR 0134); `type` is one of the
+ship types (`space:fighter`, `space:shuttle`, `space:hauler`, `space:explorer`), `style.family` a style family
+(`space:style.industrial@1`, `space:style.sleek@1`), every part's `tier` one of `C`, `B`, `A`, `S` or `U` (unique,
+which also names its `unique` part), and `set` a known set. The message names the field and the hint the choices.
+Guide: [ships](../guides/ships.md).
+
 ## scatter.unknown_body
 
 **A scatter call names a body that has no scatter.**

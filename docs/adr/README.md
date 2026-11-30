@@ -147,4 +147,5 @@ An ADR records one decision: the context, what we chose, what it costs, and what
 | 0134 | [A ship is a record of generated parts at sockets; stats come from the parts](0134-ships-are-records-of-generated-parts-at-sockets.md) | Accepted |
 | 0135 | [Ship parts are lofted hard-surface sections meshed by one shared mesher](0135-ship-parts-are-lofted-hard-surface-sections.md) | Accepted |
 | 0136 | [Ships with interiors are frames with their own physics scene; interiors are a build grid stored whole once edited](0136-capital-ships-are-frames-with-their-own-scene-and-a-build-grid.md) | Accepted |
+| 0138 | [Ship parts after SP-ship-1: size class in the part, envelopes checked not clamped, parts.* errors, paint per material](0138-ship-parts-sp-ship-1-amendments.md) | Accepted |
 | 0139 | [Grass is geometric blades on world tiles, built on the GPU from blade data in every pass](0139-grass-is-geometric-blades-on-world-tiles.md) | Accepted |

@@ -55,6 +55,7 @@ acceptance criteria (`[area.ACn] ...`) → status Implemented.
 | [Seas and tides from generation: moons by formation, oceans by cover](seas-and-tides/spec.md) | space | Implemented |
 | [Erosion at generation: regions eroded once, cached, read by the terrain as maps](erosion/spec.md) | procgen, space | Implemented (spike) |
 | [Procedural models: plants, rocks and ground cover from a generator, parameters and a seed; the plant lab](procedural-models/spec.md) | nature, runtime, render, apps | Implemented (prototype, VCH-152) |
+| [Ships from generated parts: records, sockets, the hard-surface mesher, styles, space:ship@1, the ship lab](ships/spec.md) | parts, runtime, space, apps | Implemented (spike SP-ship-1, VCH-206) |
 | [Particles: components on the GPU, a CPU path for gameplay](particles/spec.md) | render, runtime, space, apps | Implemented |
 | [Screen-space text overlay](text-overlay/spec.md) | render | Implemented |
 | [Loading screen](loading-screen/spec.md) | runtime | Implemented |

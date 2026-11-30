@@ -50,6 +50,7 @@ add_executable(veach-tests
     slice_tests.cpp  # VCH-115: the first slice, end to end (links the slice app's module)
     mcp_tools_tests.cpp
     nature_tests.cpp  # VCH-152: procedural plants, rocks and grass
+    ship_tests.cpp  # VCH-206: ships from generated parts at sockets
     scatter_tests.cpp  # VCH-159: scatter placement, cover, canopies, harvest edits
     foliage_tests.cpp  # VCH-204: foliage that holds still and reads green (ADR 0133)
     grass_tests.cpp  # VCH-214: grass as geometric blades on world tiles (ADR 0139)

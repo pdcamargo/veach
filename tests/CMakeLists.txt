@@ -273,7 +273,7 @@ if(Python3_FOUND)
                     --lab $<TARGET_FILE:veach-lab> --out "${CMAKE_CURRENT_BINARY_DIR}/mcp/sky" sky
             WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/apps/lab")
         set_tests_properties("mcp: sky set over MCP (metal)" PROPERTIES
-            SKIP_REGULAR_EXPRESSION "VEACH_GPU_UNAVAILABLE" TIMEOUT 600 LABELS "gpu;full")
+            SKIP_REGULAR_EXPRESSION "VEACH_GPU_UNAVAILABLE" TIMEOUT 600 LABELS "gpu;full" RESOURCE_LOCK bistro)
         # backdrop.AC9: a midday sky hides the space backdrop, a night sky shows it (space-backdrop spec).
         add_test(NAME "mcp: a lit sky hides the space backdrop (metal)"
             COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/mcp/test_mcp_lab.py"
@@ -459,9 +459,12 @@ if(APPLE)
     endforeach()
     # rtmesh.AC4: a mesh made at run time (and updated on frame 2), in real time and in photo mode.
     # sky.AC4, rt.AC3: Bistro under the physical sky at noon and at sunset (Metal only: Bistro is too heavy for WARP).
+    # In a fresh worktree the first Bistro run cooks its textures (minutes) and the others would cook the same cache at
+    # once: one at a time (RESOURCE_LOCK, with the MCP sky test that loads it too), with time to cook.
     foreach(_time noon sunset)
-        veach_golden_test("golden: bistro at ${_time} (realtime)" bistro_${_time} bistro_${_time} metal)
+        veach_golden_test("golden: bistro at ${_time} (realtime)" bistro_${_time} bistro_${_time} metal TIMEOUT 600)
         set_property(TEST "golden: bistro at ${_time} (realtime)" APPEND PROPERTY LABELS full)
+        set_property(TEST "golden: bistro at ${_time} (realtime)" PROPERTY RESOURCE_LOCK bistro)
     endforeach()
     # frames.AC8: inside a frame 0.1 ly out, the image is the one at the origin, bit for bit.
     add_test(NAME "frames: a scene in a far frame renders byte-identically to the origin"

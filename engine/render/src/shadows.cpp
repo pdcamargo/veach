@@ -269,6 +269,7 @@ struct ShadowRenderer::Impl {
         math::vec3 toward{0.0f};  ///< the light it was drawn for
         math::vec3 camera{0.0f};  ///< where the camera was (render space): batches pick LODs and windows by distance
         std::uint32_t age = 0;    ///< frames it has been kept while the scene moved
+        bool stale = false;       ///< kept young over a change: never quiet again before it is redrawn
         bool valid = false;
     };
     std::array<Cached, max_shadowed_lights * max_shadow_cascades> cached{};
@@ -684,8 +685,8 @@ ShadowRenderer::Output ShadowRenderer::record(RenderGraph& graph, const FrameCon
             // whatever the swaying foliage does, while the batches are the same, the camera has not moved far, and
             // nothing the CPU draws changed where it could cast into the map (along the light through its sphere).
             // A camera standing in a forest kept redrawing both far cascades: 6 ms of GPU a frame at 3024 x 1834.
-            bool quiet = cacheable && cache.valid && same_view && !turned && scene.batches_same && !scene.changed_all &&
-                         cache.fit.texel >= rigid_caster_texel_m &&
+            bool quiet = cacheable && cache.valid && !cache.stale && same_view && !turned && scene.batches_same &&
+                         !scene.changed_all && cache.fit.texel >= rigid_caster_texel_m &&
                          math::length(view.position - cache.camera) <= quiet_move_share * splits.at(c);
             for (const math::vec4& sphere : scene.changed) {
                 if (!quiet) {
@@ -720,6 +721,7 @@ ShadowRenderer::Output ShadowRenderer::record(RenderGraph& graph, const FrameCon
             if (reuse) {
                 stats.shadow_meshlets_drawn.at(layer) = 0;  // its map and occluder pyramid stay as they are
                 cache.age = stable || quiet ? cache.age : cache.age + 1;
+                cache.stale = cache.stale || !(stable || quiet);
                 continue;
             }
             // Drawn whole (without the receivers) when it will be kept.

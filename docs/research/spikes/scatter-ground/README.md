@@ -1,6 +1,6 @@
-# Trees and rocks on the ground, rocks that collide (VCH-212)
+# Trees and rocks on the ground, rocks that collide (VCH-215)
 
-[ADR 0137](../../../adr/0137-scatter-footing-and-rock-colliders.md), [scatter guide](../../../guides/scatter.md#scatter-sets-biome-data).
+[ADR 0140](../../../adr/0140-scatter-footing-and-rock-colliders.md), [scatter guide](../../../guides/scatter.md#scatter-sets-biome-data).
 The owner's playtest (2026-11-30): "on steep parts of the hills, sometimes rocks, trees and grass look to be flying"
 and "I don't think rocks have collision right now".
 

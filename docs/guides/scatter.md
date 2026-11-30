@@ -39,7 +39,7 @@ placed, not drawn yet); `weight`; `size_m` (the model's largest extent is scaled
 shares); `align` (0 upright, 1 along the ground); `sink_m`; `collides`, `harvestable`; `wind` (sway response: 1 a tree,
 2-3 grass, 0 rocks); `blend_m` (MeshBlend seam width at its base); `draw_m` (small things: drawn out to here).
 
-**Footing** ([ADR 0137](../adr/0137-scatter-footing-and-rock-colliders.md)): `footprint` (the radius of what touches the
+**Footing** ([ADR 0140](../adr/0140-scatter-footing-and-rock-colliders.md)): `footprint` (the radius of what touches the
 ground as a share of the size: a trunk 0.03, a rock 0.35), `bury` (a share of the size below the ground, added to
 `sink_m`; a rock's origin is its center) and `max_slope` (degrees: none on steeper ground). An item with a footprint
 stands on the voxel surface itself (the ground is refined on the distance field, which the biome height and two Newton

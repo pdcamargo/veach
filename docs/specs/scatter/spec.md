@@ -21,7 +21,7 @@ agrees across machines. VCH-159, VCH-184, VCH-181, VCH-177, VCH-178, VCH-180 (fa
 - Placement MUST be a pure, canonical function of the seed, the layers and the ground, per cell, with stable,
   unique instance ids (ADR 0043: hashes committed).
 - Instances MUST stand on the voxel surface the terrain is meshed from. Items with a footing
-  ([ADR 0137](../../adr/0137-scatter-footing-and-rock-colliders.md)) MUST stand on its distance field within 5 cm with
+  ([ADR 0140](../../adr/0140-scatter-footing-and-rock-colliders.md)) MUST stand on its distance field within 5 cm with
   rock under them, never on steeper ground than their `max_slope`, sunk by their footprint's drop across the slope; trees
   and rocks MUST follow the ground as drawn (visual only), never floating over a coarser chunk.
 - Drawing MUST NOT need an entity or a CPU-written record per instance per frame; LOD changes and distance windows MUST

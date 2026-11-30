@@ -72,7 +72,7 @@ struct ScatterChoice {
     double align = 0.0;          ///< 0 upright (trees), 1 along the ground's normal (rocks), between: partly
     double sink_m = 0.0;         ///< how far below the ground its origin goes (a rock's buried part, a trunk's flare)
     std::uint32_t variants = 1;  ///< how many seeds of its model a layer shares
-    // Footing (ADR 0137): 0 leaves an item placed as before (its hashes unchanged). With `footprint` above 0 the
+    // Footing (ADR 0140): 0 leaves an item placed as before (its hashes unchanged). With `footprint` above 0 the
     // ground under it is found on the sampler's distance field (ScatterSampler::distances), a spot with no solid
     // ground under it (a cave's mouth, an overhang) or no surface is skipped, and its origin goes down by the
     // footprint's drop across the slope, so its downhill side never shows air.

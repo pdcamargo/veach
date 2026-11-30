@@ -203,7 +203,7 @@ VEACH_SLICE_AUTOPILOT=1 VEACH_SLICE_SHOTS=out veach-slice --script scripts/slice
   of it or more, meets it and never passes through it.
 - **slice.AC15** — At s = 0.1 the pilot walking at the nearest boulder of 2 m or more stops at it or climbs onto it,
   never closer than 0.3 of its size to its center, and walks into it with `ScatterCollision.enabled` off
-  ([ADR 0137](../../adr/0137-scatter-footing-and-rock-colliders.md)).
+  ([ADR 0140](../../adr/0140-scatter-footing-and-rock-colliders.md)).
 
 Tests: `[slice.AC1]` to `[slice.AC4]` in `tests/space_realization_tests.cpp`, `[slice.AC5] [slice.AC6]` and
 `[slice.AC8]` to `[slice.AC15]` in `tests/slice_tests.cpp` (one case per scale), `[slice.AC10]`'s warp and

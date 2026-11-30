@@ -308,7 +308,7 @@ struct InstanceBatch {
     /// Sit every instance on the ground as drawn (MeshDraw::ground) near the camera, instead of where its data puts it:
     /// visual-tier cover over terrain chunks that are coarser than the surface its placement read.
     bool snap = false;
-    /// Follow the ground as drawn (trees, rocks: ADR 0137): near the camera each instance moves by how far the drawn
+    /// Follow the ground as drawn (trees, rocks: ADR 0140): near the camera each instance moves by how far the drawn
     /// ground (the ground map) is from the ground its data stood it on (BatchInstance::ground_m), within -2 and +0.5 m;
     /// past the map, where coarser terrain chunks sit up to about a thousandth of the distance off the surface, it
     /// goes down by that much so it never floats. Visual only: its data and colliders stay where placement put them.

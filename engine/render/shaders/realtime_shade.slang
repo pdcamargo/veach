@@ -113,6 +113,18 @@ float2 inside_triangle(float2 b) {
     return w.yz;
 }
 
+/// The share of a directional light toward `l` that reaches a grass blade `along` of its length up (0 root, 1 tip),
+/// through the blades around it, `up` the sky's up (VCH-223). Blades cast into no shadow map: their shadows on one
+/// another, re-rasterized every frame as the wind moved them, popped. Statistically instead: the lower a blade's part
+/// and the lower the light, the more of the sward stands between them, by the blade's own coordinate, so it moves
+/// with the blade and never pops.
+float grass_self_shadow(float along, float3 l, float3 up) {
+    const float elevation = saturate(dot(l, up));
+    // How far up the blades the shade of the sward reaches: most of a blade at a grazing light, little at noon.
+    const float reach = 0.7 * (1.0 - elevation);
+    return lerp(0.2, 1.0, smoothstep(reach - 0.35, reach + 0.15, along));
+}
+
 /// A pixel with no geometry: the sky, with the sun's disk.
 float4 sky_pixel(SkyFrame sky, float3 direction, float exposure) {
     // Alpha 2 marks the pixels the space backdrop pass (shaders/backdrop.slang) draws into: it adds the backdrop
@@ -214,8 +226,12 @@ float4 surface_pixel(SkyFrame sky, uint kind, uint2 visible_id, float2 pixel, fl
             // The one seam for shadows: the share of this light its shadow map lets through (1 if it casts none).
             float shadow = light_shadow(shadows, i, hit.surface.position, through ? -facing : facing, l, abs(cos_l),
                                         length(hit.surface.position - origin), veach_scene.lights[i].size);
-            if ((params.flags & shade_contact_shadows) != 0 && i == params.contact_light) {
+            const bool blade = (inst.flags & instance_grass) != 0;
+            if ((params.flags & shade_contact_shadows) != 0 && i == params.contact_light && !blade) {
                 shadow *= params.contact_shadows.Load(int3(int2(pixel), 0));  // what the cascades are too coarse for
+            }
+            if (blade && veach_scene.lights[i].kind == light_directional) {
+                shadow *= grass_self_shadow(hit.surface.uv.y, l, sky.weather_up.xyz);
             }
             if (shadow <= 0.0) {
                 continue;

@@ -144,3 +144,6 @@ An ADR records one decision: the context, what we chose, what it costs, and what
 | 0131 | [Storms drawn as they rain, forced weather over the canonical one, the clouds' limb and the air in their shade](0131-storms-as-they-rain-forced-weather-and-the-cloud-limb.md) | Accepted |
 | 0132 | [The frame's order: clouds and transparents before temporal AA, so its history holds the whole image](0132-clouds-and-transparents-before-temporal-aa.md) | Accepted |
 | 0133 | [Foliage that holds still and reads green: filtered alpha tests, band-limited grass, leaves lit through, stable inputs](0133-foliage-that-holds-still-and-reads-green.md) | Accepted |
+| 0134 | [A ship is a record of generated parts at sockets; stats come from the parts](0134-ships-are-records-of-generated-parts-at-sockets.md) | Accepted |
+| 0135 | [Ship parts are lofted hard-surface sections meshed by one shared mesher](0135-ship-parts-are-lofted-hard-surface-sections.md) | Accepted |
+| 0136 | [Ships with interiors are frames with their own physics scene; interiors are a build grid stored whole once edited](0136-capital-ships-are-frames-with-their-own-scene-and-a-build-grid.md) | Accepted |

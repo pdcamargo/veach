@@ -108,6 +108,9 @@ even untouched ones, then looks two to three times slower. The same holds when t
 builds at the same CPU cost per frame, or say what each one's was. `docs/research/gpu-driven/scripts/timings.py`
 drives a run this way, and resizes the window over MCP first.
 
+For a pass's worst frames, which medians and means hide (a cascade redrawn every few frames), `VEACH_GPU_PASS_CSV=path`
+writes every completed frame's passes, one `frame,pass,gpu_ms` row each.
+
 ## Frame times per frame (VEACH_FRAME_CSV)
 
 Every app writes one row per frame to a CSV when `VEACH_FRAME_CSV=path` is set: `frame, steps, frame_ms, cpu_ms,

@@ -31,6 +31,7 @@
 #include <veach/rhi/rhi.hpp>
 
 #include <cstdint>
+#include <cstdio>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -662,6 +663,10 @@ private:
         std::vector<double> frames;  ///< the command buffers' GPU spans (Device::last_frame_gpu_ms)
     };
     std::optional<TimingReport> timing_report_;
+    /// VEACH_GPU_PASS_CSV=path: every completed frame's GPU ms per pass, one `frame,pass,gpu_ms` row each (worst
+    /// frames of a pass that runs every few frames, which medians and means hide).
+    std::unique_ptr<std::FILE, int (*)(std::FILE*)> pass_csv_{nullptr, &std::fclose};
+    std::uint64_t pass_csv_frame_ = 0;
     void collect_timings();
     DynamicScale dynamic_scale_;
     RenderScaleStatus render_scale_status_;

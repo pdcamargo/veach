@@ -39,9 +39,15 @@ renderer pass (VCH-142).
 - The last two cascades (of three or four) MUST be kept from frame to frame while nothing in the scene, the render
   frame or the lights changed since the frame before and their map still covers the slice they serve: drawn whole
   once, with spheres 1.125 times their slice's (always, so their texels never change size), then not drawn again.
-  While something moves (swaying trees, a craft) or the light turns by less than 0.05 degrees, they MAY still be kept
-  for a few frames (one for the third of four, three for the last; VCH-170), so a far cascade is drawn every other or
-  every fourth frame in a scene that never stops moving.
+  When something over a kept cascade changes (streaming, a craft, the camera moving, the light turning), it MUST stay
+  in use while its next map is drawn a strip a frame into a second layer of the map, on a fit held for the cycle and
+  placed where the slice will be (VCH-214, [ADR 0144](../../adr/0144-far-shadow-cascades-drawn-a-strip-a-frame.md)):
+  16 strips for the third of four, 24 for the last, cut so each costs about as much GPU time as the others (from an
+  earlier cycle's), fewer and several a frame when the camera moves too fast for the kept map to cover the slice
+  meanwhile; a light's two cascades take turns a frame each while both draw. The new map MUST be swapped in when
+  whole, and redrawn again at once if something changed over a strip it had already drawn. Only a kept map that no
+  longer covers the slice (the camera turned) is drawn whole at once. Render space moving to another cell MUST carry
+  the kept maps along, not drop them.
 - Casters between a cascade and the light MUST cast even when they lie beyond its near plane.
 - Acne and peter-panning MUST be held off by a slope-scaled raster bias on the casters and a normal offset and a
   constant bias on the receivers, sized in texels of each cascade.
@@ -106,13 +112,20 @@ const float shadow = light_shadow(shadows, i, position, facing, l, cos_l, view_d
   box whose shadow falls on floor the roof hides from the camera, are not drawn into the cascade; the image is the
   frame's before the culling knew of them.
 - **shadows.AC9** — On the GPU: in a still scene the third cascade is drawn by its receivers on the first frame, whole
-  on the second, then not at all, with the image unchanged; a box that moves has it drawn again within a frame
-  (kept at most one frame while the scene moves), then kept again once the scene is still.
+  on the second, then not at all, with the image unchanged; a box that moves has it drawn again (a strip a frame,
+  shadows.AC12), then kept again once the scene is still.
 - **shadows.AC10** — The texel grid is anchored to the render origin rounded to 256 m, not to the frame's origin: a sun
   turning by a planet's spin (6.6e-7 rad a frame at the slice's meadow, render origin 640 km from the frame's)
   slides the grid against a point near the camera by under 0.05 texel over eight frames. Anchored at the frame's
   origin it slid by a random fraction every frame and every thin caster's shadow re-rasterized: the blinking dark
   dots on the slice's grass and leaves (VCH-200).
+- **shadows.AC11** — A kept cascade rebased to render space moved by a cell keeps every point's place and depth on its
+  map and its culling planes; it covers its own slice with an eighth of its radius to spare, less the lookups' margin
+  (`cascade_slack`), and stops covering once the camera has moved past that; a cascade fitted with a lead is the one
+  fitted from the camera moved by it.
+- **shadows.AC12** — On the GPU: after a box moves over a kept third cascade, the next map is drawn over at least
+  eight frames, none drawing a third of the whole map's meshlets, then kept; the image then matches, within one level
+  of 255, the same scene with the cascade drawn whole.
 
 ## Out of scope
 
@@ -130,7 +143,8 @@ None.
 
 - ADRs: [0095](../../adr/0095-sun-shadows.md), [0100](../../adr/0100-sun-shadow-culling.md), [0062](../../adr/0062-shadows-ambient-reflections.md),
   [0093](../../adr/0093-gpu-driven-core.md), [0090](../../adr/0090-rhi-texture-kinds-updates-and-raster-state.md),
-  [0045](../../adr/0045-large-world-positions-and-reference-frames.md)
-- Backlog: VCH-142, VCH-143
+  [0045](../../adr/0045-large-world-positions-and-reference-frames.md),
+  [0144](../../adr/0144-far-shadow-cascades-drawn-a-strip-a-frame.md)
+- Backlog: VCH-142, VCH-143, VCH-214
 - Guides: [rendering](../../guides/rendering.md)
-- Measurements: [sun shadows](../../research/sun-shadows/README.md)
+- Measurements: [sun shadows](../../research/sun-shadows/README.md), [far cascades a strip a frame](../../research/spikes/perf/README.md#far-shadow-cascades-a-strip-a-frame-vch-214)

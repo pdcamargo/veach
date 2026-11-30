@@ -226,13 +226,14 @@ float sky_sunlit(SkyOcclusionFrame f, uint slot, float3 q, float3 l) {
         if (all(uv > float2(0.0, 0.0)) && all(uv < float2(1.0, 1.0)) && clip.z > 0.0 && clip.z < 1.0) {
             // Four lookups a texel apart (the radius, scale.z, is half the map's width in meters).
             const float4 scale = params.shadows[0].cascades[layer].scale;
+            const uint map_layer = shadow_map_layer(params.shadows[0].cascades[layer]);
             const float spread = 0.5 * scale.x / scale.z;
             float lit = 0.0;
             [unroll]
             for (uint k = 0; k < 4; ++k) {
                 const float2 offset = float2((k & 1u) != 0u ? spread : -spread, (k & 2u) != 0u ? spread : -spread);
                 lit += params.shadows[0].map.SampleCmpLevelZero(params.shadows[0].compare,
-                                                                float3(uv + offset, float(layer)), clip.z);
+                                                                float3(uv + offset, float(map_layer)), clip.z);
             }
             return 0.25 * lit;
         }

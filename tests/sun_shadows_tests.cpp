@@ -18,7 +18,9 @@
 #include <array>
 #include <cmath>
 #include <cstdlib>
+#include <format>
 #include <numbers>
+#include <string>
 #include <vector>
 
 using namespace veach;
@@ -149,6 +151,57 @@ TEST_CASE("[shadows.AC10] a sun turning with a planet far from the frame's origi
         CHECK(fraction_distance(ta.x, tb.x) < 0.05f);
         CHECK(fraction_distance(ta.y, tb.y) < 0.05f);
     }
+}
+
+TEST_CASE("[shadows.AC11] a kept far cascade follows render space to another cell and knows when it stops covering") {
+    const math::vec3 l = math::normalize(math::vec3(0.3f, 0.8f, -0.4f));
+    constexpr std::uint32_t resolution = 2048;
+    const math::dvec3 origin(-330496.0, -9984.0, 545472.0);
+    const render::RenderView view = view_at({10.0f, 2.0f, 3.0f}, math::normalize(math::vec3(0.2f, -0.1f, -1.0f)));
+    const render::CascadeFit held = render::fit_cascade(view, origin, l, 56.0f, 250.0f, resolution, 1000.0f, 1.125f);
+
+    // Render space moves a cell (and back): every point keeps its texel and its depth, and the culling planes agree.
+    for (const math::dvec3 cell : {math::dvec3(64.0, 0.0, 0.0), math::dvec3(-64.0, 128.0, 64.0)}) {
+        const render::CascadeFit moved = render::rebase_cascade(held, origin, origin + cell);
+        for (const math::vec3 q : {math::vec3(2.5f, 0.0f, -6.0f), math::vec3(-40.0f, 7.0f, -180.0f)}) {
+            const math::vec3 q_new = q - math::vec3(cell);
+            const math::vec4 a = held.clip_from_render * math::vec4(q, 1.0f);
+            const math::vec4 b = moved.clip_from_render * math::vec4(q_new, 1.0f);
+            CHECK(b.x == doctest::Approx(a.x).epsilon(1e-5));
+            CHECK(b.y == doctest::Approx(a.y).epsilon(1e-5));
+            CHECK(b.z == doctest::Approx(a.z).epsilon(1e-5));
+            for (std::size_t i = 0; i < held.planes.size(); ++i) {
+                const float before = math::dot(math::vec3(held.planes.at(i)), q) + held.planes.at(i).w;
+                const float after = math::dot(math::vec3(moved.planes.at(i)), q_new) + moved.planes.at(i).w;
+                CHECK(after == doctest::Approx(before).epsilon(1e-4));
+            }
+        }
+    }
+
+    // It covers its own slice with an eighth of the radius to spare (less the lookups' margin), and stops covering
+    // once the camera has moved past that.
+    const render::CascadeFit need = render::fit_cascade(view, origin, l, 56.0f, 250.0f, resolution, 1000.0f);
+    const float slack = render::cascade_slack(held, need, l, 11.0f);
+    CHECK(render::cascade_covers(held, need, l, 11.0f));
+    CHECK(slack > 0.1f * need.radius);
+    CHECK(slack < 0.125f * need.radius);
+    const math::vec3 side = held.x;
+    const auto at = [&](float meters) {
+        return render::fit_cascade(
+            view_at(view.position + side * meters, math::normalize(math::vec3(0.2f, -0.1f, -1.0f))), origin, l, 56.0f,
+            250.0f, resolution, 1000.0f);
+    };
+    CHECK(render::cascade_covers(held, at(0.9f * slack), l, 11.0f));
+    CHECK_FALSE(render::cascade_covers(held, at(1.1f * slack + held.texel), l, 11.0f));
+
+    // A cascade fitted ahead of the camera (a map in progress): as if the camera were already there.
+    const math::vec3 lead(12.0f, 0.0f, -30.0f);
+    const render::CascadeFit ahead =
+        render::fit_cascade(view, origin, l, 56.0f, 250.0f, resolution, 1000.0f, 1.125f, lead);
+    const render::CascadeFit there =
+        render::fit_cascade(view_at(view.position + lead, math::normalize(math::vec3(0.2f, -0.1f, -1.0f))), origin, l,
+                            56.0f, 250.0f, resolution, 1000.0f, 1.125f);
+    CHECK(math::length(ahead.center - there.center) < 1e-3f);
 }
 
 TEST_CASE("[shadows.AC3] the two brightest directional lights cast, and points, spots and dark lights do not") {
@@ -434,14 +487,137 @@ TEST_CASE("[shadows.AC9] a still scene keeps its far cascades until something mo
         CHECK(worst <= 1);  // the kept cascade shadows as the drawn one did
 
         mover.set(Transform{{25.0, 3.0, 10.0}, math::quat(1.0f, 0.0f, 0.0f, 0.0f), math::vec3(6.0f)});
+        // Something moved: the kept map is looked up while the next is drawn a strip a frame (VCH-214), then kept
+        // again once the scene is still.
+        std::uint32_t frames = 0;
+        std::uint32_t drawing = 0;
+        std::uint32_t idle = 0;
+        while (idle < 3 && frames < 200) {
+            capture();
+            ++frames;
+            drawing += drawn() > 0 ? 1u : 0u;
+            idle = drawn() == 0 ? idle + 1 : 0;
+        }
+        CHECK(drawing > 0);
+        CHECK(idle == 3);
+        device->wait_idle();
+    }
+    CHECK_MESSAGE(logs.errors().empty(), logs.errors());
+}
+
+TEST_CASE("[shadows.AC12] a far cascade is redrawn a strip a frame, then swapped in as a whole redraw draws it" *
+          doctest::test_suite("gpu")) {
+    test::LogCapture logs;
+    {
+        std::unique_ptr<rhi::Device> device = test::gpu_device();
+        if (!device) {
+            MESSAGE("skipped: no GPU device");
+            return;
+        }
+        test::TempProject project{"sun-shadow-strips"};
+        World world;
+        AssetServer assets{world, project.path()};
+        world.import<CoreModule>();
+        world.component<Camera>();
+        world.component<RuntimeMeshInstance>();
+        world.component<DirectionalLight>();
+        world.component<Sky>();
+        world.component<SunShadows>();
+        world.component<AntiAliasing>();
+        render::Renderer renderer(*device);
+        auto owned = std::make_unique<render::SceneRenderer>(
+            render::SceneShaders{test_shaders::path_tracer(), test_shaders::realtime_visibility(),
+                                 test_shaders::realtime_shade_bins()},
+            test_shaders::material_kinds, assets);
+        render::SceneRenderer* scene = owned.get();
+        renderer.add_feature(std::move(owned));
+        render::MeshData data = cube();
+        data.materials = {renderer.meshes().add_material(
+            {.name = "grey", .base_color = {0.6f, 0.6f, 0.6f, 1.0f}, .metallic = 0.0f, .roughness = 0.8f})};
+        const AssetId box = *renderer.meshes().add(data);
+        const auto place = [&](const std::string& name, math::dvec3 at, math::vec3 scale) {
+            return world.entity(name.c_str())
+                .set(Transform{at, math::quat(1.0f, 0.0f, 0.0f, 0.0f), scale})
+                .set(RuntimeMeshInstance{box});
+        };
+        // Seen from 100 m up, a field of towers on a floor in the third cascade (view depths 56 to 250 m): each strip
+        // of its map holds a few of them.
+        place("floor", {0.0, -0.1, 0.0}, {400.0f, 0.2f, 400.0f});
+        for (int i = -6; i <= 6; ++i) {
+            for (int j = -4; j <= 4; ++j) {
+                place(std::format("tower {} {}", i, j), {i * 22.0, 6.0, j * 22.0}, {3.0f, 12.0f, 3.0f});
+            }
+        }
+        const Entity mover = place("mover", {20.0, 3.0, 10.0}, math::vec3(6.0f));
+        const math::vec3 travel = math::normalize(math::vec3(1.0f, -1.0f, 0.3f));
+        world.entity("sun")
+            .set(Transform{{0.0, 0.0, 0.0}, math::quatLookAtRH(travel, math::vec3(0, 0, 1)), math::vec3(1.0f)})
+            .set(DirectionalLight{math::vec3(1.0f), 5.0f});
+        world.entity("sky").set(Sky{.mode = SkyMode::constant, .color = math::vec3(0.2f, 0.3f, 0.5f)});
+        const Entity camera =
+            world.entity("camera")
+                .set(Transform{{0.0, 100.0, 0.0},
+                               math::angleAxis(-std::numbers::pi_v<float> / 2.0f, math::vec3(1, 0, 0)),
+                               math::vec3(1.0f)})
+                .set(Camera{math::radians(60.0f), 0.1f, true})
+                .set(AntiAliasing{.temporal = false});
+        const render::CullStats& stats = scene->cull_stats();
+        const auto capture = [&] {
+            propagate_transforms(world);
+            renderer.extract(world);
+            render::Image out;
+            renderer.request_capture([&](Result<render::Image> image) {
+                REQUIRE(image.has_value());
+                out = std::move(*image);
+            });
+            renderer.render();
+            renderer.readbacks().flush();
+            REQUIRE(stats.shadow_meshlets_drawn.size() == 4);
+            return out;
+        };
+        const auto drawn = [&] {
+            return stats.shadow_meshlets_drawn[2];
+        };
+        capture();  // by its receivers
+        capture();  // whole
+        const std::uint32_t whole = drawn();
         capture();
-        const auto after_move = drawn();
-        capture();                        // its motion settles (last frame's transform)
-        CHECK(after_move + drawn() > 0);  // something moved: drawn again within a frame (kept at most one, VCH-170)
-        capture();                        // still again: drawn whole
+        CHECK(drawn() == 0);  // kept
+        REQUIRE(whole > 0);
+
+        // The mover moves once: the next map is drawn a strip a frame, each a share of the whole, then kept.
+        mover.set(Transform{{30.0, 3.0, 14.0}, math::quat(1.0f, 0.0f, 0.0f, 0.0f), math::vec3(6.0f)});
+        std::uint32_t frames = 0;
+        std::uint32_t drawing = 0;
+        std::uint32_t most = 0;
+        std::uint32_t idle = 0;
+        render::Image swapped;
+        while (idle < 3 && frames < 200) {
+            swapped = capture();
+            ++frames;
+            drawing += drawn() > 0 ? 1u : 0u;
+            most = std::max(most, drawn());
+            idle = drawn() == 0 ? idle + 1 : 0;
+        }
+        CHECK(idle == 3);
+        CHECK(drawing >= 8);       // spread over the cycle's frames...
+        CHECK(most * 3 <= whole);  // ...no frame drawing a third of the map
+
+        // The same scene drawn whole: a view change (another shadow distance for a frame) drops the kept maps.
+        camera.set(SunShadows{.distance = 999.0f});
         capture();
-        capture();
+        camera.set(SunShadows{});
+        capture();  // by its receivers
+        capture();  // whole
+        CHECK(drawn() > 0);
+        const render::Image redrawn = capture();
         CHECK(drawn() == 0);
+        REQUIRE(redrawn.rgba.size() == swapped.rgba.size());
+        int worst = 0;
+        for (std::size_t i = 0; i < swapped.rgba.size(); ++i) {
+            worst = std::max(worst, std::abs(int{swapped.rgba[i]} - int{redrawn.rgba[i]}));
+        }
+        CHECK(worst <= 1);  // the map made of strips shadows as the whole redraw does
         device->wait_idle();
     }
     CHECK_MESSAGE(logs.errors().empty(), logs.errors());

@@ -198,7 +198,7 @@ float particle_shadow(ShadowFrame f, uint light, float3 p, float distance) {
     if (clip.z >= 1.0 || clip.z <= 0.0 || any(uv < float2(0.0, 0.0)) || any(uv > float2(1.0, 1.0))) {
         return 1.0;
     }
-    const float lit = f.map.SampleCmpLevelZero(f.compare, float3(uv, float(layer)), clip.z);
+    const float lit = f.map.SampleCmpLevelZero(f.compare, float3(uv, float(shadow_map_layer(f.cascades[layer]))), clip.z);
     const float fade = saturate((distance - f.fade_start) / max(f.fade_end - f.fade_start, 1e-3));
     return lerp(lit, 1.0, fade);
 }

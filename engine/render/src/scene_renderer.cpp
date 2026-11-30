@@ -2,6 +2,7 @@
 
 #include <veach/asset/asset_server.hpp>
 #include <veach/asset/scene.hpp>
+#include <veach/core/env.hpp>
 #include <veach/core/hash.hpp>
 #include <veach/core/log.hpp>
 #include <veach/core/profile.hpp>
@@ -155,6 +156,20 @@ struct SceneRenderer::Impl {
     rhi::PipelineHandle ground_pipeline;  ///< the ground map: ground draws from above, depth only (VCH-184)
     /// The ground map with the ground's albedo too, when grass is drawn (ADR 0140).
     rhi::PipelineHandle ground_albedo_pipeline;
+    /// The ground map and its albedo, kept while nothing they draw changed (VCH-195 round 2: the albedo evaluates the
+    /// terrain material over 256 x 256 texels, 0.6 ms a frame): the same fit, render space, ground draws and
+    /// materials, and no CPU record changed over the map. VEACH_GROUND_MAP_EVERY_FRAME=1 draws them every frame.
+    struct GroundCache {
+        rhi::TextureHandle map, albedo;
+        bool map_written = false, albedo_written = false;
+        bool valid = false;
+        bool with_albedo = false;
+        math::vec3 center{0.0f}, up{0.0f}, e1{0.0f};
+        std::uint64_t space = 0;
+        math::dvec3 origin{0.0};
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> draws;
+    } ground_cache;
+    bool ground_every_frame = env_is_one("VEACH_GROUND_MAP_EVERY_FRAME");
     GrassTrample trample;        ///< the trample map bodies press into the grass (ADR 0140)
     double grass_time_s = -1.0;  ///< the last frame's scene time (the trample map's recovery)
     rhi::SamplerHandle linear_clamp;
@@ -226,6 +241,11 @@ struct SceneRenderer::Impl {
         }
         for (auto& [id, texture] : textures) {
             device->destroy(texture.texture);
+        }
+        for (const rhi::TextureHandle t : {ground_cache.map, ground_cache.albedo}) {
+            if (t.is_valid()) {
+                device->destroy(t);
+            }
         }
         destroy_if(tlas);
         destroy_if(accumulation);
@@ -1226,66 +1246,63 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
             m[3][1] = -math::dot(center, e2) / ground_half_m;
             m[3][2] = 1.0f - top / ground_range_m;
             m[3][3] = 1.0f;
+            const bool with_albedo = grass && grass_buffer.is_valid() && s.ground_albedo_pipeline.is_valid();
+            Impl::GroundCache& cache = s.ground_cache;
+            if (!cache.map.is_valid()) {
+                auto t = s.device->create_texture({ground_map_size, ground_map_size, rhi::Format::depth32_float,
+                                                   rhi::TextureUsage::depth_target | rhi::TextureUsage::sampled,
+                                                   "ground map"});
+                auto a = s.device->create_texture({ground_albedo_size, ground_albedo_size, rhi::Format::rgba8_unorm,
+                                                   rhi::TextureUsage::color_target | rhi::TextureUsage::sampled,
+                                                   "ground albedo"});
+                if (!t || !a) {
+                    log::error("render", !t ? t.error() : a.error());
+                    return;
+                }
+                cache.map = *t;
+                cache.albedo = *a;
+            }
+            // Kept: the same map over the same ground, nothing the CPU draws changed over it.
+            const RenderSpace& space_now = frame.world.space;
+            bool keep = cache.valid && !s.ground_every_frame && cache.center == center && cache.up == up &&
+                        cache.e1 == e1 && cache.space == space_now.frame && cache.origin == space_now.origin &&
+                        cache.draws == ground_draws && cache.with_albedo == with_albedo &&
+                        !s.gpu_scene->changed_all() && materials.size() == s.last_materials.size() &&
+                        (materials.empty() || std::memcmp(materials.data(), s.last_materials.data(),
+                                                          materials.size() * sizeof(MaterialRecord)) == 0);
+            for (const math::vec4& sphere : s.gpu_scene->changed()) {
+                const math::vec3 d = math::vec3(sphere) - center;
+                const float reach = 1.415f * ground_half_m + sphere.w;
+                keep = keep && (std::abs(math::dot(d, e1)) > reach || std::abs(math::dot(d, e2)) > reach);
+            }
+            cache.valid = true;
+            cache.with_albedo = with_albedo;
+            cache.center = center;
+            cache.up = up;
+            cache.e1 = e1;
+            cache.space = space_now.frame;
+            cache.origin = space_now.origin;
+            cache.draws = ground_draws;
             const GraphResource map =
-                graph.create_texture({ground_map_size, ground_map_size, rhi::Format::depth32_float,
-                                      rhi::TextureUsage::depth_target | rhi::TextureUsage::sampled, "ground map"});
+                graph.import(cache.map, "ground map",
+                             cache.map_written ? rhi::ResourceState::shader_read : rhi::ResourceState::undefined,
+                             rhi::ResourceState::shader_read);
+            cache.map_written = true;
             math::mat4 up_row(0.0f);  // VisibilityParams::previous_view_projection's first row in the shader: up
             up_row[0][0] = up.x;
             up_row[1][0] = up.y;
             up_row[2][0] = up.z;
-            graph.add_graphics_pass(
-                "ground map",
-                [&](PassBuilder& b) {
-                    b.depth_target(map, rhi::LoadOp::clear, 0.0f);
-                    read_meshes(b);
-                },
-                [m, instance_data, map, grass_buffer, draws = ground_draws,
-                 pipeline = s.ground_pipeline](PassContext& ctx) {
-                    VisibilityParams p;
-                    p.view_projection = m;
-                    p.instances = ctx.device.descriptor(ctx.buffer(instance_data));
-                    if (grass_buffer.is_valid()) {
-                        // The grass frame learns where this frame's map is (transient: known when the pass records).
-                        if (auto* f = static_cast<GrassFrame*>(ctx.device.map(grass_buffer)); f != nullptr) {
-                            f->ground = ctx.device.descriptor(ctx.texture(map));
-                        }
-                    }
-                    ctx.cmd.set_pipeline(pipeline);
-                    for (const auto& [record, indices] : draws) {
-                        p.list_offset = record;
-                        ctx.cmd.set_parameters(p);
-                        ctx.cmd.draw(indices);
-                    }
-                });
-            // With grass, the ground's albedo too (ADR 0140): blades take it at their roots and fade into it far
-            // away. The terrain material evaluated per texel: at half the depth map's resolution (1 m), which is all
-            // a root's tint and a far blade's color need.
-            std::optional<GraphResource> albedo;
-            if (grass && grass_buffer.is_valid() && s.ground_albedo_pipeline.is_valid()) {
-                const GraphResource color = graph.create_texture(
-                    {ground_albedo_size, ground_albedo_size, rhi::Format::rgba8_unorm,
-                     rhi::TextureUsage::color_target | rhi::TextureUsage::sampled, "ground albedo"});
-                const GraphResource depth =
-                    graph.create_texture({ground_albedo_size, ground_albedo_size, rhi::Format::depth32_float,
-                                          rhi::TextureUsage::depth_target, "ground albedo depth"});
+            if (!keep) {
                 graph.add_graphics_pass(
-                    "ground albedo",
+                    "ground map",
                     [&](PassBuilder& b) {
-                        b.color_target(color, rhi::LoadOp::clear, {0.0f, 0.0f, 0.0f, 0.0f});
-                        b.depth_target(depth, rhi::LoadOp::clear, 0.0f);
-                        read_geometry(b);
+                        b.depth_target(map, rhi::LoadOp::clear, 0.0f);
+                        read_meshes(b);
                     },
-                    [m, up_row, instance_data, material_data, color, grass_buffer, draws = ground_draws,
-                     pipeline = s.ground_albedo_pipeline](PassContext& ctx) {
+                    [m, instance_data, draws = ground_draws, pipeline = s.ground_pipeline](PassContext& ctx) {
                         VisibilityParams p;
                         p.view_projection = m;
-                        p.previous_view_projection = up_row;
-                        p.jitter = {2.0f * ground_half_m / static_cast<float>(ground_albedo_size), 0.0f};
                         p.instances = ctx.device.descriptor(ctx.buffer(instance_data));
-                        p.materials = ctx.device.descriptor(ctx.buffer(material_data));
-                        if (auto* f = static_cast<GrassFrame*>(ctx.device.map(grass_buffer)); f != nullptr) {
-                            f->albedo = ctx.device.descriptor(ctx.texture(color));
-                        }
                         ctx.cmd.set_pipeline(pipeline);
                         for (const auto& [record, indices] : draws) {
                             p.list_offset = record;
@@ -1293,6 +1310,45 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
                             ctx.cmd.draw(indices);
                         }
                     });
+            }
+            // With grass, the ground's albedo too (ADR 0140): blades take it at their roots and fade into it far
+            // away. The terrain material evaluated per texel: at half the depth map's resolution (1 m), which is all
+            // a root's tint and a far blade's color need.
+            std::optional<GraphResource> albedo;
+            if (with_albedo) {
+                const GraphResource color =
+                    graph.import(cache.albedo, "ground albedo",
+                                 cache.albedo_written ? rhi::ResourceState::shader_read : rhi::ResourceState::undefined,
+                                 rhi::ResourceState::shader_read);
+                keep = keep && cache.albedo_written;
+                cache.albedo_written = true;
+                if (!keep) {
+                    const GraphResource depth =
+                        graph.create_texture({ground_albedo_size, ground_albedo_size, rhi::Format::depth32_float,
+                                              rhi::TextureUsage::depth_target, "ground albedo depth"});
+                    graph.add_graphics_pass(
+                        "ground albedo",
+                        [&](PassBuilder& b) {
+                            b.color_target(color, rhi::LoadOp::clear, {0.0f, 0.0f, 0.0f, 0.0f});
+                            b.depth_target(depth, rhi::LoadOp::clear, 0.0f);
+                            read_geometry(b);
+                        },
+                        [m, up_row, instance_data, material_data, draws = ground_draws,
+                         pipeline = s.ground_albedo_pipeline](PassContext& ctx) {
+                            VisibilityParams p;
+                            p.view_projection = m;
+                            p.previous_view_projection = up_row;
+                            p.jitter = {2.0f * ground_half_m / static_cast<float>(ground_albedo_size), 0.0f};
+                            p.instances = ctx.device.descriptor(ctx.buffer(instance_data));
+                            p.materials = ctx.device.descriptor(ctx.buffer(material_data));
+                            ctx.cmd.set_pipeline(pipeline);
+                            for (const auto& [record, indices] : draws) {
+                                p.list_offset = record;
+                                ctx.cmd.set_parameters(p);
+                                ctx.cmd.draw(indices);
+                            }
+                        });
+                }
                 albedo = color;
             }
             ground_map = map;
@@ -1337,8 +1393,11 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
         grass_frame.world = math::vec4(static_cast<float>(wrap(origin.x)), static_cast<float>(wrap(origin.y)),
                                        static_cast<float>(wrap(origin.z)), 1.0f);
         grass_frame.sampler = s.device->descriptor(s.linear_clamp);
-        grass_frame.ground = s.device->null_descriptor(rhi::DescriptorKind::texture);
-        grass_frame.albedo = s.device->null_descriptor(rhi::DescriptorKind::texture);
+        // The ground map and its albedo are kept textures (GroundCache): their handles are known now.
+        grass_frame.ground = ground_map ? s.device->descriptor(s.ground_cache.map)
+                                        : s.device->null_descriptor(rhi::DescriptorKind::texture);
+        grass_frame.albedo = ground_albedo ? s.device->descriptor(s.ground_cache.albedo)
+                                           : s.device->null_descriptor(rhi::DescriptorKind::texture);
         grass_frame.trample = s.device->null_descriptor(rhi::DescriptorKind::texture);
         // The trample map: bodies pressing the grass, recovering with the scene's time.
         const double now = frame.world.wind.time_s;
@@ -1353,7 +1412,7 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
                                    s.linear_clamp)
                 : std::nullopt;
         if (auto* f = static_cast<GrassFrame*>(s.device->map(grass_buffer)); f != nullptr) {
-            *f = grass_frame;  // the ground map's pass fills in its handles when it records
+            *f = grass_frame;
         }
         const GraphResource grass_data = graph.import(grass_buffer, "grass frame", rhi::ResourceState::shader_read);
         grass_reads = [grass_data, ground_map, ground_albedo, trample](PassBuilder& b) {

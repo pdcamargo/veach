@@ -354,7 +354,7 @@ Result<Assembled> assemble(const PartGenerators& generators, PartCache& cache, c
                 out.errors.push_back(
                     Error{ErrorCode::parts_missing_part,
                           std::format("the required {} socket '{}' (size {}) is empty", s.kind, ps.slot, s.size),
-                          std::format("Fit a {} there: {}.", s.kind, fitting(generators, s))});
+                          std::format("Fit a part made for {} sockets: {}.", s.kind, fitting(generators, s))});
             }
             if (!ps.filled && !s.mirror.empty() && placed.contains(join(p.slot, s.mirror))) {
                 out.warnings.push_back(

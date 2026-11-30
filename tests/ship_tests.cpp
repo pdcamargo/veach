@@ -448,17 +448,22 @@ TEST_CASE(
             const ships::ShipCheck c = ships::check_ship(*record, ships::ship_part_generators(), cache);
             REQUIRE(c.valid());
             const ships::FlightStrength f = ships::flight_strength(c.stats);
-            CHECK(f.boost_acceleration > 9.81);  // every generated ship can hover at 1 g
+            CHECK(c.stats.hover_margin > 1.5);  // every generated ship hovers at 1 g with room to brake
             CHECK(f.max_acceleration < f.boost_acceleration);
             CHECK(f.drag_area > 0.0);
             strength[type + " " + style] = f;
             if (print) {
+                const auto& a = f.axis_acceleration;
                 std::printf(
-                    "%-15s %-25s mass %8.0f kg  thrust %9.0f N  boost %6.1f  "
-                    "assist %5.1f  orbit %5.2f m/s2  "
-                    "yaw %4.2f rad/s  drag %5.1f m2  length %5.1f m\n",
-                    type.c_str(), style.c_str(), c.stats.mass_kg, c.stats.thrust_n, f.boost_acceleration,
-                    f.max_acceleration, f.orbit_thrust, f.yaw_rate, f.drag_area, c.stats.length_m);
+                    "%-15s %-25s mass %8.0f kg  main %5.1f  right %5.1f left %5.1f up %5.1f down %5.1f fwd %5.1f "
+                    "back %5.1f m/s2  hover %4.2f  orbit %5.2f  yaw %4.2f pitch %4.2f rad/s  drag %5.1f m2  "
+                    "length %5.1f m\n",
+                    type.c_str(), style.c_str(), c.stats.mass_kg, c.stats.acceleration, a[0], a[1], a[2], a[3],
+                    a[4], a[5], c.stats.hover_margin, f.orbit_thrust, f.yaw_rate, f.pitch_rate, f.drag_area,
+                    c.stats.length_m);
+                for (const std::string& w : c.warnings) {
+                    std::printf("    %s\n", w.c_str());
+                }
             }
         }
     }

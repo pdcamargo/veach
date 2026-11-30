@@ -402,7 +402,7 @@ Result<Assembled> assemble(const PartGenerators& generators, PartCache& cache, c
     return out;
 }
 
-Physical aggregate(const Assembled& assembly) {
+Physical aggregate(const Assembled& assembly, std::span<const double> mass_scale) {
     Physical out;
     struct Body {
         double m;
@@ -411,23 +411,27 @@ Physical aggregate(const Assembled& assembly) {
     };
     std::vector<Body> bodies;
     dvec3 moment(0.0);
-    for (const PlacedPart& p : assembly.parts) {
+    for (std::size_t i = 0; i < assembly.parts.size(); ++i) {
+        const PlacedPart& p = assembly.parts[i];
         const Physical& ph = p.part->part.physical;
         if (ph.mass_kg <= 0.0) {
             continue;
         }
+        const double k = i < mass_scale.size() ? mass_scale[i] : 1.0;
         const auto& t = ph.inertia;
-        dmat3 local(dvec3(t[0], t[3], t[4]), dvec3(t[3], t[1], t[5]), dvec3(t[4], t[5], t[2]));
+        dmat3 local(dvec3(t[0] * k, t[3] * k, t[4] * k), dvec3(t[3] * k, t[1] * k, t[5] * k),
+                    dvec3(t[4] * k, t[5] * k, t[2] * k));
         if (p.mirrored) {
             const dmat3 m(dvec3(-1.0, 0.0, 0.0), dvec3(0.0, 1.0, 0.0), dvec3(0.0, 0.0, 1.0));
             local = m * local * m;
         }
         const dmat3 rotated = p.basis * local * math::transpose(p.basis);
         const dvec3 c = p.to_root(ph.center_of_mass);
-        bodies.push_back({ph.mass_kg, c, rotated});
-        out.mass_kg += ph.mass_kg;
+        const double mass = ph.mass_kg * k;
+        bodies.push_back({mass, c, rotated});
+        out.mass_kg += mass;
         out.volume_m3 += ph.volume_m3;
-        moment += c * ph.mass_kg;
+        moment += c * mass;
     }
     if (out.mass_kg > 0.0) {
         out.center_of_mass = moment / out.mass_kg;
@@ -471,6 +475,10 @@ std::uint64_t part_hash(const GeneratedPart& part) {
     }
     for (const dvec3& c : ph.contacts) {
         h = mix(h, c);
+    }
+    for (const Nozzle& n : ph.nozzles) {
+        h = mix(mix(h, n.origin), n.push);
+        h = hash(h, bits(n.area_m2), n.main ? 1u : 0u);
     }
     return h;
 }

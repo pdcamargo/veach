@@ -1,5 +1,5 @@
 {
-  "$comment": "Ship types (docs/research/ships/01-taxonomy.md, docs/guides/ships.md): proportions the ship generator samples within. Ratios are of the length; ranges are [lo, hi].",
+  "$comment": "Ship types (docs/research/ships/01-taxonomy.md, docs/guides/ships.md): proportions the ship generator samples within. Ratios are of the length; ranges are [lo, hi]. lift: the thruster pods' lift jets as thrust to weight at 1 g; rcs: each maneuvering nozzle's area over a pod's lift area.",
   "space:fighter": {
     "name": "Fighter",
     "hulls": ["space:hull.dart@1"],
@@ -12,7 +12,9 @@
     "wing_chord": [0.26, 0.36],
     "cockpit_length": [0.24, 0.3],
     "fins": "tips",
-    "hover_min": 1.5
+    "hover_min": 1.5,
+    "lift": [2.6, 3.2],
+    "rcs": [0.7, 0.9]
   },
   "space:shuttle": {
     "name": "Shuttle",
@@ -27,7 +29,9 @@
     "cockpit_length": [0.24, 0.3],
     "pods": [0, 1],
     "fins": "tail",
-    "hover_min": 1.2
+    "hover_min": 1.2,
+    "lift": [2.2, 2.7],
+    "rcs": [0.4, 0.5]
   },
   "space:hauler": {
     "name": "Hauler",
@@ -42,7 +46,9 @@
     "cockpit_length": [0.13, 0.16],
     "pods": [2, 3],
     "fins": "tail",
-    "hover_min": 1.1
+    "hover_min": 1.1,
+    "lift": [1.7, 2.0],
+    "rcs": [0.3, 0.4]
   },
   "space:explorer": {
     "name": "Explorer",
@@ -56,6 +62,8 @@
     "wing_chord": [0.2, 0.26],
     "cockpit_length": [0.18, 0.22],
     "fins": "tail",
-    "hover_min": 1.2
+    "hover_min": 1.2,
+    "lift": [2.3, 2.8],
+    "rcs": [0.45, 0.55]
   }
 }

@@ -344,12 +344,7 @@ public:
             ship_entity_.set(veach::Transform{.translation = ship_offset_});
             ship_entity_.set(vs::ship_component(*ship_));
             vs::FlightAssist assist = craft_entity_.get<vs::FlightAssist>();
-            const vs::FlightStrength f = vs::flight_strength(ship_stats_);
-            assist.max_acceleration = f.max_acceleration;
-            assist.boost_acceleration = f.boost_acceleration;
-            assist.orbit_thrust = f.orbit_thrust;
-            assist.yaw_rate = f.yaw_rate;
-            assist.drag_area = f.drag_area;
+            vs::set_flight_strength(assist, vs::flight_strength(ship_stats_));
             craft_entity_.set(assist);
         }
         pilot_entity_ = world.entity("pilot");

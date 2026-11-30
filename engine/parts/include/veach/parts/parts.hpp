@@ -32,6 +32,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -119,6 +120,16 @@ struct Fit {
     std::uint32_t max_size = 8;
 };
 
+/// A nozzle a part fires through (part space): where it is, which way it pushes the part, and its exit area. The rules
+/// turn the area into a force (thrust per m² by tier); `main` marks a main engine's (the nose's thrust), the rest are
+/// maneuvering thrusters (every axis and the turn rates).
+struct Nozzle {
+    dvec3 origin{0.0};
+    dvec3 push{0.0, 0.0, -1.0};  ///< unit: the force's direction on the part (opposite the exhaust)
+    double area_m2 = 0.0;
+    bool main = false;
+};
+
 /// Physical quantities of a part, from its parameters (never from triangles), in its part space. What gameplay reads
 /// (ADR 0134 decision 7); the ship rules turn them into stats.
 struct Physical {
@@ -137,6 +148,7 @@ struct Physical {
     std::optional<dvec3> seat;      ///< cockpits
     std::optional<dvec3> boarding;  ///< cockpits: where a pilot gets in
     std::vector<dvec3> contacts;    ///< landing gear feet
+    std::vector<Nozzle> nozzles;    ///< engines: their main nozzle; thrusters: one per direction they fire
 };
 
 /// What a generator returns.
@@ -343,7 +355,8 @@ private:
 [[nodiscard]] Result<Assembled> assemble(const PartGenerators& generators, PartCache& cache, const AssemblySpec& spec);
 
 /// The assembly's mass, center of mass and inertia (root space, about the center), by the parallel-axis rule.
-[[nodiscard]] Physical aggregate(const Assembled& assembly);
+/// `mass_scale`, when given, holds a factor per placed part (its tier's) applied to its mass and inertia.
+[[nodiscard]] Physical aggregate(const Assembled& assembly, std::span<const double> mass_scale = {});
 
 /// The penetration of two point sets' 26-DOPs along their least-overlapping axis (m); <= 0 when apart.
 [[nodiscard]] double overlap_depth(const std::vector<dvec3>& a, const std::vector<dvec3>& b);

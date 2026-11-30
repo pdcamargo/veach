@@ -305,6 +305,7 @@ std::vector<ParamSpec> dart_params() {
         whole("cockpit_size", 1, 8, 2, "cockpit socket size class"),
         pick("fins", {"none", "tail", "twin"}, "tail", "tail fin sockets"),
         whole("fin_size", 1, 8, 2, "fin socket size class"),
+        whole("thruster_size", 1, 8, 1, "maneuvering thruster socket size class"),
         num("spine", 0.0, 1.0, 0.4, "a dorsal ridge's height"),
         flag("chines", true, "sharp strakes along the nose's sides"),
     };
@@ -447,6 +448,20 @@ Result<Part> generate_dart(const nlohmann::json& j, std::uint64_t seed) {
                     dvec3(0.0, 0.0, -1.0), env),
              "gear.r");
     }
+    {
+        // Maneuvering thruster pods: a pair low on the nose's flanks, a pair high on the tail's.
+        const auto size = static_cast<std::uint32_t>(r.i("thruster_size"));
+        const auto env = parts::Envelope{dvec3(-0.25 * L, -hh, -0.3), dvec3(0.25 * L, hh, 0.4 * W)};
+        const double zf = z0 + 0.72 * N, zr = lerp(z0, z1, 0.84);
+        pair(part,
+             socket("thruster.fl", "thruster", size, dvec3(-body.hw(zf) * 0.88, body.oy(zf) - 0.4 * body.hh(zf), zf),
+                    dvec3(-1.0, 0.0, 0.0), dvec3(0.0, 1.0, 0.0), env),
+             "thruster.fr");
+        pair(part,
+             socket("thruster.bl", "thruster", size, dvec3(-body.hw(zr) * 0.9, body.oy(zr) + 0.2 * body.hh(zr), zr),
+                    dvec3(-1.0, 0.0, 0.0), dvec3(0.0, 1.0, 0.0), env),
+             "thruster.br");
+    }
     hull_greebles(part, body, zc_back + 0.3, z1 - 0.15 * L, r.n("greebles"), shape, seed, scale);
     finish_physics(part);
     part.physical.frontal_area_m2 = parts::profile_area(body.stations[5].profile);
@@ -471,6 +486,7 @@ std::vector<ParamSpec> brick_params() {
         whole("cockpit_size", 1, 8, 3, "cockpit socket size class"),
         pick("fins", {"none", "tail", "twin"}, "twin", "tail fin sockets"),
         whole("fin_size", 1, 8, 2, "fin socket size class"),
+        whole("thruster_size", 1, 8, 2, "maneuvering thruster socket size class"),
     };
     shape_params(p, 6.0, 0.25, 0.92);
     return p;
@@ -603,6 +619,20 @@ Result<Part> generate_brick(const nlohmann::json& j, std::uint64_t seed) {
              socket("gear.bl", "gear", 2, dvec3(-hw * 0.6, -hh + 0.06, zr), dvec3(0.0, -1.0, 0.0),
                     dvec3(0.0, 0.0, -1.0), env),
              "gear.br");
+    }
+    {
+        // Maneuvering thruster pods: a pair on the cab's flanks, a pair at the tail behind the cargo pods.
+        const auto size = static_cast<std::uint32_t>(r.i("thruster_size"));
+        const auto env = parts::Envelope{dvec3(-0.2 * L, -hh, -0.3), dvec3(0.2 * L, hh, 0.5 * W)};
+        const double zf = z0 + 0.6 * cab, zr = z1 - 0.035 * L;
+        pair(part,
+             socket("thruster.fl", "thruster", size, dvec3(-body.hw(zf) * 0.96, body.oy(zf) - 0.1 * body.hh(zf), zf),
+                    dvec3(-1.0, 0.0, 0.0), dvec3(0.0, 1.0, 0.0), env),
+             "thruster.fr");
+        pair(part,
+             socket("thruster.bl", "thruster", size, dvec3(-hw * 0.97, 0.1 * hh, zr), dvec3(-1.0, 0.0, 0.0),
+                    dvec3(0.0, 1.0, 0.0), env),
+             "thruster.br");
     }
     hull_greebles(part, body, zb + 0.3, z1 - 0.1 * L, r.n("greebles"), style, seed, scale);
     finish_physics(part);
@@ -854,6 +884,97 @@ Result<Part> generate_nozzle(const nlohmann::json& j, std::uint64_t) {
     const double exit = R * (0.9 + bell * 0.38);
     part.physical.nozzle_area_m2 = block ? 4.0 * exit * exit * 0.9 : pi * exit * exit;
     part.physical.thrust_axis = dvec3(0.0, 0.0, -1.0);
+    part.physical.nozzles.push_back({.origin = dvec3(0.0, 0.0, len),
+                                     .push = dvec3(0.0, 0.0, -1.0),
+                                     .area_m2 = part.physical.nozzle_area_m2,
+                                     .main = true});
+    return part;
+}
+
+// ---- Maneuvering thrusters --------------------------------------------------------------------------------------
+
+std::vector<ParamSpec> thruster_params() {
+    std::vector<ParamSpec> p{
+        whole("size", 1, 8, 1, "socket size class"),
+        num("length_m", 0.3, 8.0, 1.2, "along the hull (part X)"),
+        num("height_m", 0.2, 6.0, 0.7, "up and down"),
+        num("depth_m", 0.15, 4.0, 0.55, "how far it stands out of the hull"),
+        num("lift_m2", 0.005, 4.0, 0.12, "the belly lift jets' exit area (what holds the ship up)"),
+        whole("lift_jets", 1, 2, 1, "lift jets side by side along the pod"),
+        num("rcs_m2", 0.002, 2.0, 0.05, "each maneuvering nozzle's exit area (top, out, fore, aft)"),
+    };
+    shape_params(p, 6.0, 0.2, 0.9);
+    return p;
+}
+
+/// A nozzle: a short collar `length` long along `dir` (the exhaust's way) from `at`, radius r, its exit a dark cap.
+Section jet(std::string name, const dvec3& from, const dvec3& dir, double r, double length, const Shape& shape) {
+    // A frame whose right x up is `dir` (the mesher's loft direction for at_z-style stations).
+    dvec3 up = std::abs(dir.y) > 0.5 ? dvec3(0.0, 0.0, dir.y > 0.0 ? -1.0 : 1.0) : dvec3(0.0, 1.0, 0.0);
+    const dvec3 right = math::cross(up, dir);
+    up = math::cross(dir, right);
+    Section s = section(std::move(name),
+                        {at(from, prof(r * 1.12, r * 1.12, shape), true, right, up),
+                         at(from + dir * (0.6 * length), prof(r * 1.12, r * 1.12, shape), true, right, up),
+                         at(from + dir * length, prof(r, r, shape), true, right, up)},
+                        Region::nozzle, 0.0, Region::dark);
+    s.collide = false;
+    s.max_lod = 2;
+    return s;
+}
+
+Result<Part> generate_thruster(const nlohmann::json& j, std::uint64_t) {
+    const Read r{j};
+    const Shape shape = shape_of(r);
+    const double len = r.n("length_m"), h = r.n("height_m"), depth = r.n("depth_m");
+    const auto jets = static_cast<int>(r.i("lift_jets"));
+    // The pod: sunk a little into the hull at the socket, out along +Z, its outer face a touch smaller.
+    Part part;
+    const double sink = std::min(0.25 * depth, 0.2);
+    part.sections.push_back(
+        section("pod",
+                {at_z(-sink, prof(0.5 * len, 0.5 * h, shape)), at_z(0.7 * depth, prof(0.5 * len, 0.5 * h, shape)),
+                 at_z(depth, prof(0.44 * len, 0.42 * h, shape), true)},
+                Region::trim, 320.0));
+    // An accent band around the pod's outer end, as on wing tips and engine rings.
+    const double band = std::min(0.12 * depth, 0.1);
+    Section stripe = section("band",
+                             {at_z(0.7 * depth - band, prof(0.505 * len, 0.505 * h, shape), true),
+                              at_z(0.7 * depth, prof(0.505 * len, 0.505 * h, shape), true)},
+                             Region::accent, 0.0);
+    stripe.collide = false;
+    stripe.max_lod = 2;
+    part.sections.push_back(std::move(stripe));
+    // Nozzles. Their exits are sized from the areas, kept inside the pod's faces (the physics uses the kept size).
+    const Shape round{2.0, 0.0, 1.0};
+    const double zc = 0.45 * depth;  // the faces' middle, out from the hull
+    const double lift_r =
+        std::min(std::sqrt(r.n("lift_m2") / (pi * jets)), std::min(0.42 * len / jets, 0.4 * (depth + sink)));
+    const double rcs_r = std::min(std::sqrt(r.n("rcs_m2") / pi), 0.38 * std::min({len, h, depth + sink}));
+    const double stand = std::max(0.08 * h, 0.03);
+    for (int k = 0; k < jets; ++k) {
+        const double x = jets == 1 ? 0.0 : (k == 0 ? -0.25 : 0.25) * len;
+        const dvec3 exit(x, -0.5 * h - stand, zc);
+        part.sections.push_back(
+            jet("jet.lift", dvec3(x, -0.5 * h + 0.02, zc), dvec3(0.0, -1.0, 0.0), lift_r, stand + 0.02, round));
+        part.physical.nozzles.push_back(
+            {.origin = exit, .push = dvec3(0.0, 1.0, 0.0), .area_m2 = pi * lift_r * lift_r, .main = false});
+    }
+    const auto rcs = [&](std::string name, const dvec3& from, const dvec3& dir, double radius) {
+        part.sections.push_back(jet(std::move(name), from, dir, radius, stand + 0.02, round));
+        part.physical.nozzles.push_back(
+            {.origin = from + dir * (stand + 0.02), .push = -dir, .area_m2 = pi * radius * radius, .main = false});
+    };
+    rcs("jet.top", dvec3(0.0, 0.42 * h - 0.02, 0.8 * depth - rcs_r), dvec3(0.0, 1.0, 0.0), rcs_r);
+    // Two side by side on the outer face: a ship's pods push sideways only from one flank at a time.
+    const double out_r = std::min(rcs_r, 0.2 * len);
+    for (const double sx : {-0.24, 0.24}) {
+        rcs("jet.out", dvec3(sx * len, 0.0, depth - 0.02), dvec3(0.0, 0.0, 1.0), out_r);
+    }
+    rcs("jet.fore", dvec3(-0.44 * len + 0.02, 0.0, zc), dvec3(-1.0, 0.0, 0.0), rcs_r);
+    rcs("jet.aft", dvec3(0.44 * len - 0.02, 0.0, zc), dvec3(1.0, 0.0, 0.0), rcs_r);
+    finish_physics(part);
+    part.physical.nozzle_area_m2 = 0.0;  // no main thrust
     return part;
 }
 
@@ -935,6 +1056,11 @@ void add_all(parts::PartGenerators& g) {
            .fits = {{"gear", 1, 8}},
            .params = strut_params(),
            .generate = generate_strut});
+    g.add({.id = "space:thruster.rcs@1",
+           .summary = "A maneuvering thruster pod: belly lift jets, and nozzles up, out, fore and aft",
+           .fits = {{"thruster", 1, 8}},
+           .params = thruster_params(),
+           .generate = generate_thruster});
 }
 
 }  // namespace

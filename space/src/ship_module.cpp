@@ -72,6 +72,10 @@ nlohmann::json check_json(const ShipCheck& check) {
               {"acceleration", s.acceleration},
               {"lift_area_m2", s.lift_area_m2},
               {"hover_margin", s.hover_margin},
+              {"axis_acceleration", s.axis_acceleration},
+              {"center_of_mass", {s.center_of_mass.x, s.center_of_mass.y, s.center_of_mass.z}},
+              {"inertia", s.inertia},
+              {"angular_acceleration", s.angular_acceleration},
               {"effects", s.effects},
               {"hooks", s.hooks}}}};
 }
@@ -115,6 +119,56 @@ Ship ship_component(const ShipRecord& record) {
     return s;
 }
 
+ShipStats ship_stats(const ShipStatSheet& sheet) {
+    ShipStats stats;
+    stats.mass_kg = sheet.mass_kg;
+    stats.thrust_n = sheet.thrust_n;
+    stats.acceleration = sheet.acceleration;
+    const auto& a = sheet.axis_acceleration;
+    stats.accel_right = a[0];
+    stats.accel_left = a[1];
+    stats.accel_up = a[2];
+    stats.accel_down = a[3];
+    stats.accel_forward = a[4];
+    stats.accel_back = a[5];
+    stats.com_x = sheet.center_of_mass.x;
+    stats.com_y = sheet.center_of_mass.y;
+    stats.com_z = sheet.center_of_mass.z;
+    stats.inertia_xx = sheet.inertia[0];
+    stats.inertia_yy = sheet.inertia[1];
+    stats.inertia_zz = sheet.inertia[2];
+    stats.lift_area_m2 = sheet.lift_area_m2;
+    stats.hover_margin = sheet.hover_margin;
+    for (const std::string& line : sheet.effects) {
+        stats.effects += (stats.effects.empty() ? "" : "\n") + line;
+    }
+    stats.length_m = sheet.length_m;
+    const FlightStrength f = flight_strength(sheet);
+    stats.max_acceleration = f.max_acceleration;
+    stats.boost_acceleration = f.boost_acceleration;
+    stats.orbit_thrust = f.orbit_thrust;
+    stats.yaw_rate = f.yaw_rate;
+    stats.pitch_rate = f.pitch_rate;
+    stats.drag_area = f.drag_area;
+    return stats;
+}
+
+void set_flight_strength(FlightAssist& assist, const FlightStrength& f) {
+    assist.max_acceleration = f.max_acceleration;
+    assist.boost_acceleration = f.boost_acceleration;
+    assist.orbit_thrust = f.orbit_thrust;
+    assist.yaw_rate = f.yaw_rate;
+    assist.pitch_rate = f.pitch_rate;
+    assist.drag_area = f.drag_area;
+    const auto& a = f.axis_acceleration;
+    assist.accel_right = a[0];
+    assist.accel_left = a[1];
+    assist.accel_up = a[2];
+    assist.accel_down = a[3];
+    assist.accel_forward = a[4];
+    assist.accel_back = a[5];
+}
+
 ShipModule::ShipModule(World& world) {
     world.module<ShipModule>();
     world.import<AssemblyModule>();
@@ -147,6 +201,18 @@ ShipModule::ShipModule(World& world) {
         .member(&ShipStats::mass_kg, "mass_kg")
         .member(&ShipStats::thrust_n, "thrust_n")
         .member(&ShipStats::acceleration, "acceleration")
+        .member(&ShipStats::accel_right, "accel_right")
+        .member(&ShipStats::accel_left, "accel_left")
+        .member(&ShipStats::accel_up, "accel_up")
+        .member(&ShipStats::accel_down, "accel_down")
+        .member(&ShipStats::accel_forward, "accel_forward")
+        .member(&ShipStats::accel_back, "accel_back")
+        .member(&ShipStats::com_x, "com_x")
+        .member(&ShipStats::com_y, "com_y")
+        .member(&ShipStats::com_z, "com_z")
+        .member(&ShipStats::inertia_xx, "inertia_xx")
+        .member(&ShipStats::inertia_yy, "inertia_yy")
+        .member(&ShipStats::inertia_zz, "inertia_zz")
         .member(&ShipStats::lift_area_m2, "lift_area_m2")
         .member(&ShipStats::hover_margin, "hover_margin")
         .member(&ShipStats::length_m, "length_m")
@@ -154,6 +220,7 @@ ShipModule::ShipModule(World& world) {
         .member(&ShipStats::boost_acceleration, "boost_acceleration")
         .member(&ShipStats::orbit_thrust, "orbit_thrust")
         .member(&ShipStats::yaw_rate, "yaw_rate")
+        .member(&ShipStats::pitch_rate, "pitch_rate")
         .member(&ShipStats::drag_area, "drag_area")
         .member(&ShipStats::effects, "effects")
         .add<Scriptable>();
@@ -211,31 +278,13 @@ ShipModule::ShipModule(World& world) {
         for (const std::string& warning : check.warnings) {
             info.warnings += (info.warnings.empty() ? "" : "\n") + warning;
         }
-        stats.mass_kg = check.stats.mass_kg;
-        stats.thrust_n = check.stats.thrust_n;
-        stats.acceleration = check.stats.acceleration;
-        stats.lift_area_m2 = check.stats.lift_area_m2;
-        stats.hover_margin = check.stats.hover_margin;
-        for (const std::string& line : check.stats.effects) {
-            stats.effects += (stats.effects.empty() ? "" : "\n") + line;
-        }
-        stats.length_m = check.stats.length_m;
-        const FlightStrength f = flight_strength(check.stats);
-        stats.max_acceleration = f.max_acceleration;
-        stats.boost_acceleration = f.boost_acceleration;
-        stats.orbit_thrust = f.orbit_thrust;
-        stats.yaw_rate = f.yaw_rate;
-        stats.drag_area = f.drag_area;
+        stats = ship_stats(check.stats);
         e.set(info);
         e.set(stats);
         // FlightAssist's authority follows the parts (ADR 0134 decision 8); its feel stays as authored.
         if (ship.derive_flight && check.valid() && e.has<FlightAssist>()) {
             FlightAssist assist = e.get<FlightAssist>();
-            assist.max_acceleration = f.max_acceleration;
-            assist.boost_acceleration = f.boost_acceleration;
-            assist.orbit_thrust = f.orbit_thrust;
-            assist.yaw_rate = f.yaw_rate;
-            assist.drag_area = f.drag_area;
+            set_flight_strength(assist, flight_strength(check.stats));
             e.set(assist);
         }
         // Draw it: the record's parts as an Assembly, in the style's paint with the record's overrides.

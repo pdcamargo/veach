@@ -1409,10 +1409,10 @@ OceanOut ocean_fs(OceanVertex in) {
 // ---- the gate: is any water in view (VCH-195) ------------------------------------------------------------------------
 // The waves' grids, the foam, the rings' vertices and the surface cost about 2 ms a frame wherever the mask has water
 // within the rings' reach, seen or not (a meadow 30 km from the coast, behind hills). ocean_visible tests this frame's
-// opaque depth: for each 8 x 8 tile, the rays through its corners and center against the shell the water can reach
-// (the still level, the highest crests, the tides, the swash), up to the tile's farthest depth, sampling the mask along
+// opaque depth: for each 2 x 2 block, the ray through its center against the shell the water can reach
+// (the still level, the highest crests, the tides, the swash), up to the block's farthest depth, sampling the mask along
 // the way.
-// ocean_gate writes the passes' indirect arguments: the passes, or nothing. Conservative: a tile counts what its
+// ocean_gate writes the passes' indirect arguments: the passes, or nothing. Conservative: a block counts what its
 // farthest pixel lets through, and the mask is 1 wherever water reaches.
 
 static const uint gate_dispatches = 13;                 ///< rows 0-3, columns 0-3, foam 0-3, vertices
@@ -1469,26 +1469,33 @@ void ocean_visible(uint3 id: SV_DispatchThreadID) {
     if (first.x >= w || first.y >= h) {
         return;
     }
-    float far_z = 1.0;  // reverse-Z: the tile's farthest pixel
-    for (uint y = 0; y < 8; ++y) {
-        for (uint x = 0; x < 8; ++x) {
-            far_z = min(far_z, depth_tex.Load(int3(int2(min(first + uint2(x, y), uint2(w - 1, h - 1))), 0)));
-        }
-    }
     const float radius = c.footpoint.w;
     const float3 center = c.footpoint.xyz - to_render(c, c.camera_direction.xyz) * radius;
     const float band = c.gate.x + c.sea.w;
     const float3 origin = c.camera_position.xyz;
     const float2 size = float2(float(w), float(h));
-    const float2 corners[5] = {float2(0.0, 0.0), float2(8.0, 0.0), float2(0.0, 8.0), float2(8.0, 8.0),
-                               float2(4.0, 4.0)};
-    for (uint k = 0; k < 5; ++k) {
-        const float2 uv = min(float2(first) + corners[k], size) / size;
-        const float3 dir = normalize(unproject(c, uv, 1.0) - origin);
-        const float t_scene = far_z > 1e-7 ? length(unproject(c, uv, far_z) - origin) : 1e30;
-        if (ray_meets_water(c, origin, dir, t_scene, center, radius, band)) {
-            params.gate[0] = 1u;  // any tile: every writer stores the same value
-            return;
+    // Each 2 x 2 block of the tile: the ray through its center, up to the farthest of its pixels and their right and
+    // lower neighbors. Blocks keep the test near exact along silhouettes: a tile of 8 x 8 holding sky and a ridge sent
+    // the ridge's rays to the sky's infinite depth and found the sea behind it.
+    for (uint by = 0; by < 4; ++by) {
+        for (uint bx = 0; bx < 4; ++bx) {
+            const uint2 block = first + uint2(2 * bx, 2 * by);
+            if (block.x >= w || block.y >= h) {
+                continue;
+            }
+            float far_z = 1.0;  // reverse-Z
+            for (uint y = 0; y < 3; ++y) {
+                for (uint x = 0; x < 3; ++x) {
+                    far_z = min(far_z, depth_tex.Load(int3(int2(min(block + uint2(x, y), uint2(w - 1, h - 1))), 0)));
+                }
+            }
+            const float2 uv = (float2(block) + 1.0) / size;
+            const float3 dir = normalize(unproject(c, uv, 1.0) - origin);
+            const float t_scene = far_z > 1e-7 ? length(unproject(c, uv, far_z) - origin) : 1e30;
+            if (ray_meets_water(c, origin, dir, t_scene, center, radius, band)) {
+                params.gate[0] = 1u;  // any block: every writer stores the same value
+                return;
+            }
         }
     }
 }

@@ -168,11 +168,31 @@ struct GrassTile {
     float wind;     ///< the wind's response
 };
 
-/// One grass vertex: `rows` the tile's object-to-render transform, `p`, `n`, `t`, `uv` its stored data (layout
-/// above), `before` last frame's wind (motion vectors), `rigid` no wind at all (far shadow cascades).
-GrassVertex grass_vertex(GrassFrame f, float4 rows[3], GrassTile tile, float3 p, float3 n, float4 t, float2 uv,
-                         bool before, bool rigid, bool shadow) {
-    GrassVertex out;
+/// A blade's state this frame, everything but the wind: what its vertices share (each vertex then needs only its place
+/// on the curve), so a triangle's three corners, or a vertex's this-frame and last-frame positions, build it once.
+struct GrassBlade {
+    float3 root;           ///< on the ground, a little sunk
+    float3 up;             ///< the ground map's up
+    float3 ground_normal;  ///< the drawn ground's
+    float3 blade_up;       ///< between the sky's up and the slope's
+    float3 facing;         ///< where it leans
+    float3 across;
+    float3 pw;             ///< its root in render space's frame, wrapped (the noises' coordinates)
+    float3 rest_push;      ///< its lean and the trample map's push
+    float length_m;        ///< 0: no blade (thinned out, or past the range)
+    float width;
+    float round_tip;
+    float stiffness;
+    float hash;
+    float distance;
+    float far;
+    float4 data;  ///< GrassVertex::data
+};
+
+/// Blade data `p`, `n`, `t` (the layout above) of a tile with object-to-render `rows`, made into its blade's state;
+/// `shadow`: as a shadow caster (blades past grass_shadow_m cast nothing).
+GrassBlade grass_blade(GrassFrame f, float4 rows[3], GrassTile tile, float3 p, float3 n, float4 t, bool shadow) {
+    GrassBlade b;
     const float3 axis_x = float3(rows[0].x, rows[1].x, rows[2].x);
     const float3 axis_y = float3(rows[0].y, rows[1].y, rows[2].y);
     const float3 axis_z = float3(rows[0].z, rows[1].z, rows[2].z);
@@ -181,11 +201,10 @@ GrassVertex grass_vertex(GrassFrame f, float4 rows[3], GrassTile tile, float3 p,
     const float angle = n.x;
     const float rank = n.y;
     const float tip_steps = floor(n.z / 8.0);
-    const float stiffness = max(n.z - 8.0 * tip_steps, 0.05);
-    const float round_tip = tip_steps / 15.0;
-    const float hash = t.w;
-    const float side = uv.x;
-    const float along = uv.y;
+    b.stiffness = max(n.z - 8.0 * tip_steps, 0.05);
+    b.round_tip = tip_steps / 15.0;
+    b.hash = t.w;
+    b.up = up;
 
     // 1. On the ground as drawn; its slope from two more texels (half a meter).
     float3 ground_normal = up;
@@ -200,99 +219,119 @@ GrassVertex grass_vertex(GrassFrame f, float4 rows[3], GrassTile tile, float3 p,
             ground_normal = normalize(up * 0.6 - e1 * (hx - h0) - e2 * (hz - h0));
         }
     }
+    b.ground_normal = ground_normal;
 
     // 2. Thinning and the end of the range.
     const float d = length(root - f.camera.xyz);
+    b.distance = d;
     const float thin = min(1.0, 0.5 * (tile.thin_m * tile.thin_m) / max(d * d, 1e-4));
     const float keep = max(thin, 0.03) * tile.density;
     const float grow = saturate((keep - rank) / max(0.2 * keep, 1e-4));
     const float end = saturate((tile.end_m - d) / max(0.35 * tile.end_m, 1e-3));
     // Drifts: patches of taller (and, in the material, drier) grass.
-    const float3 pw = root + f.world.xyz;
-    const float2 ground_xz = float2(dot(pw, f.ground_e1.xyz), dot(pw, f.ground_e2.xyz));
+    b.pw = root + f.world.xyz;
+    const float2 ground_xz = float2(dot(b.pw, f.ground_e1.xyz), dot(b.pw, f.ground_e2.xyz));
     const float drift = grass_noise(ground_xz / grass_drift_m, 0x5D1Fu, 0);
     const float tall = 0.7 + 0.6 * grass_noise(ground_xz / (grass_drift_m * 1.7) + 31.7, 0x7A11u, 0);
     // Blades cast shadows near the camera only (the nearest cascades): farther, a blade's shadow is a speck of a
     // texel on its neighbors and the ground, darker than the terrain the field fades into.
     const float casts = shadow ? saturate((grass_shadow_m - d) / (0.3 * grass_shadow_m)) : 1.0;
-    const float length_m = t.y * tall * grow * end * (0.35 + 0.65 * end) * casts;
+    b.length_m = t.y * tall * grow * end * (0.35 + 0.65 * end) * casts;
     // Survivors widen as blades thin, so the field keeps its coverage in fewer, wider blades.
-    const float width = t.x * clamp(1.0 / max(thin, 1e-3), 1.0, 5.0) * lerp(0.6, 1.0, grow);
-    const float far = saturate((d - 0.2 * tile.end_m) / (0.6 * tile.end_m));
-    out.data.xyz = grass_ground_albedo(f, root);
-    out.data.w = grass_pack(far, drift, hash, tile.density);
-    root -= up * (0.015 + 0.04 * t.y);  // roots a little into the ground
-
-    if (length_m <= 1e-4) {
-        out.position = root;
-        out.normal = up;
-        return out;
-    }
+    b.width = t.x * clamp(1.0 / max(thin, 1e-3), 1.0, 5.0) * lerp(0.6, 1.0, grow);
+    b.far = saturate((d - 0.2 * tile.end_m) / (0.6 * tile.end_m));
+    b.data.xyz = shadow ? float3(-1.0, -1.0, -1.0) : grass_ground_albedo(f, root);
+    b.data.w = grass_pack(b.far, drift, b.hash, tile.density);
+    b.root = root - up * (0.015 + 0.04 * t.y);  // roots a little into the ground
 
     // 3. The blade's frame: facing (its lean), across, and an up between the sky's and the slope's.
-    const float3 blade_up = normalize(up * 0.7 + ground_normal * 0.3);
+    b.blade_up = normalize(up * 0.7 + ground_normal * 0.3);
     float3 facing = axis_x * cos(angle) + axis_z * sin(angle);
-    facing = normalize(facing - blade_up * dot(facing, blade_up) + float3(1e-5, 0.0, 0.0));
-    const float3 across = normalize(cross(blade_up, facing));
-
-    // Where the tip is pushed: its lean, the wind's gusts and flutter, and trampling.
-    float3 push = facing * t.z;
-    const float4 wind = before ? f.wind_before : f.wind;
-    const float speed = length(wind.xyz);
-    if (!rigid && speed > 1e-3 && tile.wind > 0.0) {
-        float3 dir = wind.xyz - up * dot(wind.xyz, up);
-        const float flat_speed = length(dir);
-        dir = flat_speed > 1e-4 ? dir / flat_speed : across;
-        const float3 cross_dir = cross(up, dir);
-        const float u = dot(pw, dir) - grass_gust_speed * wind.w;
-        const float v = dot(pw, cross_dir);
-        // Gust fronts: a slow noise in the wind's frame rolling downwind, a finer one on top.
-        const float gust = 0.62 * grass_noise(float2(u / grass_gust_m, v / (grass_gust_m * 2.2)), 0x6057u, 300) +
-                           0.38 * grass_noise(float2(u / grass_gust2_m, v / (grass_gust2_m * 1.6)), 0x6058u, 800);
-        const float drag = speed * speed / (speed * speed + 70.0);
-        const float strength = drag * tile.wind / stiffness;
-        const float sway = sin(wind.w * (5.0 + 3.0 * hash) + hash * 6.2831853 + u * 0.8) *
-                           (0.06 + 0.1 * gust);
-        push += dir * (strength * (0.15 + 1.35 * gust * gust)) + cross_dir * (strength * sway);
+    b.facing = normalize(facing - b.blade_up * dot(facing, b.blade_up) + float3(1e-5, 0.0, 0.0));
+    b.across = normalize(cross(b.blade_up, b.facing));
+    // Its lean, and the bodies that trampled it.
+    b.rest_push = b.facing * t.z;
+    if (b.length_m > 1e-4) {
+        b.rest_push += grass_trample(f, root) * (3.2 / sqrt(b.stiffness));
     }
-    const float3 trampled = grass_trample(f, root);
-    push += trampled * (3.2 / sqrt(stiffness));
-    push -= blade_up * dot(push, blade_up);
+    return b;
+}
+
+/// Where the wind pushes the blade's tip with `wind` (render space m/s; w: phase time): gust fronts rolling downwind,
+/// a finer noise on them, a flutter per blade; none when `rigid`.
+float3 grass_wind_push(GrassBlade b, GrassTile tile, float4 wind, bool rigid) {
+    const float speed = length(wind.xyz);
+    if (rigid || speed < 1e-3 || tile.wind <= 0.0 || b.length_m <= 1e-4) {
+        return float3(0.0, 0.0, 0.0);
+    }
+    float3 dir = wind.xyz - b.up * dot(wind.xyz, b.up);
+    const float flat_speed = length(dir);
+    dir = flat_speed > 1e-4 ? dir / flat_speed : b.across;
+    const float3 cross_dir = cross(b.up, dir);
+    const float u = dot(b.pw, dir) - grass_gust_speed * wind.w;
+    const float v = dot(b.pw, cross_dir);
+    const float gust = 0.62 * grass_noise(float2(u / grass_gust_m, v / (grass_gust_m * 2.2)), 0x6057u, 300) +
+                       0.38 * grass_noise(float2(u / grass_gust2_m, v / (grass_gust2_m * 1.6)), 0x6058u, 800);
+    const float drag = speed * speed / (speed * speed + 70.0);
+    const float strength = drag * tile.wind / b.stiffness;
+    const float sway = sin(wind.w * (5.0 + 3.0 * b.hash) + b.hash * 6.2831853 + u * 0.8) * (0.06 + 0.1 * gust);
+    return dir * (strength * (0.15 + 1.35 * gust * gust)) + cross_dir * (strength * sway);
+}
+
+/// The vertex at `uv` (across, along) of blade `b` with the wind's push `wind_push`, seen from `camera`.
+GrassVertex grass_blade_vertex(GrassBlade b, float3 camera, float3 wind_push, float2 uv) {
+    GrassVertex out;
+    out.data = b.data;
+    if (b.length_m <= 1e-4) {
+        out.position = b.root;
+        out.normal = b.up;
+        return out;
+    }
+    const float side = uv.x;
+    const float along = uv.y;
+    float3 push = b.rest_push + wind_push;
+    push -= b.blade_up * dot(push, b.blade_up);
     const float bend = length(push);
 
     // 4. The curve: a stiff base, a tip as far over as the push takes it, the chord shortening as it bends.
-    const float3 tip_dir = normalize(blade_up + push);
-    const float3 p0 = root;
-    const float3 p1 = p0 + normalize(blade_up + push * 0.3) * (length_m * 0.36);
-    const float3 p3 = p0 + tip_dir * (length_m * (1.0 - 0.18 * bend / (1.0 + bend)));
-    const float3 p2 = lerp(p1, p3, 0.5) + blade_up * (length_m * 0.14 / (1.0 + bend));
+    const float3 tip_dir = normalize(b.blade_up + push);
+    const float3 p0 = b.root;
+    const float3 p1 = p0 + normalize(b.blade_up + push * 0.3) * (b.length_m * 0.36);
+    const float3 p3 = p0 + tip_dir * (b.length_m * (1.0 - 0.18 * bend / (1.0 + bend)));
+    const float3 p2 = lerp(p1, p3, 0.5) + b.blade_up * (b.length_m * 0.14 / (1.0 + bend));
     const float3 center = grass_bezier(p0, p1, p2, p3, along);
-    const float3 tangent = normalize(grass_bezier_tangent(p0, p1, p2, p3, max(along, 0.02)) + blade_up * 1e-4);
+    const float3 tangent = normalize(grass_bezier_tangent(p0, p1, p2, p3, max(along, 0.02)) + b.blade_up * 1e-4);
 
-    // Taper: nearly parallel sides, narrowing into the tip.
     // Pointed: nearly parallel sides narrowing into the tip; rounded (alien fronds): full width nearly to the end.
     const float pointed = saturate(1.0 - pow(along, 1.6)) * (0.75 + 0.25 * (1.0 - along));
-    const float rounded = sqrt(saturate(1.0 - pow(along, 2.5 + 6.0 * round_tip)));
-    const float profile = lerp(pointed, rounded, round_tip);
-    const float half_width = 0.5 * width * profile;
+    const float rounded = sqrt(saturate(1.0 - pow(along, 2.5 + 6.0 * b.round_tip)));
+    const float profile = lerp(pointed, rounded, b.round_tip);
+    const float half_width = 0.5 * b.width * profile;
     const float s = side * 2.0 - 1.0;
     // Seen edge-on a blade disappears; turn its edges toward the camera a little so the field stays full.
-    const float3 to_camera = f.camera.xyz - center;
-    const float3 view = normalize(to_camera + up * 1e-4);
-    float3 face = cross(tangent, across);
-    const float3 face_flat = normalize(face - up * dot(face, up) + float3(1e-5, 0.0, 0.0));
-    const float3 view_flat = normalize(view - up * dot(view, up) + float3(1e-5, 0.0, 0.0));
+    const float3 view = normalize(camera - center + b.up * 1e-4);
+    float3 face = cross(tangent, b.across);
+    const float3 face_flat = normalize(face - b.up * dot(face, b.up) + float3(1e-5, 0.0, 0.0));
+    const float3 view_flat = normalize(view - b.up * dot(view, b.up) + float3(1e-5, 0.0, 0.0));
     const float edge_on = 1.0 - abs(dot(face_flat, view_flat));
-    float3 screen_right = normalize(cross(view, up) + float3(1e-5, 0.0, 0.0));
-    screen_right *= dot(screen_right, across) < 0.0 ? -1.0 : 1.0;
-    out.position = center + across * (s * half_width) + screen_right * (s * half_width * 0.9 * edge_on * edge_on);
+    float3 screen_right = normalize(cross(view, b.up) + float3(1e-5, 0.0, 0.0));
+    screen_right *= dot(screen_right, b.across) < 0.0 ? -1.0 : 1.0;
+    out.position = center + b.across * (s * half_width) + screen_right * (s * half_width * 0.9 * edge_on * edge_on);
 
     // Normals: the blade's face, rolled across it (two normals blended: a rounded blade), toward the ground's normal
     // with distance (far blades are sub-pixel: their own normals alias in the specular).
     face = normalize(face);
-    float3 normal = normalize(face + across * (s * 0.9));
-    const float settle = max(saturate((d - 4.0) / 30.0) * 0.85, far);
-    normal = normalize(lerp(normal, ground_normal, settle));
-    out.normal = normal;
+    const float3 normal = normalize(face + b.across * (s * 0.9));
+    const float settle = max(saturate((b.distance - 4.0) / 30.0) * 0.85, b.far);
+    out.normal = normalize(lerp(normal, b.ground_normal, settle));
     return out;
+}
+
+/// One grass vertex: `rows` the tile's object-to-render transform, `p`, `n`, `t`, `uv` its stored data (layout
+/// above), `before` last frame's wind (motion vectors), `rigid` no wind at all (far shadow cascades), `shadow` as a
+/// shadow caster.
+GrassVertex grass_vertex(GrassFrame f, float4 rows[3], GrassTile tile, float3 p, float3 n, float4 t, float2 uv,
+                         bool before, bool rigid, bool shadow) {
+    const GrassBlade b = grass_blade(f, rows, tile, p, n, t, shadow);
+    return grass_blade_vertex(b, f.camera.xyz, grass_wind_push(b, tile, before ? f.wind_before : f.wind, rigid), uv);
 }

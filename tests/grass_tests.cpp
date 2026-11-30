@@ -246,7 +246,8 @@ TEST_CASE(
 }
 
 TEST_CASE(
-    "[grass.AC3] blades are geometry: they stand, and hold their coverage as the camera moves by part of a pixel") {
+    "[grass.AC3] blades are geometry: they stand, and hold their coverage as the camera moves by part of a pixel" *
+    doctest::test_suite("gpu")) {
     auto device = test::gpu_device();
     if (!device) {
         return;
@@ -268,7 +269,7 @@ TEST_CASE(
     CHECK(*hi - *lo < 0.03 * *lo);  // no sparkle: the coverage holds within 3 %
 }
 
-TEST_CASE("[grass.AC4] a body lays the blades around it down") {
+TEST_CASE("[grass.AC4] a body lays the blades around it down" * doctest::test_suite("gpu")) {
     auto device = test::gpu_device();
     if (!device) {
         return;

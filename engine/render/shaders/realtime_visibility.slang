@@ -61,8 +61,9 @@ VisibilityVertex vis_vs(uint vertex: SV_VertexID, uint draw_instance: SV_Instanc
     const TriangleRef t = meshlet_triangle(inst, meshlet, triangle);
     const uint corner = vertex % 3;
     const uint index = corner == 0 ? t.vertices.x : (corner == 1 ? t.vertices.y : t.vertices.z);
-    const float3 now = vertex_position(inst, index, false, false, false);
-    const float3 before = vertex_position(inst, index, true, false, false);
+    float3 now;
+    float3 before;
+    vertex_positions(inst, index, now, before);
     out.position = mul(visibility.view_projection, float4(to_world(inst.object_to_world, now, 1.0), 1.0));
     out.previous =
         mul(visibility.previous_view_projection, float4(to_world(inst.previous_object_to_world, before, 1.0), 1.0));
@@ -237,10 +238,13 @@ float4 ground_albedo_fs(GroundAlbedoVertex in) : SV_Target0 {
     const InstanceRecord inst = visibility.instances[visibility.list_offset];
     const float3 up = visibility.previous_view_projection[0].xyz;
     const TriangleRef tri = triangle_of(inst, in.primitive);
-    const float3x3 corners = triangle_positions(inst, tri);
+    Corner c0;
+    Corner c1;
+    Corner c2;
+    triangle_corners(inst, tri, c0, c1, c2);
     const float3 w = float3(1.0 - in.bary.x - in.bary.y, in.bary.x, in.bary.y);
-    const float3 at = to_world(inst.object_to_world, corners[0] * w.x + corners[1] * w.y + corners[2] * w.z, 1.0);
-    TriangleHit hit = surface_of(inst, tri, in.bary, at + up * 100.0);
+    const float3 at = to_world(inst.object_to_world, c0.position * w.x + c1.position * w.y + c2.position * w.z, 1.0);
+    TriangleHit hit = surface_of_corners(inst, tri, c0, c1, c2, in.bary, at + up * 100.0);
     const float texel = visibility.jitter.x;
     hit.surface.object_dx = float3(texel, 0.0, 0.0);
     hit.surface.object_dy = float3(0.0, 0.0, texel);

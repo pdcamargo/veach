@@ -40,6 +40,8 @@ constexpr std::uint32_t ground_map_size = ground_map_texels;
 constexpr float ground_half_m = ground_map_half_m;
 constexpr float ground_above_m = 2000.0f;
 constexpr float ground_range_m = 4000.0f;
+/// The ground's albedo for grass (ADR 0139): over the ground map's area at half its resolution.
+constexpr std::uint32_t ground_albedo_size = ground_map_texels / 2;
 
 }  // namespace
 
@@ -1226,43 +1228,25 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
             const GraphResource map =
                 graph.create_texture({ground_map_size, ground_map_size, rhi::Format::depth32_float,
                                       rhi::TextureUsage::depth_target | rhi::TextureUsage::sampled, "ground map"});
-            // With grass, the ground's albedo too: blades take it at their roots and fade into it far away.
-            const bool with_albedo = grass && grass_buffer.is_valid() && s.ground_albedo_pipeline.is_valid();
-            std::optional<GraphResource> albedo;
-            if (with_albedo) {
-                albedo = graph.create_texture({ground_map_size, ground_map_size, rhi::Format::rgba8_unorm,
-                                               rhi::TextureUsage::color_target | rhi::TextureUsage::sampled,
-                                               "ground albedo"});
-            }
             math::mat4 up_row(0.0f);  // VisibilityParams::previous_view_projection's first row in the shader: up
             up_row[0][0] = up.x;
             up_row[1][0] = up.y;
             up_row[2][0] = up.z;
             graph.add_graphics_pass(
-                with_albedo ? "ground map with albedo" : "ground map",
+                "ground map",
                 [&](PassBuilder& b) {
-                    if (albedo) {
-                        b.color_target(*albedo, rhi::LoadOp::clear, {0.0f, 0.0f, 0.0f, 0.0f});
-                        read_geometry(b);
-                    } else {
-                        read_meshes(b);
-                    }
                     b.depth_target(map, rhi::LoadOp::clear, 0.0f);
+                    read_meshes(b);
                 },
-                [m, up_row, instance_data, material_data, map, albedo, grass_buffer, draws = ground_draws,
-                 pipeline = with_albedo ? s.ground_albedo_pipeline : s.ground_pipeline](PassContext& ctx) {
+                [m, instance_data, map, grass_buffer, draws = ground_draws,
+                 pipeline = s.ground_pipeline](PassContext& ctx) {
                     VisibilityParams p;
                     p.view_projection = m;
-                    p.previous_view_projection = up_row;
-                    p.jitter = {2.0f * ground_half_m / static_cast<float>(ground_map_size), 0.0f};
                     p.instances = ctx.device.descriptor(ctx.buffer(instance_data));
-                    p.materials = ctx.device.descriptor(ctx.buffer(material_data));
                     if (grass_buffer.is_valid()) {
-                        // The grass frame learns where this frame's maps are.
+                        // The grass frame learns where this frame's map is (transient: known when the pass records).
                         if (auto* f = static_cast<GrassFrame*>(ctx.device.map(grass_buffer)); f != nullptr) {
                             f->ground = ctx.device.descriptor(ctx.texture(map));
-                            f->albedo = albedo ? ctx.device.descriptor(ctx.texture(*albedo))
-                                               : ctx.device.null_descriptor(rhi::DescriptorKind::texture);
                         }
                     }
                     ctx.cmd.set_pipeline(pipeline);
@@ -1272,6 +1256,44 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
                         ctx.cmd.draw(indices);
                     }
                 });
+            // With grass, the ground's albedo too (ADR 0139): blades take it at their roots and fade into it far
+            // away. The terrain material evaluated per texel: at half the depth map's resolution (1 m), which is all
+            // a root's tint and a far blade's color need.
+            std::optional<GraphResource> albedo;
+            if (grass && grass_buffer.is_valid() && s.ground_albedo_pipeline.is_valid()) {
+                const GraphResource color = graph.create_texture(
+                    {ground_albedo_size, ground_albedo_size, rhi::Format::rgba8_unorm,
+                     rhi::TextureUsage::color_target | rhi::TextureUsage::sampled, "ground albedo"});
+                const GraphResource depth =
+                    graph.create_texture({ground_albedo_size, ground_albedo_size, rhi::Format::depth32_float,
+                                          rhi::TextureUsage::depth_target, "ground albedo depth"});
+                graph.add_graphics_pass(
+                    "ground albedo",
+                    [&](PassBuilder& b) {
+                        b.color_target(color, rhi::LoadOp::clear, {0.0f, 0.0f, 0.0f, 0.0f});
+                        b.depth_target(depth, rhi::LoadOp::clear, 0.0f);
+                        read_geometry(b);
+                    },
+                    [m, up_row, instance_data, material_data, color, grass_buffer, draws = ground_draws,
+                     pipeline = s.ground_albedo_pipeline](PassContext& ctx) {
+                        VisibilityParams p;
+                        p.view_projection = m;
+                        p.previous_view_projection = up_row;
+                        p.jitter = {2.0f * ground_half_m / static_cast<float>(ground_albedo_size), 0.0f};
+                        p.instances = ctx.device.descriptor(ctx.buffer(instance_data));
+                        p.materials = ctx.device.descriptor(ctx.buffer(material_data));
+                        if (auto* f = static_cast<GrassFrame*>(ctx.device.map(grass_buffer)); f != nullptr) {
+                            f->albedo = ctx.device.descriptor(ctx.texture(color));
+                        }
+                        ctx.cmd.set_pipeline(pipeline);
+                        for (const auto& [record, indices] : draws) {
+                            p.list_offset = record;
+                            ctx.cmd.set_parameters(p);
+                            ctx.cmd.draw(indices);
+                        }
+                    });
+                albedo = color;
+            }
             ground_map = map;
             ground_albedo = albedo;
             grass_frame.ground_center = math::vec4(center, ground_half_m);

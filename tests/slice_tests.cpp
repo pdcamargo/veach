@@ -48,10 +48,12 @@ struct Expected {
 // trees along the descent get colliders in the surface scene, ADR 0128; with VEACH_SLICE_SCATTER_COLLISION=0 the run
 // gives VCH-193's values, so the new controls changed no bits), VCH-218 (the scatter's footing moved and dropped
 // trees and rocks, and the rocks collide as their meshes, ADR 0141), VCH-185 (canyon walls in joint blocks and the
-// region's cliffs, ADR 0142: the weather and the ocean mask read the new ground).
+// region's cliffs, ADR 0142: the weather and the ocean mask read the new ground), VCH-207 (the craft is the generated
+// industrial shuttle: its mass, hull collider, per-axis authority and slope-settling; the autopilot brakes by its
+// lift; the state hash includes its record).
 constexpr Expected expected[] = {
-    {0.01, "scripts/slice_s0.01.luau", 0x831b429cff288d0aULL, 0x2f9b694f49e313ecULL},
-    {1.0, "scripts/slice_s1.luau", 0xcdf0c0c4a180a635ULL, 0x12fbfcf9504e6367ULL},
+    {0.01, "scripts/slice_s0.01.luau", 0x03ee6be3a5cfe1a4ULL, 0xd0e9d4871c379ccaULL},
+    {1.0, "scripts/slice_s1.luau", 0xf7ce8f592636e04dULL, 0x059567d5644ce538ULL},
 };
 
 std::string hex(std::uint64_t v) {

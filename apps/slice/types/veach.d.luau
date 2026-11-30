@@ -673,6 +673,7 @@ export type SliceReadout = {
 	warp_limited_by: string,
 	boost: boolean,
 	limited_by: string,
+	braking: number,
 	craft_length: number,
 	craft_width: number,
 	craft_height: number,

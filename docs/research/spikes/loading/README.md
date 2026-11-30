@@ -96,6 +96,12 @@ The load-independent measures are under the table.
 
 Every after run exited with 0 and none timed out. Cold is still mostly the erosion genesis (unchanged here).
 
+The moon bookmark (`slice_moon.luau`, ADR 0143), the same way after these changes: cold 53.9 s (52.2 s of it home's
+genesis; load 29.3 before, 23.3 after), warm 5.5 s (load 20.6 / 27.0). Its first windowed run never got past 79 %:
+the scatter's loading check waited for far canopy regions that a body with nothing tall to draw (the moon's biomes
+scatter nothing) never builds, so the screen held until its 180 s timeout. Fixed: such a body waits for no far
+region (`moons.AC5` checks the scatter check settles on the moon).
+
 Where a warm start went (the canyon, `sample` on the workers, classes not yet on disk): about 60 % of the
 workers' time classifying, 38 % placing scatter cells (of that, 55 % the two Newton steps onto the voxel ground,
 each the whole planet program for one point), then chunk sampling once the classes were in. A chunk's sampling is

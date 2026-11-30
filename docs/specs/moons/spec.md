@@ -76,7 +76,8 @@ Controls: N (keyboard) or the right shoulder (gamepad) held: travel. `SliceReado
   landing and dig hashes are committed (`tests/slice_tests.cpp`).
 - **moons.AC4** — The same at s = 1.
 - **moons.AC5** — `slice_moon.luau` starts landed on home's largest moon, in daylight with home above the horizon;
-  home's committed slice hashes (`slice.AC5`, `slice.AC6`) are unchanged (`tests/slice_tests.cpp`).
+  the scatter's loading check settles there (a body with nothing tall waits for no far canopy); home's committed
+  slice hashes (`slice.AC5`, `slice.AC6`) are unchanged (`tests/slice_tests.cpp`).
 
 ## Out of scope
 

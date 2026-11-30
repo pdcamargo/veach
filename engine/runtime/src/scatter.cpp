@@ -1121,7 +1121,14 @@ ScatterModule::ScatterModule(World& world) {
                         }
                     }
                 }
-                b.far_left = static_cast<std::uint32_t>(missing.size() + b.far_jobs.size());
+                // Nothing tall to draw far away (an airless moon, a bare desert): no region is ever built, none waits.
+                bool tall = false;
+                for (const nature::ScatterLayer& layer : b.layers) {
+                    tall = tall || (!layer.cover && std::ranges::any_of(layer.items, [](const auto& item) {
+                               return item.size_m[1] >= 5.0;
+                           }));
+                }
+                b.far_left = tall ? static_cast<std::uint32_t>(missing.size() + b.far_jobs.size()) : 0u;
                 for (auto r = b.far.begin(); r != b.far.end();) {
                     if (wanted_regions.contains(r->first)) {
                         ++r;

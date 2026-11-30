@@ -8,8 +8,10 @@
 
 #include <veach/platform/platform.hpp>
 #include <veach/render/text.hpp>
+#include <veach/runtime/loading.hpp>
 #include <veach/runtime/replay.hpp>
 #include <veach/runtime/scatter.hpp>
+#include <veach/runtime/terrain.hpp>
 #include <veach/space/flight.hpp>
 #include <veach/space/sun.hpp>
 #include <veach/space/universe.hpp>
@@ -332,6 +334,26 @@ TEST_CASE("[moons.AC5] the moon bookmark starts landed on the largest moon, in d
     const veach::math::dvec3 home_dir =
         u.orientation(moon->index, u.tick()).to_body(to_home / std::sqrt(veach::math::dot(to_home, to_home)));
     CHECK(veach::math::dot(up, home_dir) > std::sin(15.0 * 3.141592653589793 / 180.0));
+    // The scatter's loading check settles on the moon: its biomes scatter nothing tall, so no far canopy is waited for
+    // (a window's loading screen held until its timeout before). The camera views as on a GPU (the null RHI adds no
+    // TerrainViewer), and the headless scatter waits for its jobs each frame.
+    std::vector<veach::Entity> cameras;
+    run.engine->world().each([&](veach::Entity e, const veach::Camera&) { cameras.push_back(e); });
+    REQUIRE(cameras.size() == 1);
+    cameras.front().add<veach::TerrainViewer>();
+    const veach::LoadingChecks& checks = run.engine->services().get<veach::LoadingChecks>();
+    const auto scatter = std::ranges::find_if(checks.entries(), [](const auto& c) { return c.name == "scatter"; });
+    REQUIRE(scatter != checks.entries().end());
+    veach::LoadingProgress p;
+    for (int i = 0; i < 600; ++i) {
+        REQUIRE(run.engine->frame());
+        p = scatter->check(run.engine->world());
+        if (p.ready) {
+            break;
+        }
+    }
+    INFO("scatter: " << p.detail);
+    CHECK(p.ready);
     run.engine->shutdown();
     CHECK_MESSAGE(run.logs.errors().empty(), run.logs.errors());
 }

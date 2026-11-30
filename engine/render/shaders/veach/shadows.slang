@@ -92,14 +92,27 @@ float cascade_shadow(ShadowFrame f, ShadowCascade c, float3 p, float3 n, float3 
             return 0.0;
         }
     }
-    // Blockers: texels nearer the light than the receiver (reverse-Z: greater), on a 4x4 grid.
+    // Blockers: texels nearer the light than the receiver (reverse-Z: greater): the 2 x 2 texels under the receiver
+    // and the disk over the search radius. The 4 x 4 grid this was had no tap within two texels of the receiver: a
+    // blade, a frond or a twig narrower than its spacing cast no shadow at all where it lay between taps, and blinked
+    // on and off as the wind moved it across them (VCH-223).
     float blocker_sum = 0.0;
     float blockers = 0.0;
     const float2 center = uv * size - 0.5;
+    const int2 last = int2(int(size) - 1, int(size) - 1);
+    const int2 base = int2(floor(center));
+    [unroll]
+    for (uint i = 0; i < 4; ++i) {
+        const int2 t = clamp(base + int2(int(i & 1u), int(i >> 1)), int2(0, 0), last);
+        const float z = f.map.Load(int4(t, int(layer), 0));
+        if (z > depth) {
+            blocker_sum += z;
+            blockers += 1.0;
+        }
+    }
     [unroll]
     for (uint i = 0; i < 16; ++i) {
-        const float2 offset = (float2(float(i % 4), float(i / 4)) - 1.5) * (search / 1.5);
-        const int2 t = clamp(int2(floor(center + offset + 0.5)), int2(0, 0), int2(int(size) - 1, int(size) - 1));
+        const int2 t = clamp(int2(floor(center + shadow_disk[i] * search + 0.5)), int2(0, 0), last);
         const float z = f.map.Load(int4(t, int(layer), 0));
         if (z > depth) {
             blocker_sum += z;

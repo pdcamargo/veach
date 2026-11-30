@@ -69,7 +69,7 @@ veach_add_shader(veach_render shaders/ambient_occlusion.slang
     ENTRIES ao_view_depth:compute ao_depth_mip:compute ao_trace:compute ao_denoise:compute ao_upsample:compute)
 # Large-scale sky occlusion: the height map's pyramid and the trace (sky_occlusion.cpp).
 veach_add_shader(veach_render shaders/sky_occlusion.slang
-    ENTRIES sky_heights:compute sky_heights_mip:compute sky_trace:compute sky_blur:compute
+    ENTRIES sky_heights:compute sky_heights_mip:compute sky_trace:compute sky_blur:compute sky_resolve:compute
     INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/shaders/default_materials")
 veach_add_shader(veach_render shaders/classify.slang ENTRIES classify:compute classify_args:compute
     INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/shaders/default_materials")

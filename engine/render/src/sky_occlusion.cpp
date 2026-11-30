@@ -37,6 +37,7 @@ struct alignas(16) SkyParams {
     rhi::DescriptorHandle distances;
     rhi::DescriptorHandle raw;
     rhi::DescriptorHandle near;
+    rhi::DescriptorHandle motion;
     std::array<std::uint32_t, 2> size{};
     std::array<std::uint32_t, 2> extent{};
 };
@@ -47,7 +48,8 @@ static_assert(rhi::parameters_match<SkyParams>(
      VEACH_PARAM(SkyParams, visibility), VEACH_PARAM(SkyParams, top), VEACH_PARAM(SkyParams, lowest),
      VEACH_PARAM(SkyParams, downward), VEACH_PARAM(SkyParams, heights), VEACH_PARAM(SkyParams, heights_out),
      VEACH_PARAM(SkyParams, ratios), VEACH_PARAM(SkyParams, distances), VEACH_PARAM(SkyParams, raw),
-     VEACH_PARAM(SkyParams, near), VEACH_PARAM(SkyParams, size), VEACH_PARAM(SkyParams, extent)}));
+     VEACH_PARAM(SkyParams, near), VEACH_PARAM(SkyParams, motion), VEACH_PARAM(SkyParams, size),
+     VEACH_PARAM(SkyParams, extent)}));
 
 /// Full-resolution pixels per side of the cells the occlusion is traced in (veach/sky_occlusion.slang's sky_cell).
 constexpr std::uint32_t sky_cell = 8;
@@ -133,6 +135,7 @@ struct SkyOcclusionRenderer::Impl {
     rhi::PipelineHandle heights_mip;
     rhi::PipelineHandle trace;
     rhi::PipelineHandle blur;
+    rhi::PipelineHandle resolve;
 
     struct Buffer {
         rhi::BufferHandle handle;
@@ -166,6 +169,13 @@ struct SkyOcclusionRenderer::Impl {
     Texture ratios;
     Texture distances;
     std::array<std::uint32_t, 2> extent{};
+    /// The per-pixel resolve's results, ping-ponged: this frame's is written while last frame's is read.
+    std::array<Texture, 2> resolved;
+    std::array<Texture, 2> resolved_distances;
+    std::array<std::uint32_t, 2> resolved_size{};
+    std::uint32_t resolved_current = 0;
+    bool resolved_history = false;     ///< resolved[1 - current] holds last frame's
+    math::dvec3 last_camera{0.0};      ///< absolute
 
     Impl() = default;
     ~Impl() {
@@ -182,13 +192,14 @@ struct SkyOcclusionRenderer::Impl {
                 device->destroy(b);
             }
         }
-        for (Texture* t : {&heights_map, &ratios, &distances}) {
+        for (Texture* t : {&heights_map, &ratios, &distances, &resolved[0], &resolved[1], &resolved_distances[0],
+                           &resolved_distances[1]}) {
             if (t->handle.is_valid()) {
                 device->destroy(t->handle);
             }
         }
         for (rhi::PipelineHandle* p :
-             {&cull_reset, &cull_instances, &cull_meshlets, &cull_args, &heights, &heights_mip, &trace, &blur}) {
+             {&cull_reset, &cull_instances, &cull_meshlets, &cull_args, &heights, &heights_mip, &trace, &blur, &resolve}) {
             if (p->is_valid()) {
                 device->destroy(*p);
             }
@@ -254,6 +265,35 @@ struct SkyOcclusionRenderer::Impl {
         }
         t.handle = *texture;
         t.written = false;
+        return {};
+    }
+
+    Result<> ensure_resolved(std::uint32_t width, std::uint32_t height) {
+        if (resolved_size[0] == width && resolved_size[1] == height && resolved[0].handle.is_valid()) {
+            return {};
+        }
+        constexpr rhi::TextureUsage rw = rhi::TextureUsage::storage | rhi::TextureUsage::sampled;
+        resolved_size = {};
+        resolved_history = false;
+        for (std::size_t i = 0; i < 2; ++i) {
+            if (auto made = make(resolved.at(i), {.width = width,
+                                                  .height = height,
+                                                  .format = rhi::Format::rgba16_float,
+                                                  .usage = rw,
+                                                  .debug_name = "sky occlusion resolved"});
+                !made) {
+                return made;
+            }
+            if (auto made = make(resolved_distances.at(i), {.width = width,
+                                                            .height = height,
+                                                            .format = rhi::Format::r16_float,
+                                                            .usage = rw,
+                                                            .debug_name = "sky occlusion resolved distances"});
+                !made) {
+                return made;
+            }
+        }
+        resolved_size = {width, height};
         return {};
     }
 
@@ -338,7 +378,8 @@ Result<> SkyOcclusionRenderer::prepare(rhi::Device& device, const SceneShaders& 
         }
     }
     for (const auto& [entry, out] : {std::pair{"sky_heights", &s.heights}, std::pair{"sky_heights_mip", &s.heights_mip},
-                                     std::pair{"sky_trace", &s.trace}, std::pair{"sky_blur", &s.blur}}) {
+                                     std::pair{"sky_trace", &s.trace}, std::pair{"sky_blur", &s.blur},
+                                     std::pair{"sky_resolve", &s.resolve}}) {
         auto pipeline = device.create_compute_pipeline(
             {&veach_render_shaders::sky_occlusion(), entry, {8, 8, 1}, std::string(entry)});
         if (!pipeline) {
@@ -370,6 +411,7 @@ Result<> SkyOcclusionRenderer::prepare(rhi::Device& device, const SceneShaders& 
 SkyOcclusionRenderer::Output SkyOcclusionRenderer::record(RenderGraph& graph, const FrameContext& frame,
                                                           const RenderView& view, const RealtimeScene& scene,
                                                           GraphResource depth, GraphResource visibility,
+                                                          GraphResource motion,
                                                           const math::mat4& inverse_view_projection,
                                                           const ShadowRenderer::Output& shadows, std::uint32_t width,
                                                           std::uint32_t height) {
@@ -408,7 +450,7 @@ SkyOcclusionRenderer::Output SkyOcclusionRenderer::record(RenderGraph& graph, co
           s.ensure(s.dispatch_args, 4 * dispatch_record, rw | rhi::BufferUsage::indirect, u32, "sky map dispatch args"),
           s.ensure(s.tasks, std::uint64_t{scene.task_count} * u64, rw, u64, "sky map cull tasks"),
           s.ensure(s.visible, std::uint64_t{meshlets} * u64, rw, u64, "sky map draw lists"),
-          s.ensure_textures(cells[0], cells[1])}) {
+          s.ensure_textures(cells[0], cells[1]), s.ensure_resolved(width, height)}) {
         if (!ready) {
             log::error("render", ready.error());
             write_frame();
@@ -447,6 +489,14 @@ SkyOcclusionRenderer::Output SkyOcclusionRenderer::record(RenderGraph& graph, co
     f.extent = cells;
     f.heights = s.device->descriptor(s.heights_map.handle);
     f.reach.w = 1.0f;
+    // The per-pixel resolve: this frame's target, last frame's history, and how far the camera moved since.
+    const std::uint32_t current = s.resolved_current;
+    const std::uint32_t previous = 1u - current;
+    const math::dvec3 camera_absolute = origin + math::dvec3(view.position);
+    const float moved = s.resolved_history ? static_cast<float>(math::length(camera_absolute - s.last_camera)) : -1.0f;
+    s.last_camera = camera_absolute;
+    f.resolved = s.device->descriptor(s.resolved.at(current).handle);
+    f.resolved_valid = 1;
     write_frame();
 
     const GraphResource heights = s.import(graph, s.heights_map, "sky map heights");
@@ -681,8 +731,42 @@ SkyOcclusionRenderer::Output SkyOcclusionRenderer::record(RenderGraph& graph, co
             ctx.cmd.set_parameters(p);
             ctx.cmd.dispatch((cells[0] + 7) / 8, (cells[1] + 7) / 8);
         });
+    const GraphResource resolved = s.import(graph, s.resolved.at(current), "sky occlusion resolved");
+    const GraphResource resolved_distances =
+        s.import(graph, s.resolved_distances.at(current), "sky occlusion resolved distances");
+    const GraphResource history = s.import(graph, s.resolved.at(previous), "sky occlusion history");
+    const GraphResource history_distances =
+        s.import(graph, s.resolved_distances.at(previous), "sky occlusion history distances");
+    graph.add_compute_pass(
+        "sky occlusion: resolve",
+        [&](PassBuilder& pb) {
+            pb.read(depth);
+            pb.read(motion);
+            pb.read(ratios);
+            pb.read(distances);
+            pb.read(history);
+            pb.read(history_distances);
+            pb.write(resolved);
+            pb.write(resolved_distances);
+        },
+        [=, pipeline = s.resolve](PassContext& ctx) {
+            SkyParams p = base;
+            p.camera.w = moved;
+            p.frame = ctx.device.descriptor(frame_buffer);
+            p.top = ctx.device.descriptor(ctx.texture(depth));
+            p.motion = ctx.device.descriptor(ctx.texture(motion));
+            p.raw = ctx.device.descriptor(ctx.texture(history));
+            p.near = ctx.device.descriptor(ctx.texture(history_distances));
+            p.ratios = ctx.device.descriptor(ctx.texture(resolved), rhi::View::storage);
+            p.distances = ctx.device.descriptor(ctx.texture(resolved_distances), rhi::View::storage);
+            ctx.cmd.set_pipeline(pipeline);
+            ctx.cmd.set_parameters(p);
+            ctx.cmd.dispatch((width + 7) / 8, (height + 7) / 8);
+        });
+    s.resolved_current = previous;
+    s.resolved_history = true;
     out.active = true;
-    out.textures = {ratios, distances, heights};
+    out.textures = {ratios, distances, heights, resolved};
     return out;
 }
 

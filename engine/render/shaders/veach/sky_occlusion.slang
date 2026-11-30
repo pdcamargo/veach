@@ -43,10 +43,11 @@ struct SkyOcclusionFrame {
     /// The height map's heights above its center along `up` (sky_heights: x the highest surface), for what rain and
     /// snow reach (sky_open_above); valid with reach.w = 1.
     DescriptorHandle<Texture2D<float4>> heights;
-    uint pad0;
-    uint pad1;
+    /// With resolved_valid: the occlusion per full-resolution pixel, accumulated over frames (sky_resolve): rgb the
+    /// diffuse share, a the specular share, as sky_occlusion_at gives them.
+    DescriptorHandle<Texture2D<float4>> resolved;
+    uint resolved_valid;
     uint pad2;
-    uint pad3;
 };
 
 /// Azimuth k's direction in the map's frame: cos and sin of k * 45 degrees.
@@ -107,6 +108,24 @@ SkyOcclusionSample sky_occlusion_at(SkyOcclusionFrame f, float2 pixel, float dis
         }
     }
     const float4 ratio = weight > 1e-4 ? sum / weight : nearest;
+    o.diffuse = ratio.rgb;
+    o.specular = ratio.a;
+    return o;
+}
+
+/// The occlusion at full-resolution pixel `pixel` whose surface is `distance` meters away: the temporally resolved one
+/// (sky_resolve) when there is one, else sky_occlusion_at.
+SkyOcclusionSample sky_occlusion_pixel(SkyOcclusionFrame f, float2 pixel, float distance) {
+    if (f.resolved_valid == 0u) {
+        return sky_occlusion_at(f, pixel, distance);
+    }
+    SkyOcclusionSample o = sky_occlusion_open();
+    o.fade = 1.0 - smoothstep(f.reach.x, f.reach.y, distance);
+    if (o.fade <= 0.0) {
+        o.fade = 0.0;
+        return o;
+    }
+    const float4 ratio = f.resolved.Load(int3(int2(pixel), 0));
     o.diffuse = ratio.rgb;
     o.specular = ratio.a;
     return o;

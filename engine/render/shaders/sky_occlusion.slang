@@ -47,7 +47,8 @@ struct SkyParams {
     DescriptorHandle<RWTexture2D<float4>> ratios;
     DescriptorHandle<RWTexture2D<float>> distances;  ///< sky_trace: SkyOcclusionFrame::distances
     DescriptorHandle<Texture2D<float4>> raw;         ///< sky_blur: the trace's ratios
-    DescriptorHandle<Texture2D<float>> near;         ///< sky_blur: the trace's distances
+    DescriptorHandle<Texture2D<float>> near;         ///< sky_blur: the trace's distances; sky_resolve: last frame's
+    DescriptorHandle<Texture2D<float2>> motion;      ///< sky_resolve: previous minus current position, UV
     uint2 size;    ///< the full-resolution view
     uint2 extent;  ///< this pass's target
 };
@@ -507,4 +508,64 @@ void sky_blur(uint3 id: SV_DispatchThreadID) {
         }
     }
     params.ratios[id.xy] = weight > 1e-6 ? sum / weight : params.raw.Load(int3(c, 0));
+}
+
+/// The history's share a frame (sky_resolve): about ten frames' average.
+static const float sky_resolve_weight = 0.1;
+
+/// Per full-resolution pixel: the occlusion at its distance (sky_occlusion_at), blended with what the same surface had
+/// last frame, reprojected by the motion vectors. A cell's trace starts from whatever its one pixel shows this frame
+/// (a leaf, or the ground between the leaves, as the jitter and the wind move it): read alone, the ambient light of
+/// foliage blinked in blobs of a cell's size, which temporal AA's 3 x 3 clip cannot hold (VCH-223). History texels
+/// whose distance from last frame's camera differs from this one's by more than the camera moved and 5 % are another
+/// surface and left out. `raw` and `near` are last frame's result and distances, `camera.w` how far the camera moved
+/// (m), negative without a history.
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void sky_resolve(uint3 id: SV_DispatchThreadID) {
+    if (any(id.xy >= params.size)) {
+        return;
+    }
+    const int2 pixel = int2(id.xy);
+    const float depth = sky_depth(pixel);
+    if (depth <= 0.0) {
+        params.ratios[id.xy] = float4(1.0, 1.0, 1.0, 1.0);
+        params.distances[id.xy] = 65504.0;
+        return;
+    }
+    const float3 p = sky_position(pixel, depth);
+    const float distance = length(p - params.camera.xyz);
+    const SkyOcclusionFrame f = params.frame[0];
+    const SkyOcclusionSample now = sky_occlusion_at(f, float2(pixel) + 0.5, distance);
+    float4 current = float4(now.diffuse, now.specular);
+    float4 result = current;
+    if (params.camera.w >= 0.0) {
+        uint w;
+        uint h;
+        params.raw.GetDimensions(w, h);
+        const float2 uv = (float2(pixel) + 0.5) / float2(params.size) + params.motion.Load(int3(pixel, 0));
+        const float2 g = uv * float2(float(w), float(h)) - 0.5;
+        const int2 base = int2(floor(g));
+        const float2 t = g - float2(base);
+        const float tolerance = 0.05 * distance + params.camera.w;
+        float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+        float weight = 0.0;
+        [unroll]
+        for (uint i = 0; i < 4; ++i) {
+            const int2 at = base + int2(int(i & 1u), int(i >> 1));
+            if (any(at < int2(0, 0)) || any(at >= int2(int(w), int(h)))) {
+                continue;
+            }
+            const float last = params.near.Load(int3(at, 0));
+            const float bilinear = ((i & 1u) != 0 ? t.x : 1.0 - t.x) * ((i >> 1) != 0 ? t.y : 1.0 - t.y);
+            const float b = bilinear * saturate(2.0 - abs(last - distance) / tolerance);
+            sum += b * params.raw.Load(int3(at, 0));
+            weight += b;
+        }
+        if (weight > 0.05) {
+            result = lerp(sum / weight, current, sky_resolve_weight);
+        }
+    }
+    params.ratios[id.xy] = result;
+    params.distances[id.xy] = min(distance, 65504.0);
 }

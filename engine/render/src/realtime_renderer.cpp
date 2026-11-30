@@ -1165,7 +1165,7 @@ void RealtimeRenderer::record(RenderGraph& graph, const FrameContext& frame, con
 
     // ---- the large-scale sky occlusion: a height map from above, traced at quarter resolution.
     const SkyOcclusionRenderer::Output sky_occlusion = s.sky_occlusion.record(
-        graph, frame, view, scene, depth, visibility, inverse_jittered, shadow_maps, width, height);
+        graph, frame, view, scene, depth, visibility, motion, inverse_jittered, shadow_maps, width, height);
 
     // ---- contact shadows (VCH-178): a short march toward the main sun through the final depth.
     std::optional<GraphResource> contact;

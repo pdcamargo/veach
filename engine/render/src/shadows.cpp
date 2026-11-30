@@ -696,6 +696,14 @@ ShadowRenderer::Output ShadowRenderer::record(RenderGraph& graph, const FrameCon
                 const float reach = 1.415f * cache.fit.radius + sphere.w;  // the square map's corners
                 quiet = math::length(d - along * toward) > reach || along < -reach;
             }
+            static const bool log_cache = env_is_one("VEACH_SHADOW_LOG");
+            if (log_cache && cacheable && cache.valid && !quiet) {
+                // Why a far cascade could not stay quiet (it may still be young).
+                log::info("render",
+                          "shadow {}: not quiet: view {} turned {} batches {} all {} changed {} moved {:.2f} m", layer,
+                          same_view, turned, scene.batches_same, scene.changed_all, scene.changed.size(),
+                          math::length(view.position - cache.camera));
+            }
             if (cacheable && (stable || young || quiet) && cache.valid) {
                 // The slice's own sphere, and as far as its lookups reach, inside the cached map.
                 const CascadeFit need =

@@ -572,7 +572,8 @@ Result<> OceanSurface::prepare(rhi::Device& device) {
         return std::unexpected(index_buffer.error());
     }
     s.indices = *index_buffer;
-    VEACH_ASSERT(index_data.size() == std::size_t{rings - 1} * segments * 6);  // what ocean_gate draws
+    VEACH_ASSERT(index_data.size() == std::size_t{rings - 1} * segments * 6,
+                 "ocean_gate draws (rings - 1) x segments quads");
     const std::array<std::uint32_t, gate_uints> zeros{};
     auto gate_buffer = device.create_buffer({.size = sizeof(zeros),
                                              .usage = rhi::BufferUsage::indirect | rhi::BufferUsage::storage,

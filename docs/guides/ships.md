@@ -108,6 +108,12 @@ Every generator takes the shape language (`exponent`, `chamfer`, `top_scale`, `g
 Parts are generated in their own space: +Z out of the socket, +Y the socket's up. Hulls are the ship's space (+Y up,
 -Z forward).
 
+## In the slice
+
+`Slice { craft = "ship", ship_type, ship_style, ship_seed }` flies a generated ship instead of the box
+(`apps/slice/scripts/slice_ship.luau`): drawn by its parts, its collider the box around them for now, its mass and
+`FlightAssist` authority from its parts. `craft = "box"` (the default) is the first slice's craft.
+
 ## MCP
 
 `parts_list` (generators, parameters, types, styles), `ship_generate {type, style, seed}` (a record and its check, the

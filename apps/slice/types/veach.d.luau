@@ -108,6 +108,38 @@ export type AmbientOcclusion = {
 export type AntiAliasing = {
 	temporal: boolean,
 }
+export type Assembly = {
+	root: string,
+	parts: string,
+	paint: string,
+	lod: number,
+	colliders: boolean,
+}
+export type AssemblyInfo = {
+	keys: string,
+	parts: number,
+	generated: number,
+	cache_hits: number,
+	triangles: number,
+	size: vector,
+	mass_kg: number,
+	build_ms: number,
+	valid: boolean,
+	errors: string,
+	warnings: string,
+}
+export type AssemblyPart = {
+	slot: string,
+	generator: string,
+	key: string,
+	mirrored: boolean,
+}
+export type AssemblySocket = {
+	slot: string,
+	kind: string,
+	size: number,
+	filled: boolean,
+}
 export type Aurora = {
 	enabled: boolean,
 	intensity: number,
@@ -466,6 +498,45 @@ export type ScreenText = {
 export type SealedInterior = {
 	sealed: boolean,
 }
+export type Ship = {
+	type: string,
+	style: string,
+	style_seed: string,
+	paint: string,
+	hull: string,
+	slots: string,
+	derive_flight: boolean,
+}
+export type ShipGenerate = {
+	type: string,
+	style: string,
+	seed: string,
+}
+export type ShipInfo = {
+	record_hash: string,
+	valid: boolean,
+	errors: string,
+	warnings: string,
+	parts: number,
+	generated: number,
+	cache_hits: number,
+	tiers: string,
+	record: string,
+}
+export type ShipStats = {
+	mass_kg: number,
+	thrust_n: number,
+	acceleration: number,
+	lift_area_m2: number,
+	hover_margin: number,
+	length_m: number,
+	max_acceleration: number,
+	boost_acceleration: number,
+	orbit_thrust: number,
+	yaw_rate: number,
+	drag_area: number,
+	effects: string,
+}
 export type SkyMode = "physical" | "constant" | "none"
 export type Sky = {
 	mode: SkyMode,
@@ -500,6 +571,10 @@ export type Slice = {
 	camera_pitch: number,
 	camera_yaw: number,
 	camera_turn: number,
+	craft: string,
+	ship_type: string,
+	ship_style: string,
+	ship_seed: string,
 }
 export type SliceReadout = {
 	tick: number,
@@ -722,6 +797,10 @@ export type Veach = {
 	read components: {
 		read AmbientOcclusion: Component<AmbientOcclusion>,
 		read AntiAliasing: Component<AntiAliasing>,
+		read Assembly: Component<Assembly>,
+		read AssemblyInfo: Component<AssemblyInfo>,
+		read AssemblyPart: Component<AssemblyPart>,
+		read AssemblySocket: Component<AssemblySocket>,
 		read Aurora: Component<Aurora>,
 		read Bloom: Component<Bloom>,
 		read Boardable: Component<Boardable>,
@@ -764,6 +843,10 @@ export type Veach = {
 		read ScreenFill: Component<ScreenFill>,
 		read ScreenText: Component<ScreenText>,
 		read SealedInterior: Component<SealedInterior>,
+		read Ship: Component<Ship>,
+		read ShipGenerate: Component<ShipGenerate>,
+		read ShipInfo: Component<ShipInfo>,
+		read ShipStats: Component<ShipStats>,
 		read Sky: Component<Sky>,
 		read SkyVisibility: Component<SkyVisibility>,
 		read Slice: Component<Slice>,

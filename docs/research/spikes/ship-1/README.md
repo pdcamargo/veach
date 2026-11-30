@@ -110,10 +110,40 @@ Industrial hulls cost more: boxy profiles turn their chamfers into extra crease 
 panels, hoops, pods) are sections of their own. The mesher's cost is `dmath::pow` per profile point per LOD; both are
 far inside a loading screen, and a ship is generated once per key.
 
+## SP-ship-2: the first step
+
+VCH-207's first step, built on this spike:
+
+- **`FlightAssist` from the parts** (`flight_strength`, ships.AC10): the boost is the main engines' thrust over the
+  mass; the assist's authority and the orbit drive are the rules' shares of it (a quarter, a sixteenth, as the box's
+  40 and 10 are of its 160 m/s²); the yaw rate grows with the assist over the length (0.45 √(a / L), 0.2 to 1.2
+  rad/s); the drag area is 0.8 times the hull's frontal area. `ShipModule` writes them into the entity's
+  `FlightAssist` when `Ship.derive_flight` is on; the feel fields stay. Calibrated so the types differ the way the
+  research asks (thrust per m² of nozzle 1 MN at tier factor 1; fighter engines larger, hauler engines smaller, the
+  brick hull denser with its cargo structure):
+
+  | Seed 1 | Mass | Boost m/s² | Assist | Yaw rad/s | Drag m² |
+  |---|---|---|---|---|---|
+  | shuttle, industrial / sleek | 23.1 t / 20.2 t | 43 / 58 | 11 / 14 | 0.43 / 0.47 | 9.3 / 8.5 |
+  | fighter | 11.2 t / 7.4 t | 70 / 120 | 17 / 30 | 0.51 / 0.67 | 3.5 / 2.8 |
+  | hauler | 155 t / 141 t | 24 / 29 | 6 / 7 | 0.22 / 0.23 | 27 / 25 |
+  | explorer | 16.0 t / 10.8 t | 60 / 96 | 15 / 24 | 0.41 / 0.52 | 4.1 / 3.3 |
+
+  The box craft had 160 m/s² with the boost; every generated ship is slower, a hauler about a sixth of it.
+- **A generated ship in the slice**: `Slice { craft = "ship", ship_type, ship_style, ship_seed }`
+  (`apps/slice/scripts/slice_ship.luau`) flies a ship from `space:ship@1`: drawn by its parts, its collider the box
+  around them (gear included, so it stands on its gear's feet; convex compounds are the rest of VCH-207), its mass
+  and authority from its parts. `craft = "box"` is the default and what the tests fly, so the slice's committed
+  hashes and goldens are unchanged; switching the default waits for the ship to fly slice.AC8's route in a test
+  (VCH-207), when the hashes are regenerated on purpose.
+
+![The industrial shuttle, seed 1, landed at the first slice's site](slice_shuttle.jpg)
+
 ## Left
 
-- VCH-207 (SP-ship-2): stats per axis, `FlightAssist` from them, convex hulls and compounds in physics, the slice's
-  craft replaced.
+- VCH-207 (SP-ship-2), the rest: thrust per axis and angular rates from thruster torque, convex hulls and compounds in
+  physics with gear contacts, the ship flying slice.AC8's route within 1 % of thrust over mass, an engine swap while
+  landed replayed, then the slice's default craft switched to a ship.
 - The look: more hull families per type, intakes and radiators as parts, glass that reads as glass, a wider
   industrial palette (backlog VCH-212).
 - Greebles as instances and a per-vertex wear channel (ADR 0138; backlog VCH-213).

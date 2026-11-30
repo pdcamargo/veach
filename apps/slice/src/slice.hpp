@@ -47,6 +47,13 @@ struct Slice {
     double camera_pitch = 0.0;  ///< degrees: the camera starts looking this far up (the aurora, the night sky)
     double camera_yaw = 0.0;    ///< degrees: the camera starts turned this far right around the craft
     double camera_turn = 0.0;   ///< degrees a second the camera keeps turning right (measurements in slow motion)
+    /// "box": the 20 t box of the first slice (the tests' craft); "ship": a ship space:ship@1 generates from
+    /// ship_type, ship_style and ship_seed (VCH-207): its collider is the box around its parts, its mass and its
+    /// FlightAssist's authority come from its parts (docs/guides/ships.md).
+    std::string craft = "box";
+    std::string ship_type = "space:shuttle";
+    std::string ship_style = "space:style.industrial@1";
+    std::string ship_seed = "1";
 };
 
 /// The logged readout, published every fixed step on the "slice" entity (Scriptable): what the player would see on

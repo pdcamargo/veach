@@ -149,5 +149,5 @@ An ADR records one decision: the context, what we chose, what it costs, and what
 | 0136 | [Ships with interiors are frames with their own physics scene; interiors are a build grid stored whole once edited](0136-capital-ships-are-frames-with-their-own-scene-and-a-build-grid.md) | Accepted |
 | 0138 | [Ship parts after SP-ship-1: size class in the part, envelopes checked not clamped, parts.* errors, paint per material](0138-ship-parts-sp-ship-1-amendments.md) | Accepted |
 | 0139 | [Render interpolation between fixed steps, and frames paced by the display](0139-render-interpolation-and-display-paced-frames.md) | Accepted |
-| 0140 | [Scatter items stand on the distance field, sink by their slope and follow the drawn ground; rocks collide as their mesh](0140-scatter-footing-and-rock-colliders.md) | Accepted |
-| 0141 | [Canyon walls break into joint blocks in the canonical field; talus blocks are scattered](0141-canyon-walls-break-into-joint-blocks.md) | Accepted |
+| 0141 | [Scatter items stand on the distance field, sink by their slope and follow the drawn ground; rocks collide as their mesh](0141-scatter-footing-and-rock-colliders.md) | Accepted |
+| 0142 | [Canyon walls break into joint blocks in the canonical field; talus blocks are scattered](0142-canyon-walls-break-into-joint-blocks.md) | Accepted |

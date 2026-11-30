@@ -91,7 +91,7 @@ struct ScatterItem {
     std::uint32_t variants = 3;              ///< seeds of the model a planet shares (a forest is a handful of meshes)
     double align = 0.0;                      ///< 0 upright, 1 along the ground's normal
     double sink_m = 0.0;                     ///< how far below the ground the model's origin goes
-    /// Footing (ADR 0140): the radius of what touches the ground as a share of the size (0: placed as before), a share
+    /// Footing (ADR 0141): the radius of what touches the ground as a share of the size (0: placed as before), a share
     /// of the size buried, and the steepest ground it stands on (degrees; 0: any).
     double footprint = 0.0;
     double bury = 0.0;

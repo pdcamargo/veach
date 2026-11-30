@@ -74,7 +74,7 @@ enum class Op : std::uint32_t {
     // Generated data (VCH-175):
     map = 20,  ///< veach:map@1      payload: map index, channel, R (double)   a FieldMap channel at p's direction
                ///<                  (field_map.hpp): FieldProgram::maps[index]; R the realized radius (bounds)
-    // Rock (VCH-185, ADR 0141):
+    // Rock (VCH-185, ADR 0142):
     blocks = 21,  ///< veach:blocks@1  payload: face frequency, seed (2 words), lattice frequency (double), joint
                   ///<                 a value in [-1, 1] per Voronoi cell of a jittered cubic lattice (a joint block),
                   ///<                 crossing to its neighbors' over `joint` cells at the walls (see field_eval.cpp)

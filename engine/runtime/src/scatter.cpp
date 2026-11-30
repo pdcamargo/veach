@@ -1227,7 +1227,7 @@ ScatterModule::ScatterModule(World& world) {
                         ib.wind_phase_s = phase;
                         ib.blend_m = spec.blend_m;
                         ib.snap = cover;     // cover sits on the ground as drawn
-                        ib.ground = !cover;  // trees and rocks follow it (ADR 0140)
+                        ib.ground = !cover;  // trees and rocks follow it (ADR 0141)
                         ib.shadow_lod_m = settings.shadow_lod_m;
                         out.batches.push_back(std::move(ib));
                         ++drawn;

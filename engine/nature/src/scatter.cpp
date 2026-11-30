@@ -316,7 +316,7 @@ std::vector<ScatterInstance> place(const ScatterGrid& grid, const ScatterCell& c
         survivors.push_back({i, item, points[i].radius_m, true});
     }
 
-    // 4. Footing (ADR 0140): the ground under each item with a footprint, found on the distance field by secant steps
+    // 4. Footing (ADR 0141): the ground under each item with a footprint, found on the distance field by secant steps
     // from the radii's (a field with 3D detail leaves those off by up to meters), then rock under it. Batched per
     // step: every footed survivor's point at once.
     std::vector<std::size_t> footed;

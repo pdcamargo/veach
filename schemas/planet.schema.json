@@ -92,7 +92,7 @@
                   },
                   "cliffs": {
                     "additionalProperties": false,
-                    "description": "Rock detail on the region's steep walls (ADR 0141): joint blocks that cut the beds at their own heights and thin beds that break a wall into ledges. slope: the eroded ground's rise over run where it fades in; cell_m: a block's width; depth_m: how far its beds move; joint: the share of a block over which it meets its neighbor; beds_m, cliff, bench: the thin beds (as strata's).",
+                    "description": "Rock detail on the region's steep walls (ADR 0142): joint blocks that cut the beds at their own heights and thin beds that break a wall into ledges. slope: the eroded ground's rise over run where it fades in; cell_m: a block's width; depth_m: how far its beds move; joint: the share of a block over which it meets its neighbor; beds_m, cliff, bench: the thin beds (as strata's).",
                     "properties": {
                       "beds_m": {
                         "type": "number"

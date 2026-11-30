@@ -1,6 +1,6 @@
 # Canyon walls as jointed rock (VCH-185)
 
-[ADR 0141](../../../adr/0141-canyon-walls-break-into-joint-blocks.md); the owner's references:
+[ADR 0142](../../../adr/0142-canyon-walls-break-into-joint-blocks.md); the owner's references:
 [references/canyons](../../references/canyons/). Follows the [terrain-look round](../terrain-look/README.md), whose
 walls had their colored beds but read as smooth plastic.
 

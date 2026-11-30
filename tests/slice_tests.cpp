@@ -44,9 +44,9 @@ struct Expected {
 // mask read the eroded heights), VCH-185 (the canyon region moved inland: the weather and the ocean mask again),
 // VCH-193 (the flight assist's landing limit near the ground changes the autopilot's descent), VCH-199 (rocks and
 // trees along the descent get colliders in the surface scene, ADR 0128; with VEACH_SLICE_SCATTER_COLLISION=0 the run
-// gives VCH-193's values, so the new controls changed no bits), VCH-215 (the scatter's footing moved and dropped
-// trees and rocks, and the rocks collide as their meshes, ADR 0140), VCH-185 (canyon walls in joint blocks and the
-// region's cliffs, ADR 0141: the weather and the ocean mask read the new ground).
+// gives VCH-193's values, so the new controls changed no bits), VCH-218 (the scatter's footing moved and dropped
+// trees and rocks, and the rocks collide as their meshes, ADR 0141), VCH-185 (canyon walls in joint blocks and the
+// region's cliffs, ADR 0142: the weather and the ocean mask read the new ground).
 constexpr Expected expected[] = {
     {0.01, "scripts/slice_s0.01.luau", 0x831b429cff288d0aULL, 0x2f9b694f49e313ecULL},
     {1.0, "scripts/slice_s1.luau", 0xcdf0c0c4a180a635ULL, 0x12fbfcf9504e6367ULL},

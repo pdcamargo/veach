@@ -440,7 +440,7 @@ Result<std::optional<dvec3>> place_of(const RegionError& err, const PlanetTerrai
 
 /// The region's map from the input ground and the eroded one: the change, faded to 0 over the border band (and 0 on
 /// the outer two rings), the fade itself (the weight of the region's input params), the sediment and the flow; with
-/// `detail.cliffs` (ADR 0141) also the eroded ground's slope (rise over run, central differences), faded the same:
+/// `detail.cliffs` (ADR 0142) also the eroded ground's slope (rise over run, central differences), faded the same:
 /// where the cliffs' rock detail goes. Regions without it keep their four channels bit for bit.
 Result<std::shared_ptr<const procgen::FieldMap>> map_of(const procgen::MapChart& chart, const ErosionRegionSpec& spec,
                                                         std::span<const float> input,

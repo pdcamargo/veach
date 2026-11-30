@@ -590,7 +590,7 @@ json scatter_item_schema() {
                 {"minimum", 0},
                 {"maximum", 1},
                 {"description",
-                 "Footing (ADR 0140): the radius of what touches the ground as a share of the size (a trunk 0.03, a "
+                 "Footing (ADR 0141): the radius of what touches the ground as a share of the size (a trunk 0.03, a "
                  "rock 0.3). Above 0 the ground is refined on the distance field, spots without rock under them are "
                  "skipped and the item goes down by its footprint's drop across the slope."}}},
               {"bury",
@@ -732,7 +732,7 @@ json planet_type_schema() {
                            {"cliffs",
                             {{"type", "object"},
                              {"description",
-                              "Rock detail on the region's steep walls (ADR 0141): joint blocks that cut the beds at "
+                              "Rock detail on the region's steep walls (ADR 0142): joint blocks that cut the beds at "
                               "their own heights and thin beds that break a wall into ledges. slope: the eroded "
                               "ground's rise over run where it fades in; cell_m: a block's width; depth_m: how far its "
                               "beds move; joint: the share of a block over which it meets its neighbor; beds_m, cliff, "

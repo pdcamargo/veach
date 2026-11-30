@@ -1,4 +1,4 @@
-# 0141: Canyon walls break into joint blocks in the canonical field; talus blocks are scattered
+# 0142: Canyon walls break into joint blocks in the canonical field; talus blocks are scattered
 
 Date: 2026-11-30
 
@@ -42,7 +42,7 @@ dimpled every plateau). What a wall needs is a shift along the ground, which lea
    `cliffs` is in the cache key), and over ground steeper than `slope` it jitters the beds' height by joint blocks and
    adds thin beds (`beds_m`) that break the walls into ledges.
 4. **Talus as scattered blocks.** The desert's `talus` set lays 1 to 7 m strata and chipped blocks (colliding, with
-   ADR 0140's footing) on slopes of 25 to 45°: the debris aprons under the walls and the benches between them.
+   ADR 0141's footing) on slopes of 25 to 45°: the debris aprons under the walls and the benches between them.
 5. **Versions.** desert 6 (canyons@4, talus), temperate 7 (the region's input is canyons@4 as a valley, and its
    cliffs); the slice planet's committed terrain, density and replay hashes changed on purpose.
 

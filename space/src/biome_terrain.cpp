@@ -86,7 +86,7 @@ constexpr std::array<FeatureKindInfo, 19> kinds{{
      "smooth river valley",
      canyon3_params, false},
     {"space:canyons@4",
-     "space:canyons@3 whose walls break into joint blocks (ADR 0141): each block of rock (meters across) stands out "
+     "space:canyons@3 whose walls break into joint blocks (ADR 0142): each block of rock (meters across) stands out "
      "from or back into the wall by its own few meters, so cliffs, ledges and benches step across the joints and a "
      "wall reads as fractured rock; plateaus and floors stay whole",
      canyon4_params, false},
@@ -443,7 +443,7 @@ double zero_slope(double octaves) {
 /// and veach:strata@1 over its absolute height turns it into sheer cliffs over talus and benches: the same horizontal
 /// beds in every wall, broken along the joints.
 ///
-/// space:canyons@4 (ADR 0141) adds joint blocks: every distance across a canyon (main, side and fork) moves by a
+/// space:canyons@4 (ADR 0142) adds joint blocks: every distance across a canyon (main, side and fork) moves by a
 /// veach:blocks@1 value per block of `blocks` meters (on the sphere: columns through every bed) times `block_shift`
 /// meters, so the wall's whole profile (its cut, beds and cliffs) stands out or back block by block, a shift along
 /// the ground: the flat plateau and floors it moves over stay flat.
@@ -513,7 +513,7 @@ Result<Lowered> lower_canyon3(Builder& g, const Ctx& ctx, const json& params, co
     // Joint blocks (canyons@4): a distance across a canyon of half width `half` (realized m) moved by the block's
     // shift, in that distance's units.
     // A valley has no blocks by default; one given a shift (an erosion region's input inherits its feature's params)
-    // has them: the region erodes jointed walls, and its eroded walls keep them as ledges and blocks (ADR 0141).
+    // has them: the region erodes jointed walls, and its eroded walls keep them as ledges and blocks (ADR 0142).
     const bool blocky = *block_shift > 0.0;
     const double W_m = W * (width->first.contains("planet_m") ? ctx.planet_m : 1.0);
     if (blocky) {
@@ -1736,9 +1736,9 @@ Result<std::shared_ptr<const PlanetTerrain>> build_terrain(const StarSystem& sys
             }
             std::string surface = g.add(id + "_surface", unfinished, delta);
             const auto cliffs = r.spec->detail.find("cliffs");
-            std::string rock_mask;  // where the cliffs' rock detail goes: steep eroded ground (ADR 0141)
+            std::string rock_mask;  // where the cliffs' rock detail goes: steep eroded ground (ADR 0142)
             if (cliffs != r.spec->detail.end()) {
-                // Joint blocks (VCH-185, ADR 0141): each block of the rock (a Voronoi cell on the sphere, so a
+                // Joint blocks (VCH-185, ADR 0142): each block of the rock (a Voronoi cell on the sphere, so a
                 // column through every bed) cuts the beds at its own height, so a wall's cliffs and benches step
                 // from block to block across the joints instead of running as one smooth band. Only on steep eroded
                 // ground: plateaus, benches and floors keep their beds whole.
@@ -1764,7 +1764,7 @@ Result<std::shared_ptr<const PlanetTerrain>> build_terrain(const StarSystem& sys
                 strength == 1.0 ? map_node(r, "weight") : g.scale(id + "_strength", map_node(r, "weight"), strength);
             h = g.add(id + "_sum", h, g.mul(id + "_in", id, w));
             if (!rock_mask.empty()) {
-                // Thin beds in the walls (ADR 0141): a second, finer layering over the jointed surface, each joint
+                // Thin beds in the walls (ADR 0142): a second, finer layering over the jointed surface, each joint
                 // block's at its own height, so a wall breaks into ledges a few meters high, stepped across the
                 // joints, over its formations' bands.
                 const std::array<double, 2> cliff{

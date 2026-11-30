@@ -18,22 +18,4 @@ foreach(line ${gpu_output})
     endif()
     add_command(set_tests_properties "${prefix}${line}${suffix}" PROPERTIES LABELS gpu)
 endforeach()
-# The end-to-end slice runs (orbit to a dug hole, ground to orbit at the keyboard) take up to about 800 s on CI's
-# runner next to two other tests (ctest --parallel 3): they get 1800 s instead of the 900 s every unit test has.
-execute_process(
-    COMMAND ${TEST_EXECUTOR} "${TEST_EXECUTABLE}" "--test-case=*the slice at s =*" --list-test-cases
-    OUTPUT_VARIABLE slice_output
-    RESULT_VARIABLE slice_result
-    WORKING_DIRECTORY "${TEST_WORKING_DIR}")
-if(NOT slice_result EQUAL 0)
-    message(FATAL_ERROR "Error listing the slice runs of '${TEST_EXECUTABLE}': ${slice_result}\n${slice_output}")
-endif()
-string(REPLACE "\n" ";" slice_output "${slice_output}")
-foreach(line ${slice_output})
-    if(line STREQUAL "===============================================================================" OR line MATCHES [==[^\[doctest\] ]==]
-       OR line STREQUAL "")
-        continue()
-    endif()
-    add_command(set_tests_properties "${prefix}${line}${suffix}" PROPERTIES TIMEOUT 1800)
-endforeach()
 file(WRITE "${CTEST_FILE}" "${script}")

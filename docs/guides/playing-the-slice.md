@@ -147,6 +147,7 @@ picked when it starts, from the planet and the weather at that moment, so it is 
 | `slice_s1_ground.luau` | Landed at s = 1 | the real-size planet: a flatter horizon, a longer climb |
 | `slice_meadow.luau` | In the equatorial grassland at a forest's edge, 10:00 local (the clock skips ahead) | dense grass under oaks and pines; hop up a few meters to see the meadows and forests |
 | `slice_ship.luau` | Landed on flat land at 40°N in the default generated industrial shuttle | edit `ship_type` (a hauler climbs and brakes far slower, a fighter strafes and turns fast), `ship_style` and `ship_seed` in the script for another ([ships](ships.md)); F4 swaps its engines |
+| `slice_alien.luau` | Home drawn in its alien palette, landed in the equatorial grassland at 10:00 local | violet and teal carpets, spiral and tendril trees, glowing pods, orange ground |
 | `slice_coast.luau` | 50 m inland of the nearest shore, facing the sea | palms, the beach, waves and glint; fly out over the sea |
 | `slice_storm.luau` | Where rain falls hardest on land now, in daylight (a thunderstorm) | a dark storm base overhead, heavy rain around you, brighter clouds past the storm's edge |
 | `slice_snow.luau` | Where snow or sleet falls on land, in daylight (the clock skips ahead a day and a half to find it) | snow-covered ground in the far north |

@@ -1,6 +1,6 @@
 #pragma once
 
-// Lightning (docs/specs/clouds/spec.md, ADR 0143, VCH-202): a stroke as an entity. Cloud-to-ground strokes draw a
+// Lightning (docs/specs/clouds/spec.md, ADR 0145, VCH-202): a stroke as an entity. Cloud-to-ground strokes draw a
 // jagged, branching channel from the cloud base to the ground; every stroke, in the cloud or to the ground, lights the
 // clouds around it from inside and the scene with a flicker of return strokes. Visual tier: what the simulation reads
 // about a storm is the weather's (ADR 0043); a module that knows the weather spawns the strokes (the space toolbox,

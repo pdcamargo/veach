@@ -1,6 +1,6 @@
 # Weather on the ground and in the storm (VCH-187, VCH-189, VCH-202)
 
-Date: 2026-11-30. Decisions: [ADR 0143](../../../adr/0143-weather-on-the-ground-and-in-the-storm.md). Specs:
+Date: 2026-11-30. Decisions: [ADR 0145](../../../adr/0145-weather-on-the-ground-and-in-the-storm.md). Specs:
 [surface weather](../../../specs/surface-weather/spec.md), [clouds](../../../specs/clouds/spec.md) (`clouds.AC14` to
 `clouds.AC16`).
 
@@ -37,7 +37,7 @@ the build before and after that change. The craft is still the placeholder box.
   distance; the rings on the puddles and the darkening carry most of the rain on the ground.
 - **The rings seen above storm cells** (`storm_from_40km`) are not solved: they are not in the cover (the debug view
   shows clean blobs), nor the far layer's relief shading, nor the anvils' erosion (each turned off on its own, the
-  rings stayed). VCH-220.
+  rings stayed). VCH-221.
 
 ## Stability
 

@@ -1,6 +1,6 @@
 #pragma once
 
-// The storms' lightning (docs/specs/clouds/spec.md, ADR 0143, VCH-202): where the weather the clouds draw has a storm,
+// The storms' lightning (docs/specs/clouds/spec.md, ADR 0145, VCH-202): where the weather the clouds draw has a storm,
 // strokes strike around the camera, in the cloud and to the ground, as veach::Lightning entities (the engine draws the
 // channel and the flash). Visual tier, driven by the canonical storm (and the forced layer): the strikes are a
 // counter hash of the place's cell and the half-second, so the same run sees the same strikes, but nothing in the

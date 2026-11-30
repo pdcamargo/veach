@@ -370,7 +370,7 @@ private:
     std::uint64_t seed_ = 0;
 };
 
-/// What falls on the ground under the camera, for the ground's weather (veach::SurfaceWeather, ADR 0143): the drawn
+/// What falls on the ground under the camera, for the ground's weather (veach::SurfaceWeather, ADR 0145): the drawn
 /// clouds' weather on the ground below the camera wherever it is (flying over a storm, the ground under it is wet),
 /// with the forced weather sped up by its ground_speed; on the first step, a time skip or a jump, the state the
 /// canonical weather's last twelve hours left there.

@@ -30,17 +30,29 @@ local s = ship:get(c.Ship)   -- type, style, style_seed, paint, hull (JSON), slo
 ```
 
 The module checks the record and writes `ShipInfo` (record hash, `valid`, errors with fixes, warnings, tiers, the
-canonical record JSON), `ShipStats` (mass, thrust, acceleration, lift area, hover margin, length, what it gives
-`FlightAssist`, the effects applied) and an
+canonical record JSON), `ShipStats` (mass, center of mass and inertia, the main engines' thrust, acceleration per
+axis, lift area, hover margin, length, what it gives `FlightAssist`, the effects applied) and an
 `Assembly` whose child entities draw the parts (`AssemblyPart`: slot, generator, mesh key, mirrored) and mark the
 sockets (`AssemblySocket`: slot, kind, size, filled) where a game attaches lights, particles or weapons. Ships with the
 same parts share meshes; two ships differ only in paint.
 
-With `Ship.derive_flight` on (the default) and a `FlightAssist` on the entity, its authority follows the parts:
-`boost_acceleration` is the main engines' thrust over the mass, `max_acceleration` and `orbit_thrust` are the rules'
-shares of it (a quarter, a sixteenth), `yaw_rate` grows with the assist over the length, `drag_area` is the rules'
-drag coefficient times the hull's frontal area. The feel fields (`assist_tau`, `landing_tau`, `touchdown_speed`, the
-governor) stay as set. A hauler climbs at about 2.5 g where a sleek fighter does 12 g.
+Every part declares its **nozzles** (`parts::Nozzle`: where, which way it pushes, exit area, main or not): an
+engine one main nozzle, a thruster pod (`space:thruster.rcs@1`) belly lift jets and nozzles up, out, fore and aft.
+The stat sheet turns each into a force (the rules' thrust per m² at its tier) and sums them along the ship's six
+directions (`accel_right` ... `accel_back`, thrust over mass); the maneuvering nozzles' torque about the center of
+mass over the inertia gives pitch and yaw rates (`rate = turn_k √(torque / inertia)`, within the rules' limits); the
+lift jets over the weight at the rules' reference gravity is the hover margin (below 1: a "cannot hover" warning).
+
+With `Ship.derive_flight` on (the default) and a `FlightAssist` on the entity, its authority follows the parts: the
+six `accel_*` fields (the assist clamps each axis of its command to them; all zero is the old single
+`max_acceleration` in every direction), `max_acceleration` the weakest of right, left, up and down,
+`boost_acceleration` that times the rules' `boost` (every axis scales by the same ratio with the boost held),
+`orbit_thrust` the maneuvering nozzles' push along the nose (direct thrust coasting above the air), `yaw_rate`,
+`pitch_rate`, and `drag_area` (the rules' drag coefficient times the hull's frontal area). Near the ground the assist
+brakes a descent with at most 0.8 of what the lift leaves over gravity; a ship that cannot hover there falls under
+full lift and its command says `underpowered`. The feel fields (`assist_tau`, `landing_tau`, `touchdown_speed`, the
+governor) stay as set. Seed 1 at 1 g: a sleek fighter lifts 3.2 g and strafes at 27 m/s², a hauler lifts 1.8 g and
+strafes at 5.5 m/s².
 
 `Assembly` works without ships: any game registers its own part generators in `Assemblies::generators()` and sets
 `Assembly { root, parts, paint, lod, colliders }` (a rover, a base module, furniture).
@@ -81,9 +93,9 @@ governor) stay as set. A hauler climbs at about 2.5 g where a sleek fighter does
 
 | File | What |
 |---|---|
-| `types.json` | `space:shuttle`, `space:fighter`, `space:hauler`, `space:explorer`: hull generators, proportions of the length, engines, wing span and chord, cockpit length, cargo pods, fins, the least thrust to weight |
+| `types.json` | `space:shuttle`, `space:fighter`, `space:hauler`, `space:explorer`: hull generators, proportions of the length, engines, wing span and chord, cockpit length, cargo pods, fins, the least lift to weight (`hover_min`), the lift the thruster pods are sized for (`lift`) and their maneuvering nozzles' share of it (`rcs`) |
 | `styles.json` | `space:style.industrial@1` (boxy chamfered profiles, slab wings, block nozzles, faceted canopies, dense greebles, worn muted paint with safety accents, patchwork panels) and `space:style.sleek@1` (rounded wedges, thin lens wings swept far back, chines, bell nozzles, bubble canopies, clean glossy paint, a two-tone belly) |
-| `rules.json` | thrust and mass per tier, thrust per m² of nozzle, the flight shares (`flight`), unique parts (`space:unique.ember_drive`: thrust x1.15 and a colored trail), sets (`space:set.kestrel`: 2 parts lift +5 %, 4 parts thrust +10 %) |
+| `rules.json` | thrust and mass per tier, thrust per m² of nozzle, the flight laws (`flight`: `boost`, `turn_k`, `turn_min`, `turn_max`, `drag_coefficient`, `reference_gravity`), unique parts (`space:unique.ember_drive`: thrust x1.15 and a colored trail), sets (`space:set.kestrel`: 2 parts lift +5 %, 4 parts thrust +10 %) |
 
 A style's **shape language** (exponent, chamfer, top scale, wing profile, sweep and taper ranges, greebles, nozzle,
 canopy and tip shapes) is written into each part's parameters when a ship is generated, so a part keeps its shape on
@@ -104,15 +116,42 @@ Every generator takes the shape language (`exponent`, `chamfer`, `top_scale`, `g
 | `space:fin.blade@1` | fin | as the wing, smaller |
 | `space:engine.nozzle@1` | engine | `length_m`, `radius_m`, `nacelle`, `bell`, `nozzle` (bell, block), `glow` |
 | `space:gear.strut@1` | gear | `length_m`, `width_m`, `foot` (pad, ski), `foot_m` |
+| `space:hull.wedge@1` | root | a lifting body: a low narrow nose, a flat wedge widening to the tail, a raised cabin with a window band, 2 to 4 engines across the tail, intakes, a keel, cargo on its back or slung on its flanks (shuttles and haulers; `parts_list` lists every parameter) |
+| `space:wing.dragonfly@1` | wing | `pairs`, `hub_length_m`, `hub_radius_m`, `spacing_m`, `blade_size`, `flap_up_deg`, `flap_down_deg`, `fold_deg`; jointed `blade.N` sockets |
+| `space:blade.dragonfly@1` | blade | `length_m`, `chord_m`, `taper`, `sweep_deg`, `veins` |
+| `space:thruster.rcs@1` | thruster | `length_m`, `height_m`, `depth_m`, `lift_m2` (the belly lift jets' area), `lift_jets` (1, 2), `rcs_m2` (each maneuvering nozzle's) |
 
 Parts are generated in their own space: +Z out of the socket, +Y the socket's up. Hulls are the ship's space (+Y up,
 -Z forward).
 
 ## In the slice
 
-`Slice { craft = "ship", ship_type, ship_style, ship_seed }` flies a generated ship instead of the box
-(`apps/slice/scripts/slice_ship.luau`): drawn by its parts, its collider the box around them for now, its mass and
-`FlightAssist` authority from its parts. `craft = "box"` (the default) is the first slice's craft.
+The slice flies a generated ship by default: `Slice { craft = "ship", ship_type, ship_style, ship_seed }` (the
+industrial shuttle of seed 1 unless set; `apps/slice/scripts/slice_ship.luau`); `craft = "box"` is the first
+slice's 20 t box. The ship is drawn by its parts; its collider is `veach::assembly_collider` (the compound of its
+parts' convex hulls, each child naming its part); its mass and `FlightAssist` come from its parts. Low and slow over
+the ground its up settles onto the slope under it, so it lands on all its feet (`space:ship@1` lengthens the gear
+until only the feet touch ground 5° off the floor). The camera stands back by its size, the pilot gets out beside its
+widest point. Landed, F4 swaps the main engines for the same nozzle a tier up with its bell flipped (a record edit in
+the fixed step: the stats, the assist, the collider and the mass change for the next step, and a recording replays
+it).
+
+## Articulated parts: the ornithopter
+
+A socket can carry a **joint** (`parts::Joint`: a role, up to two axes in the socket's frame, a range for each,
+[ADR 0144](../adr/0144-articulated-parts-turn-at-socket-joints-visual-only.md)). The part fitted there gets an
+`AssemblyJoint` (Scriptable) on its entity: set `angle_deg` and `angle2_deg` and `AssemblyModule` turns it through
+the socket, clamped. Only the drawing moves; the record, keys, stats and colliders keep the rest pose.
+
+`space:wing.dragonfly@1` is a root hub with `pairs` blade sockets, each jointed (role `flap`: a beat about the
+ship's fore-aft axis, a fold about the hub's up); `space:blade.dragonfly@1` is a long narrow blade (glass membrane,
+spar, veins, pterostigma) that does not collide. `space:ornithopter` (`types.json`: `wings`, `blade_pairs`,
+`blade_length`, `set`) puts a hub high on each flank with two pairs of blades, every part in `space:set.ornithopter`
+(2 parts: lift area +10 %; 6: thrust +5 %). `ShipArticulation { mode = "hover" | "flight" | "landed", beat_hz,
+beat_deg, fold_rate }` on the ship beats the blades in a hover (fore and aft pairs in counter phase), spreads them in
+flight and folds them back along the hull landed. The slice sets it from the flight state (landed or on foot: folded;
+engine on, under 25 m/s and 300 m: hover; else flight; `scripts/slice_ornithopter.luau`); the ship lab from a
+specimen's `"pose"` (`ornithopter.json`, `scripts/shots/ornithopter*.luau`).
 
 ## MCP
 

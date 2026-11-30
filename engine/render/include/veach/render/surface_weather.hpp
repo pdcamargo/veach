@@ -1,6 +1,6 @@
 #pragma once
 
-// Weather on the ground (docs/specs/surface-weather/spec.md, ADR 0143, VCH-187): surfaces that rain wets and snow
+// Weather on the ground (docs/specs/surface-weather/spec.md, ADR 0145, VCH-187): surfaces that rain wets and snow
 // covers. A state around the camera (how wet the ground is, how full its puddles are, how much snow lies) builds up
 // while rain or snow falls and goes back after (drying, draining, melting), and the real-time shading applies it to
 // every opaque surface: wet ground, rock and bark darken by their porosity and turn glossy; puddles collect on flat

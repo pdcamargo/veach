@@ -80,7 +80,7 @@ F3 cycles clear, partly cloudy, overcast, rain, thunderstorm, snow and the natur
 ## On the ground
 
 Rain wets what it falls on and snow covers it ([spec](../specs/surface-weather/spec.md),
-[ADR 0143](../adr/0143-weather-on-the-ground-and-in-the-storm.md)). The engine keeps one state for the place under the
+[ADR 0145](../adr/0145-weather-on-the-ground-and-in-the-storm.md)). The engine keeps one state for the place under the
 camera on a `SurfaceWeather` entity (`SurfaceWeatherState`: `wetness` 0 to 1, `water_mm` standing, `snow_mm` lying as
 water, what falls now), and the real-time shading applies it to every opaque surface open to the sky:
 

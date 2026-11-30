@@ -14,6 +14,7 @@
 #include <veach/core/math.hpp>
 #include <veach/space/realization.hpp>
 
+#include <array>
 #include <cstdint>
 
 namespace veach::space {
@@ -106,6 +107,12 @@ struct CraftParams {
     /// nose, roof and right (Newtonian: prograde, radial and normal burns change the orbit); the boost multiplies it
     /// by boost_acceleration / max_acceleration. 0: off.
     double orbit_thrust = 10.0;
+    /// m/s² per direction in the heading's axes (right, left, up, down, forward, back): what a ship's thrusters push
+    /// with (VCH-207). The assist clamps each axis of its command to it (times boost_acceleration /
+    /// max_acceleration with the boost), and brakes a descent with no more than the upward authority leaves over
+    /// gravity. All zero: max_acceleration in every direction (the box craft).
+    std::array<double, 6> axis_acceleration{};
+    [[nodiscard]] bool per_axis() const;
 };
 
 /// A craft's flight assist as a component (Scriptable; VCH-173's direction): the tunables of the governor and the
@@ -125,6 +132,14 @@ struct FlightAssist {
     double tau_cruise = 7.0;            ///< s
     double v_floor = 100.0;             ///< m/s
     double orbit_thrust = 10.0;         ///< m/s², CraftParams: direct thrust coasting above the air
+    /// m/s² per direction, CraftParams::axis_acceleration (0: max_acceleration). A ship's, from its thrusters.
+    double accel_right = 0.0;
+    double accel_left = 0.0;
+    double accel_up = 0.0;
+    double accel_down = 0.0;
+    double accel_forward = 0.0;
+    double accel_back = 0.0;
+    double pitch_rate = 0.0;  ///< rad/s, the nose up and down coasting above the air (0: yaw_rate)
     [[nodiscard]] CraftParams params() const;
     [[nodiscard]] Governor governor() const;
 };
@@ -158,6 +173,9 @@ struct FlightCommand {
     /// Coasting above the atmosphere top, engine off, with the stick off center: `acceleration` is direct thrust per
     /// unit mass (no gravity compensation, no target velocity), CraftParams::orbit_thrust.
     bool thrust = false;
+    /// The upward authority cannot hold the craft against gravity here (per-axis craft): the landing limit becomes a
+    /// controlled fall at full lift (ADR 0125's limited_by pattern; the readout says why).
+    bool underpowered = false;
 };
 
 /// The surface-relative velocity of a circular orbit through `position` along `forward` (made horizontal), for a

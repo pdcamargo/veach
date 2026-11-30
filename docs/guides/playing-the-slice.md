@@ -83,7 +83,12 @@ the window the cursor is captured for mouse look; Esc quits.
 | Time faster / slower | Up / Down arrows | d-pad up / down |
 
 Everywhere: F1 the controls list (view / back on the pad), F2 the readout on or off, F3 forces the weather (clear,
-partly cloudy, overcast, rain, thunderstorm, snow, then the natural weather again), Esc quits.
+partly cloudy, overcast, rain, thunderstorm, snow, then the natural weather again), Esc quits. Landed in a ship, F4
+swaps its main engines for the same nozzle a tier up (its numbers change at once: the HUD's speeds, the climb).
+
+The craft is a generated ship (an industrial shuttle; `ship_type`, `ship_style`, `ship_seed` on `Slice` pick
+another, `craft = "box"` the first slice's box): its thrusters push differently along each axis (strong forward on
+its main engines, weaker sideways and down), and it settles onto the slope it lands on.
 
 How the craft flies: with the engine on, the assist holds the craft still; the keys ask for a speed up, forward or
 sideways, and it closes on it (it allows more speed the higher you are). Release Space and the craft falls, or
@@ -129,7 +134,7 @@ picked when it starts, from the planet and the weather at that moment, so it is 
 | `slice_orbit.luau` | Coasting in orbit, one planet radius up | the planet, its clouds and seas from space (V: the wide view), the galaxy; burn with W/S, F with Space to go down |
 | `slice_s1_ground.luau` | Landed at s = 1 | the real-size planet: a flatter horizon, a longer climb |
 | `slice_meadow.luau` | In the equatorial grassland at a forest's edge, 10:00 local (the clock skips ahead) | dense grass under oaks and pines; hop up a few meters to see the meadows and forests |
-| `slice_ship.luau` | Landed on flat land at 40°N in a generated industrial shuttle instead of the box | a ship made of generated parts; it is heavier and climbs slower than the box (about 4 g with the boost); edit `ship_type`, `ship_style` and `ship_seed` in the script for another ([ships](ships.md)) |
+| `slice_ship.luau` | Landed on flat land at 40°N in the default generated industrial shuttle | edit `ship_type` (a hauler climbs and brakes far slower, a fighter strafes and turns fast), `ship_style` and `ship_seed` in the script for another ([ships](ships.md)); F4 swaps its engines |
 | `slice_coast.luau` | 50 m inland of the nearest shore, facing the sea | palms, the beach, waves and glint; fly out over the sea |
 | `slice_storm.luau` | Where rain falls hardest on land now, in daylight (a thunderstorm) | a dark storm base overhead, heavy rain around you, brighter clouds past the storm's edge |
 | `slice_snow.luau` | Where snow or sleet falls on land, in daylight (the clock skips ahead a day and a half to find it) | snow-covered ground in the far north |
@@ -164,7 +169,8 @@ starts around the craft) and `camera_turn` (degrees a second it keeps turning), 
 
 ## Known limits
 
-- The craft is a plain box and the pilot a small orange box.
+- The pilot is a small orange box. The ship's attitude is not physical: it turns at its thrusters' rate but never
+  tumbles, and its exhaust still blows from under its belly.
 - Only trunks collide, up to 0.7 of a tree's height: a craft flying through a forest's crowns meets the trunks only.
 - Time warp never applies while flying under power (ADR 0125): there is no physics warp yet.
 - Only home and its moons have terrain; other planets are points of light. Landing on the moon is not in yet.

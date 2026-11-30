@@ -66,7 +66,7 @@ aurora's light is kept apart from the clouds': neither auto-exposure nor mesopic
 
 ## Storms: rain haze, the base, lightning
 
-([ADR 0143](../adr/0143-weather-on-the-ground-and-in-the-storm.md)) Under raining clouds the falling rain hazes the
+([ADR 0145](../adr/0145-weather-on-the-ground-and-in-the-storm.md)) Under raining clouds the falling rain hazes the
 air: the aerial-perspective volume adds its extinction (0.4 x (mm/h)^0.6 per km: about 2.5 km of visibility in
 10 mm/h), lit as the air around it, below the layer's lower part, from the rain the cloud shadow map carries per
 column (its fourth channel). `Clouds.rain_haze` scales it (0: none). The rain shafts no longer close the view

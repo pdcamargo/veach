@@ -344,9 +344,10 @@ std::vector<nature::Material> paint_materials(const Paint& paint) {
                 roughness = 0.55;
                 break;
             case Region::glass:
-                color = dvec3(0.015, 0.02, 0.026);
-                metallic = 0.0;
-                roughness = 0.06;
+                // Tinted and reflective (ShipHull adds the sky's sheen on the upper panes): reads as glass, not paint.
+                color = dvec3(0.16, 0.22, 0.25);
+                metallic = 0.55;
+                roughness = 0.05;
                 wear = 0.0;
                 dirt = 0.0;
                 break;

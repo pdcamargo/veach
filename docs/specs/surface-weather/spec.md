@@ -68,9 +68,9 @@ veach.spawn("storm"):set(c.WeatherOverride, { condition = "rain", ground_speed =
 
 ## Out of scope
 
-- Per-place history across a region (the state is the camera's place; the ground kilometers away shares it): VCH-220.
+- Per-place history across a region (the state is the camera's place; the ground kilometers away shares it): VCH-221.
 - Snow depth displacing geometry (grass buried, footprints), frost, sand and ash settling, wet hulls in photo mode:
-  VCH-220.
+  VCH-221.
 
 ## Open questions
 
@@ -78,6 +78,6 @@ None.
 
 ## Links
 
-- ADRs: [0143](../../adr/0143-weather-on-the-ground-and-in-the-storm.md)
-- Backlog: VCH-187, VCH-189, VCH-220
+- ADRs: [0145](../../adr/0145-weather-on-the-ground-and-in-the-storm.md)
+- Backlog: VCH-187, VCH-189, VCH-221
 - Guides: [weather](../../guides/weather.md#on-the-ground), [particles](../../guides/particles.md)

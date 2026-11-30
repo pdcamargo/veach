@@ -1,4 +1,4 @@
-// Weather on the ground (docs/specs/surface-weather/spec.md, VCH-187, ADR 0143): the state rain and snow leave, the
+// Weather on the ground (docs/specs/surface-weather/spec.md, VCH-187, ADR 0145): the state rain and snow leave, the
 // look it gives, the components, the toolbox driving it from its weather, and the shading on the platform's GPU.
 
 #include "slice.hpp"

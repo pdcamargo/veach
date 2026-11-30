@@ -36,6 +36,8 @@ struct Specimen {
     std::uint64_t seed = 0;  ///< what space:ship@1 was asked for (0 for a written record)
     math::vec3 position{0.0f};
     math::vec3 lo{0.0f}, hi{0.0f};  ///< bounds in ship space
+    std::string pose = "landed";    ///< ShipArticulation's mode: landed, hover (held hover_m up), flight
+    float hover_m = 0.0f;
 };
 
 /// The entity named `name` when it holds a T (the lab's and the scripts' own), else the first with a T.
@@ -135,12 +137,16 @@ struct Lab {
         } else if (!problem.empty()) {
             error = std::format("{}: {}", s.label, problem);
         }
-        const math::vec3 at(s.position.x, -s.lo.y, s.position.z);
+        const math::vec3 at(s.position.x, -s.lo.y + (s.pose == "landed" ? 0.0f : s.hover_m), s.position.z);
         if (!s.entity.is_valid() || !s.entity.is_alive()) {
             s.entity = world.entity();
         }
         s.entity.set(veach::Transform{math::dvec3(at), math::quat(1.0f, 0.0f, 0.0f, 0.0f), math::vec3(1.0f)});
         s.entity.set(space::ship_component(s.record));
+        space::ShipArticulation pose = s.entity.has<space::ShipArticulation>() ? s.entity.get<space::ShipArticulation>()
+                                                                               : space::ShipArticulation{};
+        pose.mode = s.pose;
+        s.entity.set(pose);
         if (lod != 0) {
             veach::Assembly assembly = s.entity.get<veach::Assembly>();
             assembly.lod = lod;
@@ -201,6 +207,8 @@ struct Lab {
                         s.record = std::move(*r);
                         s.label = item.value("label", std::format("{} {} #{}", type, style, s.seed));
                     }
+                    s.pose = item.value("pose", std::string("landed"));
+                    s.hover_m = item.value("hover_m", 4.0f);
                     std::string problem;
                     bounds(world, s.record, s.lo, s.hi, problem);
                     items.push_back(std::move(s));

@@ -1,4 +1,4 @@
-# 0143: Weather on the ground and in the storm: a ground state the shading applies, splashes on what the camera sees, rain haze and lightning
+# 0145: Weather on the ground and in the storm: a ground state the shading applies, splashes on what the camera sees, rain haze and lightning
 
 Date: 2026-11-30
 
@@ -71,7 +71,7 @@ The weather is canonical and closed-form in the tick; the forced layer is state 
 - Not found in this round: the rings with darker centres around storm cells seen from 15 to 40 km up. They are not in
   the weather maps' cover (`VEACH_CLOUDS_DEBUG=cover` shows clean blobs), nor the far layer's relief shading, nor the
   anvils' erosion (each taken out on its own: the rings stayed); the volumetric march's tops are the next suspect
-  (VCH-220).
+  (VCH-221).
 - The shade pass costs a few hundred ALU per pixel where it is wet or white and nothing where it is dry (the block is
   off when the state is dry and bare). Not measured on an idle machine (VCH-170).
 
@@ -82,7 +82,7 @@ The weather is canonical and closed-form in the tick; the forced layer is state 
   later as a material record field.
 - **A wetness map around the camera from each place's history** (a texture of states): the right answer for flights
   over weather fronts, at the cost of many weather samples per texel per step; a single state answers the ground the
-  camera stands on, which is where it shows (VCH-220).
+  camera stands on, which is where it shows (VCH-221).
 - **Exposure from the sky occlusion's ratios** (how much sky a pixel sees): walls in a canyon dim the sky but not the
   rain; the height map says what is overhead.
 - **Splashes from the sky occlusion's height map** (the highest surface from above, where rain really lands, seen or

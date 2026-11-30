@@ -1,4 +1,4 @@
-// Weather on the ground (docs/specs/surface-weather/spec.md, ADR 0143): what rain and snow do to a shaded surface, as
+// Weather on the ground (docs/specs/surface-weather/spec.md, ADR 0145): what rain and snow do to a shaded surface, as
 // the real-time shading applies it after the material (realtime_shade.slang). The state comes from the SkyFrame's
 // weather block (render::SurfaceWeatherFrame: wetness, puddles, snow, rain); how much of it a point gets from how open
 // it is to the sky above (veach/sky_occlusion.slang's sky_open_above).

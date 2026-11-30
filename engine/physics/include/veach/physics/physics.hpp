@@ -54,6 +54,8 @@ enum class CharacterId : std::uint32_t {};
 
 // ---- Shapes --------------------------------------------------------------------------------------------------
 
+struct ShapeChild;
+
 /// An immutable collision shape, shared between bodies and scenes (reference counted). Empty when default-built.
 class Shape {
 public:
@@ -73,6 +75,12 @@ public:
     /// A height field of samples × samples heights (row-major, z then x), at offset + (x, height, z) * scale.
     [[nodiscard]] static Result<Shape> height_field(std::span<const float> heights, std::uint32_t samples,
                                                     const math::vec3& offset, const math::vec3& scale);
+    /// The convex hull of `points` (at least four, not all in a plane), rounded by at most `convex_radius` (m).
+    [[nodiscard]] static Result<Shape> convex_hull(std::span<const math::vec3> points, float convex_radius = 0.02f);
+    /// Several shapes as one, fixed relative to each other (an assembly's parts: a ship's hull, wings, gear).
+    [[nodiscard]] static Result<Shape> compound(std::span<const ShapeChild> children);
+    /// For a compound, which child a contact's sub-shape id (Contact::sub_shape_a or _b) names; nullopt otherwise.
+    [[nodiscard]] std::optional<std::uint32_t> compound_child(std::uint32_t sub_shape) const;
 
     [[nodiscard]] explicit operator bool() const { return impl_ != nullptr; }
     /// FNV-1a of the shape's binary state (a cooked mesh's tree included): equal shapes hash equal.
@@ -85,6 +93,13 @@ public:
 
 private:
     std::shared_ptr<const Impl> impl_;
+};
+
+/// One piece of a compound: a shape placed in the compound's space.
+struct ShapeChild {
+    Shape shape;
+    math::vec3 position{0.0f};
+    math::quat rotation{1.0f, 0.0f, 0.0f, 0.0f};
 };
 
 // ---- Scenes --------------------------------------------------------------------------------------------------
@@ -386,6 +401,9 @@ public:
     /// the caller in double: frames are VCH-111's). The body keeps its id and settings.
     [[nodiscard]] Result<> transfer(BodyId body, SceneId to, const BodyMotion& motion,
                                     const TransferOptions& options = {});
+    /// Gives a body a new shape and mass in place, keeping its pose and velocity (a ship whose part was swapped).
+    /// The body is made again in its scene, like a transfer into the scene it is in.
+    [[nodiscard]] Result<> reshape(BodyId body, const Shape& shape, std::optional<double> mass);
     [[nodiscard]] bool contains(BodyId body) const;
     [[nodiscard]] SceneId scene_of(BodyId body) const;
     [[nodiscard]] std::vector<BodyId> bodies(SceneId scene) const;

@@ -7,6 +7,8 @@
 
 #include <veach/core/hash.hpp>
 #include <veach/parts/parts.hpp>
+#include <veach/physics/physics.hpp>
+#include <veach/runtime/assembly.hpp>
 #include <veach/space/flight.hpp>
 #include <veach/space/ship_module.hpp>
 #include <veach/space/ships.hpp>
@@ -448,17 +450,22 @@ TEST_CASE(
             const ships::ShipCheck c = ships::check_ship(*record, ships::ship_part_generators(), cache);
             REQUIRE(c.valid());
             const ships::FlightStrength f = ships::flight_strength(c.stats);
-            CHECK(f.boost_acceleration > 9.81);  // every generated ship can hover at 1 g
+            CHECK(c.stats.hover_margin > 1.5);  // every generated ship hovers at 1 g with room to brake
             CHECK(f.max_acceleration < f.boost_acceleration);
             CHECK(f.drag_area > 0.0);
             strength[type + " " + style] = f;
             if (print) {
+                const auto& a = f.axis_acceleration;
                 std::printf(
-                    "%-15s %-25s mass %8.0f kg  thrust %9.0f N  boost %6.1f  "
-                    "assist %5.1f  orbit %5.2f m/s2  "
-                    "yaw %4.2f rad/s  drag %5.1f m2  length %5.1f m\n",
-                    type.c_str(), style.c_str(), c.stats.mass_kg, c.stats.thrust_n, f.boost_acceleration,
-                    f.max_acceleration, f.orbit_thrust, f.yaw_rate, f.drag_area, c.stats.length_m);
+                    "%-15s %-25s mass %8.0f kg  main %5.1f  right %5.1f left %5.1f up %5.1f down %5.1f fwd %5.1f "
+                    "back %5.1f m/s2  hover %4.2f  orbit %5.2f  yaw %4.2f pitch %4.2f rad/s  drag %5.1f m2  "
+                    "length %5.1f m\n",
+                    type.c_str(), style.c_str(), c.stats.mass_kg, c.stats.acceleration, a[0], a[1], a[2], a[3], a[4],
+                    a[5], c.stats.hover_margin, f.orbit_thrust, f.yaw_rate, f.pitch_rate, f.drag_area,
+                    c.stats.length_m);
+                for (const std::string& w : c.warnings) {
+                    std::printf("    %s\n", w.c_str());
+                }
             }
         }
     }
@@ -486,4 +493,228 @@ TEST_CASE(
     manual.derive_flight = false;
     const Entity b = world.entity().set(ships::FlightAssist{}).set(manual);
     CHECK(b.get<ships::FlightAssist>().boost_acceleration == ships::FlightAssist{}.boost_acceleration);
+}
+
+TEST_CASE("[ships.AC12] mass, center and inertia are the parts' sums, and the stats sum every nozzle per axis") {
+    for (const std::string& type : types) {
+        auto record = ships::generate_ship(type, "space:style.industrial@1", 2);
+        REQUIRE(record.has_value());
+        parts::PartCache cache;
+        const ships::ShipCheck c = ships::check_ship(*record, ships::ship_part_generators(), cache);
+        REQUIRE(c.valid());
+        // An independent sum: each part's mass at its tier, the center by moments, the inertia by parallel axes.
+        std::map<std::string, std::string> tier{{"", record->hull.tier}};
+        for (const ships::ShipPart& p : record->slots) {
+            tier[p.slot] = p.tier;
+        }
+        for (const ships::ShipPart& p : record->slots) {
+            if (!p.mirror.empty()) {
+                tier[p.slot] = tier[p.mirror];
+            }
+        }
+        double mass = 0.0;
+        parts::dvec3 moment(0.0);
+        for (const parts::PlacedPart& p : c.assembled->parts) {
+            const double m = p.part->part.physical.mass_kg * ships::ship_rules().tier_mass.at(tier.at(p.slot));
+            mass += m;
+            moment += p.to_root(p.part->part.physical.center_of_mass) * m;
+        }
+        const parts::dvec3 com = moment / mass;
+        double iyy = 0.0;
+        for (const parts::PlacedPart& p : c.assembled->parts) {
+            const parts::Physical& ph = p.part->part.physical;
+            const double k = ships::ship_rules().tier_mass.at(tier.at(p.slot));
+            // About the root's Y: the part's own tensor along that axis (seen from the part, reflected for a twin)
+            // plus m d² in the XZ plane.
+            const parts::dvec3 d = p.to_root(ph.center_of_mass) - com;
+            const parts::dvec3 y_local = math::transpose(p.basis) * parts::dvec3(0.0, 1.0, 0.0);
+            const auto& t = ph.inertia;
+            const parts::dvec3 y = p.mirrored ? parts::dvec3(-y_local.x, y_local.y, y_local.z) : y_local;
+            const double own = y.x * (t[0] * y.x + t[3] * y.y + t[4] * y.z) +
+                               y.y * (t[3] * y.x + t[1] * y.y + t[5] * y.z) +
+                               y.z * (t[4] * y.x + t[5] * y.y + t[2] * y.z);
+            iyy += k * own + ph.mass_kg * k * (d.x * d.x + d.z * d.z);
+        }
+        CAPTURE(type);
+        CHECK(std::abs(c.stats.mass_kg - mass) <= 1e-9 * mass);
+        CHECK(math::length(c.stats.center_of_mass - com) <= 1e-9 * std::max(math::length(com), 1.0));
+        CHECK(std::abs(c.stats.inertia[1] - iyy) <= 1e-9 * iyy);
+        // Thrust per axis is every nozzle's force along it; up is the lift jets', and hover_margin its weight share.
+        double up = 0.0;
+        for (const parts::PlacedPart& p : c.assembled->parts) {
+            for (const parts::Nozzle& n : p.part->part.physical.nozzles) {
+                const parts::dvec3 push = p.basis * (p.mirrored ? parts::dvec3(-n.push.x, n.push.y, n.push.z) : n.push);
+                up += std::max(push.y, 0.0) * n.area_m2 * ships::ship_rules().thrust_per_m2 *
+                      ships::ship_rules().tier_thrust.at(tier.at(p.slot));
+            }
+        }
+        CHECK(std::abs(c.stats.axis_thrust_n[2] - up) <= 1e-9 * up);
+        CHECK(c.stats.hover_margin == doctest::Approx(up / (c.stats.mass_kg * 9.81)).epsilon(1e-12));
+        CHECK(c.stats.angular_acceleration[1] > 0.0);
+    }
+}
+
+TEST_CASE("[ships.AC13] a landed ship rests on its gear on a 10 degree slope, whatever way the slope faces") {
+    for (const std::string& type : types) {
+        for (const std::string& style : styles) {
+            auto record = ships::generate_ship(type, style, 1);
+            REQUIRE(record.has_value());
+            parts::PartCache cache;
+            const ships::ShipCheck c = ships::check_ship(*record, ships::ship_part_generators(), cache);
+            REQUIRE(c.valid());
+            auto collider = assembly_collider(*c.assembled);
+            REQUIRE(collider.has_value());
+            for (int facing = 0; facing < 4; ++facing) {
+                CAPTURE(type);
+                CAPTURE(style);
+                CAPTURE(facing);
+                physics::PhysicsWorld world;
+                const physics::SceneId scene = *world.create_scene({.name = "slope"});
+                world.set_gravity([](const physics::GravityQuery&) { return math::dvec3(0.0, -9.81, 0.0); });
+                // The slope: a slab turned 10° about X (falling toward +Z), then turned by 90° steps about Y.
+                const math::dquat tilt = math::angleAxis(10.0 * 3.141592653589793 / 180.0, math::dvec3(1.0, 0.0, 0.0));
+                const math::dquat turn = math::angleAxis(facing * 3.141592653589793 / 2.0, math::dvec3(0.0, 1.0, 0.0));
+                REQUIRE(world.add_body(scene, {.shape = physics::Shape::box(math::vec3(60.0f, 1.0f, 60.0f)),
+                                               .motion = physics::MotionType::static_body,
+                                               .position = {0.0, -1.0, 0.0},
+                                               .rotation = turn * tilt,
+                                               .friction = 0.8f}));
+                // The ship settles parallel to the ground it lands on (the slice tilts it); here it is left 4° short
+                // of the slope, for what the settling filter and bumps leave.
+                const math::dquat settled =
+                    turn * math::angleAxis(6.0 * 3.141592653589793 / 180.0, math::dvec3(1.0, 0.0, 0.0));
+                const double lift = collider->half.y + 0.25 * std::max(collider->half.x, collider->half.z) + 2.0;
+                const physics::BodyId ship = *world.add_body(scene, {.shape = collider->shape,
+                                                                     .position = {0.0, lift, 0.0},
+                                                                     .rotation = settled,
+                                                                     .friction = 0.8f,
+                                                                     .mass = c.stats.mass_kg,
+                                                                     .allow_sleeping = false,
+                                                                     .lock_rotation = true});
+                std::vector<std::string> touched;
+                for (int i = 0; i < 240; ++i) {
+                    world.step();
+                    for (const physics::Contact& k : world.contacts()) {
+                        if (k.kind != physics::Contact::Kind::added || (k.a != ship && k.b != ship)) {
+                            continue;
+                        }
+                        const auto child = collider->shape.compound_child(k.a == ship ? k.sub_shape_a : k.sub_shape_b);
+                        REQUIRE(child.has_value());
+                        touched.push_back(c.assembled->parts.at(collider->part_of_child.at(*child)).slot);
+                    }
+                }
+                REQUIRE_FALSE(touched.empty());
+                for (const std::string& slot : touched) {
+                    CHECK_MESSAGE(slot.starts_with("gear"), "the " << slot << " touched the slope");
+                }
+                CHECK(math::length(world.motion(ship).velocity) < 0.05);  // at rest on its feet, not sliding
+            }
+        }
+    }
+}
+
+TEST_CASE("[ships.AC15] a ship whose lift is below its weight gets the warning, and the assist says why it falls") {
+    ships::ShipRecord r = *ships::generate_ship("space:hauler", "space:style.industrial@1", 1);
+    for (ships::ShipPart& p : r.slots) {
+        if (p.generator == "space:thruster.rcs@1" && p.mirror.empty()) {
+            p.params["lift_m2"] = p.params["lift_m2"].get<double>() * 0.3;
+        }
+    }
+    parts::PartCache cache;
+    const ships::ShipCheck c = ships::check_ship(r, ships::ship_part_generators(), cache);
+    REQUIRE(c.valid());
+    CHECK(c.stats.hover_margin < 1.0);
+    REQUIRE(c.warnings.size() == 1);
+    CHECK(c.warnings.front().starts_with("cannot hover"));
+    // Its FlightAssist: full stick down near the ground with the engine on. The assist holds full lift (it cannot do
+    // more) and the command says it is underpowered; the ship as generated is not.
+    const auto command = [](const ships::ShipStatSheet& st) {
+        ships::FlightAssist fa;
+        ships::set_flight_strength(fa, ships::flight_strength(st));
+        const ships::FlightState state{.position = {0.0, 6.4e6 + 40.0, 0.0},
+                                       .velocity = {0.0, -8.0, 0.0},
+                                       .altitude = 40.0,
+                                       .height = 40.0,
+                                       .gravity = {0.0, -9.81, 0.0}};
+        const ships::FlightControls stick{.lift = -1.0, .engine = 1.0};
+        return ships::fly(fa.governor(), fa.params(), stick, state, 1e5);
+    };
+    const ships::FlightCommand weak = command(c.stats);
+    CHECK(weak.underpowered);
+    CHECK(weak.acceleration.y == doctest::Approx(c.stats.axis_acceleration[2]));
+    const ships::ShipCheck fine = ships::check_ship(
+        *ships::generate_ship("space:hauler", "space:style.industrial@1", 1), ships::ship_part_generators(), cache);
+    CHECK_FALSE(command(fine.stats).underpowered);
+}
+
+TEST_CASE("[ships.AC16] an ornithopter's dragonfly blades beat in a hover and fold landed, visual only") {
+    // The record: valid, every part of the ornithopter set, its bonuses applied, its blades jointed.
+    const ships::ShipRecord record = *ships::generate_ship("space:ornithopter", "space:style.sleek@1", 1);
+    parts::PartCache cache;
+    const ships::ShipCheck check = ships::check_ship(record, ships::ship_part_generators(), cache);
+    REQUIRE(check.valid());
+    std::uint32_t blades = 0;
+    for (const parts::PlacedPart& p : check.assembled->parts) {
+        if (p.part->generator == "space:blade.dragonfly@1") {
+            ++blades;
+            REQUIRE(p.joint.has_value());
+            CHECK(p.joint->role == "flap");
+        }
+    }
+    CHECK(blades == 4);  // two pairs: two blades a side
+    CHECK(std::ranges::any_of(check.stats.effects,
+                              [](const std::string& e) { return e.starts_with("set space:set.ornithopter"); }));
+    CHECK(check.stats.hover_margin > 1.4);
+
+    // Through the engine: hovering, the joints swing; landed, they fold to their limit; the record never changes.
+    test::TempProject project("ship-joints");
+    project.write("veach.project.json", R"({"name": "ships"})");
+    Engine engine(test::headless_config(project.path(), {}, 0));
+    engine.import<ships::ShipModule>();
+    REQUIRE(engine.init().has_value());
+    REQUIRE(engine.start().has_value());
+    World& world = engine.world();
+    const Entity ship = world.entity()
+                            .set(Transform{})
+                            .set(ships::ship_component(record))
+                            .set(ships::ShipArticulation{.mode = "hover"});
+    const std::string hash = ship.get<ships::ShipInfo>().record_hash;
+    const auto joints = [&] {
+        std::vector<AssemblyJoint> out;
+        ship.children([&](Entity c) {
+            if (const AssemblyJoint* j = c.try_get<AssemblyJoint>()) {
+                out.push_back(*j);
+            }
+        });
+        return out;
+    };
+    REQUIRE(joints().size() == 4);
+    float lo = 1e9f, hi = -1e9f;
+    for (int i = 0; i < 90; ++i) {
+        REQUIRE(engine.frame());
+        const AssemblyJoint j = joints().front();
+        lo = std::min(lo, j.angle_deg);
+        hi = std::max(hi, j.angle_deg);
+        CHECK(j.angle2_deg == doctest::Approx(j.min2_deg));  // spread
+    }
+    MESSAGE("hovering, the first blade beat between " << lo << " and " << hi << " degrees");
+    CHECK(hi - lo > 30.0f);
+    // The drawn blade turns with its joint: its rotation is no longer its rest.
+    ship.set(ships::ShipArticulation{.mode = "landed"});
+    for (int i = 0; i < 90; ++i) {
+        REQUIRE(engine.frame());
+    }
+    for (const AssemblyJoint& j : joints()) {
+        CHECK(j.angle2_deg == doctest::Approx(j.max2_deg));  // folded back along the hull
+    }
+    std::uint32_t turned = 0;
+    ship.children([&](Entity c) {
+        if (const AssemblyJoint* j = c.try_get<AssemblyJoint>()) {
+            const math::quat q = c.get<Transform>().rotation;
+            turned += std::abs(math::dot(q, j->rest)) < 0.99f ? 1u : 0u;
+        }
+    });
+    CHECK(turned == 4);
+    CHECK(ship.get<ships::ShipInfo>().record_hash == hash);
+    engine.shutdown();
 }

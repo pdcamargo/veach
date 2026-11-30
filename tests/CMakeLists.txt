@@ -105,7 +105,9 @@ function(veach_gpu_test)
     set_property(TEST ${ARGN} APPEND PROPERTY LABELS gpu)
 endfunction()
 # The end-to-end slice replays (orbit to a dug hole) take minutes in Debug on CI's runners, and sanitized builds run
-# the heavier canonical tests about ten times slower (VCH-131 makes them faster).
+# the heavier canonical tests about ten times slower (VCH-131 makes them faster). Test cases in the doctest suite
+# `slow` (the slice's whole flights, at 880 to 900 s on CI before a ship flew them) get 2400 s
+# (cmake/doctest_gpu_labels.cmake).
 # Erosion regions (ADR 0118) are generated once per build tree and read back by every later test process.
 doctest_discover_tests(veach-tests TEST_PREFIX "unit: " PROPERTIES TIMEOUT 900
                        ENVIRONMENT "VEACH_CACHE_DIR=${CMAKE_BINARY_DIR}/generated-cache")

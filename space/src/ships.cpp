@@ -4,6 +4,7 @@
 
 #include <veach/space/ships.hpp>
 
+#include <veach/core/dmath.hpp>
 #include <veach/core/hash.hpp>
 #include <veach/core/suggest.hpp>
 
@@ -349,6 +350,7 @@ Result<Style> resolve_style(std::string_view family, std::uint64_t seed) {
     sh.canopy = choose("canopy", "bubble");
     sh.tips = choose("tips", "raked");
     sh.chines = sj.value("chines", true);
+    sh.hulls = sj.value("hulls", std::vector<std::string>{});
     parts::Paint& p = s.paint;
     p.base = color_of(pj["base"][d.index(pj["base"].size())]);
     // The secondary contrasts with the base: skip a pick within 0.25 of its lightness.
@@ -413,6 +415,14 @@ Result<ShipType> ship_type(std::string_view id) {
     t.cockpit_length = pair_of(j, "cockpit_length", t.cockpit_length);
     t.fins = j.value("fins", t.fins);
     t.hover_min = j.value("hover_min", t.hover_min);
+    t.lift = pair_of(j, "lift", t.lift);
+    t.rcs = pair_of(j, "rcs", t.rcs);
+    t.wings = j.value("wings", t.wings);
+    if (j.contains("blade_pairs")) {
+        t.blade_pairs = {j["blade_pairs"][0].get<std::uint32_t>(), j["blade_pairs"][1].get<std::uint32_t>()};
+    }
+    t.blade_length = pair_of(j, "blade_length", t.blade_length);
+    t.set = j.value("set", t.set);
     return t;
 }
 
@@ -428,12 +438,12 @@ const ShipRules& ship_rules() {
         }
         r.thrust_per_m2 = j.value("thrust_per_m2", r.thrust_per_m2);
         const nlohmann::json flight = j.value("flight", nlohmann::json::object());
-        r.assist_share = flight.value("assist_share", r.assist_share);
-        r.orbit_share = flight.value("orbit_share", r.orbit_share);
-        r.yaw_k = flight.value("yaw_k", r.yaw_k);
-        r.yaw_min = flight.value("yaw_min", r.yaw_min);
-        r.yaw_max = flight.value("yaw_max", r.yaw_max);
+        r.boost = flight.value("boost", r.boost);
+        r.turn_k = flight.value("turn_k", r.turn_k);
+        r.turn_min = flight.value("turn_min", r.turn_min);
+        r.turn_max = flight.value("turn_max", r.turn_max);
         r.drag_coefficient = flight.value("drag_coefficient", r.drag_coefficient);
+        r.reference_gravity = flight.value("reference_gravity", r.reference_gravity);
         for (const auto& [id, v] : j["uniques"].items()) {
             UniquePart u;
             u.id = id;
@@ -469,12 +479,20 @@ const ShipRules& ship_rules() {
 FlightStrength flight_strength(const ShipStatSheet& stats) {
     const ShipRules& r = ship_rules();
     FlightStrength f;
-    f.boost_acceleration = stats.acceleration;
-    f.max_acceleration = stats.acceleration * r.assist_share;
-    f.orbit_thrust = stats.acceleration * r.orbit_share;
-    // Yaw: the maneuvering thrusters' push at the ends of the hull over its length (a slender rod's inertia).
-    f.yaw_rate =
-        std::clamp(r.yaw_k * std::sqrt(f.max_acceleration / std::max(stats.length_m, 1.0)), r.yaw_min, r.yaw_max);
+    f.axis_acceleration = stats.axis_acceleration;
+    const auto axis = [&](ShipAxis a) {
+        return stats.axis_acceleration[static_cast<std::size_t>(a)];
+    };
+    f.max_acceleration =
+        std::min({axis(ShipAxis::right), axis(ShipAxis::left), axis(ShipAxis::up), axis(ShipAxis::down)});
+    f.boost_acceleration = f.max_acceleration * r.boost;
+    f.orbit_thrust = stats.rcs_forward_acceleration;
+    // Turns: the maneuvering thrusters' torque about the center of mass over the inertia (rad/s²), as a rate.
+    const auto rate = [&](double alpha) {
+        return std::clamp(r.turn_k * std::sqrt(std::max(alpha, 0.0)), r.turn_min, r.turn_max);
+    };
+    f.pitch_rate = rate(stats.angular_acceleration[0]);
+    f.yaw_rate = rate(stats.angular_acceleration[1]);
     f.drag_area = r.drag_coefficient * stats.frontal_area_m2;
     return f;
 }
@@ -499,6 +517,8 @@ const char* pick_tier(Draws& d) {
 struct Candidate {
     ShipRecord record;
     double score = 0.0;
+    double lift = 2.5;  ///< the lift jets' thrust to weight the thruster pods are sized for
+    double rcs = 0.5;   ///< each maneuvering nozzle's area over a pod's lift area
 };
 
 /// How far a ratio strays past the comfortable middle of its range (0 inside the middle 60 %).
@@ -508,8 +528,11 @@ double stray(double x, const std::array<double, 2>& r) {
     return std::max(0.0, std::abs(x - mid) / half - 0.6);
 }
 
-Candidate make_candidate(const ShipType& t, const Style& style, std::uint64_t seed, std::uint32_t index) {
+Candidate make_candidate(const ShipType& t, const Style& base_style, std::uint64_t seed, std::uint32_t index) {
     Draws d{hash(seed, index), hash_id("space:ship@1")};
+    // The style's seed mixed with the type, so ships of one seed and different types don't share a paint.
+    const Style style =
+        resolve_style(base_style.family, hash(base_style.seed, hash_id(t.id)) % 100000ULL).value_or(base_style);
     const ShapeLanguage& sh = style.shape;
     Candidate c;
     ShipRecord& r = c.record;
@@ -525,13 +548,35 @@ Candidate make_candidate(const ShipType& t, const Style& style, std::uint64_t se
         p["top_scale"] = top;
         p["greebles"] = sh.greebles;
     };
-    const std::string hull_gen = t.hulls[d.index(t.hulls.size())];
+    // The hull family: the type's, narrowed to the style's (a sleek hauler is a lifting body, never a box).
+    std::vector<std::string> hulls;
+    for (const std::string& h : t.hulls) {
+        if (sh.hulls.empty() || std::ranges::find(sh.hulls, h) != sh.hulls.end()) {
+            hulls.push_back(h);
+        }
+    }
+    if (hulls.empty()) {
+        hulls = t.hulls;
+    }
+    const std::string hull_gen = hulls[d.index(hulls.size())];
     const bool brick = hull_gen == "space:hull.brick@1";
+    const bool wedge = hull_gen == "space:hull.wedge@1";
+    const bool industrial = sh.chamfer > 0.1;
     const double L = d.in(t.length_m);
-    const double W = L * d.in(t.width);
-    const double H = L * d.in(t.height);
-    const std::uint32_t engines = brick ? (t.engines[1] >= 4 && d.unit() < 0.5 ? 4u : 2u) : d.whole(t.engines);
-    const double er = H * d.in(t.engine_radius) * (engines >= 2 ? 0.8 : 1.0);
+    // A lifting body is wider in plan (its nose is narrow) and lower in body (its cabin rides on top).
+    const double W = L * d.in(t.width) * (wedge ? (t.pods[1] >= 2 ? 1.6 : 1.45) : 1.0);
+    const double H = L * d.in(t.height) * (wedge ? 0.62 : 1.0);
+    const std::uint32_t engines =
+        brick   ? (t.engines[1] >= 4 && d.unit() < 0.5 ? 4u
+                   : d.unit() < 0.4                    ? 3u
+                                                       : 2u)
+        : wedge ? static_cast<std::uint32_t>(range(hash(seed, index, 77u), 2, t.engines[1] >= 4 ? 4 : 3))
+                : d.whole(t.engines);
+    const double er = H * d.in(t.engine_radius) *
+                      (engines >= 3   ? 0.72
+                       : engines == 2 ? 0.8
+                                      : 1.0) *
+                      (wedge ? 1.1 : 1.0);
     const double cockpit_m = L * d.in(t.cockpit_length);
     const double span = L * d.in(t.wing_span);
     const double chord = L * d.in(t.wing_chord);
@@ -564,13 +609,33 @@ Candidate make_candidate(const ShipType& t, const Style& style, std::uint64_t se
     hp["fins"] = fins == "tips" ? std::string("none") : fins;
     hp["fin_size"] = fin_size;
     shape(hp, sh.exponent, sh.chamfer, sh.top_scale);
+    const bool hauler = t.pods[1] >= 2;
+    const bool explorer = t.id == "space:explorer";
     if (brick) {
         hp["cab"] = d.in({0.2, 0.3});
         hp["slope"] = d.in({0.35, 0.75});
         hp["pods"] = d.whole(t.pods);
         hp["ribs"] = static_cast<std::uint32_t>(std::floor(sh.greebles * 4.0 + 0.5));
+        hp["cab_scale"] = d.unit() < 0.5 ? d.in({1.08, 1.2}) : d.in({0.9, 1.0});
+        hp["bridge"] = d.unit() < 0.55 ? d.in({0.5, 1.0}) : 0.0;
+        hp["radiators"] = d.unit() < 0.5 ? d.whole({1, 3}) : 0u;
+    } else if (wedge) {
+        hp["nose_width"] = d.in(hauler ? std::array<double, 2>{0.3, 0.5} : std::array<double, 2>{0.14, 0.32});
+        hp["flare"] = d.in({0.45, 0.85});
+        hp["deck"] = d.in(hauler ? std::array<double, 2>{0.45, 0.75} : std::array<double, 2>{0.5, 0.8});
+        hp["deck_width"] = d.in({0.32, 0.5});
+        hp["deck_length"] = d.in(hauler ? std::array<double, 2>{0.22, 0.34} : std::array<double, 2>{0.45, 0.68});
+        const double u = d.unit();
+        // Sleek haulers carry their containers on the back behind the bridge (never a row along the flanks, which
+        // reads as a train); industrial ones either way.
+        hp["cargo"] = !hauler                     ? std::string("none")
+                      : (!industrial || u < 0.55) ? std::string("top")
+                                                  : std::string("side");
+        hp["pods"] = hauler ? d.whole(t.pods) : 0u;
+        hp["intakes"] = d.unit() < 0.5;
+        hp["keel"] = d.unit() < 0.35 ? d.in({0.4, 0.9}) : 0.0;
     } else {
-        hp["nose"] = d.in({0.32, 0.45});
+        hp["nose"] = d.in(explorer ? std::array<double, 2>{0.26, 0.36} : std::array<double, 2>{0.32, 0.45});
         hp["tail"] = d.in({0.6, 0.8});
         hp["droop"] = d.in({0.05, 0.2});
         hp["wing_z"] = d.in({0.52, 0.64});
@@ -578,14 +643,24 @@ Candidate make_candidate(const ShipType& t, const Style& style, std::uint64_t se
         hp["cockpit_z"] = d.in({0.1, 0.17});
         hp["spine"] = d.in({0.2, 0.7});
         hp["chines"] = sh.chines;
+        // Structure within the style: the nose, intakes, a keel, a stepped deck, engines on outboard nacelles.
+        const double u = d.unit();
+        hp["nose_shape"] = explorer     ? (u < 0.5 ? std::string("blunt") : std::string("point"))
+                           : industrial ? (u < 0.55 ? std::string("chisel") : std::string("point"))
+                                        : (u < 0.3 ? std::string("chisel") : std::string("point"));
+        hp["intakes"] = d.unit() < (explorer ? 0.3 : 0.6);
+        hp["keel"] = d.unit() < 0.4 ? d.in({0.4, 1.0}) : 0.0;
+        hp["deck"] = d.unit() < (explorer ? 0.55 : 0.2) ? d.in({0.5, 1.0}) : 0.0;
+        hp["nacelles"] = engines >= 2 && d.unit() < (explorer ? 0.6 : 0.3);
     }
     r.hull = ShipPart{.generator = hull_gen, .seed = part_seed("hull"), .params = hp, .tier = pick_tier(d)};
     // The cockpit.
     nlohmann::json cp = nlohmann::json::object();
     cp["size"] = cockpit_size;
     cp["length_m"] = cockpit_m;
-    cp["width_m"] = std::min(W * (brick ? 0.6 : 0.5), 3.0 + W * 0.2);
-    cp["height_m"] = H * (brick ? 0.34 : 0.44);
+    cp["width_m"] = wedge ? std::min(W * hp["deck_width"].get<double>() * 0.85, 3.0 + W * 0.15)
+                          : std::min(W * (brick ? 0.6 : 0.5), 3.0 + W * 0.2);
+    cp["height_m"] = H * (brick ? 0.34 : wedge ? 0.5 : 0.44);
     cp["canopy"] = sh.canopy;
     cp["glass"] = d.in({0.6, 0.78});
     cp["droop"] = brick ? 0.35 : d.in({0.4, 0.7});
@@ -676,13 +751,14 @@ Candidate make_candidate(const ShipType& t, const Style& style, std::uint64_t se
     ep["nozzle"] = sh.nozzle;
     shape(ep, sh.exponent, sh.chamfer, 1.0);
     const std::string engine_tier = pick_tier(d);
-    if (engines == 1) {
+    if (engines == 1 || engines == 3) {
         r.slots.push_back(ShipPart{.slot = "engine.main",
                                    .generator = "space:engine.nozzle@1",
                                    .seed = part_seed("engine"),
                                    .params = ep,
                                    .tier = engine_tier});
-    } else {
+    }
+    if (engines >= 2) {
         r.slots.push_back(ShipPart{.slot = "engine.l",
                                    .generator = "space:engine.nozzle@1",
                                    .seed = part_seed("engine"),
@@ -735,10 +811,44 @@ Candidate make_candidate(const ShipType& t, const Style& style, std::uint64_t se
                                    .tier = gear_tier});
         r.slots.push_back(ShipPart{.slot = "gear.r", .mirror = "gear.l"});
     }
+    // Maneuvering thruster pods, fore and aft: their lift jets are sized for the type's thrust to weight once the
+    // ship's mass is known (size_lift), their other nozzles as a share of a pod's lift.
+    const std::uint32_t thruster_size = brick ? 2u : 1u;
+    r.hull.params["thruster_size"] = thruster_size;
+    c.lift = d.in(t.lift);
+    c.rcs = d.in(t.rcs);
+    const double rcs_share = c.rcs;
+    nlohmann::json tp = nlohmann::json::object();
+    tp["size"] = thruster_size;
+    tp["length_m"] = L * (brick ? 0.07 : 0.13);
+    tp["height_m"] = H * (brick ? 0.22 : 0.34);
+    tp["depth_m"] = std::max(H * (brick ? 0.12 : 0.16), 0.25);
+    tp["lift_jets"] = brick || sh.nozzle == "block" ? 2 : 1;
+    tp["lift_m2"] = 0.1;
+    tp["rcs_m2"] = 0.1 * rcs_share;
+    shape(tp, std::max(sh.exponent, 2.4), sh.chamfer, std::min(1.0, sh.top_scale + 0.2));
+    const std::string thruster_tier = pick_tier(d);
+    for (const char* side : {"fl", "bl"}) {
+        r.slots.push_back(ShipPart{.slot = std::format("thruster.{}", side),
+                                   .generator = "space:thruster.rcs@1",
+                                   .seed = part_seed("thruster"),
+                                   .params = tp,
+                                   .tier = thruster_tier});
+        r.slots.push_back(
+            ShipPart{.slot = std::format("thruster.{}r", side[0]), .mirror = std::format("thruster.{}", side)});
+    }
+    if (wedge) {
+        r.hull.params["thruster_size"] = 1u;
+        for (ShipPart& p : r.slots) {
+            if (p.generator == "space:thruster.rcs@1") {
+                p.params["size"] = 1u;
+            }
+        }
+    }
     // The score: proportions inside the type's comfortable middle, engines in proportion to the hull, wings in
     // proportion to the length, the cockpit narrower than the hull.
     double score = 0.0;
-    score -= stray(W / L, t.width) + stray(H / L, t.height);
+    score -= wedge ? 0.0 : stray(W / L, t.width) + stray(H / L, t.height);
     if (wings) {
         score -= stray(span / L, t.wing_span) + stray(chord / L, t.wing_chord);
         score -= std::max(0.0, chord / span - 1.1);  // stubby wide wings read as a mistake
@@ -747,6 +857,157 @@ Candidate make_candidate(const ShipType& t, const Style& style, std::uint64_t se
     score -= 2.0 * std::max(0.0, cp["width_m"].get<double>() / W - 0.62);
     c.score = score - 1e-6 * index;
     return c;
+}
+
+}  // namespace
+
+namespace {
+
+/// Sizes a candidate's thruster pods so its lift jets hold `c.lift` times its weight at the reference gravity (the
+/// pods' own mass moves the target, so twice), and their maneuvering nozzles at `c.rcs` of a pod's lift.
+void size_lift(Candidate& c, parts::PartCache& cache) {
+    const double g = ship_rules().reference_gravity;
+    for (int round = 0; round < 2; ++round) {
+        const ShipCheck check = check_ship(c.record, ship_part_generators(), cache);
+        const double up = check.stats.axis_thrust_n[static_cast<std::size_t>(ShipAxis::up)];
+        if (!check.assembled || up <= 0.0 || check.stats.mass_kg <= 0.0) {
+            return;
+        }
+        for (ShipPart& p : c.record.slots) {
+            if (p.generator != "space:thruster.rcs@1" || !p.mirror.empty()) {
+                continue;
+            }
+            nlohmann::json& q = p.params;
+            const double lift = q["lift_m2"].get<double>() * c.lift * check.stats.mass_kg * g / up;
+            const double jets = q["lift_jets"].get<double>();
+            const double r = std::sqrt(lift / (3.14159265358979323846 * jets));
+            const double rcs = c.rcs * lift;
+            const double rcs_r = std::sqrt(rcs / 3.14159265358979323846);
+            q["lift_m2"] = lift;
+            q["rcs_m2"] = rcs;
+            q["length_m"] = std::max({q["length_m"].get<double>(), (jets > 1.0 ? 5.0 : 2.6) * r, 2.7 * rcs_r});
+            q["depth_m"] = std::max({q["depth_m"].get<double>(), 2.7 * r, 2.7 * rcs_r});
+            q["height_m"] = std::max(q["height_m"].get<double>(), 2.8 * rcs_r);
+        }
+    }
+}
+
+/// An ornithopter's wings (VCH-211): a dragonfly hub high on each flank with `pairs` jointed blades, the record's
+/// parts tagged with the type's set. Draws its own stream, after the candidate's.
+void add_dragonfly(Candidate& c, const ShipType& t, std::uint64_t seed, std::uint32_t index) {
+    if (t.wings != "space:wing.dragonfly@1") {
+        return;
+    }
+    Draws d{hash(seed, index), hash_id("space:ship@1/dragonfly")};
+    ShipRecord& r = c.record;
+    const double L = r.hull.params["length_m"].get<double>();
+    const double H = r.hull.params["height_m"].get<double>();
+    r.hull.params["wing_y"] = 0.5;
+    const std::uint32_t size = r.hull.params.value("wing_size", 2u);
+    const std::uint32_t pairs = d.whole(t.blade_pairs);
+    const double blade = L * d.in(t.blade_length);
+    nlohmann::json hp = nlohmann::json::object();
+    hp["size"] = size;
+    hp["pairs"] = pairs;
+    hp["hub_radius_m"] = std::max(0.12, 0.09 * H);
+    hp["spacing_m"] = 0.09 * L;
+    hp["hub_length_m"] = 0.09 * L * (pairs + 0.6);
+    hp["blade_size"] = 2;
+    hp["exponent"] = r.hull.params["exponent"];
+    hp["chamfer"] = r.hull.params["chamfer"];
+    hp["top_scale"] = 1.0;
+    hp["greebles"] = r.hull.params["greebles"];
+    nlohmann::json bp = nlohmann::json::object();
+    bp["size"] = 2;
+    bp["length_m"] = blade;
+    bp["chord_m"] = blade * d.in({0.11, 0.14});
+    bp["taper"] = d.in({0.35, 0.55});
+    bp["sweep_deg"] = d.in({2.0, 9.0});
+    bp["veins"] = 4;
+    bp["exponent"] = 1.6;
+    bp["chamfer"] = 0.0;
+    bp["top_scale"] = 1.0;
+    bp["greebles"] = 0.0;
+    const auto part_seed = [&](std::string_view slot) {
+        return hash(seed, index, hash_id(slot)) % 1000000007ULL;
+    };
+    r.slots.push_back(ShipPart{.slot = "wing.l",
+                               .generator = "space:wing.dragonfly@1",
+                               .seed = part_seed("wing.l"),
+                               .params = hp,
+                               .tier = r.hull.tier,
+                               .set = t.set});
+    r.slots.push_back(ShipPart{.slot = "wing.r", .mirror = "wing.l"});
+    for (std::uint32_t k = 0; k < pairs; ++k) {
+        const std::string slot = std::format("wing.l/blade.{}", k);
+        // The aft blades a little shorter, as a dragonfly's hind wings are broader and its fore wings longer.
+        nlohmann::json bk = bp;
+        bk["length_m"] = blade * (1.0 - 0.06 * k);
+        r.slots.push_back(ShipPart{.slot = slot,
+                                   .generator = "space:blade.dragonfly@1",
+                                   .seed = part_seed(slot),
+                                   .params = bk,
+                                   .tier = r.hull.tier,
+                                   .set = t.set});
+        r.slots.push_back(ShipPart{.slot = std::format("wing.r/blade.{}", k), .mirror = slot});
+    }
+    if (!t.set.empty()) {
+        r.hull.set = t.set;
+        for (ShipPart& p : r.slots) {
+            if (p.mirror.empty() && (p.slot == "cockpit" || p.generator == "space:engine.nozzle@1")) {
+                p.set = t.set;
+            }
+        }
+    }
+}
+
+/// Lengthens a candidate's landing gear until, on ground tilted 5° from its own floor in any direction, only its feet
+/// touch: every other part's hull points stay 5 cm or more over it. A landed ship settles parallel to the slope it
+/// stands on (the slice tilts it), so the gear covers bumps and what the settling leaves, not the slope itself.
+void size_gear(Candidate& c, parts::PartCache& cache) {
+    constexpr double slope = 0.08748866352592401;  // tan 5°
+    const ShipCheck check = check_ship(c.record, ship_part_generators(), cache);
+    if (!check.assembled) {
+        return;
+    }
+    std::vector<dvec3> feet, hull;
+    for (const parts::PlacedPart& p : check.assembled->parts) {
+        const bool gear = p.slot.starts_with("gear");
+        for (const dvec3& f : p.part->part.physical.contacts) {
+            feet.push_back(p.to_root(f));
+        }
+        if (!gear) {
+            for (const auto& h : p.part->hulls) {
+                for (const dvec3& q : h) {
+                    hull.push_back(p.to_root(q));
+                }
+            }
+        }
+    }
+    if (feet.empty()) {
+        return;
+    }
+    double extra = 0.0;
+    for (int k = 0; k < 16; ++k) {
+        const double angle = 2.0 * 3.14159265358979323846 * k / 16.0;
+        const double dx = dmath::cos(angle), dz = dmath::sin(angle);
+        // The ground: y = slope (x dx + z dz) + top, through the foot that sits highest over it.
+        double top = -1e300;
+        for (const dvec3& f : feet) {
+            top = std::max(top, f.y - slope * (f.x * dx + f.z * dz));
+        }
+        for (const dvec3& q : hull) {
+            extra = std::max(extra, 0.05 - (q.y - slope * (q.x * dx + q.z * dz) - top));
+        }
+    }
+    if (extra <= 0.0) {
+        return;
+    }
+    for (ShipPart& p : c.record.slots) {
+        if (p.mirror.empty() && p.generator == "space:gear.strut@1") {
+            p.params["length_m"] = p.params.value("length_m", 0.9) + extra;
+        }
+    }
 }
 
 }  // namespace
@@ -763,11 +1024,14 @@ Result<ShipRecord> generate_ship(std::string_view type, std::string_view style, 
     std::vector<Candidate> candidates;
     for (std::uint32_t i = 0; i < ship_candidates; ++i) {
         candidates.push_back(make_candidate(*t, *s, seed, i));
+        add_dragonfly(candidates.back(), *t, seed, i);
     }
     std::ranges::stable_sort(candidates, [](const Candidate& a, const Candidate& b) { return a.score > b.score; });
-    // The best candidate that assembles cleanly (fits, nothing missing, no overlaps).
+    // The best candidate that assembles cleanly (fits, nothing missing, no overlaps) once its thruster pods are sized.
     parts::PartCache scratch;
-    for (const Candidate& c : candidates) {
+    for (Candidate& c : candidates) {
+        size_lift(c, scratch);
+        size_gear(c, scratch);
         const ShipCheck check = check_ship(c.record, ship_part_generators(), scratch);
         if (check.valid()) {
             return c.record;
@@ -870,19 +1134,36 @@ ShipCheck check_ship(const ShipRecord& record, const parts::PartGenerators& gene
     };
     ShipStatSheet& st = out.stats;
     std::map<std::string, std::uint32_t> set_counts;
+    // Every nozzle in root space with its force (N) at its tier: the stats below sum them per axis and as torques.
+    struct Force {
+        dvec3 at;
+        dvec3 push;
+        double newtons;
+        bool main;
+    };
+    std::vector<Force> forces;
+    std::vector<double> mass_scale;
     for (const parts::PlacedPart& p : a.parts) {
         const ShipPart* sp = source(p.slot);
         const std::string tier = sp != nullptr ? sp->tier : "C";
         const parts::Physical& ph = p.part->part.physical;
+        mass_scale.push_back(rules.tier_mass.at(tier));
         st.mass_kg += ph.mass_kg * rules.tier_mass.at(tier);
-        if (ph.nozzle_area_m2 > 0.0) {
-            st.thrust_n += ph.nozzle_area_m2 * rules.thrust_per_m2 * rules.tier_thrust.at(tier);
+        for (const parts::Nozzle& n : ph.nozzles) {
+            const dvec3 push = p.basis * (p.mirrored ? dvec3(-n.push.x, n.push.y, n.push.z) : n.push);
+            const double newtons = n.area_m2 * rules.thrust_per_m2 * rules.tier_thrust.at(tier);
+            forces.push_back({p.to_root(n.origin), push, newtons, n.main});
+            if (n.main) {
+                st.thrust_n += newtons * std::max(-push.z, 0.0);
+            }
         }
         st.lift_area_m2 += ph.planform_area_m2;
         if (sp != nullptr && !sp->set.empty()) {
             ++set_counts[sp->set];
         }
     }
+    const double main_before = st.thrust_n;
+    const double mass_before = st.mass_kg;
     for (const parts::PlacedPart& p : a.parts) {
         const ShipPart* sp = source(p.slot);
         if (sp != nullptr && !sp->unique.empty() && p.mirrored == false) {
@@ -916,10 +1197,53 @@ ShipCheck check_ship(const ShipRecord& record, const parts::PartGenerators& gene
         st.length_m = a.parts.empty() ? 0.0 : z1 - z0;
         st.frontal_area_m2 = a.parts.empty() ? 0.0 : a.parts.front().part->part.physical.frontal_area_m2;
     }
+    // Mass, center and inertia: the parts' at their tiers' factors (parallel-axis), then the mass effects' ratio.
+    const parts::Physical body = parts::aggregate(a, mass_scale);
+    st.center_of_mass = body.center_of_mass;
+    const double mass_ratio = mass_before > 0.0 ? st.mass_kg / mass_before : 1.0;
+    for (std::size_t i = 0; i < 6; ++i) {
+        st.inertia[i] = body.inertia[i] * mass_ratio;
+    }
+    // Thrust per axis: each nozzle pushes along its direction only; the thrust effects scale the main engines.
+    const double main_ratio = main_before > 0.0 ? st.thrust_n / main_before : 1.0;
+    const std::array<dvec3, ship_axes> axes{dvec3(1.0, 0.0, 0.0),  dvec3(-1.0, 0.0, 0.0), dvec3(0.0, 1.0, 0.0),
+                                            dvec3(0.0, -1.0, 0.0), dvec3(0.0, 0.0, -1.0), dvec3(0.0, 0.0, 1.0)};
+    std::array<double, 3> torque_pos{}, torque_neg{};
+    double rcs_forward = 0.0;
+    for (const Force& f : forces) {
+        const double newtons = f.newtons * (f.main ? main_ratio : 1.0);
+        for (std::size_t k = 0; k < ship_axes; ++k) {
+            st.axis_thrust_n[k] += newtons * std::max(math::dot(f.push, axes[k]), 0.0);
+        }
+        if (f.main) {
+            continue;  // main engines are fixed along the nose: no steering
+        }
+        rcs_forward += newtons * std::max(-f.push.z, 0.0);
+        const dvec3 torque = math::cross(f.at - st.center_of_mass, f.push * newtons);
+        for (std::size_t k = 0; k < 3; ++k) {
+            const auto i = static_cast<glm::length_t>(k);
+            torque_pos[k] += std::max(torque[i], 0.0);
+            torque_neg[k] += std::max(-torque[i], 0.0);
+        }
+    }
+    for (std::size_t k = 0; k < ship_axes; ++k) {
+        st.axis_acceleration[k] = st.mass_kg > 0.0 ? st.axis_thrust_n[k] / st.mass_kg : 0.0;
+    }
+    st.rcs_forward_acceleration = st.mass_kg > 0.0 ? rcs_forward / st.mass_kg : 0.0;
+    for (std::size_t k = 0; k < 3; ++k) {
+        const double inertia = st.inertia[k];
+        st.angular_acceleration[k] = inertia > 0.0 ? std::min(torque_pos[k], torque_neg[k]) / inertia : 0.0;
+    }
     st.acceleration = st.mass_kg > 0.0 ? st.thrust_n / st.mass_kg : 0.0;
-    st.hover_margin = st.mass_kg > 0.0 ? st.thrust_n / (st.mass_kg * 9.81) : 0.0;
-    if (out.errors.empty() && st.hover_margin < type->hover_min) {
-        out.warnings.push_back(std::format("underpowered: thrust to weight {:.2f} at 1 g, below the {}'s {:.2f}",
+    const double up = st.axis_thrust_n[static_cast<std::size_t>(ShipAxis::up)];
+    st.hover_margin = st.mass_kg > 0.0 ? up / (st.mass_kg * rules.reference_gravity) : 0.0;
+    if (out.errors.empty() && st.hover_margin < 1.0) {
+        out.warnings.push_back(std::format(
+            "cannot hover: the lift jets' thrust is {:.2f} of the weight at {:.2f} m/s²; it flies in space but lands "
+            "in a controlled fall (fit stronger thrusters or a lighter part)",
+            st.hover_margin, rules.reference_gravity));
+    } else if (out.errors.empty() && st.hover_margin < type->hover_min) {
+        out.warnings.push_back(std::format("underpowered: lift to weight {:.2f} at 1 g, below the {}'s {:.2f}",
                                            st.hover_margin, type->name, type->hover_min));
     }
     return out;

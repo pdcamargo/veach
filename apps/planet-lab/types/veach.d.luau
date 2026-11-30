@@ -218,6 +218,13 @@ export type FlightAssist = {
 	tau_cruise: number,
 	v_floor: number,
 	orbit_thrust: number,
+	accel_right: number,
+	accel_left: number,
+	accel_up: number,
+	accel_down: number,
+	accel_forward: number,
+	accel_back: number,
+	pitch_rate: number,
 }
 export type dquat = {
 	x: number,

@@ -55,10 +55,11 @@ renderer already is.
    is seen edge-on; normals rolled across it, settling toward the ground's normal with distance and fully into it where
    it fades into the ground. Seen from behind, only the part of its normal across the blade turns (a far blade's stays
    up).
-6. **Field and ground as one.** The ground map's pass also writes the ground's albedo (the terrain material evaluated
-   per texel, 0.5 m) when grass is drawn. Roots take `ground` of it; with distance blades converge to it, brightness
-   from a fifth of the range, hue over its last two fifths, roughness and normals with them, transmission fading out:
-   past the grass's range the terrain carries the field.
+6. **Field and ground as one.** When grass is drawn, a pass after the ground map's draws the same ground from above
+   into an albedo map (the terrain material evaluated per texel, 1 m texels over the ground map's 256 m). Roots take
+   `ground` of it; with distance blades converge to it, brightness from a fifth of the range, hue over its last two
+   fifths, roughness and normals with them, transmission fading out: past the grass's range the terrain carries the
+   field.
 7. **Wind and interaction.** The scene's wind (the weather's) drives a gust field rolling downwind (two value noises in
    the wind's frame whose lattices divide 600 s of fronts at 7 m/s, so the phase's wrap never jumps), a flutter per
    blade and the blade's stiffness. `GrassInteractor` bodies stamp a trample map (256 x 256 over 64 m around the camera,
@@ -77,8 +78,8 @@ renderer already is.
   the terrain with distance and altitude (findings).
 - Grass draws through the same culling, visibility, shadow and shading passes as everything else; a grass vertex costs
   a ground-map, an albedo and a trample sample and two noises, in every pass that reads it, and its reconstruction per
-  shaded pixel repeats that for three corners. The ground map's albedo evaluates the terrain material over 512 x 512
-  texels a frame. GPU costs per pass are in the findings; the performance pass (VCH-170) owns them, with VCH-216.
+  shaded pixel builds its blade once for its three corners. The ground's albedo evaluates the terrain material over
+  256 x 256 texels a frame. GPU costs per pass are in the findings; the performance pass (VCH-170) owns them, with VCH-216.
 - Every record is 32 bytes larger (`InstanceRecord::grass` and its tile values), uploads and the batch expansion
   included.
 - On a palette body whose carpet's hue differs from its ground's (violet blades on orange ground), the field turns the

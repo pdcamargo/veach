@@ -15,6 +15,7 @@
 #include <optional>
 #include <set>
 #include <tuple>
+#include <vector>
 
 namespace veach::space {
 
@@ -269,14 +270,19 @@ public:
                 strike(world, universe, weather, settings, *cam, slot_ + 1);
             }
         }
-        // Thunder: heard when the sound arrives; the stroke goes two seconds later.
+        // Thunder: heard when the sound arrives; the stroke goes two seconds later (after the iteration: the table is
+        // locked while it runs).
+        std::vector<Entity> spent;
         world.each([&](Entity e, Thunder& t) {
             const std::int64_t arrives = t.tick + static_cast<std::int64_t>(t.delay_s * 60.0);
             t.heard = tick >= arrives;
             if (tick >= arrives + 120 || tick < t.tick) {
-                e.destruct();
+                spent.push_back(e);
             }
         });
+        for (Entity e : spent) {
+            e.destruct();
+        }
     }
 
 private:

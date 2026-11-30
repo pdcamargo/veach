@@ -41,11 +41,15 @@ bool same_shape(const InstanceRecord& a, const InstanceRecord& b) {
     constexpr std::size_t motion = offsetof(InstanceRecord, previous_object_to_world);
     constexpr std::size_t after_motion = offsetof(InstanceRecord, meshlets);
     constexpr std::size_t wind = offsetof(InstanceRecord, wind);
-    static_assert(wind + 2 * sizeof(math::vec4) == sizeof(InstanceRecord));  // wind and wind_before are last
+    constexpr std::size_t grass = offsetof(InstanceRecord, grass);
+    static_assert(wind + 2 * sizeof(math::vec4) == grass);  // wind and wind_before, then a grass tile's fields
     const auto* pa = reinterpret_cast<const std::byte*>(&a);
     const auto* pb = reinterpret_cast<const std::byte*>(&b);
+    // A grass tile's blades move with the wind and the camera every frame (ADR 0140): its fields (this frame's
+    // GrassFrame among them) are part of its shape.
     return std::memcmp(pa, pb, motion) == 0 &&
-           std::memcmp(pa + after_motion, pb + after_motion, wind - after_motion) == 0;
+           std::memcmp(pa + after_motion, pb + after_motion, wind - after_motion) == 0 &&
+           std::memcmp(pa + grass, pb + grass, sizeof(InstanceRecord) - grass) == 0;
 }
 
 }  // namespace

@@ -2155,16 +2155,16 @@ private:
         switch (m) {
             case ControlMode::on_foot:
                 return "F1 all controls   W/S/A/D walk   mouse look   Q/E turn   Shift run   Space jump   G dig\n"
-                       "X get in (by the craft)   Up/Down time   Esc free the mouse (click: back)   Shift+Esc quit";
+                       "X get in (by the craft)   Up/Down time   Esc free the mouse   Shift+Esc quit";
             case ControlMode::orbit:
                 return "F1 all controls   W/S prograde/retro   R/F radial   A/D sideways   Q/E turn   T/G pitch   "
                        "Shift boost\n"
-                       "Space+F descend   O circular orbit   N travel   Up/Down time   mouse look   V planet view   "
+                       "Space+F descend   O circular orbit   N travel   Up/Down time   V planet view\n"
                        "Esc free the mouse   Shift+Esc quit";
             case ControlMode::craft: break;
         }
         return "F1 all controls   Space engine   R/F up/down   W/S/A/D move   Q/E turn   Shift boost\n"
-               "O orbit   N travel (moon, home)   Up/Down time   X out/in   mouse or I/J/K/L look   Esc free the mouse   Shift+Esc quit";
+               "O orbit   N travel   Up/Down time   X out/in   I/J/K/L look   Esc free the mouse   Shift+Esc quit";
     }
 
     [[nodiscard]] static const char* controls_list(ControlMode m) {

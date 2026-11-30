@@ -227,7 +227,10 @@ float4 surface_pixel(SkyFrame sky, uint kind, uint2 visible_id, float2 pixel, fl
             float shadow = light_shadow(shadows, i, hit.surface.position, through ? -facing : facing, l, abs(cos_l),
                                         length(hit.surface.position - origin), veach_scene.lights[i].size);
             const bool blade = (inst.flags & instance_grass) != 0;
-            if ((params.flags & shade_contact_shadows) != 0 && i == params.contact_light && !blade) {
+            // Thin sheets (blades, leaves) take no contact shadows: a march through foliage's depth hits a leaf or
+            // misses it by the frame's jitter and start, blinking on leaves the cascades already shadow (VCH-223).
+            const bool sheet = double_sided && any(s.transmission > 0.0);
+            if ((params.flags & shade_contact_shadows) != 0 && i == params.contact_light && !blade && !sheet) {
                 shadow *= params.contact_shadows.Load(int3(int2(pixel), 0));  // what the cascades are too coarse for
             }
             if (blade && veach_scene.lights[i].kind == light_directional) {

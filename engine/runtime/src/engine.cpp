@@ -656,18 +656,33 @@ double Engine::frame_period(const RenderInterpolation& settings, bool interpolat
                                                 : fixed_delta_seconds;
     // A whole number of them, by what a frame costs (the GPU's time or the main thread's, the median of the last
     // pacing_window frames): an even 8.3 ms, or an even 16.7 ms, on a 120 Hz display, never frames alternating
-    // between the two (VCH-194). Up as soon as the cost passes the period; down only with a tenth to spare.
+    // between the two (VCH-194). Slower as soon as the cost passes the period; faster only with a tenth to spare,
+    // and not before a hold that doubles each time a faster pace did not last (an orbit at 8.0 ms of GPU went back and
+    // forth between 120 and 60 every few frames), from 2 s up to 32 s, back to 2 s after 10 s at one pace.
     pacing_costs_.at(pacing_next_++ % pacing_costs_.size()) = std::max(frame_stats_.gpu_ms, frame_stats_.cpu_ms);
     std::array<double, pacing_window> sorted = pacing_costs_;
     std::ranges::nth_element(sorted, sorted.begin() + pacing_window / 2);
     const double cost = sorted.at(pacing_window / 2) * 1e-3;
     const auto most = static_cast<std::uint32_t>(std::max(std::ceil(fixed_delta_seconds / base - 1e-6), 1.0));
+    const std::uint32_t before = pacing_refreshes_;
     if (cost > static_cast<double>(pacing_refreshes_) * base * 0.97) {
         pacing_refreshes_ = static_cast<std::uint32_t>(std::ceil(cost / (base * 0.97)));
-    } else if (pacing_refreshes_ > 1 && cost < static_cast<double>(pacing_refreshes_ - 1) * base * 0.9) {
+    } else if (pacing_refreshes_ > 1 && pacing_hold_ == 0 &&
+               cost < static_cast<double>(pacing_refreshes_ - 1) * base * 0.9) {
         --pacing_refreshes_;
     }
     pacing_refreshes_ = std::clamp(pacing_refreshes_, 1u, most);
+    if (pacing_refreshes_ > before) {
+        pacing_hold_ = pacing_backoff_;  // slower: hold before trying faster again, longer each time
+        pacing_backoff_ = std::min(pacing_backoff_ * 2, std::uint32_t{1920});
+        pacing_steady_ = 0;
+    } else if (pacing_refreshes_ < before || ++pacing_steady_ >= 600) {
+        pacing_steady_ = pacing_refreshes_ < before ? 0 : pacing_steady_;
+        if (pacing_steady_ >= 600) {
+            pacing_backoff_ = 120;  // a pace that lasted: the next hold starts short
+        }
+    }
+    pacing_hold_ = pacing_hold_ > 0 ? pacing_hold_ - 1 : 0;
     return base * static_cast<double>(pacing_refreshes_);
 }
 

@@ -156,6 +156,9 @@ private:
     std::array<double, pacing_window> pacing_costs_{};  ///< the last frames' max(GPU, CPU) ms (frame_period)
     std::size_t pacing_next_ = 0;
     std::uint32_t pacing_refreshes_ = 1;        ///< refreshes a frame is paced to
+    std::uint32_t pacing_hold_ = 0;             ///< frames before a faster pace may be tried
+    std::uint32_t pacing_backoff_ = 120;        ///< the next hold
+    std::uint32_t pacing_steady_ = 0;           ///< frames at the same pace
     std::unique_ptr<std::ofstream> frame_csv_;  ///< VEACH_FRAME_CSV
     bool frame_csv_checked_ = false;
 };

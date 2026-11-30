@@ -17,5 +17,7 @@ namespace veach::nature::detail {
 [[nodiscard]] Result<Model> generate_rock(const nlohmann::json& resolved, std::uint64_t seed);
 [[nodiscard]] Result<nlohmann::json> resolve_grass(const nlohmann::json& params);
 [[nodiscard]] Result<Model> generate_grass(const nlohmann::json& resolved, std::uint64_t seed);
+[[nodiscard]] Result<nlohmann::json> resolve_blades(const nlohmann::json& params);
+[[nodiscard]] Result<Model> generate_blades(const nlohmann::json& resolved, std::uint64_t seed);
 
 }  // namespace veach::nature::detail

@@ -11,6 +11,7 @@
 #include "clouds_renderer.hpp"
 #include "gpu_cull.hpp"
 #include "gpu_scene.hpp"
+#include "grass.hpp"
 #include "instance_batches.hpp"
 #include "realtime_renderer.hpp"
 #include "scene_records.hpp"
@@ -21,6 +22,7 @@
 #include <cmath>
 #include <cstring>
 #include <format>
+#include <functional>
 #include <limits>
 #include <map>
 #include <set>
@@ -149,6 +151,10 @@ struct SceneRenderer::Impl {
     RealtimeRenderer realtime;            ///< ADR 0093
     BatchExpander batches;                ///< instance batches' GPU side (VCH-159)
     rhi::PipelineHandle ground_pipeline;  ///< the ground map: ground draws from above, depth only (VCH-184)
+    /// The ground map with the ground's albedo too, when grass is drawn (ADR 0137).
+    rhi::PipelineHandle ground_albedo_pipeline;
+    GrassTrample trample;        ///< the trample map bodies press into the grass (ADR 0137)
+    double grass_time_s = -1.0;  ///< the last frame's scene time (the trample map's recovery)
     rhi::SamplerHandle linear_clamp;
     std::unordered_map<std::uint64_t, math::mat4> batch_worlds;  ///< last frame's InstanceBatch::world by key
     RenderSpace batch_space;                                     ///< the render space batch_worlds are in
@@ -444,6 +450,10 @@ struct SceneRenderer::Impl {
         gpu.base.meshlet_count = gpu.meshlet_count;
         gpu.base.sphere = gpu.sphere;
         gpu.sway_height = gpu.runtime ? gpu.runtime->sway_height : std::max(source->bounds_max.y, 0.0f);
+        if (gpu.runtime && gpu.runtime->grass_reach > 0.0f) {
+            gpu.base.flags |= instance_grass;
+            gpu.base.grass_reach = gpu.runtime->grass_reach;
+        }
         if (gpu.runtime && !gpu.runtime->deform.empty()) {
             auto deform = device->create_buffer({.size = gpu.runtime->deform.size() * sizeof(math::vec4),
                                                  .debug_name = "runtime mesh wind data",
@@ -685,6 +695,18 @@ Result<> SceneRenderer::prepare(rhi::Device& device) {
             return std::unexpected(ground.error());
         }
         s.ground_pipeline = *ground;
+        desc.vertex_entry = "ground_albedo_vs";
+        desc.fragment_entry = "ground_albedo_fs";
+        desc.color_formats = {rhi::Format::rgba8_unorm};
+        desc.debug_name = "ground map with albedo";
+        auto albedo = device.create_graphics_pipeline(desc);
+        if (!albedo) {
+            return std::unexpected(albedo.error());
+        }
+        s.ground_albedo_pipeline = *albedo;
+        if (auto trample = s.trample.prepare(device); !trample) {
+            return trample;
+        }
         auto clamp = device.create_sampler({rhi::Filter::linear, rhi::AddressMode::clamp});
         if (!clamp) {
             return std::unexpected(clamp.error());
@@ -843,6 +865,16 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
         inst.dissolve = draw.dissolve;
         inst.blend_m = draw.blend_m;
         inst.flags |= draw.ground ? instance_ground : 0u;
+        if ((inst.flags & instance_grass) != 0) {
+            // A blade tile drawn on its own (an entity's veach:blades@1 model, ADR 0137): every blade, never thinned,
+            // swaying with its draw's response. Its frame is set below, once this frame's GrassFrame exists.
+            inst.flags &= ~instance_cone_culling;
+            inst.grass_density = 1.0f;
+            inst.grass_thin_m = 1e4f;
+            inst.grass_end_m = 1e5f;
+            inst.grass_reach += 0.5f * inst.sphere.w;
+            inst.grass_wind = draw.wind_response;
+        }
         blends = blends || draw.blend_m > 0.0f;
         if (draw.wind_response > 0.0f && !photo) {
             // The phase jitters per entity, so a grove does not sway in step.
@@ -876,6 +908,7 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
     std::vector<InstanceRecord> templates;
     std::uint32_t gpu_records = 0;
     bool snaps = false;  ///< some batch sits on the ground map
+    bool grass = false;  ///< some batch draws grass blades (ADR 0137)
     std::unordered_map<std::uint64_t, math::mat4> batch_worlds;
     if (!photo && !frame.world.batches.empty()) {
         const math::vec3 camera = view->position;
@@ -1036,8 +1069,10 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
             h.blend_m = batch.blend_m;
             h.flags = batch.snap ? batch_snaps : 0u;
             h.shadow_lod_from = batch.shadow_lod_m;
+            h.grass_density = batch.grass_density;
             blends = blends || batch.blend_m > 0.0f;
             snaps = snaps || batch.snap;
+            grass = grass || (templates.at(lod_template).flags & instance_grass) != 0;
             const auto index = static_cast<std::uint32_t>(headers.size());
             headers.push_back(h);
             group_batch.insert(group_batch.end(), (count + 63) / 64, index);
@@ -1086,6 +1121,21 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
         lights.push_back(r);
     }
 
+    // Grass blades (ADR 0137): this frame's GrassFrame, in an upload buffer every grass record names (the batches'
+    // tiles and entities' own); the ground map's handles are written into it when its pass records (transient
+    // textures exist only then).
+    const bool cpu_grass =
+        std::ranges::any_of(instances, [](const InstanceRecord& i) { return (i.flags & instance_grass) != 0; });
+    rhi::BufferHandle grass_buffer;
+    if (!photo && (grass || cpu_grass)) {
+        grass_buffer = s.upload(std::vector<GrassFrame>(1), sizeof(GrassFrame), "grass frame");
+        for (InstanceRecord& i : instances) {
+            if ((i.flags & instance_grass) != 0 && grass_buffer.is_valid()) {
+                i.grass = s.device->descriptor(grass_buffer);
+            }
+        }
+    }
+
     // The GPU scene: last frame's records stay on the GPU; only changed ones are
     // uploaded (gpu_scene.hpp).
     const GraphResource instance_data =
@@ -1127,6 +1177,11 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
         b.read(texture_data);
         b.read(light_data);
     };
+    // What the passes that build grass blades read besides the meshes (ADR 0137): set below when grass is drawn.
+    std::function<void(PassBuilder&)> grass_reads;
+    std::optional<GraphResource> ground_map;
+    std::optional<GraphResource> ground_albedo;
+    GrassFrame grass_frame;
     // The batches' records, after the CPU's: written on the GPU before culling reads any.
     if (gpu_records != 0) {
         const rhi::BufferHandle header_buffer = s.upload(headers, sizeof(BatchHeader), "batch headers");
@@ -1148,7 +1203,9 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
                                  .wind = wind_now,
                                  .wind_before = wind_then,
                                  .group_count = static_cast<std::uint32_t>(group_batch.size())};
-        std::optional<GraphResource> ground_map;
+        if (grass_buffer.is_valid()) {
+            params.grass = s.device->descriptor(grass_buffer);
+        }
         if (snaps && !ground_draws.empty() && s.ground_pipeline.is_valid()) {
             const GroundMapFit fit = fit_ground_map(view->position, view->up, frame.world.space.origin);
             const math::vec3 up = fit.up;
@@ -1169,16 +1226,45 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
             const GraphResource map =
                 graph.create_texture({ground_map_size, ground_map_size, rhi::Format::depth32_float,
                                       rhi::TextureUsage::depth_target | rhi::TextureUsage::sampled, "ground map"});
+            // With grass, the ground's albedo too: blades take it at their roots and fade into it far away.
+            const bool with_albedo = grass && grass_buffer.is_valid() && s.ground_albedo_pipeline.is_valid();
+            std::optional<GraphResource> albedo;
+            if (with_albedo) {
+                albedo = graph.create_texture({ground_map_size, ground_map_size, rhi::Format::rgba8_unorm,
+                                               rhi::TextureUsage::color_target | rhi::TextureUsage::sampled,
+                                               "ground albedo"});
+            }
+            math::mat4 up_row(0.0f);  // VisibilityParams::previous_view_projection's first row in the shader: up
+            up_row[0][0] = up.x;
+            up_row[1][0] = up.y;
+            up_row[2][0] = up.z;
             graph.add_graphics_pass(
-                "ground map",
+                with_albedo ? "ground map with albedo" : "ground map",
                 [&](PassBuilder& b) {
+                    if (albedo) {
+                        b.color_target(*albedo, rhi::LoadOp::clear, {0.0f, 0.0f, 0.0f, 0.0f});
+                        read_geometry(b);
+                    } else {
+                        read_meshes(b);
+                    }
                     b.depth_target(map, rhi::LoadOp::clear, 0.0f);
-                    read_meshes(b);
                 },
-                [m, instance_data, draws = ground_draws, pipeline = s.ground_pipeline](PassContext& ctx) {
+                [m, up_row, instance_data, material_data, map, albedo, grass_buffer, draws = ground_draws,
+                 pipeline = with_albedo ? s.ground_albedo_pipeline : s.ground_pipeline](PassContext& ctx) {
                     VisibilityParams p;
                     p.view_projection = m;
+                    p.previous_view_projection = up_row;
+                    p.jitter = {2.0f * ground_half_m / static_cast<float>(ground_map_size), 0.0f};
                     p.instances = ctx.device.descriptor(ctx.buffer(instance_data));
+                    p.materials = ctx.device.descriptor(ctx.buffer(material_data));
+                    if (grass_buffer.is_valid()) {
+                        // The grass frame learns where this frame's maps are.
+                        if (auto* f = static_cast<GrassFrame*>(ctx.device.map(grass_buffer)); f != nullptr) {
+                            f->ground = ctx.device.descriptor(ctx.texture(map));
+                            f->albedo = albedo ? ctx.device.descriptor(ctx.texture(*albedo))
+                                               : ctx.device.null_descriptor(rhi::DescriptorKind::texture);
+                        }
+                    }
                     ctx.cmd.set_pipeline(pipeline);
                     for (const auto& [record, indices] : draws) {
                         p.list_offset = record;
@@ -1187,6 +1273,11 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
                     }
                 });
             ground_map = map;
+            ground_albedo = albedo;
+            grass_frame.ground_center = math::vec4(center, ground_half_m);
+            grass_frame.ground_up = math::vec4(up, top);
+            grass_frame.ground_e1 = math::vec4(e1, ground_range_m);
+            grass_frame.ground_e2 = math::vec4(e2, albedo ? 2.0f : 1.0f);
             params.ground_sampler = s.device->descriptor(s.linear_clamp);
             params.ground_center = math::vec4(center, ground_half_m);
             params.ground_up = math::vec4(up, top);
@@ -1205,6 +1296,51 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
                 }
             },
             params, ground_map);
+    }
+    if (grass_buffer.is_valid()) {
+        if (!ground_map) {
+            const GroundMapFit fit = fit_ground_map(view->position, view->up, frame.world.space.origin);
+            grass_frame.ground_up = math::vec4(fit.up, 0.0f);
+            grass_frame.ground_e1 = math::vec4(fit.e1, 0.0f);
+            grass_frame.ground_e2 = math::vec4(fit.e2, 0.0f);
+        }
+        grass_frame.camera = math::vec4(view->position, 0.0f);
+        grass_frame.wind = wind_now;
+        grass_frame.wind_before = wind_then;
+        const math::dvec3 origin = frame.world.space.origin;
+        const auto wrap = [](double x) {
+            return x - grass_world_period_m * std::floor(x / grass_world_period_m);
+        };
+        grass_frame.world = math::vec4(static_cast<float>(wrap(origin.x)), static_cast<float>(wrap(origin.y)),
+                                       static_cast<float>(wrap(origin.z)), 1.0f);
+        grass_frame.sampler = s.device->descriptor(s.linear_clamp);
+        grass_frame.ground = s.device->null_descriptor(rhi::DescriptorKind::texture);
+        grass_frame.albedo = s.device->null_descriptor(rhi::DescriptorKind::texture);
+        grass_frame.trample = s.device->null_descriptor(rhi::DescriptorKind::texture);
+        // The trample map: bodies pressing the grass, recovering with the scene's time.
+        const double now = frame.world.wind.time_s;
+        const float dt = s.grass_time_s >= 0.0 ? static_cast<float>(now - s.grass_time_s) : 0.0f;
+        s.grass_time_s = now;
+        const std::vector<math::vec4> bodies = GrassTrample::pack(frame.world.grass_bodies);
+        const rhi::BufferHandle body_buffer = s.upload(bodies, sizeof(math::vec4), "grass bodies");
+        const std::optional<GraphResource> trample =
+            body_buffer.is_valid()
+                ? s.trample.record(graph, grass_frame, body_buffer, static_cast<std::uint32_t>(bodies.size() / 2),
+                                   view->position, math::vec3(grass_frame.ground_up), origin, dt, ground_map,
+                                   s.linear_clamp)
+                : std::nullopt;
+        if (auto* f = static_cast<GrassFrame*>(s.device->map(grass_buffer)); f != nullptr) {
+            *f = grass_frame;  // the ground map's pass fills in its handles when it records
+        }
+        const GraphResource grass_data = graph.import(grass_buffer, "grass frame", rhi::ResourceState::shader_read);
+        grass_reads = [grass_data, ground_map, ground_albedo, trample](PassBuilder& b) {
+            b.read(grass_data);
+            for (const std::optional<GraphResource>& r : {ground_map, ground_albedo, trample}) {
+                if (r) {
+                    b.read(*r);
+                }
+            }
+        };
     }
 
     // The sky (ADR 0038): its LUTs for this view. A lit scene without one is dark
@@ -1243,8 +1379,17 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
                            (materials.empty() || std::memcmp(materials.data(), s.last_materials.data(),
                                                              materials.size() * sizeof(MaterialRecord)) == 0);
         s.last_materials = materials;
-        RealtimeScene realtime{.read_meshes = read_meshes,
-                               .read_geometry = read_geometry,
+        const auto with_grass = [&grass_reads](std::function<void(PassBuilder&)> reads) {
+            if (!grass_reads) {
+                return reads;
+            }
+            return std::function<void(PassBuilder&)>([reads, extra = grass_reads](PassBuilder& b) {
+                reads(b);
+                extra(b);
+            });
+        };
+        RealtimeScene realtime{.read_meshes = with_grass(read_meshes),
+                               .read_geometry = with_grass(read_geometry),
                                .instances = instance_data,
                                .instance_count = static_cast<std::uint32_t>(instances.size()) + gpu_records,
                                .task_count = task_count,

@@ -88,6 +88,9 @@ const Generators& builtin_generators() {
                detail::resolve_rock, detail::generate_rock});
         g.add({"veach:grass@1", "Ground cover: a clump of bent cards drawing blades, stalks or fronds",
                detail::resolve_grass, detail::generate_grass});
+        g.add({"veach:blades@1",
+               "Ground cover: a square tile of geometric grass blades the renderer bends, sets on the ground and thins",
+               detail::resolve_blades, detail::generate_blades});
         return g;
     }();
     return generators;
@@ -107,6 +110,9 @@ struct Hasher {
 std::uint64_t model_hash(const Model& model) {
     Hasher k;
     k.text(model.generator);
+    if (model.blade_reach > 0.0f) {
+        k.f(model.blade_reach);
+    }
     for (const Material& m : model.materials) {
         k.text(m.name);
         k.text(m.kind);

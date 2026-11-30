@@ -4,6 +4,7 @@
 # registered in an app with veach_add_nature_materials() (cmake/VeachShaders.cmake).
 veach_add_engine_library(nature
     SOURCES
+        src/blades.cpp
         src/build.cpp
         src/grass.cpp
         src/model.cpp

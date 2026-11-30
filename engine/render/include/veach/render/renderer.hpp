@@ -258,7 +258,7 @@ struct BatchInstance {
     math::vec4 rotation{0.0f, 0.0f, 0.0f, 1.0f};  ///< a unit quaternion, x y z w
     std::uint32_t id = 0;  ///< any stable key's low bits: temporal AA's surface id and the sway's phase derive from it
     std::uint32_t flags = 0;  ///< batch_instance_hidden
-    float pad0 = 0.0f;
+    float weight = 1.0f;      ///< a grass tile (docs/specs/grass/spec.md): the share of its blades that grow
     float pad1 = 0.0f;
 };
 static_assert(sizeof(BatchInstance) == 48);
@@ -310,6 +310,8 @@ struct InstanceBatch {
     /// alone (ADR 0133): a far cascade's texels are coarser than the difference. 0: shadows from the LOD the camera
     /// sees.
     float shadow_lod_m = 0.0f;
+    /// Grass tiles (docs/specs/grass/spec.md): scales each tile's share of growing blades (BatchInstance::weight).
+    float grass_density = 1.0f;
 };
 
 /// The ground map snapping batches sit on (InstanceBatch::snap): the ground draws near the camera seen from above,
@@ -369,6 +371,17 @@ struct ResolvedSky {
     std::vector<ReflectedBody> reflected;
 };
 
+/// A body pressing the grass this frame (runtime's GrassInteractor, docs/specs/grass/spec.md): blades within its
+/// radius bend away from it into the trample map, which recovers over a few seconds once it has passed.
+struct GrassInteraction {
+    math::vec3 position{0.0f};  ///< render space
+    float radius_m = 0.6f;      ///< how far around it blades bend
+    float strength = 1.0f;      ///< 1 lays them nearly flat
+    float reach_m = 1.0f;       ///< it presses while its position is at most this far above the ground
+    /// A craft's downwash: pushes outward over a wide disc, more the lower it hovers, rather than a footprint.
+    bool downwash = false;
+};
+
 /// Renderer-owned snapshot of what to draw this frame. Rebuilt by extraction every frame.
 class RenderWorld {
 public:
@@ -382,6 +395,7 @@ public:
     std::vector<MeshDraw> meshes;        ///< in entity-id order
     std::vector<InstanceBatch> batches;  ///< instances without entities (the scatter), drawn after `meshes`
     SceneWind wind;                      ///< what swaying draws bend in
+    std::vector<GrassInteraction> grass_bodies;  ///< what flattens the grass this frame (the trample map)
     std::vector<RenderLight> lights;
     ResolvedSky sky;
     /// The MeshStore's meshes and materials this frame (runtime meshes in `meshes` name them by id).

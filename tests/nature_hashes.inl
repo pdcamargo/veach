@@ -10,3 +10,5 @@
     {"veach:alien_crystal", 0x42554bcd039376d7ULL}, {"veach:alien_ridged", 0xa8762ac3aa314f14ULL},
     {"veach:meadow", 0x9126e54dab8c635fULL}, {"veach:dry_grass", 0x5d687e57cf1afd79ULL},
     {"veach:alien_stalks", 0x48c5db7cdfa15346ULL},
+    {"veach:meadow_blades", 0x8d5ee12c43e8832cULL}, {"veach:tall_blades", 0x55593d2b45c349f5ULL},
+    {"veach:alien_blades", 0x82e5c21dfc48d386ULL},

@@ -52,6 +52,7 @@ add_executable(veach-tests
     nature_tests.cpp  # VCH-152: procedural plants, rocks and grass
     scatter_tests.cpp  # VCH-159: scatter placement, cover, canopies, harvest edits
     foliage_tests.cpp  # VCH-204: foliage that holds still and reads green (ADR 0133)
+    grass_tests.cpp  # VCH-212: grass as geometric blades on world tiles (ADR 0137)
     space_tests.cpp
     transform_tests.cpp
     voxel_tests.cpp

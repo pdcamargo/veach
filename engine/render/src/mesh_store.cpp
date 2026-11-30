@@ -111,6 +111,11 @@ Result<RuntimeMesh> build_runtime_mesh(MeshData data) {
         mesh.bounds_max = math::max(mesh.bounds_max, p);
     }
     build_meshlets(mesh);
+    if (data.grass_reach > 0.0f) {
+        // A blade tile's vertices are its roots: its blades stand up to grass_reach above them.
+        mesh.bounds_max.y += data.grass_reach;
+        out.grass_reach = data.grass_reach;
+    }
     out.materials = std::move(data.materials);
     out.deform = std::move(data.deform);
     out.sway_height = data.sway_height > 0.0f ? data.sway_height : std::max(mesh.bounds_max.y, 0.0f);

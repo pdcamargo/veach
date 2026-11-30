@@ -355,6 +355,7 @@ Result<std::shared_ptr<const NatureEntry>> NatureModels::get(const ProceduralMod
             data.triangle_slots = lod.triangle_slots;
             data.materials = entry->materials;
             data.deform = wind_data(*entry->model, lod);
+            data.grass_reach = entry->model->blade_reach;
             auto id = store_->add(std::move(data));
             if (!id) {
                 return std::unexpected(id.error());

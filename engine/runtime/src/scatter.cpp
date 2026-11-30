@@ -18,6 +18,7 @@
 #include <veach/render/mesh_store.hpp>
 #include <veach/render/renderer.hpp>
 #include <veach/render/scene.hpp>
+#include <veach/runtime/grass.hpp>
 #include <veach/runtime/loading.hpp>
 #include <veach/runtime/nature.hpp>
 #include <veach/runtime/terrain.hpp>
@@ -175,6 +176,15 @@ struct ScatterBodies::Body {
         layers.clear();
         for (const ScatterLayerSpec& l : source->layers()) {
             layers.push_back(l.placement);
+            // Ground cover whose items are blade tiles (veach:blades@1) is laid as abutting tiles (ADR 0137).
+            const auto blades = [](const ScatterItemSpec& item) {
+                if (!item.generator.empty()) {
+                    return item.generator == "veach:blades@1";
+                }
+                const nature::Preset* preset = nature::find_preset(item.preset);
+                return preset != nullptr && preset->generator == "veach:blades@1";
+            };
+            layers.back().tiles = l.placement.cover && !l.items.empty() && std::ranges::all_of(l.items, blades);
         }
         cells.clear();
         models.clear();
@@ -425,6 +435,7 @@ void build_cell(ScatterBodies::Body& b, NatureModels& natures, const nature::Sca
         inst.rotation = math::vec4(static_cast<float>(s.rotation[0]), static_cast<float>(s.rotation[1]),
                                    static_cast<float>(s.rotation[2]), static_cast<float>(s.rotation[3]));
         inst.id = static_cast<std::uint32_t>(s.id & 0xFFFFFFFFu);
+        inst.weight = static_cast<float>(s.weight);
         data->instances.push_back(inst);
         data->min_scale = std::min(data->min_scale, inst.scale);
         data->max_scale = std::max(data->max_scale, inst.scale);
@@ -435,7 +446,8 @@ void build_cell(ScatterBodies::Body& b, NatureModels& natures, const nature::Sca
         }
     }
     for (const nature::ScatterInstance& s : cell.cover) {
-        add(s, cover_reach(s.id));
+        // Grass tiles reach the whole cover distance: their blades thin, never the tiles (ADR 0137).
+        add(s, b.layers[s.layer].tiles ? 1.0f : cover_reach(s.id));
     }
     for (auto& [key, data] : groups) {
         // A sphere around every instance: the cell's extent plus the largest model's reach.
@@ -1153,10 +1165,13 @@ ScatterModule::ScatterModule(World& world) {
                 const math::mat3 axes(*rotation);
                 // The wind near the viewer, into render space; its time from the simulation's clock.
                 const math::vec3 wind = axes * settings.wind;
-                if (const Time* time = w.try_get<Time>(); time != nullptr && math::length(wind) > 0.0f) {
-                    out.wind.velocity = wind;
-                    out.wind.time_s = time->elapsed;
+                if (const Time* time = w.try_get<Time>(); time != nullptr) {
+                    if (math::length(wind) > 0.0f) {
+                        out.wind.velocity = wind;
+                    }
+                    out.wind.time_s = time->elapsed;  // also the grass's trample map's clock
                 }
+                const Grass grass = frame.try_get<Grass>() ? *frame.try_get<Grass>() : Grass{};
                 const math::vec3 dir =
                     math::length(settings.wind) > 1e-4f ? math::normalize(settings.wind) : math::vec3(0.0f);
                 std::uint32_t drawn = 0;
@@ -1183,6 +1198,10 @@ ScatterModule::ScatterModule(World& world) {
                             ib.lod_end_m.at(k) = m.lod_end.at(k) * settings.lod_scale;
                         }
                         const bool cover = b.layers[batch.layer].cover;
+                        const bool tiles = b.layers[batch.layer].tiles;
+                        if (tiles && !grass.enabled) {
+                            continue;
+                        }
                         const float window = cover ? settings.cover_m : settings.mid_m;
                         ib.visible_to_m = (spec.draw_m > 0.0f ? std::min(spec.draw_m, window) : window) * batch.reach;
                         ib.world = world;
@@ -1193,6 +1212,20 @@ ScatterModule::ScatterModule(World& world) {
                         ib.blend_m = spec.blend_m;
                         ib.snap = cover;  // cover sits on the ground as drawn
                         ib.shadow_lod_m = settings.shadow_lod_m;
+                        if (tiles) {
+                            // Blade tiles (ADR 0137): LOD k keeps the ranks below 2^-k, handed over where the
+                            // blades' thinning has left only those (half at thin_m, then as the square of the
+                            // distance); no dither band, the swap shows nothing. Shadows from the LOD seen.
+                            constexpr float band = 0.02f;
+                            for (std::uint32_t k = 0; k < m.lods; ++k) {
+                                ib.lod_end_m.at(k) = grass.thin_m * std::pow(2.0f, 0.5f * static_cast<float>(k)) *
+                                                     settings.lod_scale / (1.0f - band);
+                            }
+                            ib.fade_band = band;
+                            ib.shadow_lod_m = 0.0f;
+                            ib.wind_response = spec.wind * settings.sway * grass.wind;
+                            ib.grass_density = grass.density;
+                        }
                         out.batches.push_back(std::move(ib));
                         ++drawn;
                     }

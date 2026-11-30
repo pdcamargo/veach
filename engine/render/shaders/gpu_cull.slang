@@ -97,7 +97,9 @@ Sphere world_sphere(InstanceRecord inst, float4 s) {
     const float3 x = float3(inst.object_to_world[0].x, inst.object_to_world[1].x, inst.object_to_world[2].x);
     const float3 y = float3(inst.object_to_world[0].y, inst.object_to_world[1].y, inst.object_to_world[2].y);
     const float3 z = float3(inst.object_to_world[0].z, inst.object_to_world[1].z, inst.object_to_world[2].z);
-    out.radius = s.w * sqrt(max(max(dot(x, x), dot(y, y)), dot(z, z)));
+    // A grass tile's vertices are its blades' roots: they stand, lean and sit on the ground up to grass_reach away.
+    const float reach = (inst.flags & instance_grass) != 0 ? inst.grass_reach : 0.0;
+    out.radius = (s.w + reach) * sqrt(max(max(dot(x, x), dot(y, y)), dot(z, z)));
     return out;
 }
 

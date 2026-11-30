@@ -411,8 +411,10 @@ void build_cell(ScatterBodies::Body& b, NatureModels& natures, const nature::Sca
     std::map<std::uint64_t, std::array<std::uint32_t, 3>> what;
     std::map<std::uint64_t, float> reach_of;
     const auto add = [&](const nature::ScatterInstance& s, float tier) {
-        // The density knob thins drawn instances by their id: the same ones go at every distance and frame.
-        if (density < 1.0f && unit_float(mix64(s.id ^ 0xD15Cu)) >= density) {
+        // The density knob thins drawn instances by their id: the same ones go at every distance and frame. Grass
+        // tiles keep every tile and thin their blades instead (a hole would show the tile's square).
+        const bool tile = b.layers[s.layer].tiles;
+        if (!tile && density < 1.0f && unit_float(mix64(s.id ^ 0xD15Cu)) >= density) {
             return;
         }
         ScatterModel& m = model_of(b, natures, s.layer, s.item, s.variant);
@@ -435,7 +437,7 @@ void build_cell(ScatterBodies::Body& b, NatureModels& natures, const nature::Sca
         inst.rotation = math::vec4(static_cast<float>(s.rotation[0]), static_cast<float>(s.rotation[1]),
                                    static_cast<float>(s.rotation[2]), static_cast<float>(s.rotation[3]));
         inst.id = static_cast<std::uint32_t>(s.id & 0xFFFFFFFFu);
-        inst.weight = static_cast<float>(s.weight);
+        inst.weight = static_cast<float>(s.weight) * (tile ? std::min(density, 1.0f) : 1.0f);
         data->instances.push_back(inst);
         data->min_scale = std::min(data->min_scale, inst.scale);
         data->max_scale = std::max(data->max_scale, inst.scale);

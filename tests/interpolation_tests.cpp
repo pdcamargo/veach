@@ -1,4 +1,4 @@
-// Render interpolation between fixed steps (docs/specs/render-interpolation/spec.md, ADR 0138, VCH-194).
+// Render interpolation between fixed steps (docs/specs/render-interpolation/spec.md, ADR 0139, VCH-194).
 
 #include "support/test_support.hpp"
 

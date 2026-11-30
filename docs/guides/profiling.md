@@ -116,7 +116,7 @@ wait_ms, gpu_ms, scale, width, height, label`. `frame_ms` is wall clock from one
 frame slot or the next drawable, `wait_ms`, and minus pacing); `gpu_ms` is the GPU's time for the last completed
 frame; `scale` is the primary view's render scale (dynamic resolution, ADR 0130) and `width` x `height` its output's;
 `label` is whatever the app put in the `FrameStats` service's `label` this frame. Windowed frames blend between
-fixed steps and are paced to a whole number of the display's refreshes (ADR 0138): on a 120 Hz display `steps`
+fixed steps and are paced to a whole number of the display's refreshes (ADR 0139): on a 120 Hz display `steps`
 alternates 0 and 1 at 120 fps, and `frame_ms` is an even 8.3 or 16.7. The same numbers are the
 `FrameStats` service (`services(world).find<veach::FrameStats>()`), the last finished frame's, for a HUD.
 

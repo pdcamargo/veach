@@ -21,6 +21,10 @@ add_library(veach_space STATIC
     src/presets.cpp
     src/realization.cpp   # VCH-115: the realization layer (ADR 0049, 0088)
     src/scatter.cpp       # VCH-159: biome scatter sets as the engine's scatter layers
+    src/ship_module.cpp   # VCH-206: Ship, ShipGenerate, ShipInfo, ShipStats, the ship MCP tools
+    src/ship_parts.cpp    # VCH-206: the ship part generators (ADR 0135)
+    src/ships.cpp         # VCH-206: records, styles, types, space:ship@1, rules, validation (ADR 0134)
+    "${CMAKE_CURRENT_BINARY_DIR}/builtin_ships.cpp"
     src/sun.cpp
     src/surface.cpp       # VCH-130: terrain materials per body (biomes, climate, palettes)
     src/terrain.cpp       # VCH-115: terrain fields per body
@@ -44,6 +48,21 @@ add_custom_command(
     DEPENDS ${_builtin_biomes} "${CMAKE_CURRENT_SOURCE_DIR}/biomes/embed.cmake"
     COMMENT "Embedding the built-in biomes"
     VERBATIM)
+# The built-in ship data (space/ships/: styles, types, rules), compiled in.
+file(GLOB _builtin_ships CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/ships/*.json")
+list(SORT _builtin_ships)
+add_custom_command(
+    OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/builtin_ships.cpp"
+    COMMAND "${CMAKE_COMMAND}" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/builtin_ships.cpp" "-DFILES=${_builtin_ships}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/ships/embed.cmake"
+    DEPENDS ${_builtin_ships} "${CMAKE_CURRENT_SOURCE_DIR}/ships/embed.cmake"
+    COMMENT "Embedding the built-in ship data"
+    VERBATIM)
+# Ship generation is trigonometry per vertex: optimized in Debug as engine/nature and engine/parts are (results are
+# unchanged, the strict floating-point flags still apply). Clang only: MSVC's /O2 conflicts with /RTC1.
+if(NOT MSVC)
+    set_source_files_properties(src/ship_parts.cpp src/ships.cpp PROPERTIES COMPILE_OPTIONS "$<$<CONFIG:Debug>:-O2>")
+endif()
 target_include_directories(veach_space PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(veach_space PUBLIC veach::veach)
 set_target_properties(veach_space PROPERTIES FOLDER "space")

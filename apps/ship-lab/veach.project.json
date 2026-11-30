@@ -1,0 +1,10 @@
+{
+  "$schema": "../../schemas/veach.project.schema.json",
+  "name": "veach-ship-lab",
+  "script": "scripts/ship_lab.luau",
+  "window": {
+    "title": "Veach: ship lab",
+    "width": 2560,
+    "height": 1440
+  }
+}

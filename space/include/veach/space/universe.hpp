@@ -178,7 +178,7 @@ struct UniverseModule {
     explicit UniverseModule(World& world);
 };
 
-/// The universe tick a frame shows and how far past it, in ticks (RenderTime, ADR 0138): while frames blend between
+/// The universe tick a frame shows and how far past it, in ticks (RenderTime, ADR 0139): while frames blend between
 /// steps at 1x, the tick before the universe's and the blend; otherwise (headless, warp) the universe's tick and 0.
 [[nodiscard]] std::pair<std::int64_t, double> shown_tick(const World& world, const UniverseWorld& u);
 

@@ -449,7 +449,7 @@ bool Engine::frame() {
     }
     frame_start_ = frame_start;
 
-    // Windowed frames show the poses between the last two steps (RenderInterpolation, ADR 0138) and come at the
+    // Windowed frames show the poses between the last two steps (RenderInterpolation, ADR 0139) and come at the
     // display's rate; headless frames step once and show the step, as always.
     RenderInterpolation settings;  // on any entity (the first), else the defaults
     world_->each([&](const RenderInterpolation& r) { settings = r; });

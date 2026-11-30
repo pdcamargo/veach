@@ -1,6 +1,6 @@
 #pragma once
 
-// Render interpolation (docs/specs/render-interpolation/spec.md, ADR 0138). The simulation steps at a fixed 60 Hz; a
+// Render interpolation (docs/specs/render-interpolation/spec.md, ADR 0139). The simulation steps at a fixed 60 Hz; a
 // windowed frame shows the poses between the last two steps, by how far the wall clock is into the next step
 // (FixedTimestep::alpha), so frames can come at the display's rate (120 Hz) with motion as smooth as the steps allow.
 // The engine records every FrameTransform and ReferenceFrame at the end of each step, puts the blended poses in place

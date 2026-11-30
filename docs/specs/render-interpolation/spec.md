@@ -15,7 +15,7 @@ as smooth as the steps allow. Headless runs are unchanged: one step a frame, the
 Without it the windowed loop was paced to 60 at most: more frames would only repeat images (VCH-170), and ARCHITECTURE
 non-negotiable 10 asks for 90 to 120 fps. Frames that come at an uneven rate (a GPU at 45 to 60 fps) also showed the
 steps' 16.7 ms jumps at uneven times; blended, the motion is placed where the frame's moment is. Backlog VCH-194;
-decision record [ADR 0138](../../adr/0138-render-interpolation-and-display-paced-frames.md).
+decision record [ADR 0139](../../adr/0139-render-interpolation-and-display-paced-frames.md).
 
 ## Requirements
 

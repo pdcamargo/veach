@@ -113,8 +113,12 @@ struct ShipHull : IMaterial {
         s.alpha = 1.0;
         s.transmission = float3(0.0, 0.0, 0.0);
         if (region == hull_region_glass) {
-            s.base_color = color;
-            s.metallic = 0.0;
+            // Tinted glass: dark where it faces sideways and down (the cabin behind it), a cool sheen toward the
+            // crown where it mirrors the sky, and a soft streak across it, so it reads as glass and not as paint.
+            const float crown = smoothstep(0.1, 0.95, on.y);
+            const float streak = smoothstep(0.08, 0.0, abs(frac((p.x + p.z) * 0.35) - 0.5) - 0.38);
+            s.base_color = color * lerp(0.45, 1.35, crown) + float3(0.05, 0.06, 0.065) * streak * crown;
+            s.metallic = metallic;
             s.roughness = roughness;
             s.normal = n;
             s.emission = float3(0.0, 0.0, 0.0);

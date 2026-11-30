@@ -24,7 +24,7 @@ namespace veach {
 
 namespace {
 
-constexpr std::uint32_t cooker_version = 3;        ///< bump when cooked data changes, to invalidate every cache entry
+constexpr std::uint32_t cooker_version = 4;        ///< bump when cooked data changes, to invalidate every cache entry
 constexpr std::uint32_t vmesh_magic = 0x48534D56;  // "VMSH"
 constexpr std::uint32_t vmesh_version = 2;         // 2: meshlets
 
@@ -381,8 +381,10 @@ Result<SceneAsset> GltfLoader::load(const LoadContext& ctx) const {
         }
     }
 
-    // Textures: one per (image, sRGB) pair that a material uses.
+    // Textures: one per (image, sRGB) pair that a material uses. A masked material's base color keeps its coverage
+    // in every mip (TextureCookSettings::coverage_cutoff, ADR 0133).
     std::map<std::pair<std::size_t, bool>, std::uint32_t> texture_index;
+    std::map<std::pair<std::size_t, bool>, float> coverage_cutoff;
     const auto texture_for = [&](const fastgltf::TextureInfo& info, bool srgb) -> std::optional<AssetId> {
         const fastgltf::Texture& texture = asset.textures[info.textureIndex];
         if (!texture.imageIndex) {
@@ -410,6 +412,10 @@ Result<SceneAsset> GltfLoader::load(const LoadContext& ctx) const {
         material->double_sided = m.doubleSided;
         if (m.pbrData.baseColorTexture) {
             material->base_color_texture = texture_for(*m.pbrData.baseColorTexture, true);
+            const fastgltf::Texture& t = asset.textures[m.pbrData.baseColorTexture->textureIndex];
+            if (material->alpha_mode == AlphaMode::mask && t.imageIndex) {
+                coverage_cutoff.emplace(std::make_pair(*t.imageIndex, true), material->alpha_cutoff);
+            }
         }
         if (m.pbrData.metallicRoughnessTexture) {
             material->metallic_roughness_texture = texture_for(*m.pbrData.metallicRoughnessTexture, false);
@@ -440,7 +446,12 @@ Result<SceneAsset> GltfLoader::load(const LoadContext& ctx) const {
                 if (!decoded) {
                     return std::unexpected(decoded.error());
                 }
-                return cook_texture(*decoded, {.srgb = key.second, .compress = true, .max_size = ctx.max_texture_size});
+                const auto cutoff = coverage_cutoff.find(key);
+                return cook_texture(*decoded,
+                                    {.srgb = key.second,
+                                     .compress = true,
+                                     .max_size = ctx.max_texture_size,
+                                     .coverage_cutoff = cutoff != coverage_cutoff.end() ? cutoff->second : -1.0f});
             },
             [](const TextureAsset& t) { return write_ktx2(t); }, cooked_anything);
         if (!texture) {

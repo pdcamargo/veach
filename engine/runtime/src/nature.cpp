@@ -152,36 +152,12 @@ ScanFiles find_scan(const stdfs::path& folder) {
     return f;
 }
 
-double coverage(const ImageRgba8& image, double scale) {
-    std::size_t covered = 0;
-    const std::size_t n = std::size_t{image.width} * image.height;
-    for (std::size_t i = 0; i < n; ++i) {
-        covered += image.pixels[i * 4 + 3] * scale >= 127.5 ? 1 : 0;
-    }
-    return n == 0 ? 0.0 : static_cast<double>(covered) / static_cast<double>(n);
-}
-
-/// Scales a mip's alpha so as much of it passes the 0.5 cutoff as of level 0 (leaves don't thin out with distance).
-void keep_coverage(ImageRgba8& image, double target) {
-    double lo = 0.5, hi = 8.0;
-    for (int i = 0; i < 12; ++i) {
-        const double mid = 0.5 * (lo + hi);
-        (coverage(image, mid) < target ? lo : hi) = mid;
-    }
-    const double scale = 0.5 * (lo + hi);
-    const std::size_t n = std::size_t{image.width} * image.height;
-    for (std::size_t i = 0; i < n; ++i) {
-        image.pixels[i * 4 + 3] =
-            static_cast<std::uint8_t>(std::min(255.0, std::floor(image.pixels[i * 4 + 3] * scale + 0.5)));
-    }
-}
-
 TextureAsset cook(ImageRgba8 image, bool srgb, bool cutout, JobSystem* jobs) {
     TextureAsset out;
     out.format = srgb ? TextureFormat::bc7_srgb : TextureFormat::bc7_unorm;
     out.width = image.width;
     out.height = image.height;
-    const double target = cutout ? coverage(image, 1.0) : 0.0;
+    const double target = cutout ? alpha_coverage(image, 0.5) : 0.0;
     while (true) {
         out.mips.push_back(encode_bc7(image, srgb, jobs));
         if (image.width == 1 && image.height == 1) {
@@ -189,7 +165,7 @@ TextureAsset cook(ImageRgba8 image, bool srgb, bool cutout, JobSystem* jobs) {
         }
         image = halve_image(image, srgb);
         if (cutout) {
-            keep_coverage(image, target);
+            keep_alpha_coverage(image, 0.5, target);  // leaves don't thin out with distance
         }
     }
     return out;

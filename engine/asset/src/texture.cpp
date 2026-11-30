@@ -223,6 +223,31 @@ std::vector<std::byte> encode_bc7(const ImageRgba8& image, bool perceptual, JobS
     return out;
 }
 
+double alpha_coverage(const ImageRgba8& image, double cutoff, double scale) {
+    std::size_t covered = 0;
+    const std::size_t n = std::size_t{image.width} * image.height;
+    const double threshold = cutoff * 255.0;
+    for (std::size_t i = 0; i < n; ++i) {
+        covered += image.pixels[i * 4 + 3] * scale >= threshold ? 1 : 0;
+    }
+    return n == 0 ? 0.0 : static_cast<double>(covered) / static_cast<double>(n);
+}
+
+void keep_alpha_coverage(ImageRgba8& image, double cutoff, double target) {
+    double lo = 0.5;
+    double hi = 8.0;
+    for (int i = 0; i < 12; ++i) {
+        const double mid = 0.5 * (lo + hi);
+        (alpha_coverage(image, cutoff, mid) < target ? lo : hi) = mid;
+    }
+    const double scale = 0.5 * (lo + hi);
+    const std::size_t n = std::size_t{image.width} * image.height;
+    for (std::size_t i = 0; i < n; ++i) {
+        image.pixels[i * 4 + 3] =
+            static_cast<std::uint8_t>(std::min(255.0, std::floor(image.pixels[i * 4 + 3] * scale + 0.5)));
+    }
+}
+
 ImageRgba8 halve_image(const ImageRgba8& image, bool srgb) {
     return halve(image, srgb);
 }
@@ -419,6 +444,8 @@ TextureAsset cook_texture(const ImageRgba8& source, const TextureCookSettings& s
                                        : (settings.srgb ? TextureFormat::rgba8_srgb : TextureFormat::rgba8_unorm);
     texture.width = image.width;
     texture.height = image.height;
+    const bool cutout = settings.coverage_cutoff >= 0.0f;
+    const double target = cutout ? alpha_coverage(image, settings.coverage_cutoff) : 0.0;
     while (true) {
         if (settings.compress) {
             texture.mips.push_back(encode_bc7(image, settings.srgb));
@@ -430,6 +457,9 @@ TextureAsset cook_texture(const ImageRgba8& source, const TextureCookSettings& s
             break;
         }
         image = halve(image, settings.srgb);
+        if (cutout) {
+            keep_alpha_coverage(image, settings.coverage_cutoff, target);
+        }
     }
     return texture;
 }

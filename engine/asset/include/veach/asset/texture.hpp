@@ -56,6 +56,10 @@ struct TextureCookSettings {
     bool srgb = true;            ///< color data (base color, emissive); false for normals and metallic-roughness
     bool compress = true;        ///< BC7; false keeps RGBA8
     std::uint32_t max_size = 0;  ///< halve until both sides fit; 0 = no limit
+    /// 0 or more: the texture is an alpha-tested color (a masked material's base color, cutoff in 0..1). Every mip
+    /// keeps as much of its alpha at or above the cutoff as level 0 does (keep_alpha_coverage), so a cutout seen from
+    /// afar, tested at the mip its pixels read (ADR 0133), neither thins out nor vanishes. Negative: plain mips.
+    float coverage_cutoff = -1.0f;
 };
 
 /// Downsizes, rounds BC7 sizes up to multiples of 4, builds the mip chain and encodes. Deterministic: the same input
@@ -68,6 +72,12 @@ struct TextureCookSettings {
 
 /// Halves an image with a 2x2 box filter (clamped at odd edges), in linear light for the color channels when `srgb`.
 [[nodiscard]] ImageRgba8 halve_image(const ImageRgba8& image, bool srgb);
+
+/// The share of `image`'s texels whose alpha, times `scale`, is at or above `cutoff` (0..1).
+[[nodiscard]] double alpha_coverage(const ImageRgba8& image, double cutoff, double scale = 1.0);
+
+/// Scales `image`'s alpha so that `target` of its texels pass `cutoff` (a mip keeping level 0's coverage).
+void keep_alpha_coverage(ImageRgba8& image, double cutoff, double target);
 
 /// Bilinear resampling to `width` x `height` (texel centers aligned), in linear light for sRGB color.
 [[nodiscard]] ImageRgba8 resample_image(const ImageRgba8& image, std::uint32_t width, std::uint32_t height, bool srgb);

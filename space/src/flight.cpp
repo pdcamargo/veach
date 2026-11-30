@@ -97,7 +97,7 @@ CraftParams FlightAssist::params() const {
 }
 
 Governor FlightAssist::governor() const {
-    return {.tau_near = tau_near, .tau_cruise = tau_cruise, .v_floor = v_floor};
+    return {.tau_near = tau_near, .tau_cruise = tau_cruise, .v_floor = v_floor, .tau_travel = tau_travel};
 }
 
 math::dvec3 circular_orbit_velocity(const math::dvec3& position, const math::dvec3& forward, const math::dvec3& gravity,
@@ -174,6 +174,77 @@ FlightCommand fly(const Governor& g, const CraftParams& p, const FlightControls&
     }
     out.acceleration = a;
     return out;
+}
+
+std::uint32_t sphere_of_influence_body(const StarSystem& system, std::uint32_t current, const math::dvec3& offset,
+                                       std::int64_t tick, std::span<const std::uint32_t> reachable,
+                                       double exit_margin) {
+    const RealizedBody* here = system.body(current);
+    if (here == nullptr) {
+        return current;
+    }
+    const auto can_reach = [&](std::uint32_t b) {
+        return std::ranges::find(reachable, b) != reachable.end();
+    };
+    const math::dvec3 center = system.orbits.evaluate(here->node, tick).position;
+    std::uint32_t best = current;
+    double nearest = 0.0;
+    for (const RealizedBody& b : system.bodies) {
+        if (b.index == 0 || b.index == current || b.parent != current || !can_reach(b.index)) {
+            continue;
+        }
+        const double r = length(offset - (system.orbits.evaluate(b.node, tick).position - center));
+        if (r < b.sphere_of_influence && (best == current || r < nearest)) {
+            best = b.index;
+            nearest = r;
+        }
+    }
+    if (best != current) {
+        return best;
+    }
+    if (here->parent != 0 && can_reach(here->parent) && length(offset) > exit_margin * here->sphere_of_influence) {
+        return here->parent;
+    }
+    return current;
+}
+
+double travel_limit(const Governor& g, const CraftParams& p, double altitude, double height, double top) {
+    const double entry = std::sqrt(2.0 * p.entry_braking * top);
+    return std::min(std::max(g.v_floor, std::max(height, 0.0) / g.tau_travel),
+                    entry + std::max(altitude - top, 0.0) / g.tau_travel);
+}
+
+math::dvec3 travel_velocity(const math::dvec3& position, const math::dvec3& aim, double cap, double tau, double radius,
+                            double clearance, double braking, double lag) {
+    const double clear_radius = radius + clearance;
+    const math::dvec3 to = aim - position;
+    const double distance = length(to);
+    const double rho = length(position);
+    if (distance < 1e-9 || rho < 1e-9) {
+        return math::dvec3(0.0);
+    }
+    double speed = std::min(cap, distance / tau);
+    if (braking > 0.0) {
+        speed = std::min(speed, std::max(std::sqrt(2.0 * braking * distance) - braking * lag, 0.0));
+    }
+    // The line's closest approach to the center, before the aim; an aim under the clearance (a site) lowers the bar
+    // to halfway down to the radius.
+    const double t = std::clamp(-math::dot(position, to) / (distance * distance), 0.0, 1.0);
+    const double bar = std::min(clear_radius, 0.5 * (radius + length(aim)));
+    if (length(position + to * t) >= bar) {
+        return to * (speed / distance);
+    }
+    // Around: along the great circle toward the aim, toward 1.5 × the clearance from the center.
+    const math::dvec3 up = position / rho;
+    math::dvec3 along = aim - up * math::dot(aim, up);
+    if (math::dot(along, along) < 1e-12) {
+        along = math::cross(up, math::dvec3(0.0, 1.0, 0.0));  // the aim straight below: any way around
+        if (math::dot(along, along) < 1e-12) {
+            along = math::dvec3(1.0, 0.0, 0.0);
+        }
+    }
+    const double radial = std::clamp((1.5 * clear_radius - rho) / rho, 0.0, 1.0);
+    return unit(unit(along) + up * radial) * speed;
 }
 
 }  // namespace veach::space

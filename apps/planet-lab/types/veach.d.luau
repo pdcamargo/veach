@@ -217,6 +217,7 @@ export type FlightAssist = {
 	tau_cruise: number,
 	v_floor: number,
 	orbit_thrust: number,
+	tau_travel: number,
 }
 export type dquat = {
 	x: number,
@@ -592,6 +593,9 @@ export type Transform = {
 	rotation: quat,
 	scale: vector,
 }
+export type TravelTarget = {
+	body: string,
+}
 export type Universe = {
 	seed: string,
 	system: string,
@@ -760,6 +764,7 @@ export type Veach = {
 		read Sway: Component<Sway>,
 		read TimeWarp: Component<TimeWarp>,
 		read Transform: Component<Transform>,
+		read TravelTarget: Component<TravelTarget>,
 		read Universe: Component<Universe>,
 		read UniverseClock: Component<UniverseClock>,
 		read WeatherOverride: Component<WeatherOverride>,

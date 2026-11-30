@@ -174,3 +174,73 @@ TEST_CASE("[slice.AC4] the governor and the handoff bands are the same in meters
     REQUIRE_FALSE(low.has_value());
     CHECK(low.error().code == veach::ErrorCode::universe_settings_invalid);
 }
+
+TEST_CASE("[moons.AC1] patched conics: the moon's sphere of influence takes the craft, past it the planet does") {
+    for (const double scale : {0.1, 1.0}) {
+        INFO("s = " << scale);
+        const vs::StarSystem s = realized(scale);
+        const vs::RealizedBody& home = *s.home();
+        const vs::RealizedBody* moon = nullptr;
+        for (const vs::RealizedBody& b : s.bodies) {
+            if (b.parent == home.index && b.index != home.index && b.solid &&
+                (moon == nullptr || b.radius > moon->radius)) {
+                moon = &b;
+            }
+        }
+        REQUIRE(moon != nullptr);
+        CHECK(moon->sphere_of_influence > 4.0 * moon->radius);
+        const std::uint32_t reachable[] = {home.index, moon->index};
+        const std::int64_t tick = 123'456;
+        const veach::math::dvec3 home_at = s.orbits.evaluate(home.node, tick).position;
+        const veach::math::dvec3 moon_at = s.orbits.evaluate(moon->node, tick).position - home_at;  // from home
+        const veach::math::dvec3 out = moon_at / std::sqrt(veach::math::dot(moon_at, moon_at));
+        // Near home: home. Inside the moon's sphere: the moon. Without the moon among the reachable bodies: home.
+        CHECK(vs::sphere_of_influence_body(s, home.index, out * (2.0 * home.radius), tick, reachable) == home.index);
+        const veach::math::dvec3 inside = moon_at - out * (0.9 * moon->sphere_of_influence);
+        CHECK(vs::sphere_of_influence_body(s, home.index, inside, tick, reachable) == moon->index);
+        const std::uint32_t only_home[] = {home.index};
+        CHECK(vs::sphere_of_influence_body(s, home.index, inside, tick, only_home) == home.index);
+        // From the moon (offsets from its center): inside its sphere, and within the 5 % margin past it, the moon
+        // keeps the craft; beyond that home takes it.
+        const double soi = moon->sphere_of_influence;
+        CHECK(vs::sphere_of_influence_body(s, moon->index, -out * (0.9 * soi), tick, reachable) == moon->index);
+        CHECK(vs::sphere_of_influence_body(s, moon->index, -out * (1.04 * soi), tick, reachable) == moon->index);
+        CHECK(vs::sphere_of_influence_body(s, moon->index, -out * (1.06 * soi), tick, reachable) == home.index);
+    }
+}
+
+TEST_CASE("[moons.AC2] the travel drive: an exponential approach within the cap and the braking, around a body") {
+    using veach::math::dvec3;
+    const auto length = [](const dvec3& v) {
+        return std::sqrt(veach::math::dot(v, v));
+    };
+    const double radius = 1.0e6;
+    const double clear = 10'000.0;
+    // Straight at a clear aim: distance / tau, at most the cap.
+    const dvec3 from{0.0, 2.0e6, 0.0};
+    const dvec3 aim{0.0, 3.0e6, 0.0};
+    CHECK(length(vs::travel_velocity(from, aim, 1e9, 2.5, radius, clear)) == doctest::Approx(1.0e6 / 2.5));
+    CHECK(length(vs::travel_velocity(from, aim, 1000.0, 2.5, radius, clear)) == doctest::Approx(1000.0));
+    // With thrusters that brake at 20 m/s² behind a 0.5 s lag: no faster than they can stop.
+    const dvec3 v = vs::travel_velocity(from, from + dvec3(0.0, 0.0, 5000.0), 1e9, 2.5, radius, clear, 20.0, 0.5);
+    CHECK(length(v) == doctest::Approx(std::sqrt(2.0 * 20.0 * 5000.0) - 10.0));
+    CHECK(v.z > 0.0);
+    // An aim on the far side: around, never through the body, climbing to 1.5 x the clearance.
+    const dvec3 low{0.0, 1.1 * radius, 0.0};
+    const dvec3 far{1.0, -1.2 * radius, 0.0};
+    const dvec3 around = vs::travel_velocity(low, far, 1e9, 2.5, radius, clear);
+    CHECK(around.y > 0.0);                             // climbing
+    CHECK(std::abs(around.x) > 0.1 * length(around));  // and along the great circle
+    // High above the clearance it never sinks while going around.
+    CHECK(vs::travel_velocity(dvec3(0.0, 4.0 * radius, 0.0), far, 1e9, 2.5, radius, clear).y >= 0.0);
+    // A site's aim 2 km up, under the clearance: straight down onto it from above, around from its far side.
+    const dvec3 site{0.0, radius + 2000.0, 0.0};
+    const dvec3 down = vs::travel_velocity(dvec3(500.0, radius + 30'000.0, 0.0), site, 1e9, 2.5, radius, clear);
+    CHECK(down.y < 0.0);
+    const dvec3 behind{0.0, -1.5 * radius, 0.0};
+    const dvec3 way = vs::travel_velocity(behind, site, 1e9, 2.5, radius, clear);
+    CHECK(veach::math::dot(way, behind) >= 0.0);  // never toward the center
+    CHECK(std::abs(way.x) > 0.5 * length(way));   // but around
+    // At the aim: nothing.
+    CHECK(length(vs::travel_velocity(aim, aim, 1e9, 2.5, radius, clear)) == 0.0);
+}

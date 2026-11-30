@@ -964,6 +964,7 @@ UniverseModule::UniverseModule(World& world) {
         .member(&FlightAssist::tau_cruise, "tau_cruise")
         .member(&FlightAssist::v_floor, "v_floor")
         .member(&FlightAssist::orbit_thrust, "orbit_thrust")
+        .member(&FlightAssist::tau_travel, "tau_travel")
         .add<Scriptable>();
     world.component<CharacterControl>()
         .member(&CharacterControl::walk_speed, "walk_speed")
@@ -974,6 +975,7 @@ UniverseModule::UniverseModule(World& world) {
         .member(&CharacterControl::camera_distance, "camera_distance")
         .member(&CharacterControl::camera_height, "camera_height")
         .add<Scriptable>();
+    world.component<TravelTarget>().member(&TravelTarget::body, "body").add<Scriptable>();
     world.component<Boardable>()
         .member(&Boardable::reach, "reach")
         .member(&Boardable::occupied, "occupied")

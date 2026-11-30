@@ -15,6 +15,8 @@
 #include <veach/space/realization.hpp>
 
 #include <cstdint>
+#include <span>
+#include <string>
 
 namespace veach::space {
 
@@ -23,6 +25,7 @@ struct Governor {
     double tau_near = 5.0;    ///< s: descent and atmospheric flight
     double tau_cruise = 7.0;  ///< s: the cruise drive
     double v_floor = 100.0;   ///< m/s: below d = v_floor · τ the floor rules
+    double tau_travel = 2.5;  ///< s: the travel drive between bodies (ADR 0143)
     [[nodiscard]] double cap(double height) const;
     [[nodiscard]] double cruise_cap(double height) const;
 };
@@ -125,8 +128,15 @@ struct FlightAssist {
     double tau_cruise = 7.0;            ///< s
     double v_floor = 100.0;             ///< m/s
     double orbit_thrust = 10.0;         ///< m/s², CraftParams: direct thrust coasting above the air
+    double tau_travel = 2.5;            ///< s, Governor: the travel drive between bodies
     [[nodiscard]] CraftParams params() const;
     [[nodiscard]] Governor governor() const;
+};
+
+/// Where a craft's travel drive goes (Scriptable; ADR 0143, docs/specs/moons/spec.md): the body it flies to while the
+/// pilot holds travel. Empty: automatic, the largest moon with terrain from its planet, the planet from its moon.
+struct TravelTarget {
+    std::string body;  ///< a body's name ("b9"), "moon" (its planet's largest moon with terrain) or "" (automatic)
 };
 
 /// A vehicle a character can get into and out of (Scriptable): how close the character must stand, and whether
@@ -181,5 +191,27 @@ struct FlightCommand {
 /// (FlightCommand::thrust).
 [[nodiscard]] FlightCommand fly(const Governor& g, const CraftParams& p, const FlightControls& c, const FlightState& s,
                                 double top);
+
+/// Patched conics between bodies (ADR 0143): the body whose sphere of influence holds a craft that is in `current`'s
+/// now, `offset` from its center (system axes, m), at `tick`. A child of `current` among `reachable` whose sphere
+/// holds the craft takes it (the nearest, if several); beyond `exit_margin` times `current`'s own sphere its parent
+/// does, if that is among `reachable`; otherwise `current` keeps it. Spheres: RealizedBody::sphere_of_influence.
+[[nodiscard]] std::uint32_t sphere_of_influence_body(const StarSystem& system, std::uint32_t current,
+                                                     const math::dvec3& offset, std::int64_t tick,
+                                                     std::span<const std::uint32_t> reachable,
+                                                     double exit_margin = 1.05);
+
+/// The travel drive's velocity (ADR 0143), body-fixed like the cruise drive's: toward `aim` at
+/// min(`cap`, distance / `tau`), an exponential approach; with `braking` > 0 (m/s², thrusters that close on it with a
+/// lag of `lag` s) also no faster than √(2 · braking · distance) − braking · lag, so they can stop at the aim. When
+/// the straight line would pass within `radius` + `clearance` of the body's center (for an aim lower than that,
+/// within halfway between `radius` and the aim), it flies around instead: along the great circle toward the aim,
+/// climbing to 1.5 × (`radius` + `clearance`) from the center if lower (never sinking), until the line is clear.
+[[nodiscard]] math::dvec3 travel_velocity(const math::dvec3& position, const math::dvec3& aim, double cap, double tau,
+                                          double radius, double clearance, double braking = 0.0, double lag = 0.0);
+
+/// The travel drive's speed limit above the atmosphere top (ADR 0143): the cruise limit's law with the governor's
+/// tau_travel, so it still falls to the thrusters' entry speed at the top.
+[[nodiscard]] double travel_limit(const Governor& g, const CraftParams& p, double altitude, double height, double top);
 
 }  // namespace veach::space

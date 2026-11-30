@@ -40,7 +40,7 @@ bool bitwise(const FrameTransform& a, const FrameTransform& b) {
 
 }  // namespace
 
-TEST_CASE("[interp.AC1] blend: translation in double, rotation by slerp, scale by lerp; the ends exactly") {
+TEST_CASE("[interp.AC1] blend: translation in double, rotation by slerp, scale by lerp, the ends exactly") {
     FrameTransform a;
     a.translation = {1.0e7, 0.0, 0.0};
     a.basis = math::mat3_cast(about_y(0.0f)) * 2.0f;
@@ -56,7 +56,7 @@ TEST_CASE("[interp.AC1] blend: translation in double, rotation by slerp, scale b
     CHECK(math::length(blend(a, b, 1.0).translation - b.translation) == 0.0);
 }
 
-TEST_CASE("[interp.AC2] poses between two steps by alpha, the stepped ones back after; moved or snapped poses kept") {
+TEST_CASE("[interp.AC2] poses between two steps by alpha, the stepped ones back after, moved or snapped poses kept") {
     World world = make_world();
     PoseInterpolation interpolation;
     Entity craft = world.entity("craft");
@@ -89,7 +89,7 @@ TEST_CASE("[interp.AC2] poses between two steps by alpha, the stepped ones back 
     CHECK(interpolation.apply(world, 1.0, {}) == 0);
 }
 
-TEST_CASE("[interp.AC3] frames blend too, and frame_pose sees it; a pose that changed frame snaps") {
+TEST_CASE("[interp.AC3] frames blend too, and frame_pose sees it, a pose that changed frame snaps") {
     World world = make_world();
     PoseInterpolation interpolation;
     Entity orbit = world.entity("orbit").set(ReferenceFrame{.position = {100.0, 0.0, 0.0}});

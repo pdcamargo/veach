@@ -202,11 +202,13 @@ void fly_record_replay(const Expected& e) {
 
 }  // namespace
 
-TEST_CASE("[slice.AC5] [slice.AC6] the slice at s = 0.01: orbit to a dug hole, recorded and replayed") {
+TEST_CASE("[slice.AC5] [slice.AC6] the slice at s = 0.01: orbit to a dug hole, recorded and replayed" *
+          doctest::test_suite("slow")) {
     fly_record_replay(expected[0]);
 }
 
-TEST_CASE("[slice.AC5] [slice.AC6] the slice at s = 1: orbit to a dug hole, recorded and replayed") {
+TEST_CASE("[slice.AC5] [slice.AC6] the slice at s = 1: orbit to a dug hole, recorded and replayed" *
+          doctest::test_suite("slow")) {
     fly_record_replay(expected[1]);
 }
 
@@ -473,7 +475,8 @@ Route ground_orbit_ground(const char* script, slice::Slice options = {}) {
 
 TEST_CASE(
     "[slice.AC8] [slice.AC9] [slice.AC10] [slice.AC11] [ships.AC11] the slice at s = 0.1 at the keyboard: ground to "
-    "orbit and back in the default shuttle and in a hauler") {
+    "orbit and back in the default shuttle and in a hauler" *
+    doctest::test_suite("slow")) {
     const Route shuttle = ground_orbit_ground("scripts/slice.luau");
     slice::Slice hauler;
     hauler.ship_type = "space:hauler";
@@ -485,7 +488,8 @@ TEST_CASE(
 }
 
 TEST_CASE(
-    "[slice.AC8] [slice.AC9] [slice.AC10] [slice.AC11] the slice at s = 1 at the keyboard: ground to orbit and back") {
+    "[slice.AC8] [slice.AC9] [slice.AC10] [slice.AC11] the slice at s = 1 at the keyboard: ground to orbit and back" *
+    doctest::test_suite("slow")) {
     ground_orbit_ground("scripts/slice_s1.luau");
 }
 

@@ -364,14 +364,15 @@ public:
             fixed_.set(veach::ScatterCollision{.enabled = veach::env("VEACH_SLICE_SCATTER_COLLISION") != "0"});
         }
         camera_ = world.entity("camera").child_of(inertial_).set(veach::Camera{.near_plane = 0.3f, .active = true});
-        // Dynamic resolution (ADR 0130): hold 60 fps of GPU time, from 75% of the output, between 50% and 100%
-        // (75% at most on a 2x Retina window: RenderScale::max_pixels_per_point).
+        // Dynamic resolution (ADR 0130): hold 60 fps of GPU time with a tenth to spare (frames are paced to whole
+        // refreshes, ADR 0139: a GPU at 16.6 ms missed some), from 75% of the output, between 50% and 100% (75% at
+        // most on a 2x Retina window: RenderScale::max_pixels_per_point).
         if (!camera_.has<veach::RenderScale>()) {
             camera_.set(veach::RenderScale{.mode = veach::RenderScaleMode::dynamic,
                                            .scale = 0.75f,
                                            .min_scale = 0.5f,
                                            .max_scale = 1.0f,
-                                           .target_ms = 16.6f});
+                                           .target_ms = 15.0f});
         }
         auto* device = veach::services(world).find<veach::rhi::Device>();
         if (device != nullptr && device->backend() != veach::rhi::Backend::null) {

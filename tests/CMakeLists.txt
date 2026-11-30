@@ -33,6 +33,7 @@ add_executable(veach-tests
     scene_tests.cpp
     script_tests.cpp
     frames_tests.cpp
+    interpolation_tests.cpp
     sky_tests.cpp
     atmosphere_tests.cpp  # VCH-131: the planet atmosphere
     sp10_atmosphere_tests.cpp  # spike SP-10 (VCH-086)

@@ -57,7 +57,8 @@ struct CloudGpu {
     float4 shadow_u;         ///< w: its far level's side (m)
     float4 shadow_v;
     float4 evolve;           ///< x: the formations' crossfade (0..1), y: boil (m, wrapped), z: exposure, w: 1 = auto
-    float4 far_layer;        ///< x: camera height where the 2D layer starts, y: where it is all, z: pixel angle
+    float4 far_layer;        ///< x: camera height where the 2D layer starts, y: where it is all, z: pixel angle;
+                             ///< w: simulated seconds since the last frame (the wind's motion vectors)
     float4 structure;        ///< the cover's octaves: x: the finest's period (m), y: the ratio, z: how many; w: radius
     /// Forced regions (render::CloudForcing), three each: (cover, kind, rain, weight), (base, top above the ground,
     /// radius, edge; m), (center body-fixed, 0).
@@ -1387,7 +1388,7 @@ void cloud_resolve(uint3 id: SV_DispatchThreadID) {
         // Where this texel's clouds were last frame: the camera's motion and the wind's.
         const float2 uv = (float2(pixel) + 0.5) / float2(c.size.xy);
         const float3 d = pixel_ray(c, uv);
-        const float3 wind = from_body(c, c.wind.xyz) * (1.0 / 60.0);
+        const float3 wind = from_body(c, c.wind.xyz) * c.far_layer.w;
         const float3 p = d * min(met, 1.0e7) - (met < 1.0e7 ? wind : float3(0.0, 0.0, 0.0));
         const float4 previous = mul(c.reprojection, float4(p, 1.0));
         bool seen = previous.w > 0.0;
@@ -1496,7 +1497,7 @@ void cloud_composite(uint3 id: SV_DispatchThreadID) {
     if (depth <= 0.0 && near < sky_distance * 0.5) {
         const float2 center = (float2(id.xy) + 0.5) / float2(c.size.zw);
         const float distance = min(params.history_distance.SampleLevel(params.clamp, uv, 0.0).x, 1.0e7);
-        const float3 wind = from_body(c, c.wind.xyz) * (1.0 / 60.0);
+        const float3 wind = from_body(c, c.wind.xyz) * c.far_layer.w;
         const float4 previous = mul(c.reprojection, float4(pixel_ray(c, center) * distance - wind, 1.0));
         if (previous.w > 0.0) {
             const float2 last = float2(previous.x / previous.w * 0.5 + 0.5, 0.5 - previous.y / previous.w * 0.5);
@@ -1531,11 +1532,13 @@ void cloud_aurora_share(uint3 id: SV_DispatchThreadID) {
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void cloud_shadow(uint3 id: SV_DispatchThreadID) {
+void cloud_shadow(uint3 dispatch_id: SV_DispatchThreadID) {
     const CloudGpu c = params.cloud[0];
-    // Two levels side by side: the near one (left half) and the far one (right half).
+    // Two levels side by side: the near one (left half) and the far one (right half). A dispatch draws the rows from
+    // extent.y, extent.z of them (a strip a frame: CloudRenderer's shadow_strips).
     const uint n = params.extent.x;
-    if (any(id.xy >= uint2(2 * n, n))) {
+    const uint2 id = uint2(dispatch_id.x, dispatch_id.y + params.extent.y);
+    if (id.x >= 2 * n || id.y >= min(n, params.extent.y + params.extent.z)) {
         return;
     }
     const bool far_level = id.x >= n;

@@ -86,7 +86,7 @@ veach_add_shader(veach_render shaders/backdrop_composite.slang ENTRIES backdrop_
 veach_add_shader(veach_render shaders/transparent_copy.slang ENTRIES transparent_copy:compute)
 # The ocean's GPU side: the waves' grids, foam, the rings' vertices, probes and the surface (ADR 0110, ADR 0111).
 veach_add_shader(veach_render shaders/ocean.slang
-    ENTRIES ocean_rows:compute ocean_columns:compute ocean_foam:compute ocean_displace:compute ocean_probe:compute ocean_vs:vertex ocean_fs:fragment
+    ENTRIES ocean_rows:compute ocean_columns:compute ocean_foam:compute ocean_displace:compute ocean_probe:compute ocean_visible:compute ocean_gate:compute ocean_vs:vertex ocean_fs:fragment
     INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/shaders/default_materials")
 # Volumetric clouds and the aurora (docs/specs/clouds/spec.md, clouds.cpp).
 veach_add_shader(veach_render shaders/clouds.slang

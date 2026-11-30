@@ -176,3 +176,66 @@ off for one on an idle machine).
 
 So the steady cost is about 0.7 % of a 16.7 ms frame; the hitch is the first step's, where the loading screen
 work puts it. Physics with the extra static bodies is in the step's physics time and was not separated.
+
+## Round 2: the owner's Retina window (VCH-195, VCH-194)
+
+Date: 2026-11-30. The owner, after playtesting on the MacBook (release, windowed, dynamic render scale): "about 40-50
+FPS, not 60, even at 50%", near dense forest and meadows; the canyon holds 60. Decision record for the pacing and
+blending: [ADR 0139](../../../adr/0139-render-interpolation-and-display-paced-frames.md).
+
+**Every number in this section was taken on a loaded machine** (four to five other agents building and running GPU
+tests; `bench.sh` loads of 4 to 43). They show where the time goes and the relative size of each fix, not the frame
+rate the owner will see. The final tables come from one idle-machine run of the measurement script (main before the
+branch against the branch, every scene and configuration below), to be added here.
+
+### What the owner sees (the first baseline, load 4 to 10)
+
+The default `veach-slice --window` on the built-in display is a 2560 x 1440 point window clamped to the screen:
+**3024 x 1834 pixels**. `RenderScale` caps it at 75% (1.5 pixels per point) and dynamic resolution's floor is 50%.
+
+| view | fps | frame ms | CPU ms | waiting on the GPU ms | GPU ms | render scale |
+|---|---:|---:|---:|---:|---:|---:|
+| meadow (`foliage_meadow.luau`) | 41.6 | 24.0 | 6.5 | 17.5 | 24.2 | 50% (the floor) the whole run |
+| forest (`foliage_forest.luau`) | 47.0 | 21.3 | 10.4 | 9.5 | 21.4 | 50% the whole run |
+
+GPU-bound, with the controller sitting at its floor: the floor, not the cap or the controller's speed, is the limit
+(from 75% it reaches 50% in about 0.7 s, four steps of 11 frames). The drawable is the full 3024 x 1834, the CPU is a
+quarter to half of the frame, and the frame time is the GPU's. At 50% of 3024 x 1834 (1512 x 917) a third of the
+frame did not depend on the scale at all (medians over 240 frames, meadow):
+
+| fixed cost | ms a frame | why |
+|---|---:|---|
+| far shadow cascades (2 and 3) | about 6 (13 ms on the frames cascade 3 was drawn) | redrawn every other and every fourth frame: any instance batch made the scene "not still" |
+| the clouds' shadow map | 1.6 to 3.9 | 3.3 ms per map at any scale, every other frame |
+| the ocean's passes | about 1.9 | run whenever the mask has water within the rings' reach (here 30 km), seen or not |
+| after the upsample (TAA, sharpen, display, bloom, metering) | about 1.7 | output resolution |
+
+### Fixes
+
+| commit | fix | measured (loaded machine, per-pass) |
+|---|---|---|
+| perf(render): the ocean's passes run only when water is in view | a GPU gate tests this frame's depth against the water's shell; the passes dispatch indirectly | meadow and forest: ocean 1.9 → 0.04 ms (the test); the coast and orbit draw the sea as before, images unchanged |
+| perf(render): far shadow cascades kept while nothing they draw changed | cascades drawn without the wind stay cached while the batches, the camera (2% of the split) and the CPU's shapes in their reach hold | meadow, headless: cascades 2 + 3 from about 21 to 0.8 ms a frame; windowed, while terrain still streams, 6 → 2.5 |
+| perf(clouds): the shadow map drawn a strip a frame | an eighth of the map a frame into a back map, swapped when whole | 1.6 to 3.9 → 0.5 to 0.6 ms, every frame the same |
+| feat(runtime): render interpolation (VCH-194) | frames blend between the last two steps, paced to whole display refreshes | orbit at 50%: 110 fps, 468 of 600 frames at 8.3 ms |
+| fix(engine): a faster pace is tried only after a hold | no flip-flopping between 120 and 60 | orbit at 75% (GPU 8 ms): an even 60, 564 of 600 frames at 16.7 ms |
+| perf(slice): dynamic resolution aims at 15 ms | a tenth of headroom under the 60 Hz frame | |
+
+At the owner's size, under load: the meadow's GPU frame went from 26.1 to 21.7 ms at the 50% floor, the forest's from
+23.3 to 20.5, the ground start's from 17.3 to 14.7 (the scale then rose above the floor, 55%), the orbit's from 12.7 to
+8.0 ms (75%). Images: headless at frame 600, before against after, mean FLIP 0.006 (meadow), 0.009 (forest), 0.005
+(coast; only the readout's numbers above 0.5); the goldens touched (shadows, TAA, twilight, the flight helmet) pass.
+
+### Where it stands, and what is left
+
+- **The meadow and forest do not hold 60 at the 50% floor yet.** What is left at 50% (meadow, means): the visibility
+  pass 4.7 ms (the grass cards, being replaced by GPU blades in another branch), shading 3.0, TAA and the output passes
+  1.7, instance batches 0.9, shadow cascades 0 and 1 1.3, mesh blend 0.75, the clouds' march 0.7, the shadow culls 1.0.
+- **A lower floor:** at a fixed 40% the meadow measured 16.9 ms and the forest 14.3 (loaded). By eye the grass turns
+  blotchy and the crowns' edges soft ([50%](floor_forest_50.jpg), [40%](floor_forest_40.jpg)); not changed. With the
+  grass replaced the 50% floor may hold on its own; decide after measuring that.
+- **90 to 120:** orbit reaches 120 at 50% (GPU 7.0 ms) and holds an even 60 at 75% (8.0 ms: just over a 120 Hz
+  frame). On the ground the GPU is 15 to 22 ms: 60 is the ceiling until it halves.
+- Far cascades while moving: still redrawn whole every other and fourth frame (13 ms spikes in the forest); drawing
+  them a part a frame into a second layer is the next fix (VCH-214). The empty render pass of the ocean surface with the
+  gate closed still loads and stores its targets (0.2 to 0.3 ms at 50%).

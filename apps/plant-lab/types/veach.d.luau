@@ -345,6 +345,12 @@ export type ReferenceFrame = {
 export type RelativeMouse = {
 	enabled: boolean,
 }
+export type RenderInterpolation = {
+	enabled: boolean,
+	max_fps: number,
+	snap_distance_m: number,
+	snap_angle: number,
+}
 export type RenderScaleMode = "fixed" | "dynamic"
 export type RenderScale = {
 	mode: RenderScaleMode,
@@ -509,6 +515,7 @@ export type Veach = {
 		read ProceduralModelInfo: Component<ProceduralModelInfo>,
 		read ReferenceFrame: Component<ReferenceFrame>,
 		read RelativeMouse: Component<RelativeMouse>,
+		read RenderInterpolation: Component<RenderInterpolation>,
 		read RenderScale: Component<RenderScale>,
 		read SceneInstance: Component<SceneInstance>,
 		read ScreenFill: Component<ScreenFill>,

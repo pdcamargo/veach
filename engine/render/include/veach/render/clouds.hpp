@@ -121,6 +121,7 @@ struct CloudFrame {
     math::dvec3 drift_m{0.0};
     math::vec3 wind{0.0f};  ///< the wind at the clouds' height near the camera, body-fixed m/s (shear, reprojection)
     double time_s = 0.0;    ///< simulated seconds: the shapes evolve and boil with it
+    float frame_s = 1.0f / 60.0f;  ///< simulated seconds since the last frame (RenderTime.delta): the drift's motion
     /// Regions of forced weather, applied in order over the maps' (at most max_cloud_forcings), before the Clouds
     /// component's own overrides.
     std::vector<CloudForcing> forced;

@@ -30,6 +30,9 @@ constexpr float small_caster_texels = 0.35f;
 /// Cascades with texels this coarse (m) draw their casters without the wind's sway (ADR 0133): a far tree's branches
 /// move by less than a texel, and the sway's vertex work was most of the far cascades' cost in a forest.
 constexpr float rigid_caster_texel_m = 0.1f;
+/// A cached far cascade drawn without the wind holds while the camera moves less than this share of its far split
+/// (VCH-170 round 2): what it holds changes only with the LODs and windows the batches pick by camera distance.
+constexpr float quiet_move_share = 0.02f;
 /// Instances whose whole bounding sphere is smaller than this many texels of a cascade cast nothing into it (ADR 0133):
 /// a grass clump or a pebble in a far cascade, whose shadow would be a texel or two that flickers as the sun turns and
 /// the grass sways.
@@ -264,7 +267,9 @@ struct ShadowRenderer::Impl {
     struct Cached {
         CascadeFit fit;
         math::vec3 toward{0.0f};  ///< the light it was drawn for
+        math::vec3 camera{0.0f};  ///< where the camera was (render space): batches pick LODs and windows by distance
         std::uint32_t age = 0;    ///< frames it has been kept while the scene moved
+        bool stale = false;       ///< kept young over a change: never quiet again before it is redrawn
         bool valid = false;
     };
     std::array<Cached, max_shadowed_lights * max_shadow_cascades> cached{};
@@ -657,6 +662,7 @@ ShadowRenderer::Output ShadowRenderer::record(RenderGraph& graph, const FrameCon
     for (std::uint32_t light = 0; light < lights.size(); ++light) {
         shadow.lights.at(light) = lights[light];
         const math::vec3 toward = towards.at(light);
+        bool cached_redrawn = false;  ///< a cacheable cascade of this light is redrawn this frame
         for (std::uint32_t c = 0; c < cascade_count; ++c) {
             const std::uint32_t layer = light * cascade_count + c;
             // Receivers: the slice of view depths this cascade serves, from where the previous one starts blending
@@ -670,9 +676,36 @@ ShadowRenderer::Output ShadowRenderer::record(RenderGraph& graph, const FrameCon
             bool reuse = false;
             // Kept: indefinitely while everything is still; up to a few frames while the scene moves, for as long as
             // the light turned less than a twentieth of a degree since the map was drawn.
-            const std::uint32_t max_age = c + 1 == cascade_count ? 3u : 1u;
-            const bool young = same_view && cache.age < max_age && math::dot(toward, cache.toward) > 0.9999996f;
-            if (cacheable && (stable || young) && cache.valid) {
+            // A cached cascade due on a frame another one is redrawn waits one more (VCH-170 round 2): their redraws
+            // take turns, so no frame pays for both (in the forest the last one alone costs 13 ms of GPU).
+            const std::uint32_t max_age = (c + 1 == cascade_count ? 3u : 1u) + (cached_redrawn ? 1u : 0u);
+            const bool turned = math::dot(toward, cache.toward) <= 0.9999996f;
+            const bool young = same_view && cache.age < max_age && !turned;
+            // Quiet (VCH-170 round 2): a cascade drawn without the wind (its texels too coarse for the sway) holds,
+            // whatever the swaying foliage does, while the batches are the same, the camera has not moved far, and
+            // nothing the CPU draws changed where it could cast into the map (along the light through its sphere).
+            // A camera standing in a forest kept redrawing both far cascades: 6 ms of GPU a frame at 3024 x 1834.
+            bool quiet = cacheable && cache.valid && !cache.stale && same_view && !turned && scene.batches_same &&
+                         !scene.changed_all && cache.fit.texel >= rigid_caster_texel_m &&
+                         math::length(view.position - cache.camera) <= quiet_move_share * splits.at(c);
+            for (const math::vec4& sphere : scene.changed) {
+                if (!quiet) {
+                    break;
+                }
+                const math::vec3 d = math::vec3(sphere) - cache.fit.center;
+                const float along = math::dot(d, toward);
+                const float reach = 1.415f * cache.fit.radius + sphere.w;  // the square map's corners
+                quiet = math::length(d - along * toward) > reach || along < -reach;
+            }
+            static const bool log_cache = env_is_one("VEACH_SHADOW_LOG");
+            if (log_cache && cacheable && cache.valid && !quiet) {
+                // Why a far cascade could not stay quiet (it may still be young).
+                log::info("render",
+                          "shadow {}: not quiet: view {} turned {} batches {} all {} changed {} moved {:.2f} m", layer,
+                          same_view, turned, scene.batches_same, scene.changed_all, scene.changed.size(),
+                          math::length(view.position - cache.camera));
+            }
+            if (cacheable && (stable || young || quiet) && cache.valid) {
                 // The slice's own sphere, and as far as its lookups reach, inside the cached map.
                 const CascadeFit need =
                     fit_cascade(view, origin, toward, near, splits.at(c), resolution, settings.distance);
@@ -687,12 +720,14 @@ ShadowRenderer::Output ShadowRenderer::record(RenderGraph& graph, const FrameCon
                                          .scale = math::vec4(used.texel, used.depth_range, used.radius, 0.0f)};
             if (reuse) {
                 stats.shadow_meshlets_drawn.at(layer) = 0;  // its map and occluder pyramid stay as they are
-                cache.age = stable ? cache.age : cache.age + 1;
+                cache.age = stable || quiet ? cache.age : cache.age + 1;
+                cache.stale = cache.stale || !(stable || quiet);
                 continue;
             }
             // Drawn whole (without the receivers) when it will be kept.
             const bool whole = cacheable && same_view;
-            cache = {.fit = fit, .toward = toward, .age = 0, .valid = whole};
+            cached_redrawn = cached_redrawn || cacheable;
+            cache = {.fit = fit, .toward = toward, .camera = view.position, .age = 0, .valid = whole};
             // Phase 1's occluders: last frame's map of this layer, its view moved into this frame's render space.
             Impl::Previous& previous = s.previous.at(layer);
             const bool occlude = occlusion && pyramids_kept && previous.valid;

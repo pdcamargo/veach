@@ -305,3 +305,50 @@ both before and after (the streaming's timing varies more than the change); its 
 | forest, dynamic | 59 | 16.9 / 23.5 | 15.0 / 24.3 | 5.6 / 8.9 |
 | meadow, settled (frames 2000 to 2400) | 60 | 16.7 / 16.7 | 13.2 / 23.8 | 5.6 / 6.4 |
 | meadow at 2560 x 1440, dynamic | 58 | 17.3 / 25.2 | 16.3 / 26.2 | 5.5 / 6.5 |
+
+## Far shadow cascades a strip a frame (VCH-214)
+
+Date: 2026-11-30. Decision record: [ADR 0145](../../../adr/0145-far-shadow-cascades-drawn-a-strip-a-frame.md). After
+round 2, a kept far cascade was still redrawn whole within one to three frames of any change over it: 5 to 7 ms of GPU
+for the third cascade and 11 to 15 ms for the last in the slice's forest and meadow (2048², every LOD 0 tree around
+the camera lands in the last map too), and whole again when render space moved a cell or the camera moved or turned
+past the map's margin. Now a changed cascade stays in use while its next map is drawn a strip a frame into a second
+layer (16 strips for the third, 24 for the last, cut by an earlier cycle's GPU time per strip so each costs about the
+same), the two cascades take turns a frame each, the held fit is placed where the slice will be, and kept maps follow
+render space to the next cell. Only a map that no longer covers the slice is redrawn whole.
+
+**Measured on a loaded machine** (other engineers building and running GPU tests; `bench.sh` loads 14 to 26), release,
+Metal, per-frame pass times from `VEACH_GPU_PASS_CSV`. "Far casters" is the sum of the casters passes of cascades 2
+and 3 (both phases) per frame. Main (732719b) against the branch, run back to back:
+
+| scene | far casters ms, mean / p99 / worst | frames over 2 ms | GPU passes ms, mean / p99 | load before / after |
+|---|---|---|---|---|
+| forest low flight (`foliage_forest.luau`, `VEACH_SLICE_BENCH=low`, headless, the 1,800 frames at 80 m and 100 m/s), main | 5.14 / 18.3 / 22.8 | 1,159 of 1,596 | 43.2 / 71.4 | 14.5 / 23.3 |
+| the same, branch | **0.80 / 1.85 / 2.58** | **6 of 1,615** | 37.5 / 53.3 | 15.4 / 23.7 |
+| meadow while it streams (`foliage_meadow.luau`, the owner's window, frames 800 to 1,500), main | 0.62 / 11.6 / 12.4 | 44 of 613 | 14.8 / 27.1 | 20.0 / 26.0 |
+| the same, branch | **0.76 / 1.63 / 2.14** | **1 of 525** | 16.2 / 23.1 | 23.7 / 22.5 |
+
+- The worst frames go from a whole map (12 to 23 ms, both cascades on one frame in flight) to one strip (0.4 to
+  1.5 ms); the frames still just over 2 ms are a strip of each cascade on one frame (when one is short of time) or
+  another engineer's GPU work slowing every pass of that frame. The ADR's target (no frame over 2 ms) holds on
+  frames the contention left alone (a filter on the other passes' time: worst 2.07 ms in flight, 2.14 in the meadow).
+- In the streaming meadow the mean rises slightly (0.62 → 0.76 ms): a scene that keeps changing keeps cycling,
+  an even cost instead of nothing on most frames and 12 ms on some. In flight the mean falls 5.1 → 0.8 ms.
+- No whole redraw after the first two frames in the flight (`VEACH_SHADOW_LOG=1`): render space moving a cell no
+  longer drops the kept maps, and no strip cycle fell short of the kept map's margin at 100 m/s.
+- Cutting strips by meshlets drawn left one strip per cycle at 2 to 2.5 times the others (the LOD 0 trees around the
+  camera cost more per meshlet); cutting by the strips' GPU time evens them out.
+
+The same frame of the low flight, main and branch (frame 1,500, headless): the far cascades' shadows under the trees
+and on the clearing are the same; the error map is a mean FLIP of 0.022, along canopy shadow edges where the two maps
+were drawn on different frames (the branch's is a cycle older) and on a texel grid anchored at another cell.
+
+![Main](vch214_flight_before.jpg)
+![Branch](vch214_flight_after.jpg)
+
+`shadows.AC12` checks that a map built from strips shadows exactly as a whole redraw of the same scene does (the
+image within one level of 255).
+
+Left: the ocean surface's render pass still runs (its targets' load and store, 0.2 to 0.3 ms) when its GPU gate is
+closed; skipping it needs the gate's answer on the CPU, a frame or more late, which would drop the water on the frames
+it comes into view.

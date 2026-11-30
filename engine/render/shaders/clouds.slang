@@ -1531,11 +1531,13 @@ void cloud_aurora_share(uint3 id: SV_DispatchThreadID) {
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void cloud_shadow(uint3 id: SV_DispatchThreadID) {
+void cloud_shadow(uint3 dispatch_id: SV_DispatchThreadID) {
     const CloudGpu c = params.cloud[0];
-    // Two levels side by side: the near one (left half) and the far one (right half).
+    // Two levels side by side: the near one (left half) and the far one (right half). A dispatch draws the rows from
+    // extent.y, extent.z of them (a strip a frame: CloudRenderer's shadow_strips).
     const uint n = params.extent.x;
-    if (any(id.xy >= uint2(2 * n, n))) {
+    const uint2 id = uint2(dispatch_id.x, dispatch_id.y + params.extent.y);
+    if (id.x >= 2 * n || id.y >= min(n, params.extent.y + params.extent.z)) {
         return;
     }
     const bool far_level = id.x >= n;

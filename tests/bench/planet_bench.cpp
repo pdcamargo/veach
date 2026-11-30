@@ -753,11 +753,15 @@ std::uint64_t instructions() {
     return 0;
 }
 
-/// This thread's CPU time, ms.
+/// This thread's CPU time, ms (POSIX); elsewhere the process's CPU time (std::clock): the bench runs one thread.
 double thread_ms() {
+#if defined(CLOCK_THREAD_CPUTIME_ID)
     timespec t{};
     clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
     return static_cast<double>(t.tv_sec) * 1000.0 + static_cast<double>(t.tv_nsec) / 1.0e6;
+#else
+    return static_cast<double>(std::clock()) * 1000.0 / static_cast<double>(CLOCKS_PER_SEC);
+#endif
 }
 
 void chunks(const Args& a) {

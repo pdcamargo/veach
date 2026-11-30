@@ -172,7 +172,7 @@ starts around the craft) and `camera_turn` (degrees a second it keeps turning), 
   where the GPU is the limit; flying low and fast past canyon walls still stutters now and then.
 - Render resolution ([render scale](../specs/render-scale/spec.md)): the slice shades the scene below the window's
   resolution and temporal AA upsamples it; the readout's text stays sharp. It starts at 75% and adjusts between 50%
-  and 100% to keep the GPU at 16.6 ms a frame (60 fps); the readout's `render NN%` shows where it is. On a Retina
-  screen it never goes above 75% (1.5 rendered pixels per point): the 2560 x 1440 point window is 3024 x 1834
-  pixels there, and 75% of that is less than 1440p. To try a fixed scale, start it with `VEACH_RENDER_SCALE=1` (native)
+  and 100% to keep the GPU at 15 ms a frame (60 fps with a tenth to spare); the readout's `render NN%` shows where
+  it is. On a Retina screen it never goes above 75% (1.5 rendered pixels per point): the 2560 x 1440 point window is
+  3024 x 1834 pixels there, and 75% of that is less than 1440p. To try a fixed scale, start it with `VEACH_RENDER_SCALE=1` (native)
   or `VEACH_RENDER_SCALE=0.75`. At 75% the finest grass and fern detail is a little softer than native.

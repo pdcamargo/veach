@@ -1,4 +1,4 @@
-// Grass as geometric blades on world tiles (ADR 0139, docs/specs/grass/spec.md): the veach:blades@1 tile, the cover
+// Grass as geometric blades on world tiles (ADR 0140, docs/specs/grass/spec.md): the veach:blades@1 tile, the cover
 // lattice of abutting tiles, and the blades the renderer builds from them (they stand, hold still under sub-pixel
 // camera moves, and lie down under a body). The rendering cases run on the platform's GPU (Metal in the pre-push gate,
 // DX12/WARP in hosted CI), without temporal AA so each frame stands alone.

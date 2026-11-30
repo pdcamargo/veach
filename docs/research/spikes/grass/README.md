@@ -1,7 +1,7 @@
-# Grass as geometric blades on world tiles (VCH-214)
+# Grass as geometric blades on world tiles (VCH-215)
 
 Date: 2026-11-30. Machine: Apple M5 Max, release preset, Metal, headless at 2560 x 1440, render scale fixed at 75%
-(`VEACH_RENDER_SCALE=0.75`). Decision record: [ADR 0139](../../../adr/0139-grass-is-geometric-blades-on-world-tiles.md);
+(`VEACH_RENDER_SCALE=0.75`). Decision record: [ADR 0140](../../../adr/0140-grass-is-geometric-blades-on-world-tiles.md);
 research: [grass](../../grass/README.md); spec: [grass](../../../specs/grass/spec.md). Before is main at b64742a (cover
 cards, ADR 0124 and 0133); after is this branch. Four other engineers were building and testing during every run
 (load averages 30 to 40): image numbers are exact, timings approximate.
@@ -39,7 +39,7 @@ terrain's color by 80 m), then coming down from about 300 m and at 55 m over the
 A palette body's grassland (`grass_alien.luau`), before (violet and teal card clumps on orange ground) and after (a
 carpet of wide, rounded violet fronds, `veach:alien_blades`, with teal-tipped drifts and the glowing stalks); the
 carpet keeps its hue most of its range and turns the orange ground's hue at its end, since the terrain does not carry
-the carpet's hue (VCH-215):
+the carpet's hue (VCH-216):
 
 ![before](alien_before.jpg) ![after](alien_after.jpg)
 
@@ -87,7 +87,7 @@ the blade was shared by a triangle's corners, measured 32.7 → 32.2 ms at 75% a
 slower under that load). So: about the cards' cost, for a field several times denser in blades on screen; the batch
 expansion and culling are cheaper (a 2 m tile replaces ~6 clumps), the shading and the visibility pass a little dearer
 (each grass vertex samples the ground map, its albedo and the trample map and evaluates two noises), and the ground's
-albedo is a new 0.6 to 0.7 ms (VCH-216: cache it while the map does not move). The performance pass (VCH-170) should
+albedo is a new 0.6 to 0.7 ms (VCH-217: cache it while the map does not move). The performance pass (VCH-170) should
 measure on an idle machine.
 
 ## What it took

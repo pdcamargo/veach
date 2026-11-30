@@ -1,6 +1,6 @@
 #pragma once
 
-// Grass (docs/specs/grass/spec.md, ADR 0139): fields of geometric blades the scatter lays as tiles (a cover set whose
+// Grass (docs/specs/grass/spec.md, ADR 0140): fields of geometric blades the scatter lays as tiles (a cover set whose
 // items are veach:blades@1), bent by the wind and flattened by bodies. Components every app can use (ADR 0113); the
 // engine imports GrassModule with the renderer.
 //

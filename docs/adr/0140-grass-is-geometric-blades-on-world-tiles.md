@@ -1,4 +1,4 @@
-# 0139: Grass is geometric blades on world tiles, built on the GPU from blade data in every pass
+# 0140: Grass is geometric blades on world tiles, built on the GPU from blade data in every pass
 
 Date: 2026-11-30
 
@@ -8,7 +8,7 @@ Accepted. Supersedes [0124](0124-scatter-as-data-in-tiers.md) decision 5 for gra
 cover such as tufts and stalks) and [0133](0133-foliage-that-holds-still-and-reads-green.md) decision 2 where meadows
 used it. Builds on [0093](0093-gpu-driven-core.md) (the GPU scene, the visibility buffer), 0124 (the cover lattice, the
 ground map, batches), 0133 (transmission, the ground map's anchored grid), [0113](0113-features-are-reusable-components.md)
-and [0043](0043-determinism-tiers-and-strict-floating-point.md). Backlog VCH-216; spec: [grass](../specs/grass/spec.md);
+and [0043](0043-determinism-tiers-and-strict-floating-point.md). Backlog VCH-217; spec: [grass](../specs/grass/spec.md);
 research: [grass](../research/grass/README.md); findings and images: [spike](../research/spikes/grass/README.md).
 
 ## Context
@@ -79,20 +79,20 @@ renderer already is.
 - Grass draws through the same culling, visibility, shadow and shading passes as everything else; a grass vertex costs
   a ground-map, an albedo and a trample sample and two noises, in every pass that reads it, and its reconstruction per
   shaded pixel builds its blade once for its three corners. The ground's albedo evaluates the terrain material over
-  256 x 256 texels a frame. GPU costs per pass are in the findings; the performance pass (VCH-170) owns them, with VCH-216.
+  256 x 256 texels a frame. GPU costs per pass are in the findings; the performance pass (VCH-170) owns them, with VCH-217.
 - Every record is 32 bytes larger (`InstanceRecord::grass` and its tile values), uploads and the batch expansion
   included.
 - On a palette body whose carpet's hue differs from its ground's (violet blades on orange ground), the field turns the
-  ground's hue over the last part of its range: the terrain does not carry a cover's own hue yet (VCH-215).
+  ground's hue over the last part of its range: the terrain does not carry a cover's own hue yet (VCH-216).
 - Photo mode draws no batches (as before), and an entity drawing a blade tile on its own is drawn by the real-time
-  renderer only (its BLAS holds roots). A dug hole keeps blades on its floor (VCH-216).
+  renderer only (its BLAS holds roots). A dug hole keeps blades on its floor (VCH-217).
 
 ## Alternatives considered
 
 - **A compute pass writing per-blade instances each frame (GoT)**: culls per blade and can compact, but it needs its
   own visibility-buffer encoding the shading, mesh blending, TAA ids and shadows would all have to learn; per-tile
   meshlet culling and per-blade thinning in the vertex function get most of it through the existing path. Kept as a
-  follow-up if the blades' vertex work dominates (VCH-216).
+  follow-up if the blades' vertex work dominates (VCH-217).
 - **Better cards** (more blades, alpha-to-coverage, hashed alpha): still textures on quads, still the tufted look the
   owner rejected, and alpha tests in a visibility buffer cost overdraw.
 - **Rest geometry in the vertices and blade data beside it** (as tree wind data is): bounds for free, but a second

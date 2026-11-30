@@ -176,7 +176,7 @@ struct ScatterBodies::Body {
         layers.clear();
         for (const ScatterLayerSpec& l : source->layers()) {
             layers.push_back(l.placement);
-            // Ground cover whose items are blade tiles (veach:blades@1) is laid as abutting tiles (ADR 0139).
+            // Ground cover whose items are blade tiles (veach:blades@1) is laid as abutting tiles (ADR 0140).
             const auto blades = [](const ScatterItemSpec& item) {
                 if (!item.generator.empty()) {
                     return item.generator == "veach:blades@1";
@@ -448,7 +448,7 @@ void build_cell(ScatterBodies::Body& b, NatureModels& natures, const nature::Sca
         }
     }
     for (const nature::ScatterInstance& s : cell.cover) {
-        // Grass tiles reach the whole cover distance: their blades thin, never the tiles (ADR 0139).
+        // Grass tiles reach the whole cover distance: their blades thin, never the tiles (ADR 0140).
         add(s, b.layers[s.layer].tiles ? 1.0f : cover_reach(s.id));
     }
     for (auto& [key, data] : groups) {
@@ -1215,7 +1215,7 @@ ScatterModule::ScatterModule(World& world) {
                         ib.snap = cover;  // cover sits on the ground as drawn
                         ib.shadow_lod_m = settings.shadow_lod_m;
                         if (tiles) {
-                            // Blade tiles (ADR 0139): LOD k keeps the ranks below 2^-k, handed over where the
+                            // Blade tiles (ADR 0140): LOD k keeps the ranks below 2^-k, handed over where the
                             // blades' thinning has left only those (half at thin_m, then as the square of the
                             // distance); no dither band, the swap shows nothing. Shadows from the LOD seen.
                             constexpr float band = 0.02f;

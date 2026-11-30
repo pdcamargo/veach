@@ -134,7 +134,7 @@ An ADR records one decision: the context, what we chose, what it costs, and what
 | 0121 | [Volumetric clouds in a shell around the sky's planet, from the canonical weather; the aurora in the same march](0121-volumetric-clouds-and-aurora.md) | Accepted |
 | 0122 | [Terrain shows its rock beds and broken rock; canyon country is inland, its side canyons carved by multiple-flow erosion](0122-rock-beds-broken-rock-and-inland-canyon-country.md) | Accepted |
 | 0123 | [The clouds' look, round 2: weather wound by its systems, filtered far clouds, octave lighting, the aurora apart](0123-clouds-look-round-2.md) | Accepted |
-| 0124 | [The scatter is data placed canonically per cell and drawn in tiers; entities only on demand](0124-scatter-as-data-in-tiers.md) | Accepted; grass cover cards superseded by 0139 |
+| 0124 | [The scatter is data placed canonically per cell and drawn in tiers; entities only on demand](0124-scatter-as-data-in-tiers.md) | Accepted; grass cover cards superseded by 0140 |
 | 0125 | [Rails warp in play: a TimeWarp component, real time for the player's bodies, coasting craft on their ellipse](0125-rails-warp-in-play.md) | Accepted |
 | 0126 | [Frames never wait on streaming: job priorities, background builds, windowed runs take what is done](0126-frames-never-wait-on-streaming.md) | Accepted |
 | 0127 | [A loading screen holds the simulation while the world around the viewers streams in](0127-loading-screen-holds-the-simulation.md) | Accepted |
@@ -143,9 +143,9 @@ An ADR records one decision: the context, what we chose, what it costs, and what
 | 0130 | [Render scale with temporal upsampling, and dynamic resolution](0130-render-scale-and-dynamic-resolution.md) | Accepted |
 | 0131 | [Storms drawn as they rain, forced weather over the canonical one, the clouds' limb and the air in their shade](0131-storms-as-they-rain-forced-weather-and-the-cloud-limb.md) | Accepted |
 | 0132 | [The frame's order: clouds and transparents before temporal AA, so its history holds the whole image](0132-clouds-and-transparents-before-temporal-aa.md) | Accepted |
-| 0133 | [Foliage that holds still and reads green: filtered alpha tests, band-limited grass, leaves lit through, stable inputs](0133-foliage-that-holds-still-and-reads-green.md) | Accepted; band-limited grass cards in meadows superseded by 0139 |
+| 0133 | [Foliage that holds still and reads green: filtered alpha tests, band-limited grass, leaves lit through, stable inputs](0133-foliage-that-holds-still-and-reads-green.md) | Accepted; band-limited grass cards in meadows superseded by 0140 |
 | 0134 | [A ship is a record of generated parts at sockets; stats come from the parts](0134-ships-are-records-of-generated-parts-at-sockets.md) | Accepted |
 | 0135 | [Ship parts are lofted hard-surface sections meshed by one shared mesher](0135-ship-parts-are-lofted-hard-surface-sections.md) | Accepted |
 | 0136 | [Ships with interiors are frames with their own physics scene; interiors are a build grid stored whole once edited](0136-capital-ships-are-frames-with-their-own-scene-and-a-build-grid.md) | Accepted |
 | 0138 | [Ship parts after SP-ship-1: size class in the part, envelopes checked not clamped, parts.* errors, paint per material](0138-ship-parts-sp-ship-1-amendments.md) | Accepted |
-| 0139 | [Grass is geometric blades on world tiles, built on the GPU from blade data in every pass](0139-grass-is-geometric-blades-on-world-tiles.md) | Accepted |
+| 0140 | [Grass is geometric blades on world tiles, built on the GPU from blade data in every pass](0140-grass-is-geometric-blades-on-world-tiles.md) | Accepted |

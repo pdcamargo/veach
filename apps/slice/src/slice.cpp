@@ -1820,7 +1820,7 @@ private:
                 static_cast<float>(600.0 + 1400.0 * std::min(length(command_.acceleration) / std::max(g, 1.0), 2.0));
         }
         exhaust_.set(exhaust);
-        // The grass (ADR 0139): the engine's downwash blows it flat in a wide ring while it fires near the ground; a
+        // The grass (ADR 0140): the engine's downwash blows it flat in a wide ring while it fires near the ground; a
         // craft at rest presses only what is under it.
         craft_entity_.set(
             firing ? veach::GrassInteractor{.radius_m = 9.0f, .strength = 0.95f, .reach_m = 14.0f, .downwash = true}

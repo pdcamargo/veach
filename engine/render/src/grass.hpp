@@ -1,6 +1,6 @@
 #pragma once
 
-// Grass blades (docs/specs/grass/spec.md, ADR 0139): what the GPU reads to turn a tile's blade data into blades this
+// Grass blades (docs/specs/grass/spec.md, ADR 0140): what the GPU reads to turn a tile's blade data into blades this
 // frame (shaders/veach/grass.slang), and the trample map bodies press into the field (shaders/grass_trample.slang).
 
 #include <veach/core/error.hpp>

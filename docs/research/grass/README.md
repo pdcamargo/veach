@@ -3,7 +3,7 @@
 Date: 2026-11-30. Why: the owner's playtest of the slice: "our grass sucks visually and it also sparkles way more than
 the trees ... too separated, doesn't look natural like a unit ... basically rectangles of grass blades spread in a
 bunch", pointing at SimonDev's video on Ghost of Tsushima's technique and at No Man's Sky
-([references](../references/grass/)). Decision: [ADR 0139](../../adr/0139-grass-is-geometric-blades-on-world-tiles.md);
+([references](../references/grass/)). Decision: [ADR 0140](../../adr/0140-grass-is-geometric-blades-on-world-tiles.md);
 findings and screenshots of what was built: [spike](../spikes/grass/README.md).
 
 Talk recordings (GDC Vault, YouTube) could not be watched; facts below come from slides, papers and code that were

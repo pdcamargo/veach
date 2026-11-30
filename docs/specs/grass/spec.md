@@ -1,6 +1,6 @@
 # Grass: geometric blades on world tiles
 
-**Status:** Implemented (first version; follow-ups VCH-215, VCH-216)
+**Status:** Implemented (first version; follow-ups VCH-216, VCH-217)
 **Area:** nature, render, runtime, space
 **Owner:** dev lead
 
@@ -9,7 +9,7 @@
 Meadows and alien carpets as fields of real blades: each a curved, tapered strip the GPU bends in the wind, sets on the
 ground as drawn, flattens under bodies and thins with distance until the field is the terrain's own color. They replace
 the cover cards of [ADR 0124](../../adr/0124-scatter-as-data-in-tiers.md) in biomes' grass sets. Decision:
-[ADR 0139](../../adr/0139-grass-is-geometric-blades-on-world-tiles.md); research:
+[ADR 0140](../../adr/0140-grass-is-geometric-blades-on-world-tiles.md); research:
 [grass](../../research/grass/README.md); findings: [spike](../../research/spikes/grass/README.md); guide:
 [grass](../../guides/grass.md).
 
@@ -18,7 +18,7 @@ the cover cards of [ADR 0124](../../adr/0124-scatter-as-data-in-tiers.md) in bio
 The owner's playtest (2026-11-30): "our grass sucks visually and it also sparkles way more than the trees ... too
 separated, doesn't look natural like a unit ... basically rectangles of grass blades spread in a bunch", pointing at
 Ghost of Tsushima's procedural grass and No Man's Sky's carpets. Cards of alpha-tested blades read as tufts with ground
-between them and alias where their blades are thinner than a pixel. VCH-214.
+between them and alias where their blades are thinner than a pixel. VCH-215.
 
 ## Requirements
 
@@ -81,10 +81,10 @@ rover:set(c.GrassInteractor, { radius_m = 1.5, strength = 1, reach_m = 1.5 })
 ## Out of scope
 
 - The terrain carrying a cover's own hue where it differs from the terrain's (a palette body's violet carpet on orange
-  ground fades to orange at the end of its range): VCH-215.
-- A compute pass culling and compacting blades per frame (GoT's), blade clumping, and per-pass cost tuning: VCH-216.
+  ground fades to orange at the end of its range): VCH-216.
+- A compute pass culling and compacting blades per frame (GoT's), blade clumping, and per-pass cost tuning: VCH-217.
 - Grass reacting to terrain edits (a dug hole keeps its blades on its floor), photo mode drawing blades (its ray
-  tracing sees roots): VCH-216.
+  tracing sees roots): VCH-217.
 
 ## Open questions
 
@@ -92,7 +92,7 @@ None.
 
 ## Links
 
-- ADRs: [0139](../../adr/0139-grass-is-geometric-blades-on-world-tiles.md), [0124](../../adr/0124-scatter-as-data-in-tiers.md),
+- ADRs: [0140](../../adr/0140-grass-is-geometric-blades-on-world-tiles.md), [0124](../../adr/0124-scatter-as-data-in-tiers.md),
   [0133](../../adr/0133-foliage-that-holds-still-and-reads-green.md), [0093](../../adr/0093-gpu-driven-core.md)
-- Backlog: VCH-214, VCH-215, VCH-216
+- Backlog: VCH-215, VCH-216, VCH-217
 - Guides: [grass](../../guides/grass.md), [scatter](../../guides/scatter.md)

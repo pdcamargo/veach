@@ -53,7 +53,7 @@ add_executable(veach-tests
     ship_tests.cpp  # VCH-206: ships from generated parts at sockets
     scatter_tests.cpp  # VCH-159: scatter placement, cover, canopies, harvest edits
     foliage_tests.cpp  # VCH-204: foliage that holds still and reads green (ADR 0133)
-    grass_tests.cpp  # VCH-214: grass as geometric blades on world tiles (ADR 0139)
+    grass_tests.cpp  # VCH-215: grass as geometric blades on world tiles (ADR 0140)
     space_tests.cpp
     transform_tests.cpp
     voxel_tests.cpp

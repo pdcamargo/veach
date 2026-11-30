@@ -168,9 +168,11 @@ starts around the craft) and `camera_turn` (degrees a second it keeps turning), 
 - Only trunks collide, up to 0.7 of a tree's height: a craft flying through a forest's crowns meets the trunks only.
 - Time warp never applies while flying under power (ADR 0125): there is no physics warp yet.
 - Only home and its moons have terrain; other planets are points of light. Landing on the moon is not in yet.
-- Frame rates (first performance pass, VCH-170, [findings](../research/spikes/perf/README.md)): a steady 60 fps in
-  orbit and in space; 40 to 52 fps on the ground and in the air below the clouds at 2560 x 1440 pixels on an M5 Max,
-  where the GPU is the limit; flying low and fast past canyon walls still stutters now and then.
+- Frame rates (performance passes VCH-170 and VCH-195, [findings](../research/spikes/perf/README.md)): frames blend
+  between the 60 Hz simulation steps and follow the display, so orbit runs at 120 fps on a 120 Hz MacBook; on the
+  ground in the Retina window, an even 60 in the forest, at the canyon and the coast, and in the meadow once the ground
+  around you has streamed in (about 50 fps in its first 20 s); flying low and fast past canyon walls still stutters
+  now and then.
 - Render resolution ([render scale](../specs/render-scale/spec.md)): the slice shades the scene below the window's
   resolution and temporal AA upsamples it; the readout's text stays sharp. It starts at 75% and adjusts between 50%
   and 100% to keep the GPU at 15 ms a frame (60 fps with a tenth to spare); the readout's `render NN%` shows where

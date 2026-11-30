@@ -239,3 +239,69 @@ At the owner's size, under load: the meadow's GPU frame went from 26.1 to 21.7 m
 - Far cascades while moving: still redrawn whole every other and fourth frame (13 ms spikes in the forest); drawing
   them a part a frame into a second layer is the next fix (VCH-214). The empty render pass of the ocean surface with the
   gate closed still loads and stores its targets (0.2 to 0.3 ms at 50%).
+
+### Round 2 final: idle machine (2026-11-30)
+
+An exclusive window: no other agents, no builds; `bench.sh` loads 3.7 to 11 (the runs themselves and the desktop; the
+limit was raised to 6, the idle machine's floor being 4 to 5). Windowed `veach-slice`, 1200 frames (canyon and orbit
+1500), the last 600 measured: 10 to 20 s after the loading screen, while the ground and the scatter still stream in
+around a standing camera. **Base** is main before the branch (b64742a); **final** is main with the branch merged
+(b1b8c1f), which also brought the GPU grass blades (ADR 0140) and the canyon walls (ADR 0142). No prefix: the owner's
+default window, 3024 x 1834 pixels; `q_`: 2560 x 1440. `dyn` is the slice's dynamic resolution, `50`/`75` a fixed scale.
+Scenes: `fmeadow` and `fforest` are the foliage bookmarks (the meadow, turned to the forest, no HUD), `smeadow` the
+meadow bookmark with its HUD, `start` the default ground start, `canyon`, `coast`, `orbit`. One command ran it all
+(`measure.sh`: every scene and configuration with each build, then this table); the loads are before/after each run,
+base's then final's.
+
+| scene | output | fps | frame ms avg / p99 / sd | CPU ms avg / p99 | GPU ms avg / p99 | scale | load |
+|---|---|---|---|---|---|---|---|
+| canyon_75 | 3024x1834 | 60 -> **59** | 16.7 / 16.8 / 0.8 -> **17.0 / 24.1 / 1.3** | 8.6 / 13.8 -> **10.0 / 13.2** | 12.9 / 15.0 -> **17.2 / 20.1** | 0.75 -> 0.75 | 5.46/6.16, 5.72/9.60 |
+| canyon_dyn | 3024x1834 | 60 -> **60** | 16.7 / 16.8 / 0.8 -> **16.7 / 17.0 / 0.1** | 9.3 / 14.2 -> **9.7 / 13.0** | 13.1 / 14.4 -> **13.5 / 17.8** | 0.75 -> 0.57 | 5.84/8.77, 5.71/8.32 |
+| coast_dyn | 3024x1834 | 60 -> **59** | 16.7 / 16.8 / 0.8 -> **16.9 / 18.4 / 1.2** | 7.4 / 10.9 -> **14.6 / 18.3** | 14.2 / 16.9 -> **12.9 / 14.5** | 0.56 -> 0.55 | 5.30/8.26, 5.49/9.01 |
+| fforest_50 | 3024x1834 | 46 -> **60** | 21.8 / 33.5 / 5.2 -> **16.7 / 17.2 / 0.1** | 8.5 / 16.9 -> **7.1 / 9.6** | 22.0 / 32.3 -> **12.2 / 16.4** | 0.50 -> 0.50 | 5.66/7.07, 5.28/7.14 |
+| fforest_75 | 3024x1834 | 37 -> **45** | 27.2 / 34.2 / 4.2 -> **22.2 / 33.5 / 5.3** | 7.5 / 13.1 -> **8.5 / 13.7** | 27.5 / 36.8 -> **22.7 / 32.8** | 0.75 -> 0.75 | 5.50/5.21, 5.68/6.05 |
+| fforest_dyn | 3024x1834 | 45 -> **60** | 22.0 / 33.2 / 5.0 -> **16.7 / 16.8 / 0.1** | 12.5 / 20.1 -> **7.4 / 9.8** | 22.2 / 29.9 -> **13.4 / 22.5** | 0.50 -> 0.52 | 4.78/7.39, 5.88/7.01 |
+| fmeadow_50 | 3024x1834 | 45 -> **54** | 22.5 / 33.6 / 5.8 -> **18.7 / 31.9 / 3.8** | 9.6 / 18.8 -> **8.5 / 13.3** | 22.6 / 31.5 -> **19.1 / 29.3** | 0.50 -> 0.50 | 5.01/6.20, 5.05/7.56 |
+| fmeadow_75 | 3024x1834 | 36 -> **40** | 28.1 / 41.7 / 5.3 -> **25.0 / 37.3 / 5.6** | 9.7 / 19.7 -> **10.0 / 14.8** | 28.3 / 38.4 -> **25.4 / 36.1** | 0.75 -> 0.75 | 5.39/7.11, 5.98/7.54 |
+| fmeadow_dyn | 3024x1834 | 46 -> **52** | 21.9 / 33.5 / 5.7 -> **19.3 / 33.3 / 4.5** | 8.2 / 16.0 -> **9.4 / 13.8** | 22.0 / 30.9 -> **19.6 / 31.2** | 0.50 -> 0.50 | 4.14/5.01, 5.79/6.35 |
+| orbit_50 | 3024x1834 | 60 -> **120** | 16.7 / 16.7 / 0.0 -> **8.3 / 8.4 / 0.0** | 2.7 / 4.0 -> **1.7 / 2.7** | 8.3 / 12.3 -> **5.9 / 6.3** | 0.50 -> 0.50 | 4.64/3.67, 5.20/5.60 |
+| orbit_dyn | 3024x1834 | 60 -> **120** | 16.7 / 16.7 / 0.1 -> **8.3 / 8.4 / 0.0** | 2.6 / 3.8 -> **1.7 / 2.9** | 8.9 / 12.3 -> **7.2 / 7.5** | 0.75 -> 0.75 | 5.64/4.64, 5.58/5.20 |
+| q_canyon_dyn | 2560x1440 | 60 -> **58** | 16.7 / 16.7 / 0.1 -> **17.4 / 26.2 / 2.2** | 8.3 / 13.7 -> **12.2 / 17.6** | 8.4 / 9.2 -> **13.6 / 17.0** | 0.75 -> 0.74 | 5.50/8.87, 5.40/11.29 |
+| q_fforest_dyn | 2560x1440 | 55 -> **60** | 18.1 / 31.5 / 3.3 -> **16.7 / 17.0 / 0.1** | 7.3 / 11.4 -> **7.3 / 10.0** | 18.2 / 27.1 -> **13.0 / 22.3** | 0.50 -> 0.65 | 5.54/6.39, 5.73/6.02 |
+| q_fmeadow_75 | 2560x1440 | 41 -> **49** | 24.3 / 41.5 / 6.6 -> **20.2 / 33.3 / 5.1** | 7.9 / 13.5 -> **8.4 / 11.9** | 24.3 / 37.5 -> **20.5 / 31.2** | 0.75 -> 0.75 | 4.04/6.86, 5.70/6.40 |
+| q_fmeadow_dyn | 2560x1440 | 50 -> **57** | 19.9 / 33.3 / 5.1 -> **17.5 / 24.9 / 2.1** | 7.2 / 11.4 -> **8.6 / 12.8** | 19.9 / 31.8 -> **17.1 / 25.9** | 0.50 -> 0.50 | 3.67/4.04, 5.60/6.97 |
+| q_start_dyn | 2560x1440 | 60 -> **60** | 16.8 / 18.1 / 1.0 -> **16.7 / 16.8 / 0.8** | 8.7 / 12.6 -> **9.4 / 13.9** | 14.6 / 17.5 -> **13.7 / 17.7** | 0.58 -> 0.74 | 5.71/10.14, 5.48/6.01 |
+| smeadow_dyn | 3024x1834 | 43 -> **53** | 23.3 / 39.9 / 6.2 -> **18.8 / 31.2 / 3.6** | 8.1 / 15.9 -> **8.3 / 12.5** | 23.5 / 35.7 -> **19.1 / 29.3** | 0.50 -> 0.50 | 5.60/4.78, 5.51/8.43 |
+| start_50 | 3024x1834 | 57 -> **57** | 17.5 / 25.4 / 2.5 -> **17.6 / 26.3 / 2.5** | 10.5 / 15.3 -> **11.5 / 16.9** | 17.2 / 19.3 -> **14.9 / 20.2** | 0.50 -> 0.50 | 5.84/8.73, 5.86/7.91 |
+| start_75 | 3024x1834 | 48 -> **49** | 20.6 / 25.3 / 3.9 -> **20.5 / 25.1 / 3.6** | 8.4 / 15.7 -> **11.1 / 16.6** | 20.6 / 24.5 -> **20.6 / 25.2** | 0.75 -> 0.75 | 5.93/7.38, 5.89/8.65 |
+| start_dyn | 3024x1834 | 54 -> **58** | 18.5 / 26.6 / 3.5 -> **17.3 / 25.9 / 2.1** | 12.0 / 17.8 -> **11.5 / 16.6** | 15.2 / 17.4 -> **15.4 / 20.9** | 0.50 -> 0.50 | 5.21/8.65, 5.59/7.17 |
+
+GPU and frame are averages and 99th percentiles over the 600 frames; sd is the frame time's spread (0.0 to 0.1: every
+frame on time).
+
+- **The forest holds an even 60 at the owner's window** (45 → 60 fps, p99 33.2 → 16.8 ms, GPU 22.2 → 13.4 ms at 50 to
+  52%), and at 2560 x 1440 (55 → 60, the scale rising to 65%).
+- **Orbit runs at 120** on the 120 Hz display (60 → 120 fps, every frame 8.3 ms), at 75% and at 50%.
+- **The meadow gains 6 to 10 fps but misses 60 while it streams** (46 → 52 dynamic, 43 → 53 with the HUD; GPU 22 → 19
+  ms at the 50% floor). Each new cell or terrain chunk near the camera invalidates the far shadow cascades, which are
+  redrawn whole (cascade 3 alone 13 ms on its frames): 3.9 to 4.6 ms a frame on average. **Once streaming settles
+  (frames 2000 to 2240, 33 s in) the meadow holds an even 60**: 46 → 60 fps, frame p99 33.3 → 16.7, GPU 21.8 → 13.2
+  ms at 50% (far cascades 0.25 ms a frame, the grass's visibility pass 3.75, shading 2.3).
+- The ground start reaches 58 (from 54); the canyon and the coast were already 60 and stay so (the canyon's GPU rises
+  12.9 → 17.2 ms at 75% with ADR 0142's walls; dynamic resolution takes it to 57%).
+- CPU per frame stays 7 to 12 ms on the ground: the GPU is the limit everywhere.
+
+One fix round in the same window, on the meadow's biggest remaining cost (the far cascades while streaming) and the
+grass's ground albedo: far cascades now redraw only for changes over them (records matched by entity, batches tracked
+by key, the grass's per-frame GrassFrame handle not counted as shape), and the ground map and its albedo are kept
+while nothing over them changes (0.56 → 0.20 ms). In the streaming window the meadow measured 48 to 55 fps across runs
+both before and after (the streaming's timing varies more than the change); its far cascades' mean fell from 4.6 to
+3.6 ms. Drawing the far cascades a part a frame (VCH-214) is what removes the rest.
+
+| fix round (the branch's last two commits), owner's window | fps | frame ms avg / p99 | GPU ms avg / p99 | load |
+|---|---:|---|---|---|
+| meadow, dynamic, streaming (frames 600 to 1200) | 48 | 21.0 / 33.4 | 20.8 / 32.8 | 5.7 / 8.3 |
+| meadow with the HUD, dynamic | 51 | 19.4 / 32.7 | 19.8 / 29.9 | 5.9 / 8.2 |
+| forest, dynamic | 59 | 16.9 / 23.5 | 15.0 / 24.3 | 5.6 / 8.9 |
+| meadow, settled (frames 2000 to 2400) | 60 | 16.7 / 16.7 | 13.2 / 23.8 | 5.6 / 6.4 |
+| meadow at 2560 x 1440, dynamic | 58 | 17.3 / 25.2 | 16.3 / 26.2 | 5.5 / 6.5 |

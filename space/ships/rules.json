@@ -1,0 +1,33 @@
+{
+  "$comment": "Ship rules v0 (ADR 0134 decision 7, docs/guides/ships.md): simulation-role data. Tier factors, the thrust law's constant, unique parts (fixed parts plus effects) and sets (matching parts with bonuses). A game ships its own; VCH-207 grows the stat laws.",
+  "tiers": {
+    "C": { "thrust": 1.0, "mass": 1.0 },
+    "B": { "thrust": 1.08, "mass": 0.97 },
+    "A": { "thrust": 1.16, "mass": 0.94 },
+    "S": { "thrust": 1.25, "mass": 0.9 },
+    "U": { "thrust": 1.25, "mass": 0.9 }
+  },
+  "thrust_per_m2": 250000.0,
+  "uniques": {
+    "space:unique.ember_drive": {
+      "name": "Ember Drive",
+      "generator": "space:engine.nozzle@1",
+      "seed": "7001",
+      "params": { "length_m": 3.0, "radius_m": 0.55, "bell": 0.9, "nozzle": "bell", "exponent": 2.2, "glow": 1.0, "nacelle": 0.5 },
+      "effects": [
+        { "stat": "thrust", "mul": 1.15 },
+        { "hook": "trail", "args": { "color": [1.0, 0.45, 0.12] } }
+      ]
+    }
+  },
+  "sets": {
+    "space:set.kestrel": {
+      "name": "Kestrel",
+      "generators": ["space:hull.dart@1", "space:wing.swept@1", "space:cockpit.canopy@1", "space:engine.nozzle@1"],
+      "bonuses": [
+        { "count": 2, "effects": [{ "stat": "lift_area", "mul": 1.05 }] },
+        { "count": 4, "effects": [{ "stat": "thrust", "mul": 1.1 }] }
+      ]
+    }
+  }
+}

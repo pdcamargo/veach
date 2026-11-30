@@ -1,0 +1,74 @@
+#pragma once
+
+// Ships in a world (ADR 0134, 0113; docs/specs/ships/spec.md; guide: docs/guides/ships.md). A `Ship` is the record;
+// ShipModule validates it, writes its `ShipInfo` (hash, errors with fixes, warnings) and `ShipStats` (the stat
+// sheet, with tier, unique and set effects), and gives the entity an `Assembly` (veach/runtime/assembly.hpp) that
+// draws its parts in the style's paint. `ShipGenerate` asks space:ship@1 for a record and is replaced by the Ship.
+//
+//   engine.import<veach::space::ShipModule>();
+//   world.entity().set(veach::Transform{}).set(veach::space::ShipGenerate{.type = "space:fighter", .seed = "7"});
+//
+// From Luau:  e:set(c.ShipGenerate, { type = "space:hauler", style = "space:style.industrial@1", seed = "3" })
+// MCP tools:  parts_list, ship_generate {type, style, seed}, ship_validate {record}.
+
+#include <veach/ecs/flecs.hpp>
+#include <veach/space/ships.hpp>
+
+#include <string>
+
+namespace veach::space {
+
+/// A ship record as a component (Scriptable). Parts are JSON text until reflected arrays exist (VCH-099).
+struct Ship {
+    std::string type = "space:fighter";
+    std::string style = "space:style.industrial@1";
+    std::string style_seed = "0";
+    std::string paint;  ///< JSON overrides over the style's paint; "" none
+    std::string hull;   ///< the hull part, JSON: {"generator", "seed", "params", "tier"}
+    std::string
+        slots;  ///< JSON array of slot entries: {"slot", "generator", "seed", "params", "tier"} or {"slot", "mirror"}
+    bool derive_flight = true;  ///< FlightAssist's authority from ShipStats (VCH-207)
+};
+
+/// A request for a generated ship (Scriptable): ShipModule replaces it with the Ship space:ship@1 makes.
+struct ShipGenerate {
+    std::string type = "space:fighter";
+    std::string style = "space:style.industrial@1";
+    std::string seed = "0";
+};
+
+/// What ShipModule made of a Ship (Scriptable).
+struct ShipInfo {
+    std::string record_hash;  ///< 16 hex digits
+    bool valid = false;
+    std::string errors;    ///< one per line, each with its fix
+    std::string warnings;  ///< one per line
+    std::uint32_t parts = 0;
+    std::uint32_t generated = 0;   ///< parts made by the last check
+    std::uint32_t cache_hits = 0;  ///< parts reused
+    std::string tiers;             ///< "C 3, B 2, A 1"
+    std::string record;            ///< the canonical record JSON (the share code's content)
+};
+
+/// The stat sheet (Scriptable; VCH-207 grows it into thrust per axis and the FlightAssist derivation).
+struct ShipStats {
+    double mass_kg = 0.0;
+    double thrust_n = 0.0;
+    double acceleration = 0.0;
+    double lift_area_m2 = 0.0;
+    double hover_margin = 0.0;
+    std::string effects;  ///< every tier, unique and set effect applied, one per line
+};
+
+/// The record of a Ship component. Errors: ship.invalid_record, data.parse_failed.
+[[nodiscard]] Result<ShipRecord> ship_record(const Ship& ship);
+/// The component holding a record.
+[[nodiscard]] Ship ship_component(const ShipRecord& record);
+
+/// Imports AssemblyModule, registers the ship part generators with its Assemblies, reflects the ship components,
+/// and builds ships from records and requests; adds the ship MCP tools.
+struct ShipModule {
+    explicit ShipModule(World& world);
+};
+
+}  // namespace veach::space

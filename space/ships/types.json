@@ -1,0 +1,61 @@
+{
+  "$comment": "Ship types (docs/research/ships/01-taxonomy.md, docs/guides/ships.md): proportions the ship generator samples within. Ratios are of the length; ranges are [lo, hi].",
+  "space:fighter": {
+    "name": "Fighter",
+    "hulls": ["space:hull.dart@1"],
+    "length_m": [10.0, 14.0],
+    "width": [0.22, 0.3],
+    "height": [0.13, 0.17],
+    "engines": [1, 2],
+    "engine_radius": [0.24, 0.34],
+    "wing_span": [0.34, 0.48],
+    "wing_chord": [0.26, 0.36],
+    "cockpit_length": [0.24, 0.3],
+    "fins": "tips",
+    "hover_min": 1.5
+  },
+  "space:shuttle": {
+    "name": "Shuttle",
+    "hulls": ["space:hull.brick@1", "space:hull.dart@1"],
+    "length_m": [9.0, 12.0],
+    "width": [0.36, 0.46],
+    "height": [0.28, 0.36],
+    "engines": [2, 2],
+    "engine_radius": [0.16, 0.22],
+    "wing_span": [0.14, 0.24],
+    "wing_chord": [0.22, 0.3],
+    "cockpit_length": [0.24, 0.3],
+    "pods": [0, 1],
+    "fins": "tail",
+    "hover_min": 1.2
+  },
+  "space:hauler": {
+    "name": "Hauler",
+    "hulls": ["space:hull.brick@1"],
+    "length_m": [18.0, 26.0],
+    "width": [0.26, 0.32],
+    "height": [0.2, 0.25],
+    "engines": [2, 4],
+    "engine_radius": [0.18, 0.24],
+    "wing_span": [0.0, 0.0],
+    "wing_chord": [0.0, 0.0],
+    "cockpit_length": [0.13, 0.16],
+    "pods": [2, 3],
+    "fins": "tail",
+    "hover_min": 1.1
+  },
+  "space:explorer": {
+    "name": "Explorer",
+    "hulls": ["space:hull.dart@1"],
+    "length_m": [15.0, 20.0],
+    "width": [0.15, 0.19],
+    "height": [0.11, 0.14],
+    "engines": [2, 2],
+    "engine_radius": [0.26, 0.34],
+    "wing_span": [0.24, 0.34],
+    "wing_chord": [0.2, 0.26],
+    "cockpit_length": [0.18, 0.22],
+    "fins": "tail",
+    "hover_min": 1.2
+  }
+}

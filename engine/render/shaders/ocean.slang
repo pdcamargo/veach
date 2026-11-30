@@ -48,6 +48,7 @@ static const float band_shortest[4] = { 13.9, 5.3, 2.17, 0.41 };
 static const uint shore_size = 256;  ///< render::ocean_shore_size
 static const uint ocean_auto_exposure = 1u;  ///< params.flags: the pre-exposure is exposure_state[0].y
 static const uint ocean_opaque_copy = 2u;    ///< params.flags: opaque_radiance and opaque_depth are bound
+static const uint ocean_gate_open = 4u;      ///< params.flags (ocean_gate): run the passes whatever the test found
 static const uint forward_surface = 0x80000000u;
 static const float fp16_max = 65504.0;
 static const uint vertex_float4s = 7;  ///< what ocean_displace writes per vertex
@@ -99,6 +100,7 @@ struct OceanConstants {
     float4 shore_e2[2];
     float4 look;  ///< OceanLook: x foam, y surf, z swash (folded into sea.w too), w clarity
     float4 foam;  ///< whitecaps: the compression's standard deviation in bands 0, 1 (xy), where each breaks (zw, in them)
+    float4 gate;  ///< x: how far the water may reach above or below the still level (m), ocean_visible's shell
 };
 
 struct OceanParams {
@@ -122,6 +124,9 @@ struct OceanParams {
     DescriptorHandle<StructuredBuffer<LightRecord>> lights;
     DescriptorHandle<StructuredBuffer<ShadowFrame>> shadows;
     DescriptorHandle<StructuredBuffer<float4>> exposure_state;
+    /// The gate (ocean_visible, ocean_gate): [0] water seen this frame, then the passes' dispatch arguments and the
+    /// surface's draw (gate_dispatches, gate_draw).
+    DescriptorHandle<RWStructuredBuffer<uint>> gate;
     uint band;
     uint flags;
     uint light_count;
@@ -1399,4 +1404,132 @@ OceanOut ocean_fs(OceanVertex in) {
     out.motion = previous - (in.position.xy * c.viewport.zw - c.viewport.xy);
     out.visibility = uint2(forward_surface | (params.surface_id & 0x00FFFFFFu), 0u);
     return out;
+}
+
+// ---- the gate: is any water in view (VCH-195) ------------------------------------------------------------------------
+// The waves' grids, the foam, the rings' vertices and the surface cost about 2 ms a frame wherever the mask has water
+// within the rings' reach, seen or not (a meadow 30 km from the coast, behind hills). ocean_visible tests this frame's
+// opaque depth: for each 2 x 2 block, the ray through its center against the shell the water can reach
+// (the still level, the highest crests, the tides, the swash), up to the block's farthest depth, sampling the mask along
+// the way.
+// ocean_gate writes the passes' indirect arguments: the passes, or nothing. Conservative: a block counts what its
+// farthest pixel lets through, and the mask is 1 wherever water reaches.
+
+static const uint gate_dispatches = 13;                 ///< rows 0-3, columns 0-3, foam 0-3, vertices
+static const uint gate_draw = 1 + 3 * gate_dispatches;  ///< the surface's indexed draw (5 uints)
+
+float3 to_body(OceanConstants c, float3 v) {
+    return float3(dot(v, c.render_from_body[0].xyz), dot(v, c.render_from_body[1].xyz),
+                  dot(v, c.render_from_body[2].xyz));
+}
+
+/// Whether a ray from `origin` along unit `dir` meets water in the shell [radius - band, radius + band] around `center`
+/// before `t_scene`. In the shell's own terms (the distance of closest approach), not |o|^2 - r^2: hundreds of
+/// kilometers squared in float would lose the shell.
+bool ray_meets_water(OceanConstants c, float3 origin, float3 dir, float t_scene, float3 center, float radius,
+                     float band) {
+    const float3 oc = origin - center;
+    const float b = dot(oc, dir);
+    const float closest = length(cross(oc, dir));
+    const float top = radius + band;
+    if (closest >= top) {
+        return false;
+    }
+    const float half_chord = sqrt((top - closest) * (top + closest));
+    const float t0 = max(-b - half_chord, 0.0);
+    float t1 = -b + half_chord;
+    const float bottom = radius - band;
+    if (closest < bottom) {
+        const float inner = sqrt((bottom - closest) * (bottom + closest));
+        if (-b - inner >= 0.0) {
+            t1 = min(t1, -b - inner);  // the ray stops at the deepest trough
+        }
+    }
+    t1 = min(t1, t_scene);
+    if (t1 < t0) {
+        return false;
+    }
+    for (uint i = 0; i <= 8; ++i) {
+        const float3 p = origin + dir * lerp(t0, t1, float(i) / 8.0) - center;
+        if (water_at(c, to_body(c, normalize(p)))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void ocean_visible(uint3 id: SV_DispatchThreadID) {
+    const OceanConstants c = params.constants[0];
+    const Texture2D<float> depth_tex = params.opaque_depth;
+    uint w, h;
+    depth_tex.GetDimensions(w, h);
+    const uint2 first = id.xy * 8u;
+    if (first.x >= w || first.y >= h) {
+        return;
+    }
+    const float radius = c.footpoint.w;
+    const float3 center = c.footpoint.xyz - to_render(c, c.camera_direction.xyz) * radius;
+    const float band = c.gate.x + c.sea.w;
+    const float3 origin = c.camera_position.xyz;
+    const float2 size = float2(float(w), float(h));
+    // Each 2 x 2 block of the tile: the ray through its center, up to the farthest of its pixels and their right and
+    // lower neighbors. Blocks keep the test near exact along silhouettes: a tile of 8 x 8 holding sky and a ridge sent
+    // the ridge's rays to the sky's infinite depth and found the sea behind it.
+    for (uint by = 0; by < 4; ++by) {
+        for (uint bx = 0; bx < 4; ++bx) {
+            const uint2 block = first + uint2(2 * bx, 2 * by);
+            if (block.x >= w || block.y >= h) {
+                continue;
+            }
+            float far_z = 1.0;  // reverse-Z
+            for (uint y = 0; y < 3; ++y) {
+                for (uint x = 0; x < 3; ++x) {
+                    far_z = min(far_z, depth_tex.Load(int3(int2(min(block + uint2(x, y), uint2(w - 1, h - 1))), 0)));
+                }
+            }
+            const float2 uv = (float2(block) + 1.0) / size;
+            const float3 dir = normalize(unproject(c, uv, 1.0) - origin);
+            const float t_scene = far_z > 1e-7 ? length(unproject(c, uv, far_z) - origin) : 1e30;
+            if (ray_meets_water(c, origin, dir, t_scene, center, radius, band)) {
+                params.gate[0] = 1u;  // any block: every writer stores the same value
+                return;
+            }
+        }
+    }
+}
+
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void ocean_gate(uint3 id: SV_DispatchThreadID) {
+    const OceanConstants c = params.constants[0];
+    const uint open = (params.flags & ocean_gate_open) != 0u || params.gate[0] != 0u ? 1u : 0u;
+    params.gate[0] = 0u;  // for the next frame's test
+    const uint slots = c.counts.x;
+    for (uint b = 0; b < band_count; ++b) {
+        const uint count = slots > 0u ? (b < 2 ? slots : 1u) : 0u;
+        const uint n = band_grid[b];
+        const uint rows = 1 + 3 * b;
+        params.gate[rows] = open * ((n + 63) / 64);
+        params.gate[rows + 1] = band_side(b);
+        params.gate[rows + 2] = open * count;
+        const uint columns = 1 + 3 * (band_count + b);
+        params.gate[columns] = open * (n / 8);
+        params.gate[columns + 1] = n / 8;
+        params.gate[columns + 2] = open * count;
+        const uint foam = 1 + 3 * (2 * band_count + b);
+        params.gate[foam] = open * (count > 0u ? n / 8 : 0u);
+        params.gate[foam + 1] = n / 8;
+        params.gate[foam + 2] = 1u;
+    }
+    const uint vertices = 1 + 3 * (3 * band_count);
+    params.gate[vertices] = open * ((c.grid.x * c.grid.y + 63) / 64);
+    params.gate[vertices + 1] = 1u;
+    params.gate[vertices + 2] = 1u;
+    params.gate[gate_draw] = (c.grid.x - 1) * c.grid.y * 6;  // the rings' indices (src/ocean.cpp)
+    params.gate[gate_draw + 1] = open;                       // instances
+    params.gate[gate_draw + 2] = 0u;
+    params.gate[gate_draw + 3] = 0u;
+    params.gate[gate_draw + 4] = 0u;
 }

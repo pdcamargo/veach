@@ -5,6 +5,7 @@
 #include <veach/core/hash.hpp>
 #include <veach/ecs/components.hpp>
 #include <veach/ecs/frames.hpp>
+#include <veach/ecs/interpolation.hpp>
 #include <veach/ecs/services.hpp>
 #include <veach/ecs/transform.hpp>
 #include <veach/render/renderer.hpp>
@@ -304,6 +305,7 @@ OceanModule::OceanModule(World& world) {
         }
         render::RenderView& view = out.views.front();
         const std::int64_t tick = static_cast<std::int64_t>(w.get<Time>().fixed_step);
+        const std::pair<std::int64_t, double> shown = render_tick(w);  // the waves at the moment the frame shows
         const Entity render_frame = out.space.frame != 0 ? Entity(w, out.space.frame) : Entity{};
         bool drawn = false;
         w.each([&](Entity e, const OceanBody& body, const FrameTransform& at) {
@@ -339,7 +341,8 @@ OceanModule::OceanModule(World& world) {
             render::OceanFrame frame = state->frames.build(*entry.ocean, {.camera_body_fixed = body_fixed,
                                                                           .render_from_body = axes,
                                                                           .camera_render = view.position,
-                                                                          .tick = tick,
+                                                                          .tick = shown.first,
+                                                                          .fraction = static_cast<float>(shown.second),
                                                                           .surface = e.id()});
             w.each([&](const OceanLook& look) { frame.look = look; });
             out.emplace<render::OceanFrame>(std::move(frame));

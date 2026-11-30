@@ -4,6 +4,7 @@
 #include <veach/core/profile.hpp>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstring>
 #include <format>
 
@@ -14,6 +15,38 @@ namespace {
 constexpr std::uint32_t record_size = sizeof(InstanceRecord);
 /// Changed records closer than this are uploaded as one run (fewer copy regions, a little more data).
 constexpr std::uint32_t coalesce_gap = 8;
+
+}  // namespace
+
+namespace {
+
+/// At most this many changed spheres a frame (both ends of each record's change); past it, everything changed.
+constexpr std::size_t max_changed = 1024;
+
+/// A record's bounding sphere in render space: center, radius (scaled by the largest axis).
+math::vec4 world_sphere(const InstanceRecord& r) {
+    const math::vec3 c(r.sphere);
+    const auto& m = r.object_to_world;
+    const math::vec3 center(math::dot(math::vec3(m[0]), c) + m[0].w, math::dot(math::vec3(m[1]), c) + m[1].w,
+                            math::dot(math::vec3(m[2]), c) + m[2].w);
+    float scale = 0.0f;
+    for (math::length_t j = 0; j < 3; ++j) {
+        scale = std::max(scale, math::length(math::vec3(m[0][j], m[1][j], m[2][j])));
+    }
+    return {center, r.sphere.w * scale};
+}
+
+/// Whether two records draw the same rigid shape: equal but for last frame's transform and the wind.
+bool same_shape(const InstanceRecord& a, const InstanceRecord& b) {
+    constexpr std::size_t motion = offsetof(InstanceRecord, previous_object_to_world);
+    constexpr std::size_t after_motion = offsetof(InstanceRecord, meshlets);
+    constexpr std::size_t wind = offsetof(InstanceRecord, wind);
+    static_assert(wind + 2 * sizeof(math::vec4) == sizeof(InstanceRecord));  // wind and wind_before are last
+    const auto* pa = reinterpret_cast<const std::byte*>(&a);
+    const auto* pb = reinterpret_cast<const std::byte*>(&b);
+    return std::memcmp(pa, pb, motion) == 0 &&
+           std::memcmp(pa + after_motion, pb + after_motion, wind - after_motion) == 0;
+}
 
 }  // namespace
 
@@ -70,6 +103,8 @@ GraphResource GpuScene::update(RenderGraph& graph, UploadRing& ring, std::vector
     };
     std::vector<Run> runs;
     std::uint32_t changed = 0;
+    changed_.clear();
+    bool changed_overflow = false;
     for (std::uint32_t i = 0; i < count; ++i) {
         InstanceRecord& r = records[i];
         r.previous_object_to_world = r.object_to_world;
@@ -100,6 +135,16 @@ GraphResource GpuScene::update(RenderGraph& graph, UploadRing& ring, std::vector
         if (!everything && i < records_.size() && std::memcmp(&r, &records_[i], record_size) == 0) {
             continue;
         }
+        if (i < records_.size() && !everything && same_shape(r, records_[i])) {
+            // Only its motion or wind changed: nothing a rigid caster draws (the far cascades).
+        } else if (changed_.size() + 2 <= max_changed) {
+            changed_.push_back(world_sphere(r));
+            if (i < records_.size()) {
+                changed_.push_back(world_sphere(records_[i]));
+            }
+        } else {
+            changed_overflow = true;
+        }
         if (!runs.empty() && i - (runs.back().first + runs.back().count) <= coalesce_gap) {
             changed += i + 1 - (runs.back().first + runs.back().count);
             runs.back().count = i + 1 - runs.back().first;
@@ -108,8 +153,9 @@ GraphResource GpuScene::update(RenderGraph& graph, UploadRing& ring, std::vector
             ++changed;
         }
     }
-    still_ = !everything && runs.empty() && count == records_.size() && same_space && space_.origin == space.origin &&
-             gpu_records == 0;
+    changed_all_ =
+        everything || changed_overflow || count != records_.size() || !same_space || space_.origin != space.origin;
+    still_ = !changed_all_ && runs.empty() && gpu_records == 0;
     space_ = space;
     has_space_ = true;
     // The mirror of the buffer: only the changed runs are copied (lookups above needed last frame's records).

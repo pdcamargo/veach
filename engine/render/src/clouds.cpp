@@ -2,6 +2,7 @@
 #include <veach/core/log.hpp>
 #include <veach/core/profile.hpp>
 #include <veach/ecs/components.hpp>
+#include <veach/ecs/interpolation.hpp>
 #include <veach/render/atmosphere.hpp>
 #include <veach/render/clouds.hpp>
 
@@ -133,6 +134,10 @@ constexpr std::uint32_t formation_size = 128;
 /// The formations' mips, down to 4³: what a far pixel sees of them (their mean over its footprint).
 constexpr std::uint32_t formation_mips = 6;
 constexpr std::uint32_t shadow_size = 256;
+/// Frames a shadow map is drawn over (a strip of shadow_size / shadow_strips rows each).
+constexpr std::uint32_t shadow_strips = 8;
+/// The clouds' clock moving faster than this per frame (time warp) draws the shadow map whole.
+constexpr double shadow_fast_clock_s = 0.5;
 constexpr std::uint32_t flag_debug_weather = 1u;
 constexpr std::uint32_t flag_debug_cover = 2u;
 /// The formation field's period at s_a = 1 (m): the shape noise's is an eighth, the detail's a 64th.
@@ -302,7 +307,11 @@ Extractor cloud_extractor() {
             f.camera_body = math::dvec3(camera.x, 6360000.0 + camera.y, camera.z);
         }
         const std::int64_t tick = world.has<Time>() ? static_cast<std::int64_t>(world.get<Time>().fixed_step) : 0;
-        f.time_s = static_cast<double>(tick) / 60.0;
+        const std::pair<std::int64_t, double> shown = render_tick(world);  // the moment the frame shows
+        f.time_s = (static_cast<double>(shown.first) + shown.second) / 60.0;
+        if (const RenderTime* r = world.try_get<RenderTime>()) {
+            f.frame_s = static_cast<float>(r->delta);
+        }
         math::dvec3 wind = cloud_component_wind(*look).value_or(math::dvec3(6.0, 0.0, 0.0));
         // Keep it horizontal at the camera.
         const math::dvec3 up = math::normalize(f.camera_body);
@@ -332,16 +341,26 @@ struct CloudRenderer::Impl {
     rhi::TextureHandle detail;
     rhi::TextureHandle formation;
     bool baked = false;
-    rhi::TextureHandle shadow;
-    bool shadow_written = false;
-    /// The shadow map is drawn every other frame (VCH-170: 1.6 ms at 1440p); the frame between keeps the last one
-    /// with the frame of reference it was drawn in (the same render origin only). VEACH_CLOUDS_SHADOW_EVERY_FRAME=1
-    /// draws it every frame.
-    bool shadow_held = false;
-    std::uint64_t shadow_space = 0;
-    math::dvec3 shadow_origin{0.0};
-    math::vec4 shadow_center_g{0.0f}, shadow_u_g{0.0f}, shadow_v_g{0.0f};
-    CloudShadowInfo shadow_info;
+    /// Where a shadow map lies: the tangent plane's center in the render frame (absolute, in double, so a map kept
+    /// over frames stays on the ground while the camera and the render origin move), its axes and sides.
+    struct ShadowFit {
+        std::uint64_t space = 0;
+        math::dvec3 center{0.0};
+        math::vec3 u{0.0f}, v{0.0f}, up{0.0f};
+        float near_extent = 0.0f, far_extent = 0.0f;
+    };
+    /// Two maps: the one the shading reads (`front`) and the one being drawn. A full map costs 3.3 ms of GPU at any
+    /// render scale (VCH-170, round 2): it is drawn a strip of rows a frame (shadow_strips frames a map) into the back
+    /// one, on the plane fixed when it started, and swapped in when done. The clouds drift a few meters in that time
+    /// against texels of 20 m and more. A fast clock (time warp), a new frame of reference or no map yet draws the
+    /// front whole, every other frame. VEACH_CLOUDS_SHADOW_EVERY_FRAME=1 draws it whole every frame.
+    std::array<rhi::TextureHandle, 2> shadow{};
+    std::array<bool, 2> shadow_written{};
+    std::uint32_t shadow_front = 0;
+    ShadowFit front_fit, back_fit;
+    std::uint32_t shadow_strip = 0;  ///< the back map's next strip (0: none started)
+    bool shadow_held = false;        ///< the front was kept last frame (a fast clock: drawn whole every other frame)
+    double shadow_time_s = -1.0;     ///< the clouds' clock at the last frame
     bool shadow_every_frame = env_is_one("VEACH_CLOUDS_SHADOW_EVERY_FRAME");
     /// A weather map's two textures (or, without the map, placeholders of one
     /// texel: zero weather).
@@ -405,7 +424,7 @@ struct CloudRenderer::Impl {
                 device->destroy(sm);
             }
         }
-        std::vector<rhi::TextureHandle> textures{shape, detail, formation, shadow};
+        std::vector<rhi::TextureHandle> textures{shape, detail, formation, shadow[0], shadow[1]};
         for (const Map* m : {&cube, &local}) {
             textures.insert(textures.end(), m->textures.begin(), m->textures.end());
             textures.insert(textures.end(), m->empty.begin(), m->empty.end());
@@ -564,12 +583,14 @@ Result<> CloudRenderer::prepare(rhi::Device& device) {
         }
         *out = *t;
     }
-    auto shadow =
-        device.create_texture({2 * shadow_size, shadow_size, rhi::Format::rgba16_float, rw, "clouds shadow map"});
-    if (!shadow) {
-        return std::unexpected(shadow.error());
+    for (std::size_t i = 0; i < s.shadow.size(); ++i) {
+        auto shadow = device.create_texture({2 * shadow_size, shadow_size, rhi::Format::rgba16_float, rw,
+                                             i == 0 ? "clouds shadow map 0" : "clouds shadow map 1"});
+        if (!shadow) {
+            return std::unexpected(shadow.error());
+        }
+        s.shadow.at(i) = *shadow;
     }
-    s.shadow = *shadow;
     for (const auto& [m, faces, name] :
          {std::tuple{&s.cube, 6u, "clouds no cube"}, std::tuple{&s.local, 1u, "clouds no map"}}) {
         for (rhi::TextureHandle& t : m->empty) {
@@ -816,16 +837,35 @@ CloudShadowInfo CloudRenderer::record_shadow(RenderGraph& graph, const FrameCont
     tangent_axes(up_d, e1, e2);
     const math::dvec3 footpoint = center + up_d * radius_m;
     const double near_extent = cloud_shadow_near_extent(extent, hs);
-    g.shadow_center = math::vec4(math::vec3(footpoint), static_cast<float>(near_extent));
-    g.shadow_u = math::vec4(math::vec3(e1), static_cast<float>(extent));
-    g.shadow_v = math::vec4(math::vec3(e2), 0.0f);
-    const bool hold_shadow = s.shadow_written && !s.shadow_held && !s.shadow_every_frame &&
-                             s.shadow_space == space.frame && s.shadow_origin == space.origin;
-    if (hold_shadow) {
-        g.shadow_center = s.shadow_center_g;
-        g.shadow_u = s.shadow_u_g;
-        g.shadow_v = s.shadow_v_g;
+    // The camera in the render frame, in double: a kept map's plane is placed against it.
+    const math::dvec3 camera_abs = space.origin + math::dvec3(camera);
+    const Impl::ShadowFit fit_now{.space = space.frame,
+                                  .center = camera_abs + footpoint,
+                                  .u = math::vec3(e1),
+                                  .v = math::vec3(e2),
+                                  .up = math::vec3(up_d),
+                                  .near_extent = static_cast<float>(near_extent),
+                                  .far_extent = static_cast<float>(extent)};
+    // What this frame draws of the shadow map (see Impl::shadow): a strip of the back map, the front whole, or
+    // nothing (the front kept).
+    const bool fast_clock = s.shadow_time_s >= 0.0 && std::abs(cf->time_s - s.shadow_time_s) > shadow_fast_clock_s;
+    s.shadow_time_s = cf->time_s;
+    const bool front_valid = s.shadow_written.at(s.shadow_front) && s.front_fit.space == space.frame;
+    const bool whole = !front_valid || fast_clock || s.shadow_every_frame;
+    // A fast clock with a map in front: drawn whole every other frame, kept on the plane it was drawn on between.
+    const bool hold_shadow = whole && front_valid && fast_clock && !s.shadow_every_frame && !s.shadow_held;
+    if (whole) {
+        s.shadow_strip = 0;  // a strip started on another plane or clock is dropped
+    } else if (s.shadow_strip == 0) {
+        s.back_fit = fit_now;
     }
+    const Impl::ShadowFit& drawn_fit = whole ? fit_now : s.back_fit;
+    const auto relative = [&](const Impl::ShadowFit& f) {
+        return math::vec3(f.center - camera_abs);
+    };
+    g.shadow_center = math::vec4(relative(drawn_fit), drawn_fit.near_extent);
+    g.shadow_u = math::vec4(drawn_fit.u, drawn_fit.far_extent);
+    g.shadow_v = math::vec4(drawn_fit.v, 0.0f);
     // The formations crossfade over 40 minutes and back; cells boil upward at 0.4
     // m/s (times s_a).
     const double evolve_period = 2.0 * 40.0 * 60.0 / std::max(static_cast<double>(look.evolution), 1e-3);
@@ -834,7 +874,7 @@ CloudShadowInfo CloudRenderer::record_shadow(RenderGraph& graph, const FrameCont
                           view.auto_exposure ? 1.0f : 0.0f);
     const float top_alt = std::max(highest, static_cast<float>(1000.0 * hs));
     const float pixel = now.height > 0 ? 2.0f / (view.projection[1][1] * static_cast<float>(now.height)) : 1e-3f;
-    g.far_layer = math::vec4(6.0f * top_alt, 12.0f * top_alt, pixel, 0.0f);
+    g.far_layer = math::vec4(6.0f * top_alt, 12.0f * top_alt, pixel, std::clamp(cf->frame_s, 0.0f, 0.25f));
     if (env("VEACH_CLOUDS_LOG")) {
         log::info("render", "clouds: layer {} .. {} m, altitude {} m, period {} m, far from {} m", lowest, highest,
                   altitude_m, period, 6.0f * top_alt);
@@ -970,56 +1010,65 @@ CloudShadowInfo CloudRenderer::record_shadow(RenderGraph& graph, const FrameCont
         }
     }
 
-    // ---- the shadow map.
-    const GraphResource shadow =
-        graph.import(s.shadow, "clouds shadow map",
-                     s.shadow_written ? rhi::ResourceState::shader_read : rhi::ResourceState::undefined,
-                     rhi::ResourceState::shader_read);
+    // ---- the shadow map: the front whole, a strip of the back one, or nothing (see Impl::shadow).
+    const auto import_shadow = [&](std::uint32_t i) {
+        return graph.import(s.shadow.at(i), i == 0 ? "clouds shadow map 0" : "clouds shadow map 1",
+                            s.shadow_written.at(i) ? rhi::ResourceState::shader_read : rhi::ResourceState::undefined,
+                            rhi::ResourceState::shader_read);
+    };
     now.active = true;
-    if (hold_shadow) {
-        s.shadow_held = true;
-        shadow_read = shadow;
-        return s.shadow_info;
+    s.shadow_held = hold_shadow;
+    const std::uint32_t front = s.shadow_front;
+    const std::uint32_t back = 1 - front;
+    const GraphResource front_r = import_shadow(front);
+    std::optional<GraphResource> back_r;
+    if (!hold_shadow) {
+        const GraphResource written = whole ? front_r : *(back_r = import_shadow(back));
+        const std::uint32_t rows = whole ? shadow_size : shadow_size / shadow_strips;
+        const std::uint32_t first_row = whole ? 0u : s.shadow_strip * rows;
+        graph.add_compute_pass(
+            "clouds: shadow map",
+            [&](PassBuilder& b) {
+                s.read_inputs(b);
+                b.write(written, rhi::ResourceState::shader_write);
+            },
+            [&s, pipeline = s.shadow_pipeline, written, first_row, rows](PassContext& ctx) {
+                CloudParams p;
+                s.bind(ctx, p);
+                p.out_color = ctx.device.descriptor(ctx.texture(written), rhi::View::storage);
+                p.extent = {shadow_size, first_row, rows, 0};
+                ctx.cmd.set_pipeline(pipeline);
+                ctx.cmd.set_parameters(p);
+                ctx.cmd.dispatch((2 * shadow_size + 7) / 8, (rows + 7) / 8);
+            });
+        if (whole) {
+            s.front_fit = fit_now;
+            s.shadow_written.at(front) = true;
+        } else if (++s.shadow_strip == shadow_strips) {
+            // The back map is whole: it is the front from the next reader on (this frame's shading reads it).
+            s.shadow_strip = 0;
+            s.shadow_written.at(back) = true;
+            s.shadow_front = back;
+            s.front_fit = s.back_fit;
+        }
     }
-    s.shadow_held = false;
-    s.shadow_written = true;
-    graph.add_compute_pass(
-        "clouds: shadow map",
-        [&](PassBuilder& b) {
-            s.read_inputs(b);
-            b.write(shadow, rhi::ResourceState::shader_write);
-        },
-        [&s, pipeline = s.shadow_pipeline, shadow](PassContext& ctx) {
-            CloudParams p;
-            s.bind(ctx, p);
-            p.out_color = ctx.device.descriptor(ctx.texture(shadow), rhi::View::storage);
-            p.extent = {shadow_size, shadow_size, 1, 0};
-            ctx.cmd.set_pipeline(pipeline);
-            ctx.cmd.set_parameters(p);
-            ctx.cmd.dispatch((2 * shadow_size + 7) / 8, (shadow_size + 7) / 8);
-        });
-    shadow_read = shadow;
-    now.active = true;
+    const bool swapped = s.shadow_front != front;
+    shadow_read = swapped ? *back_r : front_r;
 
     // The sky's dimming under the clouds holds whether or not they cast shadows;
     // `strength` is the shadows' own.
+    const Impl::ShadowFit& f = s.front_fit;
     CloudShadowInfo info;
     info.active = true;
-    info.center = math::vec3(footpoint);
-    info.u = math::vec3(e1);
-    info.v = math::vec3(e2);
-    info.up = math::vec3(up_d);
-    info.extent_m = static_cast<float>(near_extent);
-    info.far_extent_m = static_cast<float>(extent);
+    info.center = relative(f);
+    info.u = f.u;
+    info.v = f.v;
+    info.up = f.up;
+    info.extent_m = f.near_extent;
+    info.far_extent_m = f.far_extent;
     info.strength = look.shadows ? std::clamp(look.shadow_strength, 0.0f, 1.0f) : 0.0f;
     info.top_m = highest;
-    info.map = device.descriptor(s.shadow);
-    s.shadow_info = info;
-    s.shadow_space = space.frame;
-    s.shadow_origin = space.origin;
-    s.shadow_center_g = g.shadow_center;
-    s.shadow_u_g = g.shadow_u;
-    s.shadow_v_g = g.shadow_v;
+    info.map = device.descriptor(s.shadow.at(s.shadow_front));
     return info;
 }
 

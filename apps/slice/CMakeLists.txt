@@ -15,5 +15,6 @@ target_compile_definitions(veach-slice PRIVATE VEACH_SLICE_PROJECT_DIR="${CMAKE_
 veach_add_terrain_material(veach-slice-lib)  # the planets' surfaces (docs/specs/terrain-materials/spec.md)
 veach_add_nature_materials(veach-slice-lib)  # the scatter's plants and rocks (ADR 0117, ADR 0124)
 veach_add_nature_materials(veach-slice-lib)  # the scatter's plants and rocks (ADR 0117, ADR 0124)
+veach_add_part_materials(veach-slice-lib)  # generated ships (VCH-206, VCH-207)
 veach_add_scene_shaders(veach-slice-lib NAMESPACE slice_shaders)
 veach_shader_library(veach-slice-lib NAMESPACE slice_shaders)

@@ -3,6 +3,7 @@ veach_add_engine_library(ecs
         src/command_buffer.cpp
         src/core_module.cpp
         src/frames.cpp
+        src/interpolation.cpp
         src/json.cpp
         src/phases.cpp
         src/reflection.cpp

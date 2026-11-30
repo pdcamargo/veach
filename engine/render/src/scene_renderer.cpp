@@ -157,6 +157,7 @@ struct SceneRenderer::Impl {
     bool has_wind = false;
     std::unique_ptr<GpuScene> gpu_scene;         ///< the instances both renderers read
     std::vector<MaterialRecord> last_materials;  ///< the frame before's, to tell a still scene (cached shadows)
+    std::uint64_t last_batches = 0;              ///< the batch headers' hash (without their motion), the same
     AtmosphereRenderer atmosphere;               ///< ADR 0038
     CloudRenderer clouds;                        ///< docs/specs/clouds/spec.md
     bool warned_no_sky = false;
@@ -1239,10 +1240,21 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
     if (!photo) {
         // ---- the real-time renderer (ADR 0093).
         // Nothing moved, came, went or changed its material since the frame before: cached shadow cascades hold.
-        const bool still = s.gpu_scene->still() && materials.size() == s.last_materials.size() &&
-                           (materials.empty() || std::memcmp(materials.data(), s.last_materials.data(),
-                                                             materials.size() * sizeof(MaterialRecord)) == 0);
+        const bool materials_same = materials.size() == s.last_materials.size() &&
+                                    (materials.empty() || std::memcmp(materials.data(), s.last_materials.data(),
+                                                                      materials.size() * sizeof(MaterialRecord)) == 0);
+        const bool still = s.gpu_scene->still() && materials_same;
         s.last_materials = materials;
+        // The batches as the far cascades see them: every header without last frame's transform (motion only).
+        std::uint64_t batches_key = 0xCBF29CE484222325ULL ^ gpu_records;  // FNV-1a over the headers' bytes
+        for (BatchHeader h : headers) {
+            h.previous = {};
+            for (const std::byte byte : std::as_bytes(std::span(&h, 1))) {
+                batches_key = (batches_key ^ static_cast<std::uint8_t>(byte)) * 0x100000001B3ULL;
+            }
+        }
+        const bool batches_same = materials_same && batches_key == s.last_batches;
+        s.last_batches = batches_key;
         RealtimeScene realtime{.read_meshes = read_meshes,
                                .read_geometry = read_geometry,
                                .instances = instance_data,
@@ -1255,6 +1267,9 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
                                .sky = sky.frame,
                                .read_sky = sky.read,
                                .still = still,
+                               .changed = s.gpu_scene->changed(),
+                               .changed_all = s.gpu_scene->changed_all(),
+                               .batches_same = batches_same,
                                .blends = blends};
         if (clouds.active) {
             realtime.composite_sky = [&s, sky](RenderGraph& g, GraphResource radiance, GraphResource depth,

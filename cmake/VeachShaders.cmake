@@ -164,6 +164,12 @@ function(veach_add_nature_materials target)
     veach_add_material(${target} NatureRock "${file}")
 endfunction()
 
+# The engine's hard-surface part material (ADR 0135 decision 8, docs/guides/ships.md): ShipHull, drawn by
+# veach::AssemblyModule's parts with the host's paint. Opt-in like the nature materials.
+function(veach_add_part_materials target)
+    veach_add_material(${target} ShipHull "${PROJECT_SOURCE_DIR}/engine/parts/shaders/ship_hull.slang")
+endfunction()
+
 # Compiles the reference path tracer into <target>'s shader library with its materials: generates
 # veach/materials_generated.slang (the evaluateSurface switch) and <NAMESPACE>_materials.hpp (the kind table
 # for render::SceneRenderer). Call after veach_add_material() and before veach_shader_library().

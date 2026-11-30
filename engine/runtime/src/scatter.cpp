@@ -8,6 +8,7 @@
 #include <veach/core/profile.hpp>
 #include <veach/ecs/components.hpp>
 #include <veach/ecs/frames.hpp>
+#include <veach/ecs/interpolation.hpp>
 #include <veach/ecs/phases.hpp>
 #include <veach/ecs/reflection.hpp>
 #include <veach/ecs/services.hpp>
@@ -1184,11 +1185,12 @@ ScatterModule::ScatterModule(World& world) {
                     continue;
                 }
                 const math::mat3 axes(*rotation);
-                // The wind near the viewer, into render space; its time from the simulation's clock.
+                // The wind near the viewer, into render space; its time from the simulation's clock, at the moment
+                // the frame shows (RenderTime: between steps when frames are blended).
                 const math::vec3 wind = axes * settings.wind;
-                if (const Time* time = w.try_get<Time>(); time != nullptr && math::length(wind) > 0.0f) {
+                if (w.try_get<Time>() != nullptr && math::length(wind) > 0.0f) {
                     out.wind.velocity = wind;
-                    out.wind.time_s = time->elapsed;
+                    out.wind.time_s = render_elapsed(w);
                 }
                 const math::vec3 dir =
                     math::length(settings.wind) > 1e-4f ? math::normalize(settings.wind) : math::vec3(0.0f);

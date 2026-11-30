@@ -1,4 +1,4 @@
-    {"space:shuttle space:style.industrial@1 1 record", 0x29706474d096858aULL},
+{"space:shuttle space:style.industrial@1 1 record", 0x29706474d096858aULL},
     {"space:shuttle space:style.industrial@1 1 parts", 0x3e2b7883c6d714c0ULL},
     {"space:shuttle space:style.industrial@1 2 record", 0x4e805c18f450faa7ULL},
     {"space:shuttle space:style.industrial@1 2 parts", 0xb2c9b49d5a5160dbULL},

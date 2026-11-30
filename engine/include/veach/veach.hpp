@@ -40,10 +40,10 @@
 #include <veach/render/particles.hpp>
 #include <veach/render/renderer.hpp>
 
+#include <veach/runtime/assembly.hpp>
 #include <veach/runtime/config.hpp>
 #include <veach/runtime/engine.hpp>
 #include <veach/runtime/loading.hpp>
-#include <veach/runtime/assembly.hpp>
 #include <veach/runtime/nature.hpp>
 #include <veach/runtime/ocean.hpp>
 #include <veach/runtime/particles.hpp>

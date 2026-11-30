@@ -125,12 +125,14 @@ VEACH_ERROR(nature_unknown_generator, "nature.unknown_generator",
 VEACH_ERROR(nature_invalid_params, "nature.invalid_params",
             "A procedural model's parameters are malformed or out of range")
 VEACH_ERROR(parts_unknown_generator, "parts.unknown_generator", "A part names a part generator no one registered")
-VEACH_ERROR(parts_invalid_params, "parts.invalid_params", "A part's parameters or a paint are malformed or out of range")
+VEACH_ERROR(parts_invalid_params, "parts.invalid_params",
+            "A part's parameters or a paint are malformed or out of range")
 VEACH_ERROR(parts_invalid_part, "parts.invalid_part", "A part generator returned sections the mesher cannot loft")
 VEACH_ERROR(parts_unknown_socket, "parts.unknown_socket", "An assembly fills a socket its parent part does not have")
 VEACH_ERROR(parts_socket_mismatch, "parts.socket_mismatch",
             "A part does not fit its socket's kind or size, or breaks the socket pair's symmetry")
 VEACH_ERROR(parts_missing_part, "parts.missing_part", "A required socket is empty, or a mirror names an empty slot")
 VEACH_ERROR(parts_part_overlap, "parts.part_overlap", "Two parts of an assembly overlap")
-VEACH_ERROR(ship_invalid_record, "ship.invalid_record", "A ship record is malformed or names an unknown type, style or tier")
+VEACH_ERROR(ship_invalid_record, "ship.invalid_record",
+            "A ship record is malformed or names an unknown type, style or tier")
 VEACH_ERROR(scatter_unknown_body, "scatter.unknown_body", "A scatter call names a body that has no scatter")

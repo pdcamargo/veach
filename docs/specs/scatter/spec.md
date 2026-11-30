@@ -39,6 +39,8 @@ agrees across machines. VCH-159, VCH-184, VCH-181, VCH-177, VCH-178, VCH-180 (fa
 - Ground cover MUST cover the ground continuously near the camera, vary in color in patches, thin with distance and
   sit on the ground as drawn, the ground map's texels on a grid anchored near the camera so a clump's height never
   changes as the camera moves ([ADR 0133](../../adr/0133-foliage-that-holds-still-and-reads-green.md)).
+- A cover set of `veach:blades@1` items MUST be laid as abutting grass tiles whose blades thin, never the tiles: the
+  [grass spec](../grass/spec.md) ([ADR 0140](../../adr/0140-grass-is-geometric-blades-on-world-tiles.md)).
 - Shadows MUST cost what the cascades can show: beyond `Scatter::shadow_lod_m` an instance casts from its next coarser
   LOD (its coarsest from four times as far), drawn into the shadow maps alone; LODs hand over sooner by the render
   scale (LODs by rendered pixels, ADR 0133).

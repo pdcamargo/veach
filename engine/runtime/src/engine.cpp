@@ -1,4 +1,5 @@
 #include <veach/runtime/engine.hpp>
+#include <veach/runtime/grass.hpp>
 #include <veach/runtime/mcp_server.hpp>
 #include <veach/runtime/mcp_tools.hpp>
 #include <veach/runtime/particles.hpp>
@@ -343,6 +344,7 @@ Result<> Engine::init() {
             services_.provide<render::MeshStore>(renderer_->meshes());
             world_->import<render::RenderModule>();
             world_->import<ParticleModule>();  // particles are components every app can use (ADR 0113, 0119)
+            world_->import<GrassModule>();     // so are grass's look and its interactors (ADR 0140)
             return std::string("render graph; extraction is the only ECS crossing");
         },
         [this] {
@@ -517,13 +519,18 @@ bool Engine::frame() {
         renderer_->request_screenshot(config_.screenshot);
     } else if (!config_.screenshot.empty() && frame_ < project.frames) {
         // VEACH_SCREENSHOT_FRAMES=n: the n - 1 frames before the last too, as PATH-1 .. PATH-(n-1) counted back from
-        // it (frame-to-frame comparisons of one run: flicker, docs/guides/rendering.md).
+        // it (frame-to-frame comparisons of one run: flicker, docs/guides/rendering.md); VEACH_SCREENSHOT_STEP=k: only
+        // every k-th of them (a sequence over a long run: a landing).
         static const std::uint64_t extra = [] {
             const auto v = env("VEACH_SCREENSHOT_FRAMES");
             return v ? std::strtoull(v->c_str(), nullptr, 10) : 0ull;
         }();
+        static const std::uint64_t step = [] {
+            const auto v = env("VEACH_SCREENSHOT_STEP");
+            return std::max<std::uint64_t>(v ? std::strtoull(v->c_str(), nullptr, 10) : 1ull, 1ull);
+        }();
         const std::uint64_t back = project.frames - frame_;
-        if (back + 1 <= extra) {
+        if (back + 1 <= extra && back % step == 0) {
             std::filesystem::path path = config_.screenshot;
             path.replace_filename(std::format("{}-{}{}", path.stem().string(), back, path.extension().string()));
             renderer_->request_screenshot(path);

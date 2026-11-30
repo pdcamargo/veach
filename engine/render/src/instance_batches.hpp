@@ -44,7 +44,7 @@ struct BatchHeader {
     float blend_m = 0.0f;
     std::uint32_t flags = 0;       ///< batch_snaps, batch_grounds
     float shadow_lod_from = 0.0f;  ///< InstanceBatch::shadow_lod_m (0: none)
-    std::uint32_t pad0 = 0;
+    float grass_density = 1.0f;    ///< InstanceBatch::grass_density
     std::uint32_t pad1 = 0;
     std::uint32_t pad2 = 0;
 };
@@ -74,17 +74,22 @@ struct alignas(16) BatchExpandParams {
     math::vec4 ground_up{0.0f};            ///< w: the height along up of depth 1
     math::vec4 ground_e1{0.0f};            ///< w: the depth range (m)
     math::vec4 ground_e2{0.0f};            ///< w: 1 when the map exists
+    rhi::DescriptorHandle grass;           ///< this frame's GrassFrame (grass tiles' records)
+    std::uint32_t pad3 = 0;
+    std::uint32_t pad4 = 0;
 };
 static_assert(rhi::parameters_match<BatchExpandParams>(
     veach_render_shaders::layout::instance_batches,
-    {VEACH_PARAM(BatchExpandParams, headers), VEACH_PARAM(BatchExpandParams, group_batch),
-     VEACH_PARAM(BatchExpandParams, templates), VEACH_PARAM(BatchExpandParams, records),
-     VEACH_PARAM(BatchExpandParams, camera), VEACH_PARAM(BatchExpandParams, wind),
-     VEACH_PARAM(BatchExpandParams, wind_before), VEACH_PARAM(BatchExpandParams, group_count),
-     VEACH_PARAM(BatchExpandParams, pad0), VEACH_PARAM(BatchExpandParams, pad1), VEACH_PARAM(BatchExpandParams, pad2),
-     VEACH_PARAM(BatchExpandParams, ground), VEACH_PARAM(BatchExpandParams, ground_sampler),
-     VEACH_PARAM(BatchExpandParams, ground_center), VEACH_PARAM(BatchExpandParams, ground_up),
-     VEACH_PARAM(BatchExpandParams, ground_e1), VEACH_PARAM(BatchExpandParams, ground_e2)}));
+    {VEACH_PARAM(BatchExpandParams, headers),        VEACH_PARAM(BatchExpandParams, group_batch),
+     VEACH_PARAM(BatchExpandParams, templates),      VEACH_PARAM(BatchExpandParams, records),
+     VEACH_PARAM(BatchExpandParams, camera),         VEACH_PARAM(BatchExpandParams, wind),
+     VEACH_PARAM(BatchExpandParams, wind_before),    VEACH_PARAM(BatchExpandParams, group_count),
+     VEACH_PARAM(BatchExpandParams, pad0),           VEACH_PARAM(BatchExpandParams, pad1),
+     VEACH_PARAM(BatchExpandParams, pad2),           VEACH_PARAM(BatchExpandParams, ground),
+     VEACH_PARAM(BatchExpandParams, ground_sampler), VEACH_PARAM(BatchExpandParams, ground_center),
+     VEACH_PARAM(BatchExpandParams, ground_up),      VEACH_PARAM(BatchExpandParams, ground_e1),
+     VEACH_PARAM(BatchExpandParams, ground_e2),      VEACH_PARAM(BatchExpandParams, grass),
+     VEACH_PARAM(BatchExpandParams, pad3),           VEACH_PARAM(BatchExpandParams, pad4)}));
 
 class BatchExpander {
 public:

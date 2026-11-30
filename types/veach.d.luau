@@ -182,6 +182,19 @@ export type FrameSpin = {
 	rate: number,
 	phase: number,
 }
+export type Grass = {
+	enabled: boolean,
+	thin_m: number,
+	density: number,
+	wind: number,
+}
+export type GrassInteractor = {
+	enabled: boolean,
+	radius_m: number,
+	strength: number,
+	reach_m: number,
+	downwash: boolean,
+}
 export type LoadingScreen = {
 	title: string,
 	hold: boolean,
@@ -446,6 +459,8 @@ export type Veach = {
 		read DarkAdaptation: Component<DarkAdaptation>,
 		read DirectionalLight: Component<DirectionalLight>,
 		read FrameSpin: Component<FrameSpin>,
+		read Grass: Component<Grass>,
+		read GrassInteractor: Component<GrassInteractor>,
 		read LoadingScreen: Component<LoadingScreen>,
 		read MeshBlend: Component<MeshBlend>,
 		read OceanLook: Component<OceanLook>,

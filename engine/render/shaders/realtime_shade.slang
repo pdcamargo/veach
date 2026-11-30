@@ -124,11 +124,16 @@ float4 surface_pixel(SkyFrame sky, uint kind, uint2 visible_id, float2 pixel, fl
                      float exposure) {
     const InstanceRecord inst = params.instances[visible_id.x];
     const TriangleRef tri = meshlet_triangle(inst, visible_id.y >> 7, visible_id.y & 127u);
-    const float3x3 corners = triangle_positions(inst, tri);
+    Corner k0;
+    Corner k1;
+    Corner k2;
+    triangle_corners(inst, tri, k0, k1, k2);  // once: a grass blade is built from its data
+    const float3x3 corners = float3x3(k0.position, k1.position, k2.position);
     const float3 p0 = to_world(inst.object_to_world, corners[0], 1.0);
     const float3 p1 = to_world(inst.object_to_world, corners[1], 1.0);
     const float3 p2 = to_world(inst.object_to_world, corners[2], 1.0);
-    TriangleHit hit = surface_of(inst, tri, inside_triangle(plane_barycentrics(origin, direction, p0, p1, p2)), origin);
+    TriangleHit hit =
+        surface_of_corners(inst, tri, k0, k1, k2, inside_triangle(plane_barycentrics(origin, direction, p0, p1, p2)), origin);
     // UV gradients from the neighboring pixels' rays on the same plane (no quad derivatives in compute).
     const float2 uv0 = fetch_rest(inst, tri.vertices.x).uv;
     const float2 uv1 = fetch_rest(inst, tri.vertices.y).uv;

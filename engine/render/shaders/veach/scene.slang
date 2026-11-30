@@ -4,11 +4,12 @@
 // mirror render::InstanceRecord, LightRecord and EmissiveTriangle (render/src/scene_records.hpp).
 
 import veach.bindless;
+import veach.grass;
 import veach.material;
 import veach.materials_generated;  // evaluateSurface(kind, c), evaluateAlpha(kind, c)
 import veach.random;
 
-/// Mirrors render::InstanceRecord: 304 bytes per instance, in the GPU scene's persistent buffer (ADR 0093).
+/// Mirrors render::InstanceRecord: 336 bytes per instance, in the GPU scene's persistent buffer (ADR 0093).
 struct InstanceRecord {
     DescriptorHandle<StructuredBuffer<float>> vertices;  ///< 12 floats per vertex: position, normal, tangent, uv
     DescriptorHandle<StructuredBuffer<uint>> indices;
@@ -42,6 +43,14 @@ struct InstanceRecord {
     float blend_m;      ///< MeshDraw::blend_m: the MeshBlend seam width in meters (VCH-177); 0: no blending
     float4 wind;         ///< object space: the wind (m/s, times the draw's response); w: its phase time in seconds
     float4 wind_before;  ///< the same, last frame (motion vectors)
+    // A tile of grass blades (instance_grass; veach/grass.slang): its vertices are blade data.
+    DescriptorHandle<StructuredBuffer<GrassFrame>> grass;  ///< this frame's ground, trample map and wind
+    float grass_density;  ///< the share of the tile's blades that grow
+    float grass_thin_m;   ///< camera distance where half its blades remain
+    float grass_end_m;    ///< where they have shrunk to nothing
+    float grass_reach;    ///< object space: how far a vertex may move from its root (culling)
+    float grass_wind;     ///< the wind's response
+    float grass_pad;
 };
 
 /// MeshDraw::material_wraps as floats (whole periods, small integers: exact).
@@ -73,6 +82,7 @@ static const uint instance_has_deform = 4;    ///< `deform` holds per-vertex bra
 static const uint instance_ground = 8;        ///< a ground draw (render::MeshDraw::ground)
 static const uint instance_camera_only = 16;  ///< the camera's views alone draw it (an instance batch's LOD...)
 static const uint instance_shadow_only = 32;  ///< ...whose shadow comes from this coarser one (ADR 0133)
+static const uint instance_grass = 64;        ///< a tile of grass blades: vertices are blade data (veach/grass.slang)
 
 static const uint light_directional = 0;
 static const uint light_point = 1;
@@ -212,8 +222,89 @@ Corner fetch_rest(InstanceRecord inst, uint vertex) {
     return c;
 }
 
-/// A vertex where it is this frame: bent by the wind (sway_position).
+GrassTile grass_tile_of(InstanceRecord inst) {
+    GrassTile tile;
+    tile.density = inst.grass_density;
+    tile.thin_m = inst.grass_thin_m;
+    tile.end_m = inst.grass_end_m;
+    tile.wind = inst.grass_wind;
+    return tile;
+}
+
+/// Render space to the instance's object space (the inverse of the linear part is the transpose of normal_to_world's).
+Corner grass_object_corner(InstanceRecord inst, GrassVertex g, float2 uv) {
+    const float3 d = g.position - float3(inst.object_to_world[0].w, inst.object_to_world[1].w,
+                                         inst.object_to_world[2].w);
+    Corner c;
+    c.position = inst.normal_to_world[0].xyz * d.x + inst.normal_to_world[1].xyz * d.y + inst.normal_to_world[2].xyz * d.z;
+    c.normal = inst.object_to_world[0].xyz * g.normal.x + inst.object_to_world[1].xyz * g.normal.y +
+               inst.object_to_world[2].xyz * g.normal.z;
+    c.tangent = g.data;
+    c.uv = uv;
+    return c;
+}
+
+/// A grass vertex (instance_grass) made into its blade (veach/grass.slang), in object space: position and normal,
+/// and in the tangent what the material reads per blade (the ground's albedo, packed values). `before`: last frame's
+/// wind; `rigid`: no wind; `shadow`: as a shadow caster.
+Corner grass_corner(InstanceRecord inst, uint vertex, bool before, bool rigid, bool shadow) {
+    const Corner rest = fetch_rest(inst, vertex);
+    const GrassFrame f = nonuniform(inst.grass)[0];
+    const GrassVertex g = grass_vertex(f, inst.object_to_world, grass_tile_of(inst), rest.position, rest.normal,
+                                       rest.tangent, rest.uv, before, rigid, shadow);
+    return grass_object_corner(inst, g, rest.uv);
+}
+
+/// A grass triangle's three corners this frame: every corner of a triangle belongs to one blade, built once.
+void grass_triangle(InstanceRecord inst, uint3 vertices, out Corner c0, out Corner c1, out Corner c2) {
+    const Corner r0 = fetch_rest(inst, vertices.x);
+    const float2 uv1 = float2(vertex_float(inst, vertices.y * 12 + 10), vertex_float(inst, vertices.y * 12 + 11));
+    const float2 uv2 = float2(vertex_float(inst, vertices.z * 12 + 10), vertex_float(inst, vertices.z * 12 + 11));
+    const GrassFrame f = nonuniform(inst.grass)[0];
+    const GrassTile tile = grass_tile_of(inst);
+    const GrassBlade b = grass_blade(f, inst.object_to_world, tile, r0.position, r0.normal, r0.tangent, false);
+    const float3 push = grass_wind_push(b, tile, f.wind, false);
+    c0 = grass_object_corner(inst, grass_blade_vertex(b, f.camera.xyz, push, r0.uv), r0.uv);
+    c1 = grass_object_corner(inst, grass_blade_vertex(b, f.camera.xyz, push, uv1), uv1);
+    c2 = grass_object_corner(inst, grass_blade_vertex(b, f.camera.xyz, push, uv2), uv2);
+}
+
+/// A vertex's object-space positions this frame and last frame (motion vectors), its blade built once for both.
+void vertex_positions(InstanceRecord inst, uint vertex, out float3 now, out float3 before) {
+    if ((inst.flags & instance_grass) != 0) {
+        const Corner rest = fetch_rest(inst, vertex);
+        const GrassFrame f = nonuniform(inst.grass)[0];
+        const GrassTile tile = grass_tile_of(inst);
+        const GrassBlade b = grass_blade(f, inst.object_to_world, tile, rest.position, rest.normal, rest.tangent, false);
+        now = grass_object_corner(inst, grass_blade_vertex(b, f.camera.xyz, grass_wind_push(b, tile, f.wind, false),
+                                                           rest.uv), rest.uv).position;
+        before = grass_object_corner(inst, grass_blade_vertex(b, f.camera.xyz,
+                                                              grass_wind_push(b, tile, f.wind_before, false), rest.uv),
+                                     rest.uv).position;
+        return;
+    }
+    const uint b = vertex * 12;
+    const float3 rest = float3(vertex_float(inst, b), vertex_float(inst, b + 1), vertex_float(inst, b + 2));
+    now = sway_position(inst, vertex, rest, inst.wind);
+    before = sway_position(inst, vertex, rest, inst.wind_before);
+}
+
+/// A vertex's object-space position this frame (`before`: with last frame's wind; `rigid`: without the wind's sway;
+/// `shadow`: as a shadow caster, which a far grass blade is not).
+float3 vertex_position(InstanceRecord inst, uint vertex, bool before, bool rigid, bool shadow) {
+    if ((inst.flags & instance_grass) != 0) {
+        return grass_corner(inst, vertex, before, rigid, shadow).position;
+    }
+    const uint b = vertex * 12;
+    const float3 rest = float3(vertex_float(inst, b), vertex_float(inst, b + 1), vertex_float(inst, b + 2));
+    return rigid ? rest : sway_position(inst, vertex, rest, before ? inst.wind_before : inst.wind);
+}
+
+/// A vertex where it is this frame: bent by the wind (sway_position), or made into its blade (grass).
 Corner fetch(InstanceRecord inst, uint vertex) {
+    if ((inst.flags & instance_grass) != 0) {
+        return grass_corner(inst, vertex, false, false, false);
+    }
     Corner c = fetch_rest(inst, vertex);
     c.position = sway_position(inst, vertex, c.position, inst.wind);
     return c;
@@ -255,6 +346,13 @@ TriangleRef meshlet_triangle(InstanceRecord inst, uint meshlet, uint triangle) {
 
 /// Object-space positions of a triangle's corners.
 float3x3 triangle_positions(InstanceRecord inst, TriangleRef t) {
+    if ((inst.flags & instance_grass) != 0) {
+        Corner c0;
+        Corner c1;
+        Corner c2;
+        grass_triangle(inst, t.vertices, c0, c1, c2);
+        return float3x3(c0.position, c1.position, c2.position);
+    }
     return float3x3(fetch(inst, t.vertices.x).position, fetch(inst, t.vertices.y).position,
                     fetch(inst, t.vertices.z).position);
 }
@@ -266,10 +364,28 @@ TriangleHit surface_at(uint instance_index, uint primitive, float2 bary, float3 
 
 /// The surface at barycentrics (u, v) of a triangle, seen from `view_origin`. UV gradients are zero (mip 0); the
 /// real-time renderer sets them from neighboring pixels.
+/// A triangle's corners this frame (fetch(), a grass blade built once for all three).
+void triangle_corners(InstanceRecord inst, TriangleRef tri, out Corner c0, out Corner c1, out Corner c2) {
+    if ((inst.flags & instance_grass) != 0) {
+        grass_triangle(inst, tri.vertices, c0, c1, c2);
+    } else {
+        c0 = fetch(inst, tri.vertices.x);
+        c1 = fetch(inst, tri.vertices.y);
+        c2 = fetch(inst, tri.vertices.z);
+    }
+}
+
 TriangleHit surface_of(InstanceRecord inst, TriangleRef tri, float2 bary, float3 view_origin) {
-    const Corner c0 = fetch(inst, tri.vertices.x);
-    const Corner c1 = fetch(inst, tri.vertices.y);
-    const Corner c2 = fetch(inst, tri.vertices.z);
+    Corner c0;
+    Corner c1;
+    Corner c2;
+    triangle_corners(inst, tri, c0, c1, c2);
+    return surface_of_corners(inst, tri, c0, c1, c2, bary, view_origin);
+}
+
+/// surface_of() with the triangle's corners already fetched (the shading reads them for its ray first).
+TriangleHit surface_of_corners(InstanceRecord inst, TriangleRef tri, Corner c0, Corner c1, Corner c2, float2 bary,
+                               float3 view_origin) {
     const float3 w = float3(1.0 - bary.x - bary.y, bary.x, bary.y);
     const float3 p0 = to_world(inst.object_to_world, c0.position, 1.0);
     const float3 p1 = to_world(inst.object_to_world, c1.position, 1.0);
@@ -306,7 +422,14 @@ TriangleHit surface_of(InstanceRecord inst, TriangleRef tri, float2 bary, float3
         // one bounds a solid whose vertex normals are the surface: they turn only if they face away from the viewer.
         // A thin triangle standing in a smooth surface (a fold, a Transvoxel transition cell in a chunk's face plane)
         // is seen from behind while its vertex normals face the camera; turning those shaded it dark (VCH-108).
-        if ((hit.material.flags & material_double_sided) != 0 || dot(normal, hit.surface.view) < 0.0) {
+        if ((inst.flags & instance_grass) != 0) {
+            // A blade's normal leans toward the ground's with distance (veach/grass.slang): seen from behind, only
+            // the part across the blade turns, as a leaf's (ADR 0133), so a far blade's stays up.
+            const float3 g_world = -geometric;
+            normal = normal - 2.0 * dot(normal, g_world) * g_world;
+            object_normal = normalize(inst.object_to_world[0].xyz * normal.x + inst.object_to_world[1].xyz * normal.y +
+                                      inst.object_to_world[2].xyz * normal.z);
+        } else if ((hit.material.flags & material_double_sided) != 0 || dot(normal, hit.surface.view) < 0.0) {
             normal = -normal;
             object_normal = -object_normal;
         }

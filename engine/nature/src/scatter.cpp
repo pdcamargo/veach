@@ -100,6 +100,26 @@ std::array<double, 4> orientation(const math::dvec3& up, double yaw) {
     return {a[0] * c - a[2] * s, a[1] * c + a[3] * s, a[2] * c + a[0] * s, a[3] * c - a[1] * s};
 }
 
+/// The rotation (x y z w) whose columns are the unit, orthogonal axes x, y, z (canonical: sqrt only).
+std::array<double, 4> quaternion_of(const math::dvec3& x, const math::dvec3& y, const math::dvec3& z) {
+    const double trace = x.x + y.y + z.z;
+    std::array<double, 4> q{};
+    if (trace > 0.0) {
+        const double t = std::sqrt(trace + 1.0) * 2.0;
+        q = {(y.z - z.y) / t, (z.x - x.z) / t, (x.y - y.x) / t, 0.25 * t};
+    } else if (x.x > y.y && x.x > z.z) {
+        const double t = std::sqrt(1.0 + x.x - y.y - z.z) * 2.0;
+        q = {0.25 * t, (y.x + x.y) / t, (z.x + x.z) / t, (y.z - z.y) / t};
+    } else if (y.y > z.z) {
+        const double t = std::sqrt(1.0 + y.y - x.x - z.z) * 2.0;
+        q = {(y.x + x.y) / t, 0.25 * t, (z.y + y.z) / t, (z.x - x.z) / t};
+    } else {
+        const double t = std::sqrt(1.0 + z.z - x.x - y.y) * 2.0;
+        q = {(z.x + x.z) / t, (z.y + y.z) / t, 0.25 * t, (x.y - y.x) / t};
+    }
+    return q;
+}
+
 struct Candidate {
     std::uint32_t layer = 0;
     std::uint64_t hash = 0;
@@ -493,6 +513,66 @@ std::vector<ScatterInstance> place_cover(const ScatterGrid& grid, const ScatterC
         hash(seed, layer.id, cell.face, static_cast<std::uint32_t>(cell.i), static_cast<std::uint32_t>(cell.j));
     const std::uint64_t patch_seed = hash(seed, layer.id, 0xFA7Cu);
     std::vector<ScatterInstance> out;
+    const auto pick_item = [&](double drift) {
+        double pick = std::clamp(drift, 0.0, 0.999999) * total;
+        std::uint32_t item = 0;
+        for (; item + 1 < layer.items.size(); ++item) {
+            pick -= std::max(layer.items[item].weight, 0.0);
+            if (pick < 0.0) {
+                break;
+            }
+        }
+        return item;
+    };
+    if (layer.tiles) {
+        // Grass tiles: one per slot at its center, its edges along the cell's lattice (turned by quarter turns, so
+        // neighbors still abut), as wide as the slot there plus a sliver of overlap. Every slot with weight gets one:
+        // density varies per blade, never by holes in the carpet.
+        const double share = std::min(layer.density, 1.0);
+        const double half = 0.5 / per_edge;
+        for (std::uint32_t b = 0; b < per_edge; ++b) {
+            for (std::uint32_t a = 0; a < per_edge; ++a) {
+                const std::uint64_t h = hash(cell_hash, b * per_edge + a);
+                const double u = (a + 0.5) / per_edge;
+                const double v = (b + 0.5) / per_edge;
+                const math::dvec3 dir = grid.direction(cell, u, v);
+                const double weight = share * cluster_at(layer, seed, dir * radius) * weight_at(u, v);
+                if (weight < 0.02) {
+                    continue;
+                }
+                const math::dvec3 du = grid.direction(cell, u + half, v) - grid.direction(cell, u - half, v);
+                const math::dvec3 dv = grid.direction(cell, u, v + half) - grid.direction(cell, u, v - half);
+                const double edge = std::max(std::sqrt(dot(du, du)), std::sqrt(dot(dv, dv))) * radius;
+                const math::dvec3 x0 = normalized(du - dir * dot(du, dir));
+                const math::dvec3 z0 = cross(x0, dir);
+                // A quarter turn picked by the hash: (x, z) -> (z, -x) each.
+                math::dvec3 x = x0;
+                math::dvec3 z = z0;
+                for (std::uint64_t k = mix64(h ^ 0x54u) % 4; k > 0; --k) {
+                    const math::dvec3 t = x;
+                    x = z;
+                    z = -t;
+                }
+                const double drift = value_noise(dir * (radius / std::max(layer.patch_m, 1.0)), patch_seed);
+                const std::uint32_t item = pick_item(drift);
+                const ScatterChoice& choice = layer.items[item];
+                ScatterInstance s;
+                s.id = mix64(h ^ 0x1D5u);
+                s.layer = layer_index;
+                s.item = item;
+                s.variant = choice.variants > 1
+                                ? static_cast<std::uint32_t>(mix64(h ^ 0x53u) % std::uint64_t{choice.variants})
+                                : 0u;
+                s.size_m = edge * 1.03;
+                s.position = dir * (height_at(u, v) - choice.sink_m);
+                s.rotation = quaternion_of(x, dir, z);
+                s.up = dir;
+                s.weight = std::min(weight, 1.0);
+                out.push_back(s);
+            }
+        }
+        return out;
+    }
     for (std::uint32_t b = 0; b < per_edge; ++b) {
         for (std::uint32_t a = 0; a < per_edge; ++a) {
             const std::uint64_t h = hash(cell_hash, b * per_edge + a);

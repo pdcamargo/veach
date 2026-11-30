@@ -96,6 +96,10 @@ struct ScatterLayer {
     /// field's color varies in drifts, not per clump. Visual tier: deterministic, but nothing gameplay reads.
     bool cover = false;
     double patch_m = 18.0;
+    /// Ground cover drawn as tiles of grass blades (veach:blades@1, docs/specs/grass/spec.md): one tile per slot,
+    /// `spacing_m` apart, abutting along the cell's lattice so the field is continuous; every slot with any weight
+    /// gets its tile, and the weight (times `density`, at most 1) is the share of its blades that grow.
+    bool tiles = false;
     std::vector<ScatterChoice> items;
 };
 
@@ -139,6 +143,7 @@ struct ScatterInstance {
     std::array<double, 4> rotation{0.0, 0.0, 0.0, 1.0};  ///< quaternion x y z w, body frame
     double size_m = 1.0;
     math::dvec3 up{0.0, 1.0, 0.0};  ///< the radial up there
+    double weight = 1.0;            ///< a grass tile (ScatterLayer::tiles): the share of its blades that grow
     /// How far the canonical ground lies above the origin, along `up` (its total sink): what a renderer moves the
     /// instance by to sit it on a coarser drawn ground (visual only). Not hashed: it follows from the rest.
     double sink_m = 0.0;

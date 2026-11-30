@@ -17,6 +17,7 @@
 #include <veach/render/scene_renderer.hpp>
 #include <veach/render/text.hpp>
 #include <veach/rhi/rhi.hpp>
+#include <veach/runtime/grass.hpp>
 #include <veach/runtime/scatter.hpp>
 #include <veach/runtime/terrain_colliders.hpp>
 #include <veach/runtime/terrain_surface.hpp>
@@ -1115,6 +1116,7 @@ private:
         if (pilot_mesh_.is_valid()) {
             pilot_entity_.set(veach::RuntimeMeshInstance{pilot_mesh_});
         }
+        pilot_entity_.set(veach::GrassInteractor{.radius_m = 0.55f, .strength = 0.95f, .reach_m = 1.4f});
         veach::log::info("slice", "the pilot gets out {:.1f} m right of the craft", exit_offset);
         static_cast<void>(world);
     }
@@ -1136,6 +1138,7 @@ private:
         on_foot_ = false;
         look_yaw_ = 0.0;
         pilot_entity_.remove<veach::RuntimeMeshInstance>();
+        pilot_entity_.remove<veach::GrassInteractor>();
         craft_entity_.set(vs::Boardable{.reach = craft_entity_.get<vs::Boardable>().reach, .occupied = true});
         veach::log::info("slice", "the pilot gets back into the craft");
     }
@@ -1818,6 +1821,11 @@ private:
                 static_cast<float>(600.0 + 1400.0 * std::min(length(command_.acceleration) / std::max(g, 1.0), 2.0));
         }
         exhaust_.set(exhaust);
+        // The grass (ADR 0140): the engine's downwash blows it flat in a wide ring while it fires near the ground; a
+        // craft at rest presses only what is under it.
+        craft_entity_.set(
+            firing ? veach::GrassInteractor{.radius_m = 9.0f, .strength = 0.95f, .reach_m = 14.0f, .downwash = true}
+                   : veach::GrassInteractor{.radius_m = 2.6f, .strength = 0.9f, .reach_m = 2.5f});
 
         // The streaks of speed: air rushing past at entry, by the dynamic pressure on the craft.
         const Kin kb = craft_body();

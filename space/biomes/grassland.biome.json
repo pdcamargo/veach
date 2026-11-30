@@ -122,13 +122,11 @@
       "colors": "scanned",
       "cover": true,
       "patch_m": 16,
-      "density": 1.6,
-      "spacing_m": 0.6,
+      "density": 1,
+      "spacing_m": 2,
       "rules": [{"slope": {"below": [0.1, 0.22]}, "depth": "surface", "temperature": {"above": [-1, 4]}, "moisture": {"above": [0.15, 0.3]}}],
       "items": [
-        {"preset": "veach:meadow", "params": {"cards": 16, "height_m": 0.6, "height_v": 0.35, "width_m": 0.26, "radius_m": 0.5, "lean": 0.3, "blades": 18, "blade_width": 0.5, "root_dark": 0.3, "normals": 0.9, "color": [0.085, 0.2, 0.035], "color_tip": [0.3, 0.42, 0.1], "color_v": 0.35}, "weight": 4, "size_m": [1.0, 1.5], "variants": 3, "wind": 3},
-        {"preset": "veach:meadow", "params": {"cards": 16, "height_m": 0.75, "height_v": 0.35, "width_m": 0.26, "radius_m": 0.5, "lean": 0.3, "blades": 18, "blade_width": 0.5, "root_dark": 0.3, "normals": 0.9, "color": [0.13, 0.22, 0.04], "color_tip": [0.42, 0.44, 0.13], "color_v": 0.35}, "weight": 2, "size_m": [1.1, 1.6], "variants": 2, "wind": 3},
-        {"preset": "veach:meadow", "params": {"cards": 16, "height_m": 0.5, "height_v": 0.35, "width_m": 0.26, "radius_m": 0.5, "lean": 0.3, "blades": 18, "blade_width": 0.5, "root_dark": 0.3, "normals": 0.9, "color": [0.06, 0.16, 0.035], "color_tip": [0.2, 0.34, 0.07], "color_v": 0.35}, "weight": 2, "size_m": [0.9, 1.3], "variants": 2, "wind": 3}
+        {"preset": "veach:meadow_blades", "weight": 1, "size_m": [2, 2], "variants": 3, "wind": 2.5}
       ]
     },
     {
@@ -136,12 +134,22 @@
       "colors": "palette",
       "cover": true,
       "patch_m": 14,
-      "density": 1.6,
-      "spacing_m": 0.6,
+      "density": 1,
+      "spacing_m": 2,
       "rules": [{"slope": {"below": [0.1, 0.22]}, "depth": "surface", "temperature": {"above": [-1, 4]}, "moisture": {"above": [0.15, 0.3]}}],
       "items": [
-        {"preset": "veach:meadow", "params": {"cards": 16, "height_m": 0.6, "height_v": 0.35, "width_m": 0.26, "radius_m": 0.5, "lean": 0.3, "blades": 18, "blade_width": 0.5, "root_dark": 0.3, "normals": 0.9, "color": [0.14, 0.04, 0.18], "color_tip": [0.5, 0.18, 0.58], "color_v": 0.35}, "weight": 3, "size_m": [1.0, 1.5], "variants": 3, "wind": 3},
-        {"preset": "veach:meadow", "params": {"cards": 16, "height_m": 0.5, "height_v": 0.35, "width_m": 0.26, "radius_m": 0.5, "lean": 0.3, "blades": 7, "blade_width": 0.5, "root_dark": 0.3, "normals": 0.9, "color": [0.05, 0.09, 0.18], "color_tip": [0.18, 0.45, 0.6], "color_v": 0.35, "style": "fronds"}, "weight": 2, "size_m": [0.9, 1.3], "variants": 2, "wind": 2.5},
+        {"preset": "veach:alien_blades", "weight": 1, "size_m": [2, 2], "variants": 3, "wind": 2.2}
+      ]
+    },
+    {
+      "id": "alien_stalks",
+      "colors": "palette",
+      "cover": true,
+      "patch_m": 14,
+      "density": 0.12,
+      "spacing_m": 1.4,
+      "rules": [{"slope": {"below": [0.1, 0.22]}, "depth": "surface", "temperature": {"above": [-1, 4]}, "moisture": {"above": [0.15, 0.3]}}],
+      "items": [
         {"preset": "veach:alien_stalks", "weight": 1, "size_m": [0.4, 0.7], "variants": 2, "wind": 2.5}
       ]
     }

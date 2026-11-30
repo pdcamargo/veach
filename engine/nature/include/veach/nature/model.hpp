@@ -89,6 +89,9 @@ struct Model {
     std::vector<Branch> branches;
     std::array<float, 3> bounds_min{};
     std::array<float, 3> bounds_max{};
+    /// A tile of grass blades (veach:blades@1): its vertices carry blade data in the renderer's grass layout, not
+    /// positions, and this is how far a blade reaches from its root (m, model space). 0: an ordinary model.
+    float blade_reach = 0.0f;
 };
 
 /// Integer-only hash of a model (every float's bits, every index, slot, branch and material field). Canonical: the

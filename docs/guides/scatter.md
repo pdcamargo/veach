@@ -31,7 +31,7 @@ A biome's `scatter` array (see [biomes](biomes.md)) lists sets; each is a layer:
 | `cluster` | `{wavelength_m, cover, edge, floor}`: forests and clearings, scree fields; `floor` keeps a share outside |
 | `colors` | `any`, `scanned` (Earth-like bodies) or `palette` (alien-colored bodies grow it instead) |
 | `rules` | surface-slot rules (slope, altitude, temperature, moisture); times the biome's weight. Nothing grows below the sea. |
-| `cover`, `patch_m` | ground cover: dense clumps near the viewer only, items in drifts `patch_m` wide |
+| `cover`, `patch_m` | ground cover: dense clumps near the viewer only, items in drifts `patch_m` wide; a set of `veach:blades@1` items is laid as abutting grass tiles ([grass](grass.md)) |
 | `items` | what grows, below |
 
 Items: `preset` and/or `generator` with `params` (a [procedural model](procedural-nature.md)), or `model` (handmade:
@@ -62,7 +62,7 @@ Set on the body's frame entity (`Scatter`, Scriptable; the toolbox writes its `w
 | `near_m` | 150 | fine LODs, swaying in the wind |
 | `mid_m` | 1500 | coarse LODs, still; LODs and the window dither in and out |
 | `far_m` | 5000 | each 256 m region's canopy as one merged mesh of crowns; past it, the terrain's color |
-| `cover_m` | 110 | ground cover placed and drawn out to here, thinning in three tiers |
+| `cover_m` | 110 | ground cover placed and drawn out to here, thinning in three tiers (grass tiles: their blades thin, [grass](grass.md)) |
 | `promote_m` | 30 | `collides` instances near a viewer become entities (with colliders where the frame has a `PhysicsScene` and no `ScatterCollision`) |
 | `density`, `lod_scale`, `sway`, `cells_per_frame` | 1, 1, 1, 32 | look and budget knobs |
 | `shadow_lod_m` | 60 | beyond it an instance casts from its next coarser LOD (its coarsest from four times as far), drawn into the shadow maps alone; 0: the camera's LOD |

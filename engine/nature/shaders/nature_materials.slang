@@ -8,6 +8,7 @@
 //                tip); the cell picks the atlas sprite or seeds the variation.
 //   NatureBark   bark on a stem: uv.x around (whole repeats), uv.y along, in tiles; furrows, plates and lichen.
 //   NatureGrass  a card of blades, stalks, fronds or tendrils: uv = cell + local (0..1 across, 0..1 root to tip).
+//   NatureBlade  a geometric grass blade the renderer builds from blade data (veach:blades@1, veach/grass.slang).
 //   NatureRock   rock from object-space noise: two colors, banding, grit, moss on top, cavities (uv.x) and height
 //                (uv.y) baked by the generator; a scan is projected triplanar.
 import veach.bindless;  // every DescriptorHandle dereference is checked in debug builds (ADR 0027)
@@ -377,6 +378,83 @@ struct NatureGrass : IMaterial {
     override float3 evalEmission(MaterialContext c) {
         // Glow (alien tips) brightens toward the tips.
         return standardEmission(c) * saturate(frac(c.surface.uv.y) * 1.4 - 0.3);
+    }
+};
+
+// ---- blades (veach:blades@1, docs/specs/grass/spec.md) ---------------------------------------------------------------
+
+/// Six-bit values packed four to a float by the renderer's grass vertices (veach/grass.slang's grass_pack): how far a
+/// blade is into its hand-over to the terrain, its drift, its hash and its tile's density.
+float4 blade_unpack(float packed) {
+    const uint v = uint(round(max(packed, 0.0)));
+    return float4(float((v >> 18) & 63u), float((v >> 12) & 63u), float((v >> 6) & 63u), float(v & 63u)) / 63.0;
+}
+
+/// A geometric grass blade (the renderer builds it from blade data, veach/grass.slang): uv = (across, root to tip);
+/// object_tangent = the ground's albedo under it (rgb, -1 unknown) and packed (far, drift, hash, density).
+///   base_color   the root's color          custom0.x  the tip's (rgb)        custom0.y  dry tips' (rgb, drifts)
+///   custom0.z    color variation, root darkening (AO), how much of the ground's color the root takes
+///   custom0.w    roundness (unused here), how much drifts dry          metallic: translucency, tip shape
+struct NatureBlade : IMaterial {
+    float3 blade_color(MaterialContext c, out float far) {
+        const float v = saturate(c.surface.uv.y);
+        const float4 packed = blade_unpack(c.surface.object_tangent.w);
+        far = packed.x;
+        const float drift = packed.y;
+        const float hash = packed.z;
+        const float density = packed.w;
+        const float3 tip = nature_unpack3(c.record.custom0.x);
+        const float3 dry = nature_unpack3(c.record.custom0.y);
+        const float3 p = nature_unpack3(c.record.custom0.z);  // variation, root darkening, ground share
+        const float3 q = nature_unpack3(c.record.custom0.w);  // roundness, drift dryness
+        const float3 ground = c.surface.object_tangent.xyz;
+        const bool has_ground = ground.x >= 0.0;
+        // Drifts: some patches go dry at the tips; each blade varies a little in brightness and hue.
+        const float dryness = q.y * smoothstep(0.5, 0.85, drift + 0.3 * (hash - 0.5));
+        const float3 tip_color = lerp(tip, dry, dryness);
+        float3 color = lerp(c.record.base_color.rgb, tip_color, pow(v, 1.2));
+        color *= 1.0 + p.x * (hash - 0.5) * 1.4;
+        color = lerp(color, color.gbr * 0.5 + color * 0.5, p.x * 0.25 * (frac(hash * 7.31) - 0.5));
+        // The root takes the ground's color, so a carpet and its soil read as one surface.
+        if (has_ground) {
+            color = lerp(color, ground, p.z * (1.0 - v) * (1.0 - v));
+        }
+        // Occlusion: dark low on the blade, darker in a dense tile.
+        const float low = smoothstep(0.0, 0.75, v);
+        color *= lerp(1.0 - p.y * (0.55 + 0.45 * density), 1.0, low);
+        // Far away the field fades into the terrain's own color, so where grass ends nothing changes: its brightness
+        // first (blades thin and widen from about a fifth of the range), its hue over the last stretch (a carpet
+        // whose hue differs from its ground, an alien one on a palette body, keeps it as far as it can).
+        if (has_ground) {
+            const float f = far * far * (3.0 - 2.0 * far);
+            const float3 luma = float3(0.2126, 0.7152, 0.0722);
+            color *= lerp(1.0, clamp(dot(ground, luma) / max(dot(color, luma), 1e-4), 0.25, 4.0), f);
+            const float late = saturate(1.5 * far - 0.875);  // the last two fifths of the range
+            color = lerp(color, ground, late * late * (3.0 - 2.0 * late));
+        }
+        return color;
+    }
+    override float4 evalBaseColor(MaterialContext c) {
+        float far;
+        return float4(blade_color(c, far), 1.0);
+    }
+    override float3 evalNormal(MaterialContext c) { return c.surface.normal; }
+    override float2 evalMetallicRoughness(MaterialContext c) {
+        // Rougher with distance: far blades are sub-pixel, their sheen would alias.
+        const float far = blade_unpack(c.surface.object_tangent.w).x;
+        return float2(0.0, lerp(c.record.roughness, 0.9, saturate(far * 1.5)));
+    }
+    override SurfaceSample evalSurface(MaterialContext c) {
+        SurfaceSample s = evaluateChannels(this, c);
+        s.metallic = 0.0;
+        const float3 m = nature_unpack3(c.record.emission_metallic.w);  // translucency, tip shape
+        const float far = blade_unpack(c.surface.object_tangent.w).x;
+        s.transmission = nature_transmission(s.base_color, m.x * (1.0 - far));
+        return s;
+    }
+    override float3 evalEmission(MaterialContext c) {
+        // Glow (alien tips) brightens toward the tips.
+        return standardEmission(c) * saturate(c.surface.uv.y * 1.4 - 0.3);
     }
 };
 

@@ -6,6 +6,7 @@ veach_add_engine_library(runtime
         src/frames_tool.cpp
         src/loading.cpp
         src/mcp_server.cpp
+        src/grass.cpp
         src/mcp_tools.cpp
         src/nature.cpp
         src/ocean.cpp

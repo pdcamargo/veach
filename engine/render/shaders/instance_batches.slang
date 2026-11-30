@@ -7,6 +7,7 @@
 // (instance_batches.cpp).
 
 import veach.bindless;
+import veach.grass;
 import veach.scene;
 
 /// Mirrors render::BatchInstance.
@@ -16,8 +17,8 @@ struct BatchInstance {
     float4 rotation;  ///< quaternion x y z w
     uint id;
     uint flags;
+    float weight;    ///< a grass tile: the share of its blades that grow (the cover's weight there)
     float ground_m;  ///< how far its data's ground lies above its origin (batch_grounds)
-    float pad1;
 };
 
 /// Mirrors render::BatchHeader: one per batch per frame.
@@ -42,7 +43,7 @@ struct BatchHeader {
     float blend_m;
     uint flags;             ///< batch_snaps, batch_grounds
     float shadow_lod_from;  ///< beyond this camera distance (m) the shadow comes from the next LOD; 0: never
-    uint pad0;
+    float grass_density;    ///< scales grass tiles' share of growing blades
     uint pad1;
     uint pad2;
 };
@@ -66,6 +67,10 @@ struct BatchExpandParams {
     float4 ground_up;      ///< the map's up; w: the height (along up) of depth 1
     float4 ground_e1;      ///< the map's x axis; w: the depth range (m)
     float4 ground_e2;      ///< its y axis; w: 1 when the map exists
+    /// This frame's GrassFrame (veach/grass.slang), for grass tiles' records.
+    DescriptorHandle<StructuredBuffer<GrassFrame>> grass;
+    uint pad3;
+    uint pad4;
 };
 [[vk::push_constant]] ConstantBuffer<BatchExpandParams> params;
 
@@ -256,7 +261,19 @@ void batch_expand(uint3 group_id: SV_GroupID, uint3 thread: SV_GroupThreadID) {
         rec.normal_to_world[0] = float4(now[0].xyz * (inv * inv), 0.0);
         rec.normal_to_world[1] = float4(now[1].xyz * (inv * inv), 0.0);
         rec.normal_to_world[2] = float4(now[2].xyz * (inv * inv), 0.0);
-        rec.flags |= instance_cone_culling | only;
+        if ((rec.flags & instance_grass) != 0) {
+            // A tile of blades (veach/grass.slang): the blades thin from where its first LOD hands over (half remain
+            // there; each LOD keeps the ranks the thinning has left) and shrink away before the window ends.
+            rec.grass = params.grass;
+            rec.grass_density = saturate(b.weight * h.grass_density);
+            rec.grass_thin_m = lod_end(h, 0) * (1.0 - h.band) * b.scale;
+            rec.grass_end_m = h.visible_to * (1.0 - h.band);
+            rec.grass_reach += 0.5 * rec.sphere.w;  // blades follow the ground's slope across the tile
+            rec.grass_wind = h.wind_response;
+            rec.flags |= only;
+        } else {
+            rec.flags |= instance_cone_culling | only;
+        }
         rec.id = (b.id & 0xFFFFFFu) == 0xFFFFFFu ? 0xFFFFFEu : (b.id & 0xFFFFFFu);
         rec.dissolve = dissolve;
         rec.blend_m = h.blend_m;

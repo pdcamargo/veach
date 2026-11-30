@@ -42,6 +42,7 @@ them: [ADR 0138](../../adr/0138-ship-parts-sp-ship-1-amendments.md).
   MUST come from the stat sheet and the rules when `Ship.derive_flight` is on; the assist clamps each axis of its
   command to it and brakes a descent with what the lift leaves over gravity.
 - A ship's collider MUST be the compound of its parts' convex hulls; a landed ship MUST stand on its gear only.
+- A socket MAY carry a joint; the part fitted there MUST turn about it only in what is drawn, driven by a component.
 - `Ship`, `ShipGenerate`, `ShipInfo`, `ShipStats`, `Assembly`, `AssemblyInfo`, `AssemblySocket` and `AssemblyPart`
   MUST be reflected and Scriptable (C++, Luau and MCP alike).
 - The ship lab MUST lay out a specimens file, rebuild on save, orbit a focus, and change the focused ship's type,
@@ -103,6 +104,10 @@ Guide: [ships](../../guides/ships.md). Findings: [SP-ship-1](../../research/spik
   step, the ship flies on them, and `--replay` repeats the run to the same state hash every frame.
 - **ships.AC15**: A ship whose lift is below its weight gets the "cannot hover" warning, and the assist's command
   says it is underpowered (the slice's readout and HUD show why it falls); a generated ship never is.
+- **ships.AC16**: `space:ornithopter` gives a valid record of the ornithopter set with two pairs of jointed dragonfly
+  blades and the set's bonus; through the engine its `ShipArticulation` beats the blades in a hover (more than 30°
+  of swing), folds them to their limit landed (the drawn rotation leaves the rest pose), and the record's hash never
+  changes (visual only, [ADR 0144](../../adr/0144-articulated-parts-turn-at-socket-joints-visual-only.md)).
 - **ships.AC9** (by eye): the 24-ship sheet and close-ups read as one designed ship each, and the two styles are told
   apart ([findings](../../research/spikes/ship-1/README.md)).
 

@@ -409,7 +409,7 @@ TEST_CASE("[physics.AC6] the gravity hook runs for awake dynamic bodies and char
     CHECK(world.characters(scene) == std::vector{walker});
 }
 
-TEST_CASE("[physics.AC12] convex hulls and compounds collide as their pieces; reshape keeps pose and velocity") {
+TEST_CASE("[physics.AC12] convex hulls and compounds collide as their pieces, and reshape keeps pose and velocity") {
     PhysicsWorld world;
     const SceneId scene = *world.create_scene({.name = "compound"});
     world.set_gravity([](const GravityQuery&) { return math::dvec3(0.0, -9.81, 0.0); });

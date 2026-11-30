@@ -220,7 +220,8 @@ AssemblyModule::AssemblyModule(World& world) {
         .member(&AssemblyInfo::valid, "valid")
         .member(&AssemblyInfo::errors, "errors")
         .member(&AssemblyInfo::warnings, "warnings")
-        .add<Scriptable>();
+        .add<Scriptable>()
+        .add<DisplayOnly>();  // build_ms is wall clock: never part of the replayed state
     world.component<AssemblySocket>()
         .member(&AssemblySocket::slot, "slot")
         .member(&AssemblySocket::kind, "kind")
@@ -244,7 +245,8 @@ AssemblyModule::AssemblyModule(World& world) {
         .member(&AssemblyJoint::axis, "axis")
         .member(&AssemblyJoint::axis2, "axis2")
         .member(&AssemblyJoint::rest, "rest")
-        .add<Scriptable>();
+        .add<Scriptable>()
+        .add<DisplayOnly>();  // visual only (ADR 0144)
 
     auto assemblies = std::make_shared<Assemblies>();
     Services& registry = services(world);

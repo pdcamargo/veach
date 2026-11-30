@@ -495,7 +495,7 @@ TEST_CASE(
     CHECK(b.get<ships::FlightAssist>().boost_acceleration == ships::FlightAssist{}.boost_acceleration);
 }
 
-TEST_CASE("[ships.AC12] mass, center and inertia are the parts' sums; the stats sum every nozzle per axis") {
+TEST_CASE("[ships.AC12] mass, center and inertia are the parts' sums, and the stats sum every nozzle per axis") {
     for (const std::string& type : types) {
         auto record = ships::generate_ship(type, "space:style.industrial@1", 2);
         REQUIRE(record.has_value());
@@ -645,4 +645,76 @@ TEST_CASE("[ships.AC15] a ship whose lift is below its weight gets the warning, 
     const ships::ShipCheck fine = ships::check_ship(
         *ships::generate_ship("space:hauler", "space:style.industrial@1", 1), ships::ship_part_generators(), cache);
     CHECK_FALSE(command(fine.stats).underpowered);
+}
+
+TEST_CASE("[ships.AC16] an ornithopter's dragonfly blades beat in a hover and fold landed, visual only") {
+    // The record: valid, every part of the ornithopter set, its bonuses applied, its blades jointed.
+    const ships::ShipRecord record = *ships::generate_ship("space:ornithopter", "space:style.sleek@1", 1);
+    parts::PartCache cache;
+    const ships::ShipCheck check = ships::check_ship(record, ships::ship_part_generators(), cache);
+    REQUIRE(check.valid());
+    std::uint32_t blades = 0;
+    for (const parts::PlacedPart& p : check.assembled->parts) {
+        if (p.part->generator == "space:blade.dragonfly@1") {
+            ++blades;
+            REQUIRE(p.joint.has_value());
+            CHECK(p.joint->role == "flap");
+        }
+    }
+    CHECK(blades == 4);  // two pairs: two blades a side
+    CHECK(std::ranges::any_of(check.stats.effects,
+                              [](const std::string& e) { return e.starts_with("set space:set.ornithopter"); }));
+    CHECK(check.stats.hover_margin > 1.4);
+
+    // Through the engine: hovering, the joints swing; landed, they fold to their limit; the record never changes.
+    test::TempProject project("ship-joints");
+    project.write("veach.project.json", R"({"name": "ships"})");
+    Engine engine(test::headless_config(project.path(), {}, 0));
+    engine.import<ships::ShipModule>();
+    REQUIRE(engine.init().has_value());
+    REQUIRE(engine.start().has_value());
+    World& world = engine.world();
+    const Entity ship = world.entity()
+                            .set(Transform{})
+                            .set(ships::ship_component(record))
+                            .set(ships::ShipArticulation{.mode = "hover"});
+    const std::string hash = ship.get<ships::ShipInfo>().record_hash;
+    const auto joints = [&] {
+        std::vector<AssemblyJoint> out;
+        ship.children([&](Entity c) {
+            if (const AssemblyJoint* j = c.try_get<AssemblyJoint>()) {
+                out.push_back(*j);
+            }
+        });
+        return out;
+    };
+    REQUIRE(joints().size() == 4);
+    float lo = 1e9f, hi = -1e9f;
+    for (int i = 0; i < 90; ++i) {
+        REQUIRE(engine.frame());
+        const AssemblyJoint j = joints().front();
+        lo = std::min(lo, j.angle_deg);
+        hi = std::max(hi, j.angle_deg);
+        CHECK(j.angle2_deg == doctest::Approx(j.min2_deg));  // spread
+    }
+    MESSAGE("hovering, the first blade beat between " << lo << " and " << hi << " degrees");
+    CHECK(hi - lo > 30.0f);
+    // The drawn blade turns with its joint: its rotation is no longer its rest.
+    ship.set(ships::ShipArticulation{.mode = "landed"});
+    for (int i = 0; i < 90; ++i) {
+        REQUIRE(engine.frame());
+    }
+    for (const AssemblyJoint& j : joints()) {
+        CHECK(j.angle2_deg == doctest::Approx(j.max2_deg));  // folded back along the hull
+    }
+    std::uint32_t turned = 0;
+    ship.children([&](Entity c) {
+        if (const AssemblyJoint* j = c.try_get<AssemblyJoint>()) {
+            const math::quat q = c.get<Transform>().rotation;
+            turned += std::abs(math::dot(q, j->rest)) < 0.99f ? 1u : 0u;
+        }
+    });
+    CHECK(turned == 4);
+    CHECK(ship.get<ships::ShipInfo>().record_hash == hash);
+    engine.shutdown();
 }

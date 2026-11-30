@@ -116,6 +116,9 @@ Every generator takes the shape language (`exponent`, `chamfer`, `top_scale`, `g
 | `space:fin.blade@1` | fin | as the wing, smaller |
 | `space:engine.nozzle@1` | engine | `length_m`, `radius_m`, `nacelle`, `bell`, `nozzle` (bell, block), `glow` |
 | `space:gear.strut@1` | gear | `length_m`, `width_m`, `foot` (pad, ski), `foot_m` |
+| `space:hull.wedge@1` | root | a lifting body: a low narrow nose, a flat wedge widening to the tail, a raised cabin with a window band, 2 to 4 engines across the tail, intakes, a keel, cargo on its back or slung on its flanks (shuttles and haulers; `parts_list` lists every parameter) |
+| `space:wing.dragonfly@1` | wing | `pairs`, `hub_length_m`, `hub_radius_m`, `spacing_m`, `blade_size`, `flap_up_deg`, `flap_down_deg`, `fold_deg`; jointed `blade.N` sockets |
+| `space:blade.dragonfly@1` | blade | `length_m`, `chord_m`, `taper`, `sweep_deg`, `veins` |
 | `space:thruster.rcs@1` | thruster | `length_m`, `height_m`, `depth_m`, `lift_m2` (the belly lift jets' area), `lift_jets` (1, 2), `rcs_m2` (each maneuvering nozzle's) |
 
 Parts are generated in their own space: +Z out of the socket, +Y the socket's up. Hulls are the ship's space (+Y up,
@@ -132,6 +135,23 @@ until only the feet touch ground 5° off the floor). The camera stands back by i
 widest point. Landed, F4 swaps the main engines for the same nozzle a tier up with its bell flipped (a record edit in
 the fixed step: the stats, the assist, the collider and the mass change for the next step, and a recording replays
 it).
+
+## Articulated parts: the ornithopter
+
+A socket can carry a **joint** (`parts::Joint`: a role, up to two axes in the socket's frame, a range for each,
+[ADR 0144](../adr/0144-articulated-parts-turn-at-socket-joints-visual-only.md)). The part fitted there gets an
+`AssemblyJoint` (Scriptable) on its entity: set `angle_deg` and `angle2_deg` and `AssemblyModule` turns it through
+the socket, clamped. Only the drawing moves; the record, keys, stats and colliders keep the rest pose.
+
+`space:wing.dragonfly@1` is a root hub with `pairs` blade sockets, each jointed (role `flap`: a beat about the
+ship's fore-aft axis, a fold about the hub's up); `space:blade.dragonfly@1` is a long narrow blade (glass membrane,
+spar, veins, pterostigma) that does not collide. `space:ornithopter` (`types.json`: `wings`, `blade_pairs`,
+`blade_length`, `set`) puts a hub high on each flank with two pairs of blades, every part in `space:set.ornithopter`
+(2 parts: lift area +10 %; 6: thrust +5 %). `ShipArticulation { mode = "hover" | "flight" | "landed", beat_hz,
+beat_deg, fold_rate }` on the ship beats the blades in a hover (fore and aft pairs in counter phase), spreads them in
+flight and folds them back along the hull landed. The slice sets it from the flight state (landed or on foot: folded;
+engine on, under 25 m/s and 300 m: hover; else flight; `scripts/slice_ornithopter.luau`); the ship lab from a
+specimen's `"pose"` (`ornithopter.json`, `scripts/shots/ornithopter*.luau`).
 
 ## MCP
 

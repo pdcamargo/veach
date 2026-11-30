@@ -233,7 +233,8 @@ ShipModule::ShipModule(World& world) {
         .member(&ShipArticulation::beat_hz, "beat_hz")
         .member(&ShipArticulation::beat_deg, "beat_deg")
         .member(&ShipArticulation::fold_rate, "fold_rate")
-        .add<Scriptable>();
+        .add<Scriptable>()
+        .add<DisplayOnly>();  // visual only: never in a record or the simulation's state
     // The flap joints of a ship's parts follow its articulation mode, from the simulation's clock (a replay draws the
     // same wings; nothing reads them back).
     world.system<const ShipArticulation>("ShipArticulate")

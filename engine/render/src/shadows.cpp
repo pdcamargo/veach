@@ -688,6 +688,7 @@ ShadowRenderer::Output ShadowRenderer::record(RenderGraph& graph, const FrameCon
             bool quiet = cacheable && cache.valid && !cache.stale && same_view && !turned && scene.batches_same &&
                          !scene.changed_all && cache.fit.texel >= rigid_caster_texel_m &&
                          math::length(view.position - cache.camera) <= quiet_move_share * splits.at(c);
+            math::vec4 blocker{0.0f};  // the first change that reached the map (VEACH_SHADOW_LOG)
             for (const math::vec4& sphere : scene.changed) {
                 if (!quiet) {
                     break;
@@ -696,14 +697,18 @@ ShadowRenderer::Output ShadowRenderer::record(RenderGraph& graph, const FrameCon
                 const float along = math::dot(d, toward);
                 const float reach = 1.415f * cache.fit.radius + sphere.w;  // the square map's corners
                 quiet = math::length(d - along * toward) > reach || along < -reach;
+                blocker = quiet ? blocker : sphere;
             }
             static const bool log_cache = env_is_one("VEACH_SHADOW_LOG");
             if (log_cache && cacheable && cache.valid && !quiet) {
                 // Why a far cascade could not stay quiet (it may still be young).
-                log::info("render",
-                          "shadow {}: not quiet: view {} turned {} batches {} all {} changed {} moved {:.2f} m", layer,
-                          same_view, turned, scene.batches_same, scene.changed_all, scene.changed.size(),
-                          math::length(view.position - cache.camera));
+                log::info(
+                    "render",
+                    "shadow {}: not quiet: view {} turned {} batches {} all {} stale {} changed {} moved {:.2f} m; "
+                    "a change {:.0f} m from the camera, {:.1f} m across",
+                    layer, same_view, turned, scene.batches_same, scene.changed_all, cache.stale, scene.changed.size(),
+                    math::length(view.position - cache.camera), math::length(math::vec3(blocker) - view.position),
+                    2.0f * blocker.w);
             }
             if (cacheable && (stable || young || quiet) && cache.valid) {
                 // The slice's own sphere, and as far as its lookups reach, inside the cached map.

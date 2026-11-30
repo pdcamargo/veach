@@ -45,11 +45,14 @@ bool same_shape(const InstanceRecord& a, const InstanceRecord& b) {
     static_assert(wind + 2 * sizeof(math::vec4) == grass);  // wind and wind_before, then a grass tile's fields
     const auto* pa = reinterpret_cast<const std::byte*>(&a);
     const auto* pb = reinterpret_cast<const std::byte*>(&b);
-    // A grass tile's blades move with the wind and the camera every frame (ADR 0140): its fields (this frame's
-    // GrassFrame among them) are part of its shape.
+    // A grass tile's fields are part of its shape, but for the handle of this frame's GrassFrame (a buffer per frame
+    // slot, so it changes every frame): what that frame moves (the blades' wind and their camera-distance thinning)
+    // never reaches the far cascades this serves, which blades leave by 30 m (ADR 0140) and whose receivers start
+    // beyond that. Counting the handle kept the meadow's far cascades redrawing every frame (VCH-195 round 2).
+    constexpr std::size_t after_handle = grass + sizeof(rhi::DescriptorHandle);
     return std::memcmp(pa, pb, motion) == 0 &&
            std::memcmp(pa + after_motion, pb + after_motion, wind - after_motion) == 0 &&
-           std::memcmp(pa + grass, pb + grass, sizeof(InstanceRecord) - grass) == 0;
+           std::memcmp(pa + after_handle, pb + after_handle, sizeof(InstanceRecord) - after_handle) == 0;
 }
 
 }  // namespace
@@ -109,14 +112,33 @@ GraphResource GpuScene::update(RenderGraph& graph, UploadRing& ring, std::vector
     std::uint32_t changed = 0;
     changed_.clear();
     bool changed_overflow = false;
+    // Which of last frame's records this frame's match (by entity, or by place for records without one): what was
+    // not matched went away, and its sphere counts as changed (streaming adds and removes records all the time; a
+    // count that changed made everything count as changed, and the far cascades redrew).
+    std::vector<char> matched(records_.size(), 0);
+    const auto push_changed = [&](const InstanceRecord& record) {
+        if (!(record.sphere.w > 0.0f)) {
+            return;  // a mesh without extent draws nothing (in the meadow, one moved every frame 21 m from the camera)
+        }
+        if (changed_.size() < max_changed) {
+            changed_.push_back(world_sphere(record));
+        } else {
+            changed_overflow = true;
+        }
+    };
     for (std::uint32_t i = 0; i < count; ++i) {
         InstanceRecord& r = records[i];
         r.previous_object_to_world = r.object_to_world;
         const std::uint64_t entity = entities[i];
+        std::int64_t previous_index = -1;  // last frame's record of the same entity (or place, without one)
+        if (entity == 0 && i < entities_.size() && entities_[i] == 0) {
+            previous_index = i;
+        }
         if (same_space && entity != 0) {
             const InstanceRecord* before = nullptr;
             if (i < entities_.size() && entities_[i] == entity) {
                 before = &records_[i];
+                previous_index = i;
             } else {
                 if (!index_built_) {
                     index_.clear();
@@ -127,6 +149,7 @@ GraphResource GpuScene::update(RenderGraph& graph, UploadRing& ring, std::vector
                 }
                 if (const auto it = index_.find(entity); it != index_.end()) {
                     before = &records_[it->second];
+                    previous_index = it->second;
                 }
             }
             if (before != nullptr) {
@@ -136,18 +159,20 @@ GraphResource GpuScene::update(RenderGraph& graph, UploadRing& ring, std::vector
                 }
             }
         }
+        const InstanceRecord* previous =
+            previous_index >= 0 ? &records_[static_cast<std::size_t>(previous_index)] : nullptr;
+        if (previous != nullptr) {
+            matched[static_cast<std::size_t>(previous_index)] = 1;
+        }
+        // A change of motion or wind alone is nothing a rigid caster draws (the far cascades): only shapes count.
+        if (!everything && previous != nullptr && !same_shape(r, *previous)) {
+            push_changed(r);
+            push_changed(*previous);
+        } else if (!everything && previous == nullptr) {
+            push_changed(r);  // new
+        }
         if (!everything && i < records_.size() && std::memcmp(&r, &records_[i], record_size) == 0) {
             continue;
-        }
-        if (i < records_.size() && !everything && same_shape(r, records_[i])) {
-            // Only its motion or wind changed: nothing a rigid caster draws (the far cascades).
-        } else if (changed_.size() + 2 <= max_changed) {
-            changed_.push_back(world_sphere(r));
-            if (i < records_.size()) {
-                changed_.push_back(world_sphere(records_[i]));
-            }
-        } else {
-            changed_overflow = true;
         }
         if (!runs.empty() && i - (runs.back().first + runs.back().count) <= coalesce_gap) {
             changed += i + 1 - (runs.back().first + runs.back().count);
@@ -157,9 +182,13 @@ GraphResource GpuScene::update(RenderGraph& graph, UploadRing& ring, std::vector
             ++changed;
         }
     }
-    changed_all_ =
-        everything || changed_overflow || count != records_.size() || !same_space || space_.origin != space.origin;
-    still_ = !changed_all_ && runs.empty() && gpu_records == 0;
+    for (std::size_t k = 0; k < matched.size() && !everything; ++k) {
+        if (matched[k] == 0) {
+            push_changed(records_[k]);  // gone
+        }
+    }
+    changed_all_ = everything || changed_overflow || !same_space || space_.origin != space.origin;
+    still_ = !changed_all_ && runs.empty() && count == records_.size() && gpu_records == 0;
     space_ = space;
     has_space_ = true;
     // The mirror of the buffer: only the changed runs are copied (lookups above needed last frame's records).

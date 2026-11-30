@@ -180,9 +180,13 @@ struct SceneRenderer::Impl {
     bool has_wind = false;
     std::unique_ptr<GpuScene> gpu_scene;         ///< the instances both renderers read
     std::vector<MaterialRecord> last_materials;  ///< the frame before's, to tell a still scene (cached shadows)
-    std::uint64_t last_batches = 0;              ///< the batch headers' hash (without their motion), the same
-    AtmosphereRenderer atmosphere;               ///< ADR 0038
-    CloudRenderer clouds;                        ///< docs/specs/clouds/spec.md
+    /// Each batch's header hash (without what moves with others: its motion, its records' place) and its sphere in
+    /// render space, last frame: the far shadow cascades redraw only for the batches that came, went or changed
+    /// over them (streaming changes the set every few frames, kilometers away too).
+    std::unordered_map<std::uint64_t, std::pair<std::uint64_t, math::vec4>> last_batches;
+    std::vector<math::vec4> far_changed;  ///< this frame's changed spheres, records' and batches', for the cascades
+    AtmosphereRenderer atmosphere;        ///< ADR 0038
+    CloudRenderer clouds;                 ///< docs/specs/clouds/spec.md
     bool warned_no_sky = false;
     rhi::SamplerHandle sampler;
     std::map<std::uint32_t, rhi::SamplerHandle> anisotropic;  ///< by max_anisotropy (MaterialAsset)
@@ -927,6 +931,7 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
     // their templates (a record without a transform), the draw-list capacity if
     // every instance survived, and where its records go after the CPU's.
     std::vector<BatchHeader> headers;
+    std::vector<std::pair<std::uint64_t, math::vec4>> header_spheres;  ///< each header's batch key and sphere
     std::vector<std::uint32_t> group_batch;
     std::vector<InstanceRecord> templates;
     std::uint32_t gpu_records = 0;
@@ -1098,6 +1103,11 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
             grass = grass || (templates.at(lod_template).flags & instance_grass) != 0;
             const auto index = static_cast<std::uint32_t>(headers.size());
             headers.push_back(h);
+            {
+                const math::vec4 b = batch.data->bounds;
+                header_spheres.emplace_back(batch.key,
+                                            math::vec4(math::vec3(batch.world * math::vec4(math::vec3(b), 1.0f)), b.w));
+            }
             group_batch.insert(group_batch.end(), (count + 63) / 64, index);
             gpu_records += 2 * count;
         }
@@ -1462,16 +1472,38 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
                                                                       materials.size() * sizeof(MaterialRecord)) == 0);
         const bool still = s.gpu_scene->still() && materials_same;
         s.last_materials = materials;
-        // The batches as the far cascades see them: every header without last frame's transform (motion only).
-        std::uint64_t batches_key = 0xCBF29CE484222325ULL ^ gpu_records;  // FNV-1a over the headers' bytes
-        for (BatchHeader h : headers) {
+        // What changed for the far cascades: the CPU's records (GpuScene::changed) and every batch that came, went or
+        // changed its header (without its motion and where its records go in the scene, which move when others come).
+        s.far_changed.assign(s.gpu_scene->changed().begin(), s.gpu_scene->changed().end());
+        std::unordered_map<std::uint64_t, std::pair<std::uint64_t, math::vec4>> batches_now;
+        std::unordered_map<std::uint64_t, std::uint64_t> key_uses;  // batches that share a key: told apart by order
+        for (std::size_t i = 0; i < headers.size() && i < header_spheres.size(); ++i) {
+            BatchHeader h = headers[i];
             h.previous = {};
+            h.record_base = 0;
+            h.first_group = 0;
+            std::uint64_t key = 0xCBF29CE484222325ULL;  // FNV-1a over the header's bytes
             for (const std::byte byte : std::as_bytes(std::span(&h, 1))) {
-                batches_key = (batches_key ^ static_cast<std::uint8_t>(byte)) * 0x100000001B3ULL;
+                key = (key ^ static_cast<std::uint8_t>(byte)) * 0x100000001B3ULL;
+            }
+            const auto& [shared_key, sphere] = header_spheres[i];
+            const std::uint64_t batch_key = hash(shared_key, key_uses[shared_key]++);
+            batches_now[batch_key] = {key, sphere};
+            const auto before = s.last_batches.find(batch_key);
+            if (before == s.last_batches.end() || before->second.first != key) {
+                s.far_changed.push_back(sphere);
+                if (before != s.last_batches.end()) {
+                    s.far_changed.push_back(before->second.second);
+                }
             }
         }
-        const bool batches_same = materials_same && batches_key == s.last_batches;
-        s.last_batches = batches_key;
+        for (const auto& [batch_key, state] : s.last_batches) {
+            if (!batches_now.contains(batch_key)) {
+                s.far_changed.push_back(state.second);  // gone
+            }
+        }
+        s.last_batches = std::move(batches_now);
+        const bool batches_same = materials_same;
         const auto with_grass = [&grass_reads](std::function<void(PassBuilder&)> reads) {
             if (!grass_reads) {
                 return reads;
@@ -1493,7 +1525,7 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
                                .sky = sky.frame,
                                .read_sky = sky.read,
                                .still = still,
-                               .changed = s.gpu_scene->changed(),
+                               .changed = s.far_changed,
                                .changed_all = s.gpu_scene->changed_all(),
                                .batches_same = batches_same,
                                .blends = blends};

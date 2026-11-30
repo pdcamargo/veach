@@ -32,6 +32,13 @@ braking curve (the band of an airless body is 100 km × s_a = 31.6 km), hovers a
 
 ![Home in the moon's sky](home_in_the_sky.jpg)
 
+## At s = 1
+
+The same moon at its real size (`Slice.body = "moon"` with `scale = 1`): 339,000 km from home, 1.17 m/s², the site at
+30°N 60°W with home 52° up. `moons.AC4` flies from home's orbit to a dug hole on it in 13,678 steps.
+
+![Landed at s = 1](landed_s1.jpg)
+
 ## Findings
 
 - **The renderer needed nothing.** The sky picks the nearest body with air, home, seen from outside: the moon's sky

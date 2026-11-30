@@ -370,7 +370,15 @@ Renderer::Renderer(rhi::Device& device) : device_(device), pool_(device), readba
         }
     }
     if (const std::optional<std::string> path = env("VEACH_GPU_PASS_CSV")) {
-        pass_csv_.reset(std::fopen(path->c_str(), "w"));
+        std::FILE* file = nullptr;
+#if defined(_MSC_VER)
+        if (fopen_s(&file, path->c_str(), "w") != 0) {
+            file = nullptr;  // MSVC deprecates fopen (C4996, an error with warnings as errors)
+        }
+#else
+        file = std::fopen(path->c_str(), "w");
+#endif
+        pass_csv_.reset(file);
         if (pass_csv_) {
             std::fputs("frame,pass,gpu_ms\n", pass_csv_.get());
         } else {

@@ -137,6 +137,11 @@ picked when it starts, from the planet and the weather at that moment, so it is 
 | `slice_night.luau` | 40°S with the sun 25° down, looking up | the night sky, the moons when they are up |
 | `slice_dusk.luau` | 40°N where the sun is setting, 3° up | low sunlight and long shadows; speed up time to see dusk |
 
+`foliage_meadow.luau`, `foliage_forest.luau`, `foliage_backlit.luau` and `foliage_turn.luau` are the meadow without the
+HUD (facing the oaks, the forest, the sun, and turning 1.5 degrees a second) for measurements
+([foliage findings](../research/spikes/foliage/README.md)). `Slice` also takes `camera_yaw` (degrees: where the camera
+starts around the craft) and `camera_turn` (degrees a second it keeps turning), display only.
+
 ![Rain](../research/spikes/slice-playtest/storm.jpg)
 ![The coast](../research/spikes/slice-playtest/coast.jpg)
 ![Canyon country](../research/spikes/slice-playtest/canyon.jpg)

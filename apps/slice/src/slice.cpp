@@ -1461,6 +1461,7 @@ private:
     void look(veach::World world) {
         if (!look_started_) {
             look_pitch_ = options_.camera_pitch * deg;
+            look_yaw_ = options_.camera_yaw * deg;
             look_started_ = true;
         }
         const double rate = 1.5 * dt;  // rad per step with a key held
@@ -1474,7 +1475,7 @@ private:
             look_yaw_ = 0.0;
             look_pitch_ += static_cast<double>(veach::axis_value(world, axis_actions[0].name)) * rate;
         } else {
-            look_yaw_ += (down(look_right_action) - down(look_left_action)) * rate;
+            look_yaw_ += (down(look_right_action) - down(look_left_action)) * rate + options_.camera_turn * deg * dt;
             look_yaw_ += static_cast<double>(veach::axis_value(world, "slice_look_x"));
         }
         look_pitch_ += (down(look_up_action) - down(look_down_action)) * rate;
@@ -2697,6 +2698,8 @@ SliceModule::SliceModule(veach::World& world) {
         .member(&Slice::hud, "hud")
         .member(&Slice::sun_elevation, "sun_elevation")
         .member(&Slice::camera_pitch, "camera_pitch")
+        .member(&Slice::camera_yaw, "camera_yaw")
+        .member(&Slice::camera_turn, "camera_turn")
         .add<veach::Scriptable>();
     world.component<SliceReadout>()
         .member(&SliceReadout::tick, "tick")

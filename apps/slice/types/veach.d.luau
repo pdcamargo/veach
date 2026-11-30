@@ -497,6 +497,8 @@ export type Slice = {
 	hud: boolean,
 	sun_elevation: number,
 	camera_pitch: number,
+	camera_yaw: number,
+	camera_turn: number,
 }
 export type SliceReadout = {
 	tick: number,

@@ -32,6 +32,7 @@
 #include <cmath>
 #include <csignal>
 #include <cstdio>
+#include <cstdlib>
 #include <format>
 #include <fstream>
 #include <iostream>
@@ -507,6 +508,19 @@ bool Engine::frame() {
     world_->get_mut<Time>().frame = frame_;
     if (!config_.screenshot.empty() && frame_ == project.frames) {
         renderer_->request_screenshot(config_.screenshot);
+    } else if (!config_.screenshot.empty() && frame_ < project.frames) {
+        // VEACH_SCREENSHOT_FRAMES=n: the n - 1 frames before the last too, as PATH-1 .. PATH-(n-1) counted back from
+        // it (frame-to-frame comparisons of one run: flicker, docs/guides/rendering.md).
+        static const std::uint64_t extra = [] {
+            const auto v = env("VEACH_SCREENSHOT_FRAMES");
+            return v ? std::strtoull(v->c_str(), nullptr, 10) : 0ull;
+        }();
+        const std::uint64_t back = project.frames - frame_;
+        if (back + 1 <= extra) {
+            std::filesystem::path path = config_.screenshot;
+            path.replace_filename(std::format("{}-{}{}", path.stem().string(), back, path.extension().string()));
+            renderer_->request_screenshot(path);
+        }
     }
     world_->frame_begin(static_cast<float>(frame_delta));
 

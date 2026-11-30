@@ -45,6 +45,8 @@ struct Slice {
     /// below -6 in the night's first half); it wins over local_time.
     double sun_elevation = -1000.0;
     double camera_pitch = 0.0;  ///< degrees: the camera starts looking this far up (the aurora, the night sky)
+    double camera_yaw = 0.0;    ///< degrees: the camera starts turned this far right around the craft
+    double camera_turn = 0.0;   ///< degrees a second the camera keeps turning right (measurements in slow motion)
 };
 
 /// The logged readout, published every fixed step on the "slice" entity (Scriptable): what the player would see on

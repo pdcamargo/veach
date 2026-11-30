@@ -48,7 +48,9 @@ goldens included, on WARP ([ADR 0033](0033-dx12-on-warp-in-ci.md)).
   - `engine/render/`, `engine/rhi/` or a `.slang` file: the full GPU set, `ctest -L gpu` (Bistro included).
 
   `VEACH_TESTS=gpu|full|all|none` (`tools/push.sh --gpu|--full|--all`) overrides it; `all` runs every test
-  locally, the old gate. ctest runs with `-j 4` (`VEACH_GATE_JOBS`).
+  locally, the old gate. ctest runs with `-j 4` (`VEACH_GATE_JOBS`), then reruns what failed once, one at a time:
+  with other agents building, GPU tests time out waiting for Metal's shader compiler (seven of 88 at a load
+  average of 25, all passing alone). A test that fails alone fails the gate.
 - **How work lands.** Agents push their own branch (`git push origin <branch>`) to get the CPU suite on CI, run
   their area's tests locally while working, and the GPU set only when they touch rendering. The dev lead merges a
   branch to `main` when its CI is green and the gate has passed on the merged result; `main`'s run adds the

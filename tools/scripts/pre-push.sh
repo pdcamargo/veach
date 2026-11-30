@@ -62,6 +62,16 @@ if [ "$tests" = "auto" ]; then
     fi
 fi
 
+# ctest in parallel, then what failed once more, one at a time: on a machine other builds load, a GPU test can time
+# out waiting for Metal's shader compiler. What fails alone too fails the gate.
+run_tests() {
+    if ctest --preset "$preset" -j "$jobs" "$@"; then
+        return 0
+    fi
+    echo "pre-push: retrying the failed tests one at a time ($(uptime | sed 's/.*load/load/'))"
+    ctest --preset "$preset" --rerun-failed
+}
+
 if [ "$build" = 1 ]; then
     echo "pre-push: build ($preset)"
     cmake --preset "$preset" >/dev/null
@@ -71,15 +81,15 @@ case "$tests" in
     none) echo "pre-push: no tests (nothing a GPU test sees changed; CI runs the CPU tests)" ;;
     gpu)
         echo "pre-push: fast GPU tests (VEACH_REQUIRE_GPU=${VEACH_REQUIRE_GPU:-0})"
-        ctest --preset "$preset" -j "$jobs" -L gpu -LE full
+        run_tests -L gpu -LE full
         ;;
     full)
         echo "pre-push: full GPU tests (VEACH_REQUIRE_GPU=${VEACH_REQUIRE_GPU:-0})"
-        ctest --preset "$preset" -j "$jobs" -L gpu
+        run_tests -L gpu
         ;;
     all)
         echo "pre-push: every test (VEACH_REQUIRE_GPU=${VEACH_REQUIRE_GPU:-0})"
-        ctest --preset "$preset" -j "$jobs"
+        run_tests
         ;;
     *)
         echo "pre-push: VEACH_TESTS must be auto, gpu, full, all or none (got '$tests')" >&2

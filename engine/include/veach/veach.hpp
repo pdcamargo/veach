@@ -35,10 +35,10 @@
 #include <veach/script/script_asset.hpp>
 #include <veach/script/script_runtime.hpp>
 
+#include <veach/render/lightning.hpp>
 #include <veach/render/mesh_store.hpp>
 #include <veach/render/ocean.hpp>
 #include <veach/render/particles.hpp>
-#include <veach/render/lightning.hpp>
 #include <veach/render/renderer.hpp>
 #include <veach/render/surface_weather.hpp>
 

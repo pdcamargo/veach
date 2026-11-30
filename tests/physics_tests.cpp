@@ -409,6 +409,68 @@ TEST_CASE("[physics.AC6] the gravity hook runs for awake dynamic bodies and char
     CHECK(world.characters(scene) == std::vector{walker});
 }
 
+TEST_CASE("[physics.AC12] convex hulls and compounds collide as their pieces; reshape keeps pose and velocity") {
+    PhysicsWorld world;
+    const SceneId scene = *world.create_scene({.name = "compound"});
+    world.set_gravity([](const GravityQuery&) { return math::dvec3(0.0, -9.81, 0.0); });
+    const BodyId slab = *world.add_body(scene, {.shape = Shape::box(math::vec3(20.0f, 0.5f, 20.0f)),
+                                                .motion = MotionType::static_body,
+                                                .position = {0.0, -0.5, 0.0}});
+    // A body of two hulls: a wide flat plate up high and a narrow leg under one end of it.
+    const auto cube = [](math::vec3 lo, math::vec3 hi) {
+        std::vector<math::vec3> p;
+        for (int c = 0; c < 8; ++c) {
+            p.emplace_back((c & 1) ? hi.x : lo.x, (c & 2) ? hi.y : lo.y, (c & 4) ? hi.z : lo.z);
+        }
+        return p;
+    };
+    const auto plate = Shape::convex_hull(cube({-2.0f, 0.0f, -1.0f}, {2.0f, 0.3f, 1.0f}));
+    const auto leg = Shape::convex_hull(cube({-0.2f, -1.5f, -0.2f}, {0.2f, 0.0f, 0.2f}));
+    REQUIRE(plate);
+    REQUIRE(leg);
+    const ShapeChild pieces[] = {{.shape = *plate}, {.shape = *leg, .position = {1.5f, 0.0f, 0.0f}}};
+    const auto body = Shape::compound(pieces);
+    REQUIRE(body);
+    const BodyId craft = *world.add_body(
+        scene,
+        {.shape = *body, .position = {0.0, 2.0, 0.0}, .mass = 1000.0, .allow_sleeping = false, .lock_rotation = true});
+    std::vector<std::uint32_t> touching;
+    for (int i = 0; i < 180; ++i) {
+        world.step();
+        for (const Contact& c : world.contacts()) {
+            if (c.kind == Contact::Kind::added && (c.a == craft || c.b == craft)) {
+                const auto child = body->compound_child(c.a == craft ? c.sub_shape_a : c.sub_shape_b);
+                REQUIRE(child.has_value());
+                touching.push_back(*child);
+            }
+        }
+    }
+    // It stands on its leg (rotation locked), the plate 1.5 m up; only the leg (child 1) met the slab.
+    CHECK(world.motion(craft).position.y == doctest::Approx(1.5).epsilon(0.02));
+    REQUIRE_FALSE(touching.empty());
+    CHECK(std::ranges::all_of(touching, [](std::uint32_t c) { return c == 1; }));
+    CHECK_FALSE(Shape::box(math::vec3(1.0f)).compound_child(0).has_value());
+    static_cast<void>(slab);
+
+    // Reshape: the plate alone and a new mass, the same pose and velocity, and it falls onto the plate.
+    world.set_linear_velocity(craft, math::dvec3(0.5, 0.0, 0.0));
+    const BodyMotion before = world.motion(craft);
+    REQUIRE(world.reshape(craft, *plate, 400.0));
+    CHECK(world.motion(craft).position == before.position);
+    CHECK(world.motion(craft).velocity == before.velocity);
+    CHECK(world.mass(craft) == 400.0);
+    for (int i = 0; i < 240; ++i) {
+        world.step();
+    }
+    CHECK(world.motion(craft).position.y == doctest::Approx(0.0).epsilon(0.02));
+
+    // Bad input names the fix.
+    const std::vector<math::vec3> flat{{0, 0, 0}, {1, 0, 0}, {0, 0, 1}};
+    CHECK(Shape::convex_hull(flat).error().code == ErrorCode::physics_shape_invalid);
+    CHECK(Shape::compound({}).error().code == ErrorCode::physics_shape_invalid);
+    CHECK(world.reshape(craft, Shape{}, std::nullopt).error().code == ErrorCode::physics_shape_invalid);
+}
+
 TEST_CASE("[physics.AC4] re-anchors, re-centering and transfers convert in double and keep ids") {
     PhysicsWorld world;
     const SceneId surface = *world.create_scene({.name = "surface", .origin = {1.0e6, 2.0e6, 0.0}});

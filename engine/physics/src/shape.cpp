@@ -4,10 +4,12 @@
 
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
+#include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/HeightFieldShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 
 #include <format>
 #include <memory>
@@ -84,6 +86,53 @@ Result<Shape> Shape::height_field(std::span<const float> heights, std::uint32_t 
     }
     const JPH::HeightFieldShapeSettings settings(heights.data(), detail::fvec(offset), detail::fvec(scale), samples);
     return wrap(settings.Create(), "height field");
+}
+
+Result<Shape> Shape::convex_hull(std::span<const math::vec3> points, float convex_radius) {
+    initialize();
+    if (points.size() < 4) {
+        return make_error(ErrorCode::physics_shape_invalid, std::format("convex hull of {} points", points.size()),
+                          "Pass at least four points that are not all in one plane.");
+    }
+    JPH::Array<JPH::Vec3> v;
+    v.reserve(points.size());
+    for (const math::vec3& p : points) {
+        v.push_back(JPH::Vec3(p.x, p.y, p.z));
+    }
+    const JPH::ConvexHullShapeSettings settings(v, convex_radius);
+    return wrap(settings.Create(), "convex hull");
+}
+
+Result<Shape> Shape::compound(std::span<const ShapeChild> children) {
+    initialize();
+    if (children.empty()) {
+        return make_error(ErrorCode::physics_shape_invalid, "compound of no shapes", "Pass at least one child.");
+    }
+    JPH::StaticCompoundShapeSettings settings;
+    for (const ShapeChild& c : children) {
+        if (!c.shape) {
+            return make_error(ErrorCode::physics_shape_invalid, "compound with an empty child",
+                              "Give every child a shape.");
+        }
+        settings.AddShape(detail::fvec(c.position), JPH::Quat(c.rotation.x, c.rotation.y, c.rotation.z, c.rotation.w),
+                          c.shape.impl()->shape);
+    }
+    return wrap(settings.Create(), "compound");
+}
+
+std::optional<std::uint32_t> Shape::compound_child(std::uint32_t sub_shape) const {
+    if (!impl_ || impl_->shape->GetType() != JPH::EShapeType::Compound) {
+        return std::nullopt;
+    }
+    const auto* compound = static_cast<const JPH::CompoundShape*>(impl_->shape.GetPtr());
+    JPH::SubShapeID id;
+    id.SetValue(sub_shape);
+    JPH::SubShapeID remainder;
+    const JPH::uint index = compound->GetSubShapeIndexFromID(id, remainder);
+    if (index >= compound->GetNumSubShapes()) {
+        return std::nullopt;
+    }
+    return static_cast<std::uint32_t>(index);
 }
 
 std::uint64_t Shape::hash() const {

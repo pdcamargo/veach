@@ -891,6 +891,33 @@ void PhysicsWorld::add_impulse(BodyId body, const math::dvec3& impulse) {
     impl_->scene(r.scene).bodies().AddImpulse(r.jolt, fvec(impulse));
 }
 
+Result<> PhysicsWorld::reshape(BodyId body, const Shape& shape, std::optional<double> mass) {
+    if (!shape) {
+        return make_error(ErrorCode::physics_shape_invalid, "reshape with an empty shape",
+                          "Pass the body's new shape (Shape::box, convex_hull, compound...).");
+    }
+    BodyRecord& r = impl_->body(body);
+    const BodyMotion now = motion(body);
+    const BodySettings before = r.settings;
+    r.settings.shape = shape;
+    r.settings.mass = mass;
+    if (auto moved = transfer(body, r.scene, now); !moved) {
+        r.settings = before;
+        return moved;
+    }
+    if (mass) {
+        r.mass = *mass;
+    } else {
+        Scene& s = impl_->scene(r.scene);
+        const JPH::BodyLockRead lock(s.system->GetBodyLockInterface(), r.jolt);
+        const JPH::MotionProperties* m = lock.GetBody().GetMotionPropertiesUnchecked();
+        r.mass = m != nullptr && m->GetInverseMassUnchecked() > 0.0f
+                     ? static_cast<double>(1.0f / m->GetInverseMassUnchecked())
+                     : 0.0;
+    }
+    return {};
+}
+
 void PhysicsWorld::set_rotation(BodyId body, const math::dquat& rotation) {
     const BodyRecord& r = impl_->body(body);
     impl_->scene(r.scene).bodies().SetRotation(r.jolt, fquat(rotation), JPH::EActivation::DontActivate);

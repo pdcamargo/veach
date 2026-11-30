@@ -72,8 +72,9 @@ gets nothing and stays asleep. Without a hook nothing falls.
 
 ## Bodies and characters
 
-`add_body(scene, BodySettings{...})` takes a `Shape` (box, sphere, capsule, `offset`, `mesh`, `height_field`; shared
-by reference count), a motion type, position and rotation in scene coordinates and Jolt's material parameters. A
+`add_body(scene, BodySettings{...})` takes a `Shape` (box, sphere, capsule, `offset`, `mesh`, `height_field`,
+`convex_hull`, a `compound` of `ShapeChild`ren whose contacts name the child through `compound_child`; shared
+by reference count; `reshape` swaps a body's shape and mass in place, keeping its motion), a motion type, position and rotation in scene coordinates and Jolt's material parameters. A
 `mass` override computes the inertia from the shape; without one the shape's volume at 1000 kg/m³ decides.
 
 A character is Jolt's `CharacterVirtual` with an arbitrary up. Each step gameplay sets its wish:

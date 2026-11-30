@@ -191,3 +191,62 @@ Before (the playtest's build) on the left, after on the right; 1280 × 720 halve
 Fewer but still some sparkles in foliage under an overcast (the composite now replaces the clear sky temporal AA
 mixed into silhouettes; with temporal upsampling some leaf pixels hold sky the composite cannot tell from leaf), a storm's rain haze (the weather's visibility is not drawn), an even grey storm base, snow that builds up
 over seconds, and lightning: VCH-202 and VCH-190 round 4. GPU cost not measured (looks first; VCH-170).
+
+## The frame's order: clouds before temporal AA (VCH-203)
+
+[ADR 0132](../../../adr/0132-clouds-and-transparents-before-temporal-aa.md). From the owner's playtest (release, a
+Retina window, dynamic render scale near 75%): an outline on leaves against the clouds, the exhaust drawn behind
+clouds kilometers below the craft, a blue trail behind the craft moving over clouds, rain turning sideways when the
+camera swings.
+
+### What it showed
+
+Reproduced headless in the slice at 1920 x 1080, 75% (the slice's start), release, Metal, driven over MCP (F3 for
+the weather, the look keys, take-off with boost):
+
+- **The exhaust behind the clouds** (`po_exhaust_before.png`): at 6.9 km over cumulus 3 to 5 km below, the clouds'
+  composite, after temporal AA, drew over the plume wherever the depth buffer said sky (particles write none).
+- **The trail** (`po_craft_side_before.png`): moving sideways at 390 m/s over clouds, the clouds next to the craft end
+  along its silhouette: the clouds' own history kept the empty texels the craft had covered (its march stops at the
+  craft) and reprojected them into the uncovered side, where the 3x3 clip could not catch them (the craft's empty
+  texels are in the neighborhood).
+- **Leaves**: temporal AA had already mixed the clear sky into silhouettes; ADR 0131's swap patched most of it.
+- **Rain** (`po_rain_turning_before.png`): turning the chase camera, the near streaks lean with its motion (tens of
+  m/s around the craft against 7 m/s of fall).
+- **Cloud edges** were a speckled, stepped line (`po_climb_before.png`): one marched texel per two output pixels
+  composited after temporal AA, so nothing filtered them.
+
+### After
+
+Clouds composited into the radiance at the internal resolution before the particles and temporal AA, with their own
+motion vectors; the clouds' history rejecting what the scene hid and starting fresh texels from like neighbors:
+
+- `po_exhaust_after.png`, `po_climb_after.png`: the plume over the clouds; cloud edges smooth (a little softer: the
+  march follows the render scale).
+- `po_craft_side_after.png`: the clouds continue around the craft.
+- `po_crowns_before.png` / `po_crowns_after.png` (still), `po_crowns_turning_after.png` (turning, 6 frames in): crowns
+  against a mostly cloudy sky with no outline; turning, no speckled trail (a first version that started fresh texels
+  from their one sample left one, gone with the neighbor mean).
+- `po_rain_turning_after.png`: the streaks along their fall while the camera turns.
+
+| | before | after |
+|---|---|---|
+| exhaust | ![](po_exhaust_before.png) | ![](po_exhaust_after.png) |
+| craft moving | ![](po_craft_side_before.png) | ![](po_craft_side_after.png) |
+| crowns | ![](po_crowns_before.png) | ![](po_crowns_after.png) |
+| rain, turning | ![](po_rain_turning_before.png) | ![](po_rain_turning_after.png) |
+
+GPU at the meadow under a forced mostly cloudy sky, 2560 x 1440 at 75%, release, M5 Max, median of six frames,
+through `tools/scripts/bench.sh` with another engineer building (load 13 to 18: approximate):
+
+| | before | after |
+|---|---|---|
+| clouds: march | 7.0 ms (8.7 in a noisier run) | 4.0 to 4.8 ms |
+| clouds: resolve + composite | 0.23 ms | 0.17 ms |
+| clouds: aurora share | | 0.05 ms |
+| the frame | 28.8 ms | 24.7 to 27.9 ms |
+
+The march now runs at half the internal resolution (at 75%, 56% of the rays); the shadow map (3.4 ms, every other
+frame) is unchanged. The clouds golden moved by a mean FLIP of 0.02 (fresh texels start from their neighbors' mean;
+regenerated on purpose, the same image by eye).
+

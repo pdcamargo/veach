@@ -167,7 +167,8 @@ TEST_CASE("[shadows.AC3] the two brightest directional lights cast, and points, 
     CHECK(render::shadowed_lights(lights, 2) == std::vector<std::uint32_t>{4, 1});
 }
 
-TEST_CASE("[shadows.AC4] a box shadows the floor under the sun, and casters outside the view's slices are not drawn") {
+TEST_CASE("[shadows.AC4] a box shadows the floor under the sun, and casters outside the view's slices are not drawn" *
+          doctest::test_suite("gpu")) {
     test::LogCapture logs;
     {
         std::unique_ptr<rhi::Device> device = test::gpu_device();
@@ -261,7 +262,8 @@ TEST_CASE("[shadows.AC4] a box shadows the floor under the sun, and casters outs
     CHECK_MESSAGE(logs.errors().empty(), logs.errors());
 }
 
-TEST_CASE("[shadows.AC8] casters that shadow no visible pixel, or hide behind others from the sun, are not drawn") {
+TEST_CASE("[shadows.AC8] casters that shadow no visible pixel, or hide behind others from the sun, are not drawn" *
+          doctest::test_suite("gpu")) {
     test::LogCapture logs;
     {
         std::unique_ptr<rhi::Device> device = test::gpu_device();
@@ -350,7 +352,7 @@ TEST_CASE("[shadows.AC8] casters that shadow no visible pixel, or hide behind ot
     CHECK_MESSAGE(logs.errors().empty(), logs.errors());
 }
 
-TEST_CASE("[shadows.AC9] a still scene keeps its far cascades until something moves") {
+TEST_CASE("[shadows.AC9] a still scene keeps its far cascades until something moves" * doctest::test_suite("gpu")) {
     test::LogCapture logs;
     {
         std::unique_ptr<rhi::Device> device = test::gpu_device();

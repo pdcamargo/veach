@@ -243,7 +243,8 @@ render::MeshData ground_mesh(float half) {
 
 }  // namespace
 
-TEST_CASE("[particles.AC5] GPU emitters: counts by rate and lifetime, bursts, and the depth buffer kills on contact") {
+TEST_CASE("[particles.AC5] GPU emitters: counts by rate and lifetime, bursts, and the depth buffer kills on contact" *
+          doctest::test_suite("gpu")) {
     if (!test::gpu_device()) {
         return;
     }
@@ -331,7 +332,8 @@ TEST_CASE("[particles.AC5] GPU emitters: counts by rate and lifetime, bursts, an
 
 TEST_CASE(
     "[clouds.AC12] [particles.AC10] the clouds are composited before temporal AA: particles in front of them "
-    "show, particles beyond them are hidden") {
+    "show, particles beyond them are hidden" *
+    doctest::test_suite("gpu")) {
     if (!test::gpu_device()) {
         return;
     }

@@ -21,7 +21,7 @@ std::unique_ptr<rhi::Device> make_device() {
 
 }  // namespace
 
-TEST_CASE("[dx12.AC1] the DX12 device meets the feature floor and completes frames") {
+TEST_CASE("[dx12.AC1] the DX12 device meets the feature floor and completes frames" * doctest::test_suite("gpu")) {
     test::LogCapture logs;
     {
         const std::unique_ptr<rhi::Device> device = make_device();
@@ -48,7 +48,7 @@ TEST_CASE("[dx12.AC1] the DX12 device meets the feature floor and completes fram
     CHECK_MESSAGE(logs.errors().empty(), logs.errors());
 }
 
-TEST_CASE("[dx12.AC2] descriptor slots are recycled once the GPU is done with them") {
+TEST_CASE("[dx12.AC2] descriptor slots are recycled once the GPU is done with them" * doctest::test_suite("gpu")) {
     test::LogCapture logs;
     {
         const std::unique_ptr<rhi::Device> device = make_device();
@@ -95,7 +95,7 @@ TEST_CASE("[dx12.AC2] descriptor slots are recycled once the GPU is done with th
     CHECK_MESSAGE(logs.errors().empty(), logs.errors());
 }
 
-TEST_CASE("[dx12.AC3] a cleared target reads back with tight rows") {
+TEST_CASE("[dx12.AC3] a cleared target reads back with tight rows" * doctest::test_suite("gpu")) {
     test::LogCapture logs;
     {
         const std::unique_ptr<rhi::Device> device = make_device();

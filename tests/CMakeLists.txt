@@ -90,6 +90,16 @@ add_subdirectory(sp13)  # Spike SP-13 (VCH-089): walk, hover, land; its tests jo
 add_subdirectory(seams)  # The seams sweep: octant planes, poles, chunk corners; its tests join veach-tests; its bench is veach-bench-seams
 
 include("${doctest_SOURCE_DIR}/scripts/cmake/doctest.cmake")
+# Discovery is doctest's, then doctest_gpu_labels.cmake labels `gpu` the test cases in the gpu test suite
+# (TEST_CASE("..." * doctest::test_suite("gpu")), ADR 0137): the local gate runs that label on a real GPU, CI the rest.
+set(_veach_doctest_discovery "${CMAKE_CURRENT_BINARY_DIR}/doctest_add_tests.cmake")
+file(CONFIGURE OUTPUT "${_veach_doctest_discovery}" @ONLY CONTENT
+    "include(\"${_DOCTEST_DISCOVER_TESTS_SCRIPT}\")\ninclude(\"${CMAKE_CURRENT_SOURCE_DIR}/cmake/doctest_gpu_labels.cmake\")\n")
+set(_DOCTEST_DISCOVER_TESTS_SCRIPT "${_veach_doctest_discovery}")
+# veach_gpu_test(<test>...): the tests need a GPU (a Metal or DX12 device, a golden image): label them `gpu`.
+function(veach_gpu_test)
+    set_property(TEST ${ARGN} APPEND PROPERTY LABELS gpu)
+endfunction()
 # The end-to-end slice replays (orbit to a dug hole) take minutes in Debug on CI's runners, and sanitized builds run
 # the heavier canonical tests about ten times slower (VCH-131 makes them faster).
 # Erosion regions (ADR 0118) are generated once per build tree and read back by every later test process.
@@ -229,6 +239,7 @@ if(Python3_FOUND)
                     --out "${CMAKE_CURRENT_BINARY_DIR}/mcp/triangle.png" golden
             WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/apps/lab")
         set_tests_properties("mcp: golden through MCP (GPU)" PROPERTIES SKIP_REGULAR_EXPRESSION "VEACH_GPU_UNAVAILABLE")
+        veach_gpu_test("mcp: golden through MCP (GPU)")
     endif()
     # photo.AC2: photo_mode over MCP matches the golden run; accumulation restarts and converges.
     if(APPLE OR WIN32)
@@ -245,6 +256,7 @@ if(Python3_FOUND)
             WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/apps/lab")
         set_tests_properties("mcp: photo_mode (${_pt_rhi})" PROPERTIES SKIP_REGULAR_EXPRESSION "VEACH_GPU_UNAVAILABLE"
             TIMEOUT 1200)
+        veach_gpu_test("mcp: photo_mode (${_pt_rhi})")
         # rt.AC5: gpu_timings lists every render-graph pass of the frame with its GPU time.
         add_test(NAME "mcp: per-pass gpu_timings (${_pt_rhi})"
             COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/mcp/test_mcp_lab.py"
@@ -252,6 +264,7 @@ if(Python3_FOUND)
             WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/apps/lab")
         set_tests_properties("mcp: per-pass gpu_timings (${_pt_rhi})" PROPERTIES
             SKIP_REGULAR_EXPRESSION "VEACH_GPU_UNAVAILABLE")
+        veach_gpu_test("mcp: per-pass gpu_timings (${_pt_rhi})")
     endif()
     if(APPLE)
         # sky.AC2/AC5: the noon sky is blue; Sky set over MCP changes it the next frame (physical-sky spec).
@@ -260,7 +273,7 @@ if(Python3_FOUND)
                     --lab $<TARGET_FILE:veach-lab> --out "${CMAKE_CURRENT_BINARY_DIR}/mcp/sky" sky
             WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/apps/lab")
         set_tests_properties("mcp: sky set over MCP (metal)" PROPERTIES
-            SKIP_REGULAR_EXPRESSION "VEACH_GPU_UNAVAILABLE" TIMEOUT 600 LABELS full)
+            SKIP_REGULAR_EXPRESSION "VEACH_GPU_UNAVAILABLE" TIMEOUT 600 LABELS "gpu;full")
         # backdrop.AC9: a midday sky hides the space backdrop, a night sky shows it (space-backdrop spec).
         add_test(NAME "mcp: a lit sky hides the space backdrop (metal)"
             COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/mcp/test_mcp_lab.py"
@@ -268,6 +281,7 @@ if(Python3_FOUND)
             WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/apps/lab")
         set_tests_properties("mcp: a lit sky hides the space backdrop (metal)" PROPERTIES
             SKIP_REGULAR_EXPRESSION "VEACH_GPU_UNAVAILABLE")
+        veach_gpu_test("mcp: a lit sky hides the space backdrop (metal)")
     endif()
     if(WIN32)
         add_test(NAME "mcp: golden through MCP (dx12)"
@@ -277,6 +291,7 @@ if(Python3_FOUND)
                     --out "${CMAKE_CURRENT_BINARY_DIR}/mcp/triangle.png" golden
             WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/apps/lab")
         set_tests_properties("mcp: golden through MCP (dx12)" PROPERTIES SKIP_REGULAR_EXPRESSION "VEACH_GPU_UNAVAILABLE")
+        veach_gpu_test("mcp: golden through MCP (dx12)")
     endif()
 endif()
 
@@ -332,6 +347,7 @@ function(veach_golden_test name script golden rhi)
                 -DFRAMES=${ARG_FRAMES} -DLAB_TIMEOUT=${lab_timeout} ${extra}
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/golden_test.cmake")
     set_tests_properties("${name}" PROPERTIES SKIP_REGULAR_EXPRESSION "VEACH_GPU_UNAVAILABLE" TIMEOUT ${ARG_TIMEOUT})
+    veach_gpu_test("${name}")
 endfunction()
 
 # The real-time renderer (docs/specs/realtime-renderer/spec.md) and photo mode (docs/specs/photo-mode/spec.md) on one
@@ -417,6 +433,7 @@ if(APPLE)
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/same_image_test.cmake")
     set_tests_properties("render scale: 75% upsampled matches native" PROPERTIES
         SKIP_REGULAR_EXPRESSION "VEACH_GPU_UNAVAILABLE" TIMEOUT 240)
+    veach_gpu_test("render scale: 75% upsampled matches native")
     # taa.AC4: the history survives the render origin's 64 m jump: the frame right after it matches the same strafe
     # where the origin stays put (mean FLIP 0.004 measured; 0.019 when the jump is not undone and the history lost).
     add_test(NAME "taa: the history survives a render-origin jump"
@@ -427,6 +444,7 @@ if(APPLE)
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/apps/lab")
     set_tests_properties("taa: the history survives a render-origin jump" PROPERTIES
         SKIP_REGULAR_EXPRESSION "VEACH_GPU_UNAVAILABLE")
+    veach_gpu_test("taa: the history survives a render-origin jump")
     # atmosphere.AC7: a planet's sky 10 degrees into twilight, opposite the sun, through SP-10's lab path with the
     # engine's 16 march steps (ADR 0094). At s = 1 it is all multiple scattering, a few 1e-7 per lux of sun: fp16
     # tables drew it in flat bands (mean FLIP 0.22 against the golden). At s = 0.01 the planet's shadow crosses lit air
@@ -443,7 +461,7 @@ if(APPLE)
     # sky.AC4, rt.AC3: Bistro under the physical sky at noon and at sunset (Metal only: Bistro is too heavy for WARP).
     foreach(_time noon sunset)
         veach_golden_test("golden: bistro at ${_time} (realtime)" bistro_${_time} bistro_${_time} metal)
-        set_tests_properties("golden: bistro at ${_time} (realtime)" PROPERTIES LABELS full)
+        set_property(TEST "golden: bistro at ${_time} (realtime)" APPEND PROPERTY LABELS full)
     endforeach()
     # frames.AC8: inside a frame 0.1 ly out, the image is the one at the origin, bit for bit.
     add_test(NAME "frames: a scene in a far frame renders byte-identically to the origin"
@@ -454,18 +472,21 @@ if(APPLE)
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/apps/lab")
     set_tests_properties("frames: a scene in a far frame renders byte-identically to the origin" PROPERTIES
         SKIP_REGULAR_EXPRESSION "VEACH_GPU_UNAVAILABLE")
+    veach_gpu_test("frames: a scene in a far frame renders byte-identically to the origin")
     # sky.AC6: lights and no sky: one warning (a warning, not an error: the run still exits 0).
     add_test(NAME "lab: a scene with lights and no sky warns"
         COMMAND veach-lab --rhi metal --headless --frames 3 --script scripts/cornell_box.luau)
     set_tests_properties("lab: a scene with lights and no sky warns" PROPERTIES
         PASS_REGULAR_EXPRESSION "warn  render: the scene has lights but no sky"
         SKIP_REGULAR_EXPRESSION "rhi\\.backend_unavailable")
+    veach_gpu_test("lab: a scene with lights and no sky warns")
     # photo.AC3: a NaN light: photo mode leaves the samples out but fails the run (render.nonfinite_samples).
     add_test(NAME "lab: NaN samples are errors"
         COMMAND veach-lab --rhi metal --headless --frames 3 --script scripts/nonfinite_light.luau)
     set_tests_properties("lab: NaN samples are errors" PROPERTIES
         PASS_REGULAR_EXPRESSION "path-traced samples were NaN or infinite.*render\\.nonfinite_samples"
         SKIP_REGULAR_EXPRESSION "rhi\\.backend_unavailable")
+    veach_gpu_test("lab: NaN samples are errors")
     # photo.AC4: without ray tracing photo mode is an error that names the fix, and the camera renders in real time.
     add_test(NAME "lab: photo mode without ray tracing is reported"
         COMMAND "${CMAKE_COMMAND}" -E env VEACH_DISABLE_RAY_TRACING=1
@@ -473,6 +494,7 @@ if(APPLE)
     set_tests_properties("lab: photo mode without ray tracing is reported" PROPERTIES
         PASS_REGULAR_EXPRESSION "photo mode: '[^']+' has no hardware ray tracing.*real-time renderer instead"
         SKIP_REGULAR_EXPRESSION "does not support Metal 3|no Metal device")
+    veach_gpu_test("lab: photo mode without ray tracing is reported")
     set(_update "")
     foreach(_golden "hello:background:3" "triangle_raster:triangle_raster:3" "triangle_raytraced:triangle_raytraced:3"
             "triangle_camera_raster:triangle_camera:3" "cornell_box:cornell_box:4" "flight_helmet:flight_helmet:4"
@@ -523,33 +545,40 @@ elseif(WIN32)
         COMMAND veach-lab --rhi dx12 --headless --frames 3 --script scripts/space_backdrop_small.luau)
     set_tests_properties("lab: the space backdrop renders (dx12)" PROPERTIES
         SKIP_REGULAR_EXPRESSION "rhi\\.backend_unavailable")
+    veach_gpu_test("lab: the space backdrop renders (dx12)")
     # terrain_materials.AC5 on DX12 (WARP): the terrain material compiles, binds its arrays and table, and logs no error.
     add_test(NAME "lab: terrain materials render (dx12)"
         COMMAND veach-lab --rhi dx12 --headless --frames 4 --script scripts/terrain_materials.luau)
     set_tests_properties("lab: terrain materials render (dx12)" PROPERTIES
         SKIP_REGULAR_EXPRESSION "rhi\\.backend_unavailable")
+    veach_gpu_test("lab: terrain materials render (dx12)")
     # visual_ocean.AC6 on DX12 (WARP): the ocean's passes compile, bind and draw without an error.
     add_test(NAME "lab: the ocean renders (dx12)"
         COMMAND veach-lab --rhi dx12 --headless --frames 4 --script scripts/ocean_realtime.luau)
     set_tests_properties("lab: the ocean renders (dx12)" PROPERTIES
         SKIP_REGULAR_EXPRESSION "rhi\\.backend_unavailable")
+    veach_gpu_test("lab: the ocean renders (dx12)")
     # clouds.AC7 on DX12 (WARP): the clouds' passes compile, bind and run without an error.
     add_test(NAME "lab: the clouds render (dx12)"
         COMMAND veach-lab --rhi dx12 --headless --frames 4 --script scripts/clouds_realtime.luau)
     set_tests_properties("lab: the clouds render (dx12)" PROPERTIES
         SKIP_REGULAR_EXPRESSION "rhi\\.backend_unavailable")
+    veach_gpu_test("lab: the clouds render (dx12)")
     add_test(NAME "lab: NaN samples are errors (dx12)"
         COMMAND veach-lab --rhi dx12 --headless --frames 3 --script scripts/nonfinite_light.luau)
     set_tests_properties("lab: NaN samples are errors (dx12)" PROPERTIES
         PASS_REGULAR_EXPRESSION "path-traced samples were NaN or infinite.*render\\.nonfinite_samples")
+    veach_gpu_test("lab: NaN samples are errors (dx12)")
     # Two frames in flight under load (dx12.AC6). A debug-layer error makes the exit code 1.
     add_test(NAME "dx12: ray-traced soak"
         COMMAND veach-lab --rhi dx12 --headless --frames 300 --script scripts/triangle_raytraced.luau)
     set_tests_properties("dx12: ray-traced soak" PROPERTIES TIMEOUT 900)
+    veach_gpu_test("dx12: ray-traced soak")
     # A window, a swapchain, present and a resize on frame 10 (dx12.AC8), on the runner's desktop.
     add_test(NAME "lab: windowed DX12 run"
         COMMAND "${CMAKE_COMMAND}" -DLAB=$<TARGET_FILE:veach-lab> -DFRAMES=30
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/windowed_test.cmake")
+    veach_gpu_test("lab: windowed DX12 run")
 endif()
 # Same triangle, two renderers: the committed goldens must agree with each other (no GPU needed).
 add_test(NAME "golden: raster and ray-traced goldens agree"
@@ -563,7 +592,7 @@ if(VEACH_LEAK_CHECK)
     endif()
     set(_leak_check sh "${PROJECT_SOURCE_DIR}/tools/scripts/leak-check.sh")
     # Without the end-to-end slice replays and the canonical terrain suites (as the asan test preset), which take most
-    # of the time under `leaks`; the debug gate and Windows run them.
+    # of the time under `leaks`; CI's macOS Debug job and Windows run them.
     add_test(NAME "leaks: unit tests" COMMAND ${_leak_check} $<TARGET_FILE:veach-tests>
         "--test-case-exclude=*the slice at s =*,*biomes.AC*,*water.AC9*,*backdrop.AC6*,*sp13.AC3*")
     # The whole unit suite under `leaks`: 115 s on CI's runner before the frames and procgen tests joined; past 600 s

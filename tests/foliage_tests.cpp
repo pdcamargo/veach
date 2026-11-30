@@ -154,7 +154,8 @@ Covered covered(const render::Image& image) {
 }  // namespace
 
 TEST_CASE(
-    "[nature.AC6] a grass card far away keeps its coverage and holds it as the camera moves by a fraction of a pixel") {
+    "[nature.AC6] a grass card far away keeps its coverage and holds it as the camera moves by a fraction of a pixel" *
+    doctest::test_suite("gpu")) {
     auto device = test::gpu_device();
     if (!device) {
         return;
@@ -188,7 +189,8 @@ TEST_CASE(
     CHECK(*hi - *lo < 0.3 * mean);
 }
 
-TEST_CASE("[nature.AC7] a leaf card faces the viewer whichever way its crown leans, and the sun shines through it") {
+TEST_CASE("[nature.AC7] a leaf card faces the viewer whichever way its crown leans, and the sun shines through it" *
+          doctest::test_suite("gpu")) {
     auto device = test::gpu_device();
     if (!device) {
         return;

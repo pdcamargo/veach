@@ -138,7 +138,8 @@ constexpr float off = 0.0f;
 
 }  // namespace
 
-TEST_CASE("[skyocc.AC1] the walls of a street see the sky above the buildings across it, the open ones the whole sky") {
+TEST_CASE("[skyocc.AC1] the walls of a street see the sky above the buildings across it, the open ones the whole sky" *
+          doctest::test_suite("gpu")) {
     auto device = test::gpu_device();
     if (!device) {
         return;
@@ -161,7 +162,8 @@ TEST_CASE("[skyocc.AC1] the walls of a street see the sky above the buildings ac
     CHECK(f.mean_at(open_with, open) > 0.97f * f.mean_at(open_without, open));
 }
 
-TEST_CASE("[skyocc.AC2] a surface under a roof loses the sky the roof hides and keeps the sky under its edge") {
+TEST_CASE("[skyocc.AC2] a surface under a roof loses the sky the roof hides and keeps the sky under its edge" *
+          doctest::test_suite("gpu")) {
     auto device = test::gpu_device();
     if (!device) {
         return;
@@ -180,7 +182,8 @@ TEST_CASE("[skyocc.AC2] a surface under a roof loses the sky the roof hides and 
     CHECK(f.mean_at(with, side) > f.mean_at(with, top));
 }
 
-TEST_CASE("[skyocc.AC3] a closed chamber is dark inside: its walls get neither the sky nor the ground's bounce") {
+TEST_CASE("[skyocc.AC3] a closed chamber is dark inside: its walls get neither the sky nor the ground's bounce" *
+          doctest::test_suite("gpu")) {
     auto device = test::gpu_device();
     if (!device) {
         return;
@@ -200,7 +203,8 @@ TEST_CASE("[skyocc.AC3] a closed chamber is dark inside: its walls get neither t
     CHECK(f.mean_at(with, back) < 0.5f * f.mean_at(without, back));
 }
 
-TEST_CASE("[skyocc.AC4] beyond its reach, or with sky_distance 0, the image is the one without it") {
+TEST_CASE("[skyocc.AC4] beyond its reach, or with sky_distance 0, the image is the one without it" *
+          doctest::test_suite("gpu")) {
     auto device = test::gpu_device();
     if (!device) {
         return;
@@ -221,7 +225,8 @@ TEST_CASE("[skyocc.AC4] beyond its reach, or with sky_distance 0, the image is t
     CHECK(apart == 0);
 }
 
-TEST_CASE("[skyocc.AC5] a still camera's image never changes, whether the height map is drawn again or kept") {
+TEST_CASE("[skyocc.AC5] a still camera's image never changes, whether the height map is drawn again or kept" *
+          doctest::test_suite("gpu")) {
     auto device = test::gpu_device();
     if (!device) {
         return;
@@ -246,7 +251,8 @@ TEST_CASE("[skyocc.AC5] a still camera's image never changes, whether the height
     CHECK(f.capture(on).rgba == first.rgba);
 }
 
-TEST_CASE("[skyocc.AC7] SP-14's cave with its roof in the sun is lit within a stop of the path tracer, 20 m in") {
+TEST_CASE("[skyocc.AC7] SP-14's cave with its roof in the sun is lit within a stop of the path tracer, 20 m in" *
+          doctest::test_suite("gpu")) {
     auto device = test::gpu_device();
     if (!device) {
         return;

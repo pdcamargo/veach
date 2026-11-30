@@ -225,7 +225,8 @@ std::size_t count_wrong(const RasterResult& r, int which, std::array<std::uint32
 
 TEST_CASE(
     "[rt.AC6] reverse-Z depth test: the nearer triangle wins in any "
-    "draw order, and back faces are culled") {
+    "draw order, and back faces are culled" *
+    doctest::test_suite("gpu")) {
     test::LogCapture logs;
     {
         const std::unique_ptr<rhi::Device> device = test::gpu_device();
@@ -262,7 +263,8 @@ TEST_CASE(
 
 TEST_CASE(
     "[rt.AC7] an rg32_uint target clears to 0xFFFFFFFF and keeps what "
-    "the fragment shader writes, exactly") {
+    "the fragment shader writes, exactly" *
+    doctest::test_suite("gpu")) {
     test::LogCapture logs;
     {
         const std::unique_ptr<rhi::Device> device = test::gpu_device();

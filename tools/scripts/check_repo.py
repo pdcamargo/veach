@@ -23,6 +23,10 @@
 11. engine/voxel never includes or links Jolt: it hands collider meshes to engine/physics as data (ADR 0065).
 12. No test case name holds a semicolon: CTest's doctest discovery splits names into lists there, and the test it
    registers matches no test case, so it passes without running.
+13. Every unit test that takes a GPU device (test::gpu_device(), or create_device on Metal or DX12), directly or
+   through a helper, fixture or lambda in its file, is in the `gpu` test suite: TEST_CASE("..." *
+   doctest::test_suite("gpu")). CTest labels those `gpu`, and the local gate runs exactly that label on a real GPU;
+   hosted macOS CI has no Metal 3, so an unlabeled one would only ever skip (ADR 0137).
 """
 
 from __future__ import annotations
@@ -53,8 +57,45 @@ HEADLESS_AREAS = ("engine/procgen/", "engine/voxel/", "engine/physics/", "engine
 JOLT_INCLUDE = re.compile(r"#\s*include\s*[<\"]Jolt/")
 GPU_DEPENDENCY = re.compile(r"veach::(?:rhi|render)\b|\bveach_(?:rhi|render)\b|[<\"]veach/(?:rhi|render)/")
 JOLT_DEPENDENCY = re.compile(r"[<\"]Jolt/|\bJolt\b(?=\s*\)|\s+PRIVATE|\s+PUBLIC)")
-TEST_NAME = re.compile(r'TEST_CASE\(\s*((?:"[^"]*"\s*)+)\)')
+TEST_NAME = re.compile(r'TEST_CASE\(\s*((?:"[^"]*"\s*)+)[)*]')
+# A GPU device in a unit test (rule 13), and the decorator that puts the test case in the `gpu` suite.
+GPU_DEVICE = re.compile(r"\bgpu_device\s*\(|create_device\s*\(\s*\{\s*\.backend\s*=\s*rhi::Backend::(?:metal|dx12)")
+GPU_SUITE = 'doctest::test_suite("gpu")'
+TOP_LEVEL = re.compile(r"^[A-Za-z_]", re.MULTILINE)
+TEST_START = re.compile(r"(?:TEST_CASE|TEST_CASE_FIXTURE|SCENARIO)\s*\(")
+DEFINES = re.compile(r"^(?:struct|class)\s+(\w+)|(\w+)\s*(?:=\s*\[|\()")
 SELF = pathlib.Path(__file__).resolve()
+
+
+def unlabeled_gpu_tests(text: str) -> list[int]:
+    """Line numbers of test cases that take a GPU device without being in the `gpu` suite (rule 13).
+
+    A file is cut into top-level declarations (lines starting at column 0; namespaces are not indented). A
+    declaration that takes a device directly, or names one that does, is a GPU helper; a test case is a GPU test when
+    its body does either."""
+    starts = [m.start() for m in TOP_LEVEL.finditer(text)] + [len(text)]
+    chunks = [text[a:b] for a, b in zip(starts, starts[1:])]
+    tests = [(start, c) for start, c in zip(starts, chunks) if TEST_START.match(c)]
+    helpers: dict[str, str] = {}
+    for c in chunks:
+        if TEST_START.match(c) or c.startswith(("namespace", "using", "template", "}")):
+            continue
+        m = DEFINES.search(c.split("{", 1)[0] + "(")
+        if m:
+            helpers[m.group(1) or m.group(2)] = c
+    gpu: set[str] = set()
+    while True:
+        grown = {name for name, c in helpers.items() if name not in gpu and (
+            GPU_DEVICE.search(c) or any(re.search(rf"\b{re.escape(g)}\b", c) for g in gpu))}
+        if not grown:
+            break
+        gpu |= grown
+    lines = []
+    for start, c in tests:
+        if GPU_DEVICE.search(c) or any(re.search(rf"\b{re.escape(g)}\b", c) for g in gpu):
+            if GPU_SUITE not in c.split("{", 1)[0]:
+                lines.append(text.count("\n", 0, start) + 1)
+    return lines
 
 
 def hidden_or_build(path: pathlib.Path) -> bool:
@@ -124,6 +165,9 @@ def main() -> int:
                 lineno = text.count("\n", 0, m.start()) + 1
                 errors.append(f"{rel}:{lineno}: a test case name with a semicolon never runs under CTest (doctest "
                               "discovery splits the name there); use a comma")
+        for lineno in unlabeled_gpu_tests(text):
+            errors.append(f"{rel}:{lineno}: this test case takes a GPU device; put it in the gpu suite, "
+                          f'TEST_CASE("..." * {GPU_SUITE}), so the local gate runs it on a real GPU (ADR 0137)')
 
     cpp_sources = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in code_files()
                              if p.suffix in {".cpp", ".mm", ".hpp"})

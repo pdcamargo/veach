@@ -79,7 +79,7 @@ static_assert(rhi::parameters_match<AtmosphereProbeParams>(test_shaders::layout:
                                                             VEACH_PARAM(AtmosphereProbeParams, results),
                                                             VEACH_PARAM(AtmosphereProbeParams, count)}));
 
-TEST_CASE("[sky.AC2] the GPU's transmittance integrator agrees with the CPU's within 1%") {
+TEST_CASE("[sky.AC2] the GPU's transmittance integrator agrees with the CPU's within 1%" * doctest::test_suite("gpu")) {
     auto device = test::gpu_device();
     if (!device) {
         return;

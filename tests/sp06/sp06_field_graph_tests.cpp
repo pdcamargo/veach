@@ -29,7 +29,8 @@ float max_abs_difference(const std::vector<float>& a, const std::vector<float>& 
 
 }  // namespace
 
-TEST_CASE("[sp06.AC3] the GPU interpreter and the hand-written kernel agree with the CPU interpreter within 1e-5") {
+TEST_CASE("[sp06.AC3] the GPU interpreter and the hand-written kernel agree with the CPU interpreter within 1e-5" *
+          doctest::test_suite("gpu")) {
     auto device = test::gpu_device();
     if (!device) {
         return;

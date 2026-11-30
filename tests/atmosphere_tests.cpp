@@ -272,7 +272,8 @@ TEST_CASE("[atmosphere.AC1] a ground point rounded under the surface does not sh
     }
 }
 
-TEST_CASE("[atmosphere.AC1] the shader's sphere helpers match their CPU twins at 1e4 km (GPU)") {
+TEST_CASE("[atmosphere.AC1] the shader's sphere helpers match their CPU twins at 1e4 km (GPU)" *
+          doctest::test_suite("gpu")) {
     auto device = test::gpu_device();
     if (!device) {
         return;
@@ -302,7 +303,8 @@ TEST_CASE("[atmosphere.AC1] the shader's sphere helpers match their CPU twins at
     }
 }
 
-TEST_CASE("[atmosphere.AC1] the planet's shadow along a twilight ray matches a double reference, on the GPU too") {
+TEST_CASE("[atmosphere.AC1] the planet's shadow along a twilight ray matches a double reference, on the GPU too" *
+          doctest::test_suite("gpu")) {
     const std::vector<ShadowQuery> queries = shadow_span_queries();
     // Within a few float ulps of the ray's length where it crosses the air (1e-3 km = 1 m at 1e4 km). Ends farther than
     // 2e4 km (rays nearly along the shadow's axis, ill-conditioned) need only be that far, on the same side.
@@ -449,7 +451,8 @@ TEST_CASE("[atmosphere.AC4] a camera's SkyVisibility reaches its view, and witho
     CHECK(cave.sky_visibility.reach == 25.0f);
 }
 
-TEST_CASE("[atmosphere.AC8] a wall in front of the horizon has no line of haze at the horizon's height") {
+TEST_CASE("[atmosphere.AC8] a wall in front of the horizon has no line of haze at the horizon's height" *
+          doctest::test_suite("gpu")) {
     auto device = test::gpu_device();
     if (!device) {
         return;

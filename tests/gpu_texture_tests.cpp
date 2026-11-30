@@ -72,7 +72,7 @@ void round_trip(rhi::Device& device, rhi::Format format, std::uint32_t size) {
 
 }  // namespace
 
-TEST_CASE("[scene.AC9] RGBA8 and BC7 textures with mips upload and read back unchanged") {
+TEST_CASE("[scene.AC9] RGBA8 and BC7 textures with mips upload and read back unchanged" * doctest::test_suite("gpu")) {
     test::LogCapture logs;
     {
         const std::unique_ptr<rhi::Device> device = test::gpu_device();

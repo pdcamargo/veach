@@ -315,7 +315,7 @@ std::size_t wrong_pixels(const std::vector<std::uint32_t>& pixels) {
 
 }  // namespace
 
-TEST_CASE("[rhi.AC1] dispatch_indirect launches the group counts a compute pass wrote") {
+TEST_CASE("[rhi.AC1] dispatch_indirect launches the group counts a compute pass wrote" * doctest::test_suite("gpu")) {
     test::LogCapture logs;
     {
         const std::unique_ptr<rhi::Device> device = test::gpu_device();
@@ -330,7 +330,8 @@ TEST_CASE("[rhi.AC1] dispatch_indirect launches the group counts a compute pass 
     CHECK_MESSAGE(logs.errors().empty(), logs.errors());
 }
 
-TEST_CASE("[rhi.AC2] a compute pass culls, and indirect draws draw exactly the survivors") {
+TEST_CASE("[rhi.AC2] a compute pass culls, and indirect draws draw exactly the survivors" *
+          doctest::test_suite("gpu")) {
     test::LogCapture logs;
     {
         const std::unique_ptr<rhi::Device> device = test::gpu_device();
@@ -354,7 +355,7 @@ TEST_CASE("[rhi.AC3] the null RHI checks indirect calls and runs the same frame"
     CHECK(r.drawn.size() == std::size_t{target_size} * target_size);
 }
 
-TEST_CASE("[rhi.AC4] is_complete never waits") {
+TEST_CASE("[rhi.AC4] is_complete never waits" * doctest::test_suite("gpu")) {
     SUBCASE("null: submissions complete at once") {
         auto device = std::move(*rhi::create_device({}));
         CHECK(device->is_complete({0}));
@@ -422,7 +423,8 @@ struct Delivery {
 
 }  // namespace
 
-TEST_CASE("[rhi.AC5] a readback arrives exactly frames_in_flight frames later, without stalling") {
+TEST_CASE("[rhi.AC5] a readback arrives exactly frames_in_flight frames later, without stalling" *
+          doctest::test_suite("gpu")) {
     test::LogCapture logs;
     {
         const std::unique_ptr<rhi::Device> gpu = test::gpu_device();

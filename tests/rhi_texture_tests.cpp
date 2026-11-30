@@ -436,7 +436,7 @@ TEST_CASE("[rhi.AC15] blend, depth bias and sampler states are validated the sam
 
 // ---- on the platform's GPU -------------------------------------------------------------------------------------
 
-TEST_CASE("[rhi.AC8] a 3D texture written in compute samples back exactly, per mip") {
+TEST_CASE("[rhi.AC8] a 3D texture written in compute samples back exactly, per mip" * doctest::test_suite("gpu")) {
     test::LogCapture logs;
     {
         std::unique_ptr<rhi::Device> gpu = test::gpu_device();
@@ -512,7 +512,8 @@ TEST_CASE("[rhi.AC8] a 3D texture written in compute samples back exactly, per m
     CHECK_MESSAGE(logs.errors().empty(), logs.errors());
 }
 
-TEST_CASE("[rhi.AC9] a texture array samples per layer and per mip, through views, and renders into one layer") {
+TEST_CASE("[rhi.AC9] a texture array samples per layer and per mip, through views, and renders into one layer" *
+          doctest::test_suite("gpu")) {
     test::LogCapture logs;
     {
         std::unique_ptr<rhi::Device> gpu = test::gpu_device();
@@ -595,7 +596,8 @@ TEST_CASE("[rhi.AC9] a texture array samples per layer and per mip, through view
     CHECK_MESSAGE(logs.errors().empty(), logs.errors());
 }
 
-TEST_CASE("[rhi.AC10] a cube map samples each face by direction, and compute writes its faces as layers") {
+TEST_CASE("[rhi.AC10] a cube map samples each face by direction, and compute writes its faces as layers" *
+          doctest::test_suite("gpu")) {
     test::LogCapture logs;
     {
         std::unique_ptr<rhi::Device> gpu = test::gpu_device();
@@ -673,7 +675,7 @@ TEST_CASE("[rhi.AC10] a cube map samples each face by direction, and compute wri
     CHECK_MESSAGE(logs.errors().empty(), logs.errors());
 }
 
-TEST_CASE("[rhi.AC11] null descriptors of every texture kind read zero") {
+TEST_CASE("[rhi.AC11] null descriptors of every texture kind read zero" * doctest::test_suite("gpu")) {
     test::LogCapture logs;
     {
         std::unique_ptr<rhi::Device> gpu = test::gpu_device();
@@ -696,7 +698,8 @@ TEST_CASE("[rhi.AC11] null descriptors of every texture kind read zero") {
     CHECK_MESSAGE(logs.errors().empty(), logs.errors());
 }
 
-TEST_CASE("[rhi.AC12] partial uploads through the graph change only their region: array layers, mips, 3D boxes") {
+TEST_CASE("[rhi.AC12] partial uploads through the graph change only their region: array layers, mips, 3D boxes" *
+          doctest::test_suite("gpu")) {
     test::LogCapture logs;
     {
         std::unique_ptr<rhi::Device> gpu = test::gpu_device();
@@ -821,7 +824,8 @@ TEST_CASE("[rhi.AC12] partial uploads through the graph change only their region
     CHECK_MESSAGE(logs.errors().empty(), logs.errors());
 }
 
-TEST_CASE("[rhi.AC14] a comparison sampler compares depth per texel and averages 2x2 when linear (PCF)") {
+TEST_CASE("[rhi.AC14] a comparison sampler compares depth per texel and averages 2x2 when linear (PCF)" *
+          doctest::test_suite("gpu")) {
     test::LogCapture logs;
     {
         std::unique_ptr<rhi::Device> gpu = test::gpu_device();
@@ -871,7 +875,8 @@ TEST_CASE("[rhi.AC14] a comparison sampler compares depth per texel and averages
     CHECK_MESSAGE(logs.errors().empty(), logs.errors());
 }
 
-TEST_CASE("[rhi.AC15] anisotropic filtering samples a finer mip than trilinear for a stretched footprint") {
+TEST_CASE("[rhi.AC15] anisotropic filtering samples a finer mip than trilinear for a stretched footprint" *
+          doctest::test_suite("gpu")) {
     test::LogCapture logs;
     {
         std::unique_ptr<rhi::Device> gpu = test::gpu_device();
@@ -1003,7 +1008,8 @@ Float4 pixel(const std::vector<std::uint8_t>& image, std::uint32_t column, std::
 
 }  // namespace
 
-TEST_CASE("[rhi.AC16] opaque, alpha, premultiplied and additive blending give their formulas' colors") {
+TEST_CASE("[rhi.AC16] opaque, alpha, premultiplied and additive blending give their formulas' colors" *
+          doctest::test_suite("gpu")) {
     test::LogCapture logs;
     {
         std::unique_ptr<rhi::Device> gpu = test::gpu_device();
@@ -1041,7 +1047,8 @@ TEST_CASE("[rhi.AC16] opaque, alpha, premultiplied and additive blending give th
     CHECK_MESSAGE(logs.errors().empty(), logs.errors());
 }
 
-TEST_CASE("[rhi.AC17] constant and slope depth bias move a coplanar draw in front, and only with the bias") {
+TEST_CASE("[rhi.AC17] constant and slope depth bias move a coplanar draw in front, and only with the bias" *
+          doctest::test_suite("gpu")) {
     test::LogCapture logs;
     {
         std::unique_ptr<rhi::Device> gpu = test::gpu_device();

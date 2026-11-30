@@ -223,7 +223,8 @@ TEST_CASE("[gpudriven.AC2] the GPU scene uploads the records that changed, and n
     CHECK(f.scene->instance_bytes_uploaded() == 4 * record);
 }
 
-TEST_CASE("[gpudriven.AC3] culling drops what is outside the frustum or hidden, and the image does not change") {
+TEST_CASE("[gpudriven.AC3] culling drops what is outside the frustum or hidden, and the image does not change" *
+          doctest::test_suite("gpu")) {
     auto device = test::gpu_device();
     if (!device) {
         return;
@@ -249,7 +250,8 @@ TEST_CASE("[gpudriven.AC3] culling drops what is outside the frustum or hidden, 
     CHECK(first.rgba == later.rgba);
 }
 
-TEST_CASE("[gpudriven.AC4] a camera that jumps to see what was hidden sees it the same frame") {
+TEST_CASE("[gpudriven.AC4] a camera that jumps to see what was hidden sees it the same frame" *
+          doctest::test_suite("gpu")) {
     auto device = test::gpu_device();
     if (!device) {
         return;
@@ -278,7 +280,8 @@ TEST_CASE("[gpudriven.AC4] a camera that jumps to see what was hidden sees it th
 
 // Temporal AA is on (the default): the projection is jittered, and the motion vectors leave the jitter out, so the
 // wall and the sky read no motion (taa.AC2).
-TEST_CASE("[gpudriven.AC5] the visibility pass writes motion vectors: where each pixel was last frame") {
+TEST_CASE("[gpudriven.AC5] the visibility pass writes motion vectors: where each pixel was last frame" *
+          doctest::test_suite("gpu")) {
     auto device = test::gpu_device();
     if (!device) {
         return;

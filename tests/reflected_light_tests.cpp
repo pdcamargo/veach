@@ -350,7 +350,8 @@ struct Scene {
 
 }  // namespace
 
-TEST_CASE("[reflected.AC2] a body in the sun is lit while the camera is in the planet's night (VCH-150)") {
+TEST_CASE("[reflected.AC2] a body in the sun is lit while the camera is in the planet's night (VCH-150)" *
+          doctest::test_suite("gpu")) {
     auto device = test::gpu_device();
     if (!device) {
         return;
@@ -404,7 +405,8 @@ TEST_CASE("[reflected.AC2] a body in the sun is lit while the camera is in the p
     CHECK(f.center() < 0.02f);
 }
 
-TEST_CASE("[reflected.AC2] reflected light follows the phase seen from the receiver and never lights its own body") {
+TEST_CASE("[reflected.AC2] reflected light follows the phase seen from the receiver and never lights its own body" *
+          doctest::test_suite("gpu")) {
     auto device = test::gpu_device();
     if (!device) {
         return;

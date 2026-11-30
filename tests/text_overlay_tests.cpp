@@ -345,7 +345,8 @@ veach.spawn("hud"):set(veach.components.ScreenText, { text = "hello", anchor = "
           std::string::npos);
 }
 
-TEST_CASE("[text.AC6] on the GPU, glyphs, shadows and panels land where the layout says, in their colors") {
+TEST_CASE("[text.AC6] on the GPU, glyphs, shadows and panels land where the layout says, in their colors" *
+          doctest::test_suite("gpu")) {
     auto device = test::gpu_device();
     if (!device) {
         return;

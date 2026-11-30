@@ -80,9 +80,21 @@ A run exits with code 0 only if nothing was logged at error level.
 - `generated: ...` — `types/veach.d.luau` and `schemas/` match what the code generates.
 - `repo: hygiene ...` — `tools/scripts/check_repo.py` (TODOs reference backlog ids, no `flecs::` in `apps/`, `CLAUDE.md` is one line). Skipped if Python 3 is missing.
 
+Labels ([ADR 0137](../adr/0137-cpu-tests-in-hosted-ci-gpu-tests-in-the-local-gate.md)):
+
+- `gpu` — the tests that need a GPU device: goldens, same-image and MCP GPU tests, lab runs on `--rhi metal` or
+  `dx12`, and the unit test cases in the doctest suite `gpu` (`TEST_CASE("..." * doctest::test_suite("gpu"))`,
+  labeled by `tests/cmake/doctest_gpu_labels.cmake`; `check_repo.py` fails a case that takes a device without it).
+  Hosted macOS CI leaves them out (no Metal 3); the local gate (`tools/scripts/pre-push.sh`) runs them on a real
+  Mac, and Windows CI on WARP.
+- `full` — the heavy ones (Bistro, the 10^7-input dmath hashes), left out of the gate's fast set.
+
 Run a subset:
 
 ```sh
+ctest --preset debug -j 4 -L gpu -LE full            # the GPU tests the gate runs (VEACH_REQUIRE_GPU=1 to fail skips)
+ctest --preset debug -j 4 -LE gpu                    # what CI's macOS Debug job runs
+build/debug/tests/veach-tests -ts=gpu                 # the GPU unit test cases
 ctest --preset debug -R "unit:"                      # only unit tests
 build/debug/tests/veach-tests -tc="*script*"          # doctest filter by test-case name
 build/debug/tests/veach-tests -tc="*lifecycle.AC1*" -s   # one criterion, show passing asserts too

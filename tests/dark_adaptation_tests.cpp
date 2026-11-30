@@ -144,7 +144,8 @@ float nits_at(float ev) {
 
 TEST_CASE(
     "[dark.AC1] limited adaptation keeps a night darker than full adaptation, by the curve, and daylight is as "
-    "before") {
+    "before" *
+    doctest::test_suite("gpu")) {
     auto device = test::gpu_device();
     if (!device) {
         return;
@@ -186,7 +187,8 @@ TEST_CASE(
     CHECK(std::abs(f.sky_grey(day) - fixed_day) <= 2.0f);
 }
 
-TEST_CASE("[dark.AC2] dim light takes the rods' look: reds darken, blues pale, daylight keeps its color") {
+TEST_CASE("[dark.AC2] dim light takes the rods' look: reds darken, blues pale, daylight keeps its color" *
+          doctest::test_suite("gpu")) {
     auto device = test::gpu_device();
     if (!device) {
         return;
@@ -239,7 +241,8 @@ TEST_CASE("[bloom.AC6] the glare is tight: most of it within a few texels, the r
     CHECK(std::abs(hd_octave - qhd_octave) < 0.15f);
 }
 
-TEST_CASE("[dark.AC4] limited adaptation exposes for a small bright area in view, as an eye looking at a crescent") {
+TEST_CASE("[dark.AC4] limited adaptation exposes for a small bright area in view, as an eye looking at a crescent" *
+          doctest::test_suite("gpu")) {
     auto device = test::gpu_device();
     if (!device) {
         return;

@@ -124,7 +124,7 @@ TEST_CASE("[sp16.msaa] multisampled textures and pipelines are validated on ever
     CHECK(no_samples.error().code == ErrorCode::rhi_invalid_pipeline);
 }
 
-TEST_CASE("[sp16.msaa] 4x MSAA resolves on tile, and alpha to coverage drops samples") {
+TEST_CASE("[sp16.msaa] 4x MSAA resolves on tile, and alpha to coverage drops samples" * doctest::test_suite("gpu")) {
     test::LogCapture logs;
     {
         const std::unique_ptr<rhi::Device> device = test::gpu_device();

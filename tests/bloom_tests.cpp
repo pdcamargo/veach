@@ -171,7 +171,8 @@ TEST_CASE("[bloom.AC1] the chain is screen-relative: the same glow at 1080p, 144
     CHECK(render::bloom_chain(1920, 1080, 0.0f).levels == 0);
 }
 
-TEST_CASE("[bloom.AC2] bloom spreads a bright cube's light around it and leaves a uniform sky as it was") {
+TEST_CASE("[bloom.AC2] bloom spreads a bright cube's light around it and leaves a uniform sky as it was" *
+          doctest::test_suite("gpu")) {
     auto device = test::gpu_device();
     if (!device) {
         return;
@@ -192,7 +193,8 @@ TEST_CASE("[bloom.AC2] bloom spreads a bright cube's light around it and leaves 
     }
 }
 
-TEST_CASE("[bloom.AC3] the glow is the same at two resolutions, at the same distance on the screen") {
+TEST_CASE("[bloom.AC3] the glow is the same at two resolutions, at the same distance on the screen" *
+          doctest::test_suite("gpu")) {
     auto device = test::gpu_device();
     if (!device) {
         return;

@@ -357,7 +357,8 @@ void check_gpu_agrees(double radius) {
 
 }  // namespace
 
-TEST_CASE("[water.AC10] the GPU draws the canonical waves: its displacement matches the CPU's, s = 0.01 and s = 1") {
+TEST_CASE("[water.AC10] the GPU draws the canonical waves: its displacement matches the CPU's, s = 0.01 and s = 1" *
+          doctest::test_suite("gpu")) {
     check_gpu_agrees(63'710.0);
     check_gpu_agrees(6'371'000.0);
 }
@@ -674,7 +675,8 @@ private:
 
 }  // namespace
 
-TEST_CASE("[water.AC12] the transparent stage: a forward surface is depth-tested and writes its surface id") {
+TEST_CASE("[water.AC12] the transparent stage: a forward surface is depth-tested and writes its surface id" *
+          doctest::test_suite("gpu")) {
     auto device = test::gpu_device();
     if (!device) {
         return;

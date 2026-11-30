@@ -133,7 +133,8 @@ Sky sky_only(float time_of_day) {
 
 }  // namespace
 
-TEST_CASE("[ambient.AC1] the sky's ambient light depends on the normal: a wall sees the ground, a roof the blue sky") {
+TEST_CASE("[ambient.AC1] the sky's ambient light depends on the normal: a wall sees the ground, a roof the blue sky" *
+          doctest::test_suite("gpu")) {
     auto device = test::gpu_device();
     if (!device) {
         return;
@@ -152,7 +153,8 @@ TEST_CASE("[ambient.AC1] the sky's ambient light depends on the normal: a wall s
     CHECK(wall.x > 0.02f);  // the side faces are lit, not black
 }
 
-TEST_CASE("[ambient.AC2] a surface where the sun has set gets the night's ambient light under the camera's day sky") {
+TEST_CASE("[ambient.AC2] a surface where the sun has set gets the night's ambient light under the camera's day sky" *
+          doctest::test_suite("gpu")) {
     auto device = test::gpu_device();
     if (!device) {
         return;
@@ -187,7 +189,8 @@ TEST_CASE("[ambient.AC2] a surface where the sun has set gets the night's ambien
     CHECK(dark.y < 0.1f * lit.y);
 }
 
-TEST_CASE("[ambient.AC3] metals reflect the sky: a smooth metal box lit by the sky alone is not black") {
+TEST_CASE("[ambient.AC3] metals reflect the sky: a smooth metal box lit by the sky alone is not black" *
+          doctest::test_suite("gpu")) {
     auto device = test::gpu_device();
     if (!device) {
         return;
@@ -202,7 +205,8 @@ TEST_CASE("[ambient.AC3] metals reflect the sky: a smooth metal box lit by the s
     CHECK(f.mean_at(image, {0.0f, -0.3f, -3.0f}).y > 0.02f);  // the wall reflects the horizon and the ground
 }
 
-TEST_CASE("[ambient.AC4] ambient occlusion darkens the corner where a box meets a wall, and nothing in the open") {
+TEST_CASE("[ambient.AC4] ambient occlusion darkens the corner where a box meets a wall, and nothing in the open" *
+          doctest::test_suite("gpu")) {
     auto device = test::gpu_device();
     if (!device) {
         return;
@@ -224,7 +228,8 @@ TEST_CASE("[ambient.AC4] ambient occlusion darkens the corner where a box meets 
     CHECK(f.mean_at(with, open).y > 0.97f * f.mean_at(without, open).y);
 }
 
-TEST_CASE("[ambient.AC5] ambient occlusion never touches direct light, and a still camera's image never changes") {
+TEST_CASE("[ambient.AC5] ambient occlusion never touches direct light, and a still camera's image never changes" *
+          doctest::test_suite("gpu")) {
     auto device = test::gpu_device();
     if (!device) {
         return;

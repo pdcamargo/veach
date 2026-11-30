@@ -77,6 +77,40 @@ It is a layer over the canonical weather, never part of it: the clouds draw it, 
 and its hashes, and the wind and air flight's drag reads, never change: a forced storm brings no gusts. In the slice,
 F3 cycles clear, partly cloudy, overcast, rain, thunderstorm, snow and the natural weather.
 
+## On the ground
+
+Rain wets what it falls on and snow covers it ([spec](../specs/surface-weather/spec.md),
+[ADR 0143](../adr/0143-weather-on-the-ground-and-in-the-storm.md)). The engine keeps one state for the place under the
+camera on a `SurfaceWeather` entity (`SurfaceWeatherState`: `wetness` 0 to 1, `water_mm` standing, `snow_mm` lying as
+water, what falls now), and the real-time shading applies it to every opaque surface open to the sky:
+
+- **Wet**: rough ground, rock and bark darken and saturate by their porosity and turn glossy; smooth and metal surfaces
+  take a film; leaves and blades a sheen. About 0.5 mm of rain soaks the ground (minutes of steady rain); it dries in
+  one to a few hours, faster when warm.
+- **Puddles** fill past that (from about 0.5 mm of standing water, full at 2 mm) on flat ground where a field of
+  hollows fixed in the world lies under the water's level, with rings where drops land; they drain at 0.25 mm/h and
+  more when warm.
+- **Runs**: water running down steep wet faces (a hull, a rock face) in thin rivulets, in the mesh's own space.
+- **Snow** lies below 1 °C and covers what faces up in drifts (1 mm of water, a centimeter, covers most of it); it
+  melts at 0.2 mm/h per °C above zero (faster in rain), the melt wetting the ground.
+- Nothing under a roof, a canopy or a craft (the sky occlusion's height map, 1 m of clearance).
+
+The toolbox drives it from the weather the drawn clouds let fall on the ground under the camera, flying or not, and
+sets it from the canonical weather's last twelve hours on the first step, a time skip of an hour or more and a jump
+of 20 km. Forced weather is sped up by `WeatherOverride.ground_speed` (60: F3's rain soaks the ground in about ten
+seconds, snow covers it in about thirty). A game drives or forces it itself:
+
+```luau
+veach.spawn("ground"):set(c.SurfaceWeather, { rain = 6 })                  -- it rains on the ground (mm/h)
+veach.spawn("ground"):set(c.SurfaceWeather, { wetness = 1, puddles = 0.5 }) -- the look, forced (< 0: the state's)
+veach.spawn("ground"):set(c.SurfaceWeather, { snow = 1, speed = 30 })       -- snow; the state 30 times faster
+```
+
+Fields: `enabled`, the look `wetness`, `puddles`, `snow` (0 to 1; < 0: the state's), what falls `rain`, `snowfall`
+(mm/h, < 0: the weather's) and `temperature` (°C, below -273: the weather's), `speed`, and the strengths `darkening`,
+`ripples`, `streaks`. In C++ the seam is `SurfaceWeatherSystem::set_source`. Visual only: nothing in the simulation
+reads it. Photo mode does not draw it yet.
+
 ## What makes it
 
 - **Bands from rotation.** Each hemisphere has n circulation cells (Held-Hou: 3 on an Earth-like rotator, 1 on a slow

@@ -23,6 +23,7 @@ import veach.scene;
 import veach.shadows;
 import veach.sky_lights;
 import veach.sky_occlusion;
+import veach.surface_weather;
 
 static const uint no_geometry = 0xFFFFFFFFu;  ///< the visibility buffer's clear value
 static const uint shade_tile_size = 8;        ///< classify.slang's tiles
@@ -152,8 +153,22 @@ float4 surface_pixel(SkyFrame sky, uint kind, uint2 visible_id, float2 pixel, fl
 
     const float distance = length(hit.surface.position - origin);  // meters, along the view ray
     MaterialContext ctx = { hit.surface, hit.material };
-    const SurfaceSample s = evaluateSurface(kind, ctx);
+    SurfaceSample s = evaluateSurface(kind, ctx);
     const bool double_sided = (hit.material.flags & material_double_sided) != 0;
+    // The weather on the ground (veach/surface_weather.slang): wet, puddles, runs, snow, where the sky reaches.
+    if (sky.weather_origin.w > 0.5 && (params.flags & shade_show_sky_occlusion) == 0) {
+        WeatherSurface w;
+        w.position = hit.surface.position;
+        w.vertex_normal = hit.surface.normal;
+        w.view = hit.surface.view;
+        w.footprint = distance * length(camera_ray(pixel + float2(1.0, 0.0)) - direction);
+        w.open = (params.flags & shade_sky_occlusion) != 0 ? sky_open_above(params.sky_occlusion[0], hit.surface.position, 1.0)
+                                                            : 1.0;
+        w.thin = double_sided && any(s.transmission > 0.0);
+        w.object_position = hit.surface.object_position;
+        w.object_up = normalize(mul(sky.weather_up.xyz, hit.surface.object_to_world));
+        apply_surface_weather(sky, w, s);
+    }
     // Which way the surface faces, to keep lights behind it out (ADR 0078). A double-sided material is a thin sheet:
     // its triangle. A single-sided one bounds a solid: its interpolated normal. A thin triangle standing in a smooth
     // surface (a Transvoxel transition cell in a chunk's face plane) faces away from a light the surface faces; by the

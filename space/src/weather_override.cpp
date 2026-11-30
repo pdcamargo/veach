@@ -145,7 +145,8 @@ std::vector<ActiveWeatherOverride> weather_overrides(const World& world, const U
                        .weight = std::clamp(static_cast<double>(o.weight), 0.0, 1.0),
                        .center = local_frame(o.latitude * deg, o.longitude * deg).up,
                        .radius = radius,
-                       .edge = o.edge > 0.0 ? std::min(o.edge, radius) : 0.25 * radius});
+                       .edge = o.edge > 0.0 ? std::min(o.edge, radius) : 0.25 * radius,
+                       .ground_speed = std::max(static_cast<double>(o.ground_speed), 1.0)});
     });
     return out;
 }
@@ -265,6 +266,7 @@ WeatherOverrideModule::WeatherOverrideModule(World& world) {
         .member(&WeatherOverride::radius, "radius")
         .member(&WeatherOverride::edge, "edge")
         .member(&WeatherOverride::fade, "fade")
+        .member(&WeatherOverride::ground_speed, "ground_speed")
         .member(&WeatherOverride::weight, "weight")
         .add<Scriptable>();
     world.component<WeatherOverrideState>()

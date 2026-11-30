@@ -13,8 +13,10 @@
 #include <veach/render/png.hpp>
 #include <veach/render/text.hpp>
 
+#include <veach/render/surface_weather.hpp>
 #include "atmosphere.hpp"
 #include "scene_records.hpp"
+#include "surface_weather_internal.hpp"
 #include "veach_render_shaders.hpp"
 
 #include <algorithm>
@@ -565,6 +567,8 @@ Renderer::Renderer(rhi::Device& device) : device_(device), pool_(device), readba
     // The clouds without a module that knows the weather: the Clouds component's fields everywhere, moved by its
     // wind (veach/render/clouds.hpp). A module's extractor registered later replaces the frame.
     add_extractor("clouds", cloud_extractor());
+    // The ground's weather (veach/render/surface_weather.hpp): the SurfaceWeather component and its state.
+    add_extractor("surface_weather", surface_weather_extractor());
 }
 
 Renderer::~Renderer() {
@@ -1090,6 +1094,7 @@ RenderModule::RenderModule(World& world) {
         .member(&Aurora::green, "green")
         .member(&Aurora::red, "red")
         .add<Scriptable>();
+    register_surface_weather(world);
     // The screen-space text overlay (render/text.hpp, VCH-192): every app has it, on every RHI.
     world.component<TextAnchor>();
     world.component<ScreenText>()

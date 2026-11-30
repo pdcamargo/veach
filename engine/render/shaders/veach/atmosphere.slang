@@ -95,6 +95,14 @@ struct SkyFrame {
     float4 cloud_up;      ///< xyz = up at its center, w = the layer's highest top above the radius (m)
     DescriptorHandle<Texture2D<float4>> cloud_shadow;  ///< x = direct, y = diffused (toward the main light), z = sky
     uint2 cloud_pad;
+    // The weather on the ground and in the air (render::SurfaceWeatherFrame, render::LightningFrame; read by
+    // veach/surface_weather.slang).
+    float4 weather_state;   ///< wetness, puddles, snow, rain (0 to 1 each)
+    float4 weather_look;    ///< darkening, ripples, streaks, time (s, wrapped every weather_time_period)
+    float4 weather_up;      ///< xyz = up at the camera (render space), w = snow depth (m)
+    float4 weather_origin;  ///< xyz = render space's origin, wrapped (weather_world_period); w = 1: on
+    float4 flash;           ///< xyz = a lightning flash's illuminance at the camera (lux, rgb); w = rain haze (0 to 1)
+    float4 flash_position;  ///< xyz = where the flash's light comes from (render space, m), w = its spread (m)
 };
 
 // ---- spheres ---------------------------------------------------------------------------------------------------

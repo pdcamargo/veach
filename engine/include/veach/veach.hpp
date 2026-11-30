@@ -39,6 +39,7 @@
 #include <veach/render/ocean.hpp>
 #include <veach/render/particles.hpp>
 #include <veach/render/renderer.hpp>
+#include <veach/render/surface_weather.hpp>
 
 #include <veach/runtime/assembly.hpp>
 #include <veach/runtime/config.hpp>

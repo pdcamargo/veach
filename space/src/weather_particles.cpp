@@ -4,6 +4,7 @@
 
 #include <veach/space/universe.hpp>
 #include <veach/space/weather_module.hpp>
+#include <veach/space/weather_override.hpp>
 
 #include "clouds_internal.hpp"
 
@@ -179,6 +180,99 @@ void style(Falling f, ParticleEmitter& e, ParticleForces& forces, ParticleLook& 
     }
 }
 
+/// What falls on the ground under the camera, for the ground's weather (veach::SurfaceWeather, ADR 0143): the drawn
+/// clouds' weather on the ground below the camera wherever it is (flying over a storm, the ground under it is wet),
+/// with the forced weather sped up by its ground_speed; on the first step, a time skip or a jump, the state the
+/// canonical weather's last twelve hours left there.
+class GroundWeatherSource final : public SurfaceWeatherSource {
+public:
+    GroundWeatherSource(const UniverseWorld& universe, Weather& weather) : universe_(&universe), weather_(&weather) {}
+
+    [[nodiscard]] std::optional<SurfaceWeatherInput> sample(const World& world) override {
+        Entity camera;
+        world.each([&](Entity e, const Camera& c, const FrameTransform&) {
+            if (!camera && c.active) {
+                camera = e;
+            }
+        });
+        if (!camera) {
+            return std::nullopt;
+        }
+        const std::optional<BodyPlace> place = place_of(world, *universe_, frame_of(world, camera));
+        if (!place) {
+            return std::nullopt;
+        }
+        const std::uint32_t body = place->body->index;
+        const math::dvec3 p = place->fixed_from_frame.point(camera.get<FrameTransform>().translation);
+        const double r = math::length(p);
+        if (r <= 0.0) {
+            return std::nullopt;
+        }
+        const math::dvec3 up = p / r;
+        const math::dvec3 ground = up * weather_->ground_radius(body, p);
+        const std::int64_t tick = universe_->tick();
+        SurfaceWeatherInput in;
+        if (place->body->atmosphere) {
+            const double s_a = universe_->system().scale.s_a;
+            const WeatherSample s = weather_under_clouds(world, *weather_, body, ground, 2.0, tick, s_a);
+            in = input_of(s);
+            for (const ActiveWeatherOverride& o : weather_overrides(world, *universe_, body)) {
+                const double w = override_weight(o, ground, place->body->radius);
+                in.speed = std::max(in.speed, static_cast<float>(1.0 + (o.ground_speed - 1.0) * w));
+            }
+        }
+        // Time warp: the step stands for the clock's ticks since the last one.
+        const bool jumped = !started_ || body != body_ || std::abs(tick - tick_) > std::int64_t{3600} * 60 ||
+                            math::length(ground - ground_) > 20000.0;
+        in.elapsed_s = started_ && !jumped ? static_cast<double>(std::max<std::int64_t>(tick - tick_, 0)) / 60.0 : 0.0;
+        if (jumped && place->body->atmosphere) {
+            in.history = history(body, ground, tick);
+        }
+        started_ = true;
+        body_ = body;
+        tick_ = tick;
+        ground_ = ground;
+        return in;
+    }
+
+private:
+    static SurfaceWeatherInput input_of(const WeatherSample& s) {
+        SurfaceWeatherInput in;
+        in.temperature = static_cast<float>(s.surface_temperature_c);
+        switch (s.precipitation_kind) {
+            case Precipitation::rain:
+            case Precipitation::sleet:
+            case Precipitation::acid_rain:
+            case Precipitation::methane_rain: in.rain = static_cast<float>(s.precipitation); break;
+            case Precipitation::snow:
+            case Precipitation::methane_snow:
+            case Precipitation::carbon_dioxide_snow: in.snowfall = static_cast<float>(s.precipitation); break;
+            case Precipitation::none: break;
+        }
+        return in;
+    }
+
+    /// The canonical weather's last twelve hours at `ground`, every quarter hour.
+    [[nodiscard]] SurfaceWeatherState history(std::uint32_t body, const math::dvec3& ground, std::int64_t tick) const {
+        constexpr std::int64_t step = std::int64_t{15} * 60 * 60;  // a quarter hour of ticks
+        constexpr int steps = 48;
+        const std::shared_ptr<const WeatherModel> model = weather_->model(body);
+        SurfaceWeatherState state;
+        for (int i = steps; i >= 1; --i) {
+            const WeatherSample s = model->sample(model->at(tick - i * step), ground, 2.0);
+            state = step_surface_weather(state, input_of(s), static_cast<double>(step) / 60.0);
+        }
+        return state;
+    }
+
+    const UniverseWorld* universe_;
+    Weather* weather_;
+    bool started_ = false;
+    std::uint32_t body_ = 0;
+    std::int64_t tick_ = 0;
+    math::dvec3 ground_{0.0};
+};
+
 }  // namespace
 
 WeatherParticlesModule::WeatherParticlesModule(World& world) {
@@ -201,6 +295,9 @@ WeatherParticlesModule::WeatherParticlesModule(World& world) {
     }
     if (auto* particles = registry.find<ParticleSystem>()) {
         particles->set_wind(std::make_shared<ParticleWeatherWind>(*universe, *weather));
+    }
+    if (auto* ground = registry.find<SurfaceWeatherSystem>()) {
+        ground->set_source(std::make_shared<GroundWeatherSource>(*universe, *weather));
     }
 
     world.system<WeatherParticles, const FrameTransform>("WeatherParticlesStep")

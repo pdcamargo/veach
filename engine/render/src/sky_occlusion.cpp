@@ -445,6 +445,8 @@ SkyOcclusionRenderer::Output SkyOcclusionRenderer::record(RenderGraph& graph, co
     f.ratios = s.device->descriptor(s.ratios.handle);
     f.distances = s.device->descriptor(s.distances.handle);
     f.extent = cells;
+    f.heights = s.device->descriptor(s.heights_map.handle);
+    f.reach.w = 1.0f;
     write_frame();
 
     const GraphResource heights = s.import(graph, s.heights_map, "sky map heights");
@@ -680,7 +682,7 @@ SkyOcclusionRenderer::Output SkyOcclusionRenderer::record(RenderGraph& graph, co
             ctx.cmd.dispatch((cells[0] + 7) / 8, (cells[1] + 7) / 8);
         });
     out.active = true;
-    out.textures = {ratios, distances};
+    out.textures = {ratios, distances, heights};
     return out;
 }
 

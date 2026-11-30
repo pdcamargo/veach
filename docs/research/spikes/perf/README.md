@@ -308,7 +308,7 @@ both before and after (the streaming's timing varies more than the change); its 
 
 ## Far shadow cascades a strip a frame (VCH-214)
 
-Date: 2026-11-30. Decision record: [ADR 0144](../../../adr/0144-far-shadow-cascades-drawn-a-strip-a-frame.md). After
+Date: 2026-11-30. Decision record: [ADR 0147](../../../adr/0147-far-shadow-cascades-drawn-a-strip-a-frame.md). After
 round 2, a kept far cascade was still redrawn whole within one to three frames of any change over it: 5 to 7 ms of GPU
 for the third cascade and 11 to 15 ms for the last in the slice's forest and meadow (2048², every LOD 0 tree around
 the camera lands in the last map too), and whole again when render space moved a cell or the camera moved or turned

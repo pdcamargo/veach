@@ -14,7 +14,7 @@ with no air: a black sky, a hard sun, stars by day and home in the sky.
 ## Motivation
 
 VCH-123 (the slice, continued): landing on the moon was the first item left out of the first slice. The universe had
-given home's moons terrain, surfaces and frames since VCH-115, but the game flew over home only. ADR 0143.
+given home's moons terrain, surfaces and frames since VCH-115, but the game flew over home only. ADR 0146.
 
 ## Requirements
 
@@ -82,7 +82,7 @@ Controls: N (keyboard) or the right shoulder (gamepad) held: travel. `SliceReado
 ## Out of scope
 
 - Other planets and their moons: only home and its moons have terrain (the universe's rule); n-body coasting, Lagrange
-  points (ADR 0143 consequences).
+  points (ADR 0146 consequences).
 - Moons with air or seas of their own: none in the slice's system; the code takes them as it takes home's.
 - A destination picker on screen (the travel target cycles only through `TravelTarget`).
 
@@ -92,6 +92,6 @@ None.
 
 ## Links
 
-- ADRs: [0143](../../adr/0143-moons-are-reached-by-patched-conics-and-a-travel-drive.md), [0059](../../adr/0059-gravity-flight-travel.md), [0080](../../adr/0080-amendments-from-sp-13.md)
+- ADRs: [0143](../../adr/0146-moons-are-reached-by-patched-conics-and-a-travel-drive.md), [0059](../../adr/0059-gravity-flight-travel.md), [0080](../../adr/0080-amendments-from-sp-13.md)
 - Backlog: VCH-123
 - Guides: [space realization](../../guides/space-realization.md), [playing the slice](../../guides/playing-the-slice.md)

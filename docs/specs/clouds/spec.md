@@ -49,6 +49,11 @@ against the stars, cloud shadows on the ground (opt-out), an aurora; Ultra Dynam
   AA, so silhouettes in front of them (leaves, the craft) have no clear-sky outline or trail and particles in front of
   them are drawn over them, particles beyond them hidden by them (clouds.AC12). The march MAY run at a reduced
   resolution with its own history; its history MUST NOT keep what geometry hid (clouds.AC13).
+- Falling rain MUST haze the air under raining clouds (distant hills fade into it, a few km of visibility in heavy
+  rain), and a storm's base MUST be structured (pouches, thick and thin patches), not an even grey (clouds.AC14).
+- Storms MUST strike lightning around the camera from the canonical storm (and the forced layer): channels to the
+  ground and flashes in the cloud that light the cloud around them and the scene (clouds.AC15), each with its
+  thunder's delay and loudness as data for games (clouds.AC16). Visual tier: nothing in the simulation reads them.
 
 ## API sketch
 
@@ -95,11 +100,18 @@ out.emplace<render::CloudFrame>(frame);  // cube and local maps of CloudColumn, 
 - **clouds.AC13** By eye, in the slice at 75% (the findings' before/after pairs): crowns against an overcast without an
   outline, standing and while the camera turns; the craft's exhaust in front of the clouds below while it climbs;
   no clear-sky trail behind the craft moving sideways over clouds.
+- **clouds.AC14** By eye, in the slice at 75% (VCH-202 findings): under a forced thunderstorm at the default start the
+  hills a few km away fade into the rain (and are clear with `Clouds.rain_haze = 0`); looking up at the storm
+  bookmark the base shows darker and lighter patches.
+- **clouds.AC15** A `Lightning` stroke draws its channel (near white) and lights the ground around it; its brightness
+  is a leader, return strokes and an afterglow, nothing after it ends; the same seed gives the same channel.
+- **clouds.AC16** Under a forced thunderstorm the toolbox strikes around the camera, each stroke with a `Thunder` whose
+  delay is its distance over 343 m/s and whose loudness is 0 to 1; with `StormLightning.enabled = false` none strike.
 
 ## Out of scope
 
-Lightning, clouds reflected in the sea, god rays beyond the shaded aerial-perspective volume,
-weather-reactive surfaces (VCH-187), performance tuning (VCH-170).
+Clouds reflected in the sea, god rays beyond the shaded aerial-perspective volume, intra-cloud channels drawn (in-cloud
+strokes only flash), performance tuning (VCH-170). Weather on the ground: [surface weather](../surface-weather/spec.md).
 
 ## Open questions
 
@@ -108,4 +120,5 @@ None for the owner; tuning rounds are listed in the findings.
 ## Links
 
 [ADR 0121](../../adr/0121-volumetric-clouds-and-aurora.md), [guide](../../guides/clouds.md),
-[findings](../../research/spikes/clouds/README.md), [weather](../weather/spec.md), [ADR 0112](../../adr/0112-canonical-weather.md).
+[findings](../../research/spikes/clouds/README.md), [weather](../weather/spec.md), [ADR 0112](../../adr/0112-canonical-weather.md),
+[ADR 0145](../../adr/0145-weather-on-the-ground-and-in-the-storm.md).

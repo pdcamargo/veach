@@ -1,5 +1,5 @@
 --!strict
--- Bookmark: on the moon (docs/guides/playing-the-slice.md, ADR 0143).
+-- Bookmark: on the moon (docs/guides/playing-the-slice.md, ADR 0146).
 -- Landed on home's largest moon at s = 0.1, in daylight with the
 -- home planet up in its sky: no air, a black sky, a hard sun, stars by
 -- day. Walk and dig as at home; hold N to fly home.

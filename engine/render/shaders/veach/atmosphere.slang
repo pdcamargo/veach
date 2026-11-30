@@ -95,6 +95,14 @@ struct SkyFrame {
     float4 cloud_up;      ///< xyz = up at its center, w = the layer's highest top above the radius (m)
     DescriptorHandle<Texture2D<float4>> cloud_shadow;  ///< x = direct, y = diffused (toward the main light), z = sky
     uint2 cloud_pad;
+    // The weather on the ground and in the air (render::SurfaceWeatherFrame, render::LightningFrame; read by
+    // veach/surface_weather.slang).
+    float4 weather_state;   ///< wetness, puddles, snow, rain (0 to 1 each)
+    float4 weather_look;    ///< darkening, ripples, streaks, time (s, wrapped every weather_time_period)
+    float4 weather_up;      ///< xyz = up at the camera (render space), w = snow depth (m)
+    float4 weather_origin;  ///< xyz = render space's origin, wrapped (weather_world_period); w = 1: on
+    float4 flash;           ///< xyz = a lightning flash's illuminance at the camera (lux, rgb); w = rain haze (0 to 1)
+    float4 flash_position;  ///< xyz = where the flash's light comes from (from the camera, m), w = its spread (m)
 };
 
 // ---- spheres ---------------------------------------------------------------------------------------------------
@@ -402,6 +410,39 @@ float3 cloud_light(SkyFrame s, float3 position, float3 camera, float3 l) {
         v = lerp(v, overhead, smoothstep(0.4, 0.5, edge));
     }
     return lerp(float3(1.0, 0.0, 1.0), v, s.cloud_u.w);
+}
+
+/// How rain-bearing the clouds over render-space `position` are (0 to 1, render::cloud_rain), from the cloud shadow
+/// map's fourth channel straight above it; 0 without clouds. The air's rain haze (aerial_volume.slang).
+float cloud_rain_above(SkyFrame s, float3 position, float3 camera) {
+    if (s.cloud_center.w <= 0.0) {
+        return 0.0;
+    }
+    const float3 rel = position - camera - s.cloud_center.xyz;
+    const float3 g = rel - s.cloud_up.xyz * dot(rel, s.cloud_up.xyz);
+    const float2 st = float2(dot(g, s.cloud_u.xyz), dot(g, s.cloud_v.xyz));
+    const float2 near_uv = st / s.cloud_center.w + 0.5;
+    const float2 far_uv = st / s.cloud_v.w + 0.5;
+    const float half_texel = 0.5 / 256.0;
+    float v = s.cloud_shadow
+                  .SampleLevel(s.linear_clamp, float2(0.5 + 0.5 * clamp(far_uv.x, half_texel, 1.0 - half_texel), far_uv.y), 0.0)
+                  .w;
+    const float near_edge = max(abs(near_uv.x - 0.5), abs(near_uv.y - 0.5));
+    if (near_edge < 0.5) {
+        const float near =
+            s.cloud_shadow.SampleLevel(s.linear_clamp, float2(0.5 * clamp(near_uv.x, half_texel, 1.0 - half_texel), near_uv.y), 0.0)
+                .w;
+        v = lerp(near, v, smoothstep(0.4, 0.5, near_edge));
+    }
+    const float edge = max(abs(far_uv.x - 0.5), abs(far_uv.y - 0.5));
+    return edge < 0.5 ? saturate(v) * (1.0 - smoothstep(0.4, 0.5, edge)) : 0.0;
+}
+
+/// The extinction of falling rain (1/km) under clouds as rain-bearing as `rain` (0 to 1, 1 - e^(-mm/h / 3)): 0.4 x
+/// (mm/h)^0.6, a visibility of about 2.5 km in 10 mm/h, 5 km in 3 mm/h (Koschmieder's 3.9 / visibility).
+float rain_extinction(float rain) {
+    const float rate = -3.0 * log(max(1.0 - min(rain, 0.995), 1e-3));
+    return rate > 0.05 ? 0.4 * pow(rate, 0.6) : 0.0;
 }
 
 // ---- the aerial-perspective volume (ADR 0076 decision 3, ADR 0091) ----------------------------------------------

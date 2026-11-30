@@ -22,6 +22,7 @@
 #include <veach/core/ids.hpp>
 #include <veach/ecs/flecs.hpp>
 #include <veach/parts/parts.hpp>
+#include <veach/physics/physics.hpp>
 
 #include <cstdint>
 #include <map>
@@ -45,7 +46,7 @@ struct Assembly {
     std::string parts;      ///< JSON array: [{"slot", "generator", "seed", "params"} or {"slot", "mirror"}]; "" none
     std::string paint;      ///< JSON paint ({"base": [r, g, b], "accent": ..., "wear": 0.3}); "" the default
     std::uint32_t lod = 0;  ///< which level of detail the parts draw (0 finest .. 3)
-    bool colliders = true;  ///< keep the parts' convex hulls (physics shapes come with VCH-207)
+    bool colliders = true;  ///< keep the parts' convex hulls (assembly_collider makes the physics shape)
 };
 
 /// What AssemblyModule made of an entity's Assembly. Scriptable.
@@ -79,10 +80,36 @@ struct AssemblyPart {
     bool mirrored = false;
 };
 
+/// A part that turns at its socket's joint (parts::Joint), on its part entity. Scriptable: whatever drives the
+/// articulation (a ship's flight state, a script) writes the angles; AssemblyModule turns the part about the joint's
+/// axes through the socket each step, clamped to the limits. Visual only.
+struct AssemblyJoint {
+    std::string role;         ///< the socket's: "flap", "gear", "canopy"...
+    float angle_deg = 0.0f;   ///< about the first axis
+    float angle2_deg = 0.0f;  ///< about the second (if any)
+    float min_deg = 0.0f, max_deg = 0.0f, min2_deg = 0.0f, max2_deg = 0.0f;
+    math::vec3 axis{1.0f, 0.0f, 0.0f};  ///< in the part's drawn frame (mirrored for a twin)
+    math::vec3 axis2{0.0f};
+    math::quat rest{1.0f, 0.0f, 0.0f, 0.0f};  ///< the part's rotation at zero angles
+};
+
 /// Reads an Assembly's JSON. Errors: data.parse_failed, parts.invalid_params (a seed that is not decimal).
 [[nodiscard]] Result<parts::AssemblySpec> parse_assembly(const Assembly& assembly);
 /// A part entry ({"generator", "seed", "params"}) as a spec.
 [[nodiscard]] Result<parts::PartSpec> parse_part(const nlohmann::json& j, std::string_view where);
+
+/// An assembly's collider: a compound of its parts' convex hulls (ADR 0135), in a space centered on the hulls' box.
+struct AssemblyCollider {
+    physics::Shape shape;
+    math::dvec3 center{0.0};  ///< the hulls' box center in the root's space: the collider's origin
+    math::dvec3 half{0.0};    ///< the hulls' box half extents
+    /// Per compound child (Contact::sub_shape through Shape::compound_child): the index of its part in
+    /// Assembled::parts, so a contact names a part (a ship's gear).
+    std::vector<std::uint32_t> part_of_child;
+};
+/// The collider of an assembled tree. Hulls too flat for a convex hull are left out (their neighbours cover them).
+/// Errors: physics.shape_invalid when no hull is left.
+[[nodiscard]] Result<AssemblyCollider> assembly_collider(const parts::Assembled& assembly);
 
 /// The part generators, the part cache and the drawn meshes of a world (a service of AssemblyModule).
 class Assemblies {

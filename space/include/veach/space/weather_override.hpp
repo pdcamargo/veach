@@ -42,7 +42,10 @@ struct WeatherOverride {
     double radius = 0.0;          ///< m along the ground; 0: the whole body
     double edge = 0.0;            ///< m inside the rim where it blends into the natural weather; 0: a quarter of radius
     float fade = 8.0f;            ///< s of simulation (fixed steps, whatever the time warp) to turn the weather
-    float weight = 0.0f;          ///< written each step: how much is blended in now, 0 to 1
+    /// How many times faster the ground answers the forced weather (wets, fills its puddles, gathers snow, dries;
+    /// veach::SurfaceWeather): a creator's demo shows in seconds what takes minutes to hours. 1: as the weather would.
+    float ground_speed = 120.0f;
+    float weight = 0.0f;  ///< written each step: how much is blended in now, 0 to 1
 };
 
 /// What a WeatherOverride forces once its fade has run: the condition's profile with its own fields. Heights are at
@@ -83,6 +86,7 @@ struct ActiveWeatherOverride {
     math::dvec3 center{0.0, 1.0, 0.0};  ///< body-fixed unit direction
     double radius = 0.0;                ///< m; 0: everywhere
     double edge = 0.0;                  ///< m
+    double ground_speed = 1.0;          ///< WeatherOverride::ground_speed
 };
 
 /// The overrides in effect on `body` now (weight above 0), in entity order.

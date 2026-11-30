@@ -297,6 +297,44 @@ void particles_begin(uint3 id: SV_DispatchThreadID) {
     params.args[args_update + 2] = 1;
 }
 
+/// The opaque surface the camera sees through render-space point `p` (in front of it or behind it): its position and
+/// normal (facing the camera). False off screen, in the sky or behind the camera.
+bool depth_surface(ParticleConstants c, float3 p, out float3 surface, out float3 normal) {
+    surface = p;
+    normal = float3(0.0, 1.0, 0.0);
+    const float4 clip = mul(c.view_projection, float4(p, 1.0));
+    if (clip.w <= c.life.w) {
+        return false;
+    }
+    const float2 ndc = clip.xy / clip.w;
+    if (any(abs(ndc) >= float2(0.99, 0.99))) {
+        return false;
+    }
+    const float2 size = 1.0 / c.viewport.zw;
+    const int2 pixel = int2(float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5) * size);
+    const int2 last = int2(size) - 1;
+    const int2 pixels[3] = { pixel, int2(min(pixel.x + 1, last.x), pixel.y), int2(pixel.x, min(pixel.y + 1, last.y)) };
+    float3 at[3];
+    [unroll]
+    for (uint i = 0; i < 3; ++i) {
+        const float d = params.depth.Load(int3(pixels[i], 0));
+        if (d <= 0.0) {
+            return false;  // the sky
+        }
+        const float2 uv = (float2(pixels[i]) + 0.5) * c.viewport.zw;
+        const float4 h = mul(c.inverse_view_projection, float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, d, 1.0));
+        at[i] = h.xyz / h.w;
+    }
+    surface = at[0];
+    float3 n = cross(at[1] - at[0], at[2] - at[0]);
+    if (dot(n, n) < 1e-12) {
+        return false;
+    }
+    n = normalize(n);
+    normal = dot(n, c.camera.xyz - at[0]) < 0.0 ? -n : n;
+    return true;
+}
+
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void particles_emit(uint3 id: SV_DispatchThreadID) {
@@ -322,6 +360,26 @@ void particles_emit(uint3 id: SV_DispatchThreadID) {
     } else if (shape == 3) {  // disc
         const float r = c.extent.x * sqrt(u.x);
         local = float3(r * cos(two_pi * u.y), 0.0, r * sin(two_pi * u.y));
+    } else if (shape == 4) {  // surface: a point of the box carried along the camera's ray onto the depth buffer
+        local = (u * 2.0 - 1.0) * c.extent.xyz;
+    }
+    bool stillborn = false;
+    if (shape == 4) {
+        stillborn = true;
+        if ((params.flags & flag_depth) != 0) {
+            const float3 at = mul(c.render_from_sim, float4(mul(m, float4(local, 1.0)).xyz, 1.0)).xyz;
+            float3 surface;
+            float3 normal;
+            if (depth_surface(c, at, surface, normal)) {
+                const float3 up = normalize(mul(c.render_from_sim, float4(mul(m, float4(0.0, 1.0, 0.0, 0.0)).xyz, 0.0)).xyz);
+                const float3 landed = mul(c.local_from_sim, float4(mul(c.sim_from_render, float4(surface, 1.0)).xyz, 1.0)).xyz;
+                if (dot(normal, up) > 0.5 && all(abs(landed) <= c.extent.xyz)) {
+                    // Just off the surface, so its own depth does not collide it at once.
+                    local = landed + float3(0.0, 0.01, 0.0);
+                    stillborn = false;
+                }
+            }
+        }
     }
     const float speed = length(c.velocity.xyz) * (1.0 + c.emitter_velocity.w * (random(seed, 4) * 2.0 - 1.0));
     const float3 axis = length(c.velocity.xyz) > 0.0 ? normalize(c.velocity.xyz) : float3(0.0, 1.0, 0.0);
@@ -330,10 +388,10 @@ void particles_emit(uint3 id: SV_DispatchThreadID) {
     p.position = mul(m, float4(local, 1.0)).xyz;
     p.velocity = mul(m, float4(v, 0.0)).xyz + c.emitter_velocity.xyz;
     p.age = 0.0;
-    p.lifetime = max(c.life.x * (1.0 + c.life.y * (random(seed, 7) * 2.0 - 1.0)), 1e-3);
+    p.lifetime = stillborn ? 1e-6 : max(c.life.x * (1.0 + c.life.y * (random(seed, 7) * 2.0 - 1.0)), 1e-3);
     p.seed = seed;
     p.flags = particle_newborn;
-    p.size = max(1.0 + c.sizes.w * (random(seed, 8) * 2.0 - 1.0), 0.0);
+    p.size = stillborn ? 0.0 : max(1.0 + c.sizes.w * (random(seed, 8) * 2.0 - 1.0), 0.0);
     p.step = (1.0 - t) * c.camera_velocity.w;
     params.particles[index] = p;
     params.lists[n * (1 + params.list) + params.counters[counter_emit_base] + id.x] = index;
@@ -477,7 +535,10 @@ void particles_update(uint3 id: SV_DispatchThreadID) {
     const float2 uv = clip.w > 0.0 ? float2(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5) : float2(0.5, 0.5);
     const float4 air = aerial_perspective(params.sky[0], -view, saturate(uv), distance);
     const bool additive = c.look2.w > 0.5;
-    radiance = (radiance * air.a + (additive ? float3(0.0, 0.0, 0.0) : air.rgb)) * exposure;
+    // Something as bright as lightning's channel (1e5 nits and more) is seen through rain and haze farther than their
+    // transmittance says: the light its glow scatters forward keeps it a blurred line kilometers deep into rain.
+    const float through = c.look.y >= 1e5 ? pow(max(air.a, 0.0), 0.3) : air.a;
+    radiance = (radiance * through + (additive ? float3(0.0, 0.0, 0.0) : air.rgb)) * exposure;
     ParticleDraw d;
     d.position = float4(position, size);
     d.velocity = float4(velocity, saturate(color.a));
@@ -644,7 +705,10 @@ ParticleOut particles_fs(ParticleVertex in) {
         const int2 texel = clamp(int2(uv * float2(float(w), float(h))), int2(0, 0), int2(int(w), int(h)) - 1);
         const float cover = saturate(params.clouds.Load(int3(texel, 0)).a);
         const float at = params.cloud_distance.Load(int3(texel, 0)).x;
-        alpha *= 1.0 - cover * smoothstep(0.8 * at, at, in.distance);
+        // Something as bright as lightning's channel (1e5 nits and more) still shows through a third of the cloud and
+        // rain in front of it: its own glow.
+        const float hides = c.look.y >= 1e5 ? 0.7 : 1.0;
+        alpha *= 1.0 - hides * cover * smoothstep(0.8 * at, at, in.distance);
     }
     if (alpha <= 1e-4) {
         discard;

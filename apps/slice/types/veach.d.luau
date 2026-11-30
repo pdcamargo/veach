@@ -128,6 +128,24 @@ export type AssemblyInfo = {
 	errors: string,
 	warnings: string,
 }
+export type quat = {
+	x: number,
+	y: number,
+	z: number,
+	w: number,
+}
+export type AssemblyJoint = {
+	role: string,
+	angle_deg: number,
+	angle2_deg: number,
+	min_deg: number,
+	max_deg: number,
+	min2_deg: number,
+	max2_deg: number,
+	axis: vector,
+	axis2: vector,
+	rest: quat,
+}
 export type AssemblyPart = {
 	slot: string,
 	generator: string,
@@ -213,6 +231,7 @@ export type Clouds = {
 	shadow_strength: number,
 	evolution: number,
 	quality: number,
+	rain_haze: number,
 }
 export type ContactShadows = {
 	enabled: boolean,
@@ -250,6 +269,13 @@ export type FlightAssist = {
 	v_floor: number,
 	orbit_thrust: number,
 	tau_travel: number,
+	accel_right: number,
+	accel_left: number,
+	accel_up: number,
+	accel_down: number,
+	accel_forward: number,
+	accel_back: number,
+	pitch_rate: number,
 }
 export type dquat = {
 	x: number,
@@ -274,6 +300,15 @@ export type GrassInteractor = {
 	strength: number,
 	reach_m: number,
 	downwash: boolean,
+}
+export type Lightning = {
+	cloud_to_ground: boolean,
+	height_m: number,
+	intensity: number,
+	duration: number,
+	age: number,
+	remove: boolean,
+	seed: number,
 }
 export type LoadingScreen = {
 	title: string,
@@ -315,7 +350,7 @@ export type ParticleCollision = {
 	thickness: number,
 }
 export type ParticleSimulation = "gpu" | "cpu"
-export type ParticleShape = "point" | "sphere" | "box" | "disc"
+export type ParticleShape = "point" | "sphere" | "box" | "disc" | "surface"
 export type ParticleAxes = "entity" | "frame" | "up"
 export type ParticleEmitter = {
 	enabled: boolean,
@@ -528,6 +563,12 @@ export type Ship = {
 	slots: string,
 	derive_flight: boolean,
 }
+export type ShipArticulation = {
+	mode: string,
+	beat_hz: number,
+	beat_deg: number,
+	fold_rate: number,
+}
 export type ShipGenerate = {
 	type: string,
 	style: string,
@@ -548,6 +589,18 @@ export type ShipStats = {
 	mass_kg: number,
 	thrust_n: number,
 	acceleration: number,
+	accel_right: number,
+	accel_left: number,
+	accel_up: number,
+	accel_down: number,
+	accel_forward: number,
+	accel_back: number,
+	com_x: number,
+	com_y: number,
+	com_z: number,
+	inertia_xx: number,
+	inertia_yy: number,
+	inertia_zz: number,
 	lift_area_m2: number,
 	hover_margin: number,
 	length_m: number,
@@ -555,6 +608,7 @@ export type ShipStats = {
 	boost_acceleration: number,
 	orbit_thrust: number,
 	yaw_rate: number,
+	pitch_rate: number,
 	drag_area: number,
 	effects: string,
 }
@@ -630,6 +684,12 @@ export type SliceReadout = {
 	warp_requested: number,
 	warp_limited_by: string,
 	boost: boolean,
+	limited_by: string,
+	braking: number,
+	craft_length: number,
+	craft_width: number,
+	craft_height: number,
+	engine_swaps: number,
 	weather: string,
 	weather_forced: string,
 	forecast: string,
@@ -674,6 +734,12 @@ export type SpotLight = {
 	outer_angle: number,
 	radius: number,
 }
+export type StormLightning = {
+	enabled: boolean,
+	rate: number,
+	radius: number,
+	ground_share: number,
+}
 export type SunObserver = {
 	body: string,
 	latitude: number,
@@ -692,20 +758,44 @@ export type SunShadows = {
 	cascades: number,
 	resolution: number,
 }
+export type SurfaceWeather = {
+	enabled: boolean,
+	wetness: number,
+	puddles: number,
+	snow: number,
+	rain: number,
+	snowfall: number,
+	temperature: number,
+	speed: number,
+	darkening: number,
+	ripples: number,
+	streaks: number,
+}
+export type SurfaceWeatherState = {
+	wetness: number,
+	water_mm: number,
+	snow_mm: number,
+	rain: number,
+	snowfall: number,
+	temperature: number,
+	started: boolean,
+}
 export type Sway = {
 	response: number,
+}
+export type Thunder = {
+	tick: number,
+	distance_m: number,
+	delay_s: number,
+	loudness: number,
+	cloud_to_ground: boolean,
+	heard: boolean,
 }
 export type TimeWarp = {
 	requested: number,
 	limit: number,
 	limited_by: string,
 	rate: number,
-}
-export type quat = {
-	x: number,
-	y: number,
-	z: number,
-	w: number,
 }
 export type Transform = {
 	translation: Position,
@@ -755,6 +845,7 @@ export type WeatherOverride = {
 	radius: number,
 	edge: number,
 	fade: number,
+	ground_speed: number,
 	weight: number,
 }
 export type WeatherOverrideState = {
@@ -776,6 +867,13 @@ export type WeatherParticles = {
 	override_mm_h: number,
 	override_kind: string,
 	kind: string,
+}
+export type WeatherSplashes = {
+	rate: number,
+	max_rate: number,
+	radius: number,
+	override_mm_h: number,
+	rain: number,
 }
 export type WindStub = {
 	speed: number,
@@ -828,6 +926,7 @@ export type Veach = {
 		read AntiAliasing: Component<AntiAliasing>,
 		read Assembly: Component<Assembly>,
 		read AssemblyInfo: Component<AssemblyInfo>,
+		read AssemblyJoint: Component<AssemblyJoint>,
 		read AssemblyPart: Component<AssemblyPart>,
 		read AssemblySocket: Component<AssemblySocket>,
 		read Aurora: Component<Aurora>,
@@ -845,6 +944,7 @@ export type Veach = {
 		read FrameSpin: Component<FrameSpin>,
 		read Grass: Component<Grass>,
 		read GrassInteractor: Component<GrassInteractor>,
+		read Lightning: Component<Lightning>,
 		read LoadingScreen: Component<LoadingScreen>,
 		read MeshBlend: Component<MeshBlend>,
 		read OceanLook: Component<OceanLook>,
@@ -876,6 +976,7 @@ export type Veach = {
 		read ScreenText: Component<ScreenText>,
 		read SealedInterior: Component<SealedInterior>,
 		read Ship: Component<Ship>,
+		read ShipArticulation: Component<ShipArticulation>,
 		read ShipGenerate: Component<ShipGenerate>,
 		read ShipInfo: Component<ShipInfo>,
 		read ShipStats: Component<ShipStats>,
@@ -885,9 +986,13 @@ export type Veach = {
 		read SliceReadout: Component<SliceReadout>,
 		read SpaceBackdrop: Component<SpaceBackdrop>,
 		read SpotLight: Component<SpotLight>,
+		read StormLightning: Component<StormLightning>,
 		read SunObserver: Component<SunObserver>,
 		read SunShadows: Component<SunShadows>,
+		read SurfaceWeather: Component<SurfaceWeather>,
+		read SurfaceWeatherState: Component<SurfaceWeatherState>,
 		read Sway: Component<Sway>,
+		read Thunder: Component<Thunder>,
 		read TimeWarp: Component<TimeWarp>,
 		read Transform: Component<Transform>,
 		read TravelTarget: Component<TravelTarget>,
@@ -896,6 +1001,7 @@ export type Veach = {
 		read WeatherOverride: Component<WeatherOverride>,
 		read WeatherOverrideState: Component<WeatherOverrideState>,
 		read WeatherParticles: Component<WeatherParticles>,
+		read WeatherSplashes: Component<WeatherSplashes>,
 		read WindStub: Component<WindStub>,
 		read Window: Component<Window>,
 	},

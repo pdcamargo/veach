@@ -27,16 +27,18 @@ namespace veach::render {
 
 /// Mirrors SkyOcclusionFrame in shaders/veach/sky_occlusion.slang.
 struct SkyOcclusionFrame {
-    math::vec4 center{0.0f};             ///< xyz: the map's center (render space, snapped); w: its half-width (m)
-    math::vec4 up{0.0f};                 ///< xyz; w: meters per texel
-    math::vec4 axis_x{0.0f};             ///< xyz: azimuth 0; w: the map's depth range (m)
-    math::vec4 axis_y{0.0f};             ///< xyz: azimuth 90 degrees; w: how far its bottom lies below its center (m)
-    math::vec4 reach{0.0f};              ///< x, y: the fade's start and end (m from the camera); z: the map's mips
+    math::vec4 center{0.0f};  ///< xyz: the map's center (render space, snapped); w: its half-width (m)
+    math::vec4 up{0.0f};      ///< xyz; w: meters per texel
+    math::vec4 axis_x{0.0f};  ///< xyz: azimuth 0; w: the map's depth range (m)
+    math::vec4 axis_y{0.0f};  ///< xyz: azimuth 90 degrees; w: how far its bottom lies below its center (m)
+    math::vec4 reach{
+        0.0f};  ///< x, y: the fade's start and end (m from the camera); z: the map's mips; w: 1 heights valid
     std::array<math::vec4, 2> lights{};  ///< toward each shadowed light, by ShadowFrame slot; w: 1 if used
     rhi::DescriptorHandle ratios;        ///< rgba16_float, a texel per cell of 8 x 8 pixels
     rhi::DescriptorHandle distances;     ///< r16_float, a texel per cell
     std::array<std::uint32_t, 2> extent{};
-    std::array<std::uint32_t, 6> pad{};
+    rhi::DescriptorHandle heights;  ///< rgba16_float: the height map (x: the highest surface), with reach.w = 1
+    std::array<std::uint32_t, 4> pad{};
 };
 static_assert(sizeof(SkyOcclusionFrame) == 160);
 static_assert(offsetof(SkyOcclusionFrame, ratios) == 112 && offsetof(SkyOcclusionFrame, extent) == 128);
@@ -73,9 +75,10 @@ public:
     [[nodiscard]] Result<> prepare(rhi::Device& device, const SceneShaders& shaders);
 
     struct Output {
-        rhi::BufferHandle frame;                  ///< SkyOcclusionFrame, in upload memory: always valid after prepare
-        bool active = false;                      ///< the shade pass applies it (shade_sky_occlusion)
-        std::array<GraphResource, 2> textures{};  ///< with active: what the shade pass reads
+        rhi::BufferHandle frame;  ///< SkyOcclusionFrame, in upload memory: always valid after prepare
+        bool active = false;      ///< the shade pass applies it (shade_sky_occlusion)
+        std::array<GraphResource, 3>
+            textures{};  ///< with active: what the shade pass reads (ratios, distances, heights)
     };
     /// Draws the height map around `view` when it is stale, and traces it from the visibility pass's `depth` and
     /// `visibility` (rasterized with `inverse_view_projection`'s inverse), with the sun shadow maps `shadows` and the

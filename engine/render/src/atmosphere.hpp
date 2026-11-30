@@ -35,10 +35,12 @@ public:
     [[nodiscard]] Result<> prepare(rhi::Device& device);
     /// Builds this frame's tables for `view` (the physical sky only) and uploads its SkyFrame.
     /// `clouds`: the clouds' shadow map for the SkyFrame's cloud block (none: no clouds); `cloud_shadow` its read,
-    /// for the aerial-perspective volume (the air under the clouds is in their shade).
+    /// for the aerial-perspective volume (the air under the clouds is in their shade). `world`: the frame's weather on
+    /// the ground and lightning (SurfaceWeatherFrame, LightningFrame) for the SkyFrame's weather block.
     [[nodiscard]] SkyResources record(RenderGraph& graph, const ResolvedSky& sky, const RenderView& view,
                                       const CloudShadowInfo* clouds = nullptr,
-                                      std::optional<GraphResource> cloud_shadow = std::nullopt);
+                                      std::optional<GraphResource> cloud_shadow = std::nullopt,
+                                      const RenderWorld* world = nullptr);
     /// Media whose transmittance and multiple-scattering tables were built so far (AtmosphereLutCache::builds).
     [[nodiscard]] std::uint64_t medium_builds() const;
 

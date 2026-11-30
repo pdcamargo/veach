@@ -4,6 +4,9 @@
 
 #include <veach/core/log.hpp>
 #include <veach/core/profile.hpp>
+#include <veach/render/clouds.hpp>
+#include <veach/render/lightning.hpp>
+#include <veach/render/surface_weather.hpp>
 
 #include "veach_render_shaders.hpp"
 
@@ -99,6 +102,13 @@ struct alignas(16) SkyFrame {
     math::vec4 cloud_up{0.0f};
     rhi::DescriptorHandle cloud_shadow;
     std::array<std::uint32_t, 2> cloud_pad{};
+    // The weather on the ground and in the air (SurfaceWeatherFrame, LightningFrame; veach/surface_weather.slang).
+    math::vec4 weather_state{0.0f};   ///< wetness, puddles, snow, rain (0 to 1 each)
+    math::vec4 weather_look{0.0f};    ///< darkening, ripples, streaks, time (s, wrapped every weather_time_period_s)
+    math::vec4 weather_up{0.0f};      ///< xyz = up at the camera (render space), w = snow depth (m)
+    math::vec4 weather_origin{0.0f};  ///< xyz = render space's origin, wrapped (weather_world_period_m); w = 1: on
+    math::vec4 flash{0.0f};           ///< xyz = a lightning flash's illuminance at the camera (lux, rgb); w = haze
+    math::vec4 flash_position{0.0f};  ///< xyz = the flash's light (from the camera, render axes, m), w = its spread
 };
 static_assert(offsetof(SkyFrame, inverse_view_projection) == 128);
 static_assert(offsetof(SkyFrame, transmittance) == 192);
@@ -120,7 +130,9 @@ static_assert(offsetof(SkyFrame, reflector_center) == 752);
 static_assert(offsetof(SkyFrame, reflector_sun) == 816);
 static_assert(offsetof(SkyFrame, cloud_center) == 848);
 static_assert(offsetof(SkyFrame, cloud_shadow) == 912);
-static_assert(sizeof(SkyFrame) == 928);
+static_assert(offsetof(SkyFrame, weather_state) == 928);
+static_assert(offsetof(SkyFrame, flash_position) == 1008);
+static_assert(sizeof(SkyFrame) == 1024);
 
 /// The faintest luminance the backdrop's boost is measured against (nits): a quarter of the Milky Way's band. A lit
 /// sky hides the boost by how much brighter it is than the backdrop's band (veach/backdrop.slang's backdrop_gain);
@@ -539,10 +551,37 @@ void fill_planet(SkyFrame& f, const PlanetSky& p) {
     f.march_steps = std::max<std::uint32_t>(p.march_steps, 1);
 }
 
+/// The SkyFrame's weather block (veach/surface_weather.slang): the ground's weather and the lightning.
+void fill_weather(SkyFrame& f, const RenderWorld& world, const RenderView& view) {
+    const auto wrap = [](double x) {
+        return x - weather_world_period_m * std::floor(x / weather_world_period_m);
+    };
+    const math::dvec3& origin = world.space.origin;
+    f.weather_up = math::vec4(math::normalize(view.up), 0.0f);
+    f.weather_origin = math::vec4(static_cast<float>(wrap(origin.x)), static_cast<float>(wrap(origin.y)),
+                                  static_cast<float>(wrap(origin.z)), 0.0f);
+    if (const LightningFrame* l = world.get<LightningFrame>(); l != nullptr && l->flash_illuminance > 0.0f) {
+        // Lightning's light: a little blue (a hot channel), from where the flash is, camera-relative.
+        f.flash = math::vec4(math::vec3(0.85f, 0.9f, 1.0f) * l->flash_illuminance, 0.0f);
+        f.flash_position = math::vec4(l->flash_position - view.position, l->flash_spread_m);
+    }
+    if (const CloudFrame* clouds = world.get<CloudFrame>()) {
+        f.flash.w = std::max(clouds->look.rain_haze, 0.0f);  // the rain's haze (aerial_volume.slang)
+    }
+    if (const SurfaceWeatherFrame* w = world.get<SurfaceWeatherFrame>()) {
+        f.weather_state = math::vec4(w->look.wetness, w->look.puddles, w->look.snow, w->look.rain);
+        const double t = w->time_s - weather_time_period_s * std::floor(w->time_s / weather_time_period_s);
+        f.weather_look = math::vec4(w->darkening, w->ripples, w->streaks, static_cast<float>(t));
+        f.weather_up.w = w->look.snow_depth_m;
+        f.weather_origin.w = 1.0f;
+    }
+}
+
 }  // namespace
 
 SkyResources AtmosphereRenderer::record(RenderGraph& graph, const ResolvedSky& sky, const RenderView& view,
-                                        const CloudShadowInfo* clouds, std::optional<GraphResource> cloud_shadow) {
+                                        const CloudShadowInfo* clouds, std::optional<GraphResource> cloud_shadow,
+                                        const RenderWorld* world) {
     VEACH_ZONE("AtmosphereRenderer::record");
     Impl& s = *impl_;
     s.release_frame_buffers();  // last frame's: their submission is made, so destroy() waits for the GPU
@@ -590,6 +629,9 @@ SkyResources AtmosphereRenderer::record(RenderGraph& graph, const ResolvedSky& s
         f.cloud_v = math::vec4(clouds->v, clouds->far_extent_m);
         f.cloud_up = math::vec4(clouds->up, clouds->top_m);
         f.cloud_shadow = clouds->map;
+    }
+    if (world != nullptr) {
+        fill_weather(f, *world, view);
     }
 
     // Only a physical sky reads (and builds) the medium's tables.

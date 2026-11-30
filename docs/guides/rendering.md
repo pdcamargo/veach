@@ -418,7 +418,7 @@ renders the goldens with it on WARP, so non-portable Slang fails CI either way.
   pixels (receiver pyramids marked from the camera's depth) and casters hidden from the light behind others (two
   phases, as the camera's HiZ), both in `shadow_pyramids.slang`; the last two of three or four cascades are kept from
   frame to frame while nothing over them changes, and when something does, their next map is drawn a strip a frame
-  into a second layer of the array and swapped in when whole ([ADR 0144](../adr/0144-far-shadow-cascades-drawn-a-strip-a-frame.md));
+  into a second layer of the array and swapped in when whole ([ADR 0147](../adr/0147-far-shadow-cascades-drawn-a-strip-a-frame.md));
   a lookup reads the layer its cascade names (`shadow_map_layer`). `VEACH_SHADOW_NO_RECEIVERS=1`,
   `VEACH_SHADOW_NO_OCCLUSION=1` and `VEACH_SHADOW_NO_CACHE=1` turn each off, to compare; `VEACH_SHADOW_LOG=1` logs
   what stales a kept cascade and each whole redraw. Shading calls `light_shadow` (`veach/shadows.slang`) once per light: the cascade by

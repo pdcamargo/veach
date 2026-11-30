@@ -32,6 +32,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -96,6 +97,19 @@ struct Envelope {
     dvec3 max{1.0};
 };
 
+/// A joint at a socket: the fitted part turns through the socket's origin about up to two axes of the socket's frame
+/// (the second applied first), within limits. Visual only: angles live on the drawn entity (AssemblyJoint), never in
+/// a record, so a part's shape, key and the assembly's checks ignore them.
+struct Joint {
+    std::string role;  ///< what drives it: "flap" (wing blades), "gear", "canopy"...
+    dvec3 axis{1.0, 0.0, 0.0};
+    double min_deg = 0.0;
+    double max_deg = 0.0;
+    dvec3 axis2{0.0};  ///< zero: one axis
+    double min2_deg = 0.0;
+    double max2_deg = 0.0;
+};
+
 /// Where a child part attaches. Its frame is the child's part space: +Z out of the socket, +Y `up`, +X their cross
 /// (Y x Z). A collar (a flange the parent draws around the opening) hides the seam: the child's root overlaps it.
 struct Socket {
@@ -110,6 +124,7 @@ struct Socket {
     bool asymmetric_allowed = false;  ///< the twin may hold a different part
     Envelope envelope;
     double collar_radius = 0.0;  ///< m; 0: no collar
+    std::optional<Joint> joint;  ///< the fitted part may turn here (articulated parts, VCH-211)
 };
 
 /// A socket kind and size range a generator's parts fit.
@@ -117,6 +132,16 @@ struct Fit {
     std::string kind;
     std::uint32_t min_size = 1;
     std::uint32_t max_size = 8;
+};
+
+/// A nozzle a part fires through (part space): where it is, which way it pushes the part, and its exit area. The rules
+/// turn the area into a force (thrust per m² by tier); `main` marks a main engine's (the nose's thrust), the rest are
+/// maneuvering thrusters (every axis and the turn rates).
+struct Nozzle {
+    dvec3 origin{0.0};
+    dvec3 push{0.0, 0.0, -1.0};  ///< unit: the force's direction on the part (opposite the exhaust)
+    double area_m2 = 0.0;
+    bool main = false;
 };
 
 /// Physical quantities of a part, from its parameters (never from triangles), in its part space. What gameplay reads
@@ -137,6 +162,7 @@ struct Physical {
     std::optional<dvec3> seat;      ///< cockpits
     std::optional<dvec3> boarding;  ///< cockpits: where a pilot gets in
     std::vector<dvec3> contacts;    ///< landing gear feet
+    std::vector<Nozzle> nozzles;    ///< engines: their main nozzle; thrusters: one per direction they fire
 };
 
 /// What a generator returns.
@@ -296,8 +322,9 @@ struct PlacedPart {
     std::string parent;  ///< the parent's slot ("" for children of the root); empty for the root too
     std::shared_ptr<const GeneratedPart> part;
     bool mirrored = false;
-    dvec3 origin{0.0};  ///< root space
-    dmat3 basis{1.0};   ///< columns: the part's axes in root space (a rotation)
+    dvec3 origin{0.0};           ///< root space
+    dmat3 basis{1.0};            ///< columns: the part's axes in root space (a rotation)
+    std::optional<Joint> joint;  ///< its socket's joint, in its own frame (a mirrored part turns the mirrored way)
     [[nodiscard]] dvec3 to_root(const dvec3& p) const;
 };
 
@@ -343,7 +370,8 @@ private:
 [[nodiscard]] Result<Assembled> assemble(const PartGenerators& generators, PartCache& cache, const AssemblySpec& spec);
 
 /// The assembly's mass, center of mass and inertia (root space, about the center), by the parallel-axis rule.
-[[nodiscard]] Physical aggregate(const Assembled& assembly);
+/// `mass_scale`, when given, holds a factor per placed part (its tier's) applied to its mass and inertia.
+[[nodiscard]] Physical aggregate(const Assembled& assembly, std::span<const double> mass_scale = {});
 
 /// The penetration of two point sets' 26-DOPs along their least-overlapping axis (m); <= 0 when apart.
 [[nodiscard]] double overlap_depth(const std::vector<dvec3>& a, const std::vector<dvec3>& b);

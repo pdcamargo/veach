@@ -1,4 +1,4 @@
-# 0144: Far shadow cascades are redrawn a strip a frame into a second layer and swapped in when whole
+# 0147: Far shadow cascades are redrawn a strip a frame into a second layer and swapped in when whole
 
 Date: 2026-11-30
 

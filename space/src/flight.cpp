@@ -93,7 +93,12 @@ CraftParams FlightAssist::params() const {
             .landing_braking = landing_braking,
             .touchdown_speed = touchdown_speed,
             .landing_tau = landing_tau,
-            .orbit_thrust = orbit_thrust};
+            .orbit_thrust = orbit_thrust,
+            .axis_acceleration = {accel_right, accel_left, accel_up, accel_down, accel_forward, accel_back}};
+}
+
+bool CraftParams::per_axis() const {
+    return std::ranges::any_of(axis_acceleration, [](double a) { return a > 0.0; });
 }
 
 Governor FlightAssist::governor() const {
@@ -114,8 +119,18 @@ math::dvec3 circular_orbit_velocity(const math::dvec3& position, const math::dve
     return unit(along) * speed - math::cross(spin, position);
 }
 
-FlightCommand fly(const Governor& g, const CraftParams& p, const FlightControls& c, const FlightState& s, double top) {
+FlightCommand fly(const Governor& g, const CraftParams& craft, const FlightControls& c, const FlightState& s,
+                  double top) {
     FlightCommand out;
+    CraftParams p = craft;
+    const bool axes = p.per_axis();
+    if (axes) {
+        // A ship brakes a descent with what its upward thrust leaves over gravity, at most the authored braking.
+        const double spare = p.axis_acceleration[2] - length(s.gravity);
+        out.underpowered = spare <= 0.0;
+        p.landing_braking = std::min(p.landing_braking, 0.8 * std::max(spare, 0.0));
+        p.entry_braking = std::min(p.entry_braking, std::max(0.8 * spare, 0.5));
+    }
     out.engine = c.engine > 0.5;
     out.cruise = s.altitude > top;
     out.cap = out.cruise ? cruise_limit(g, p, s.altitude, s.height, top) : g.cap(s.height);
@@ -153,7 +168,7 @@ FlightCommand fly(const Governor& g, const CraftParams& p, const FlightControls&
         out.velocity = target;
         return out;
     }
-    if (p.landing_braking > 0.0) {
+    if (p.landing_braking > 0.0 || (axes && craft.landing_braking > 0.0)) {
         // Near the ground, no faster down than the braking curve allows, less the assist's lag behind a target that
         // slows at a (a τ), so the craft itself follows the curve: a keyboard's full stick down lands.
         const double down = -math::dot(target, h.up);
@@ -166,8 +181,19 @@ FlightCommand fly(const Governor& g, const CraftParams& p, const FlightControls&
         }
     }
     out.boost = c.boost > 0.5 && p.boost_acceleration > p.max_acceleration;
-    const double authority = out.boost ? p.boost_acceleration : p.max_acceleration;
     math::dvec3 a = (target - s.velocity) / p.assist_tau - s.gravity;
+    if (axes) {
+        // Each axis of the heading within what the thrusters push that way; the boost scales them all.
+        const double k = out.boost ? p.boost_acceleration / p.max_acceleration : 1.0;
+        const math::dvec3 right = h.right();
+        const auto& m = p.axis_acceleration;
+        const double x = std::clamp(math::dot(a, right), -m[1] * k, m[0] * k);
+        const double y = std::clamp(math::dot(a, h.up), -m[3] * k, m[2] * k);
+        const double z = std::clamp(math::dot(a, h.forward), -m[5] * k, m[4] * k);
+        out.acceleration = right * x + h.up * y + h.forward * z;
+        return out;
+    }
+    const double authority = out.boost ? p.boost_acceleration : p.max_acceleration;
     const double magnitude = length(a);
     if (magnitude > authority) {
         a *= authority / magnitude;

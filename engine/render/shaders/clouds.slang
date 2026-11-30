@@ -508,14 +508,28 @@ float rain_deck(CloudGpu c, Point pt, Column col, float footprint) {
     const float depth = max(col.top - col.base, 1.0);
     const float above_base = pt.alt - col.base + 250.0 * hs * col.rain;
     const float roof = lerp(0.18, 0.33, col.kind) * depth;
-    if (above_base < 0.0 || above_base > roof) {
+    // The underside (VCH-202): under a storm, pouches hanging from the base (mammatus) and thick and thin patches, so a
+    // storm's base is structured, not an even grey. Faded with the pixel's footprint against their size.
+    const float storm = wet * smoothstep(0.55, 0.85, col.kind);
+    const float under_detail = 1.0 - smoothstep(0.15, 0.6, footprint * 16.0 / c.wrapped.w);
+    float hang = 0.0;
+    const float3 q_col = pt.q - pt.up * pt.alt;
+    if (storm > 0.0 && under_detail > 0.0 && above_base < 0.0 && above_base > -500.0 * hs) {
+        // Round lobes a sixteenth of the formations' period wide: the shape noise's billows, sharpened.
+        const float4 lobes = params.shape.SampleLevel(params.repeat, q_col * (16.0 / c.wrapped.w), 0.0);
+        const float pouch = smoothstep(0.45, 0.85, lobes.r * 0.8 + lobes.g * 0.4);
+        hang = 140.0 * hs * pouch * storm * under_detail;
+    }
+    if (above_base < -hang || above_base > roof) {
         return 0.0;
     }
-    const float3 q_col = pt.q - pt.up * pt.alt;
     const float texture = formation_filtered(c, q_col * 1.7, footprint);
     const float top = roof * (0.55 + 0.45 * texture);
-    return wet * smoothstep(0.0, 40.0 * hs, above_base) * smoothstep(0.0, max(0.3 * top, 30.0 * hs), top - above_base) *
-           (1.1 + 0.6 * texture);
+    // Thick and thin patches across the deck: light comes through the thin ones, so the base reads in bands and
+    // patches of grey, as a real storm's.
+    const float patches = lerp(1.0, 0.45 + 1.1 * formation_filtered(c, q_col * 0.6 + 0.37, footprint), storm);
+    return wet * smoothstep(-hang, -hang + 40.0 * hs, above_base) *
+           smoothstep(0.0, max(0.3 * top, 30.0 * hs), top - above_base) * (1.1 + 0.6 * texture) * patches;
 }
 
 /// Cloud density (x, about 0..2) at a point and its height share in its cloud (y): the shapes (cloud_shapes) and, where
@@ -911,7 +925,7 @@ float4 rain_shafts(SkyFrame s, CloudGpu c, float3 d, float t0, float t1, float o
         const float shaft = saturate(cloud * 2.0) * (0.45 + 0.55 * smoothstep(0.3, 0.8, streak.g)) *
                             smoothstep(0.0, 0.25 * col.base, fall + 0.25 * col.base * col.rain);
         // Heavy rain: a few km of visibility.
-        const float sigma = col.rain * shaft * 1.5e-3 / max(hs, 1e-3);
+        const float sigma = col.rain * shaft * 1.5e-3 / sqrt(max(hs, 1e-2));  // shafts read at every scale; the haze (aerial_volume.slang) is the visibility
         const float segment = exp(-sigma * dt);
         // In the clouds' shade, lit by the sky around and the ground below.
         const float3 lit = (sky_side * 0.3 + sky_below * 0.2 + sky_above * 0.1) * (1.0 - 0.5 * col.cover);
@@ -1099,6 +1113,15 @@ Marched march_clouds(SkyFrame s, CloudGpu c, float3 d, float limit, float offset
                         // The second light without its own march: through the cloud's depth along the vertical.
                         source += light_at(s, c, p, l2, c.light2_color.xyz) * phase2 * (exp(-tau * 0.3) + 0.3 * exp(-tau * 0.1)) *
                                   occluded;
+                    }
+                    if (any(s.flash.xyz > 0.0)) {
+                        // Lightning lights the cloud around it from inside: its intensity (the illuminance at the
+                        // camera times the distance squared) over the distance squared, softened by the spread.
+                        const float3 f = s.flash_position.xyz;
+                        const float3 r = p - f;
+                        const float spread2 = s.flash_position.w * s.flash_position.w;
+                        const float glow = max(dot(f, f), 1e4) / (dot(r, r) + spread2);
+                        source += s.flash.xyz * glow * (0.75 / (4.0 * cloud_pi));
                     }
                     const float segment = exp(-sigma * stride);
                     const float taken = transmittance * (1.0 - segment);
@@ -1555,6 +1578,8 @@ void cloud_shadow(uint3 dispatch_id: SV_DispatchThreadID) {
     float direct = 1.0;
     float diffuse = 0.0;
     float sky = 1.0;
+    // The rain falling from the column over the texel (w): the air's rain haze (aerial_volume.slang).
+    const float rain = c.look.w > 0.5 ? column_at(c, up).rain : 0.0;
     // A texel wider than the formations sees the 2D layer's share of cloud instead (from orbit), not aliased cells.
     const float texel_m = side / float(n);
     const float coarse = smoothstep(0.15, 0.5, texel_m / c.wrapped.w);
@@ -1611,7 +1636,7 @@ void cloud_shadow(uint3 dispatch_id: SV_DispatchThreadID) {
         }
         sky = lerp(1.0 / (1.0 + 0.11 * tau_v * sigma_unit), sky, coarse);
     }
-    params.out_color[id.xy] = float4(direct, diffuse, sky, 1.0);
+    params.out_color[id.xy] = float4(direct, diffuse, sky, rain);
 }
 
 // ---- the noise volumes (baked once; the owner's noise.wesl, tileable in all three axes) ------------------------------

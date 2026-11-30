@@ -142,7 +142,7 @@ or, without one, the toolbox's procedural stand-ins.
 
 ## Between bodies: the moons
 
-Home's moons are places to land ([ADR 0143](../adr/0143-moons-are-reached-by-patched-conics-and-a-travel-drive.md),
+Home's moons are places to land ([ADR 0146](../adr/0146-moons-are-reached-by-patched-conics-and-a-travel-drive.md),
 [spec](../specs/moons/spec.md)). The game asks `space::sphere_of_influence_body` each step which body holds its craft;
 when that changes, it moves the craft into the new body's inertial frame through the two bodies' poses on the rails at
 that tick (`orbits.evaluate(node, tick)`, system axes) and from then on reads that body's frames, terrain, bands, sea,

@@ -82,7 +82,8 @@ ParticleState spawn_particle(const ParticleEmitter& e, std::uint32_t serial, std
         case ParticleShape::sphere:
             local = in_cone({0.0f, 1.0f, 0.0f}, pi, u.x, u.y) * (e.extent.x * std::cbrt(u.z));
             break;
-        case ParticleShape::box: local = (u * 2.0f - 1.0f) * e.extent; break;
+        case ParticleShape::box:
+        case ParticleShape::surface: local = (u * 2.0f - 1.0f) * e.extent; break;
         case ParticleShape::disc: {
             const float r = e.extent.x * std::sqrt(u.x);
             local = {r * std::cos(2.0f * pi * u.y), 0.0f, r * std::sin(2.0f * pi * u.y)};

@@ -64,6 +64,32 @@ crisp masses, their relief shaded toward the light, their thickness textured. Ra
 Multiple scattering is a sum of octaves: bases and far sides are lit by the sky, thin edges toward the light glow. The
 aurora's light is kept apart from the clouds': neither auto-exposure nor mesopic vision touches it.
 
+## Storms: rain haze, the base, lightning
+
+([ADR 0145](../adr/0145-weather-on-the-ground-and-in-the-storm.md)) Under raining clouds the falling rain hazes the
+air: the aerial-perspective volume adds its extinction (0.4 x (mm/h)^0.6 per km: about 2.5 km of visibility in
+10 mm/h), lit as the air around it, below the layer's lower part, from the rain the cloud shadow map carries per
+column (its fourth channel). `Clouds.rain_haze` scales it (0: none). The rain shafts no longer close the view
+straight up at small scales: the haze is the visibility, the shafts are the curtains. A storm's base (the rain deck
+under cumulonimbus) has pouches hanging from it and thick and thin patches, so it reads in greys.
+
+Lightning is `veach::Lightning` on an entity at the stroke's ground point (to the ground) or under the flash (in the
+cloud): `height_m` up to where it leaves the cloud, `intensity`, `duration`, `age` (the module advances it),
+`remove` and `seed`. The renderer draws the channel (`lightning_channel`: midpoint displacement with branches; a core
+and a glow, at least a few pixels wide, through cloud and rain a little) with the particles, and the brightest flash
+lights the clouds around it from inside and the scene (the SkyFrame's flash block). The toolbox strikes from its
+storms (`space::StormLightning { enabled, rate, radius, ground_share }`: each 2 km cell within the radius, each half
+second, by a counter hash of the cell and the time, with a chance from the storm the drawn clouds have there) and
+puts `space::Thunder { tick, distance_m, delay_s, loudness, cloud_to_ground, heard }` next to each stroke for games:
+play the clap when `heard` turns true. Visual tier: the same run strikes the same, nothing in the simulation reads it.
+
+```luau
+veach.spawn("storms"):set(c.StormLightning, { rate = 3, ground_share = 0.5 })   -- more strokes, more to the ground
+veach.system("Thunder", "Simulation", veach.query(c.Thunder), function(_e, t)           -- a game's thunder
+	if t.heard then --[[ play it once, t.loudness loud ]] end
+end)
+```
+
 ## Debugging
 
 - `VEACH_CLOUDS_DEBUG=weather` draws the weather the clouds read (red cover, green kind, blue rain) instead of them;

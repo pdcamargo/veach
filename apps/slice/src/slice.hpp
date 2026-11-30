@@ -47,14 +47,14 @@ struct Slice {
     double camera_pitch = 0.0;  ///< degrees: the camera starts looking this far up (the aurora, the night sky)
     double camera_yaw = 0.0;    ///< degrees: the camera starts turned this far right around the craft
     double camera_turn = 0.0;   ///< degrees a second the camera keeps turning right (measurements in slow motion)
-    /// "box": the 20 t box of the first slice (the tests' craft); "ship": a ship space:ship@1 generates from
-    /// ship_type, ship_style and ship_seed (VCH-207): its collider is the box around its parts, its mass and its
-    /// FlightAssist's authority come from its parts (docs/guides/ships.md).
-    std::string craft = "box";
+    /// "ship" (the default): a ship space:ship@1 generates from ship_type, ship_style and ship_seed (VCH-207): its
+    /// collider is its parts' convex hulls, its mass and its FlightAssist's authority per axis come from its parts
+    /// (docs/guides/ships.md). "box": the 20 t box of the first slice.
+    std::string craft = "ship";
     std::string ship_type = "space:shuttle";
     std::string ship_style = "space:style.industrial@1";
     std::string ship_seed = "1";
-    /// The body the slice starts on or over (ADR 0143): "" (home), "moon" (home's largest moon with terrain) or a
+    /// The body the slice starts on or over (ADR 0146): "" (home), "moon" (home's largest moon with terrain) or a
     /// body's name ("b9"). Its site is chosen the same way; on a moon also with the planet up in its sky.
     std::string body;
 };
@@ -89,12 +89,16 @@ struct SliceReadout {
     std::int64_t warp_requested = 1;
     std::string warp_limited_by;  ///< why the warp is held back, if it is
     bool boost = false;           ///< the afterburner is on
-    std::string weather;          ///< the condition at the subject ("clear", "rain"...), forced weather included
-    std::string weather_forced;   ///< the condition F3 forces (WeatherOverride), "" for the natural weather
-    std::string forecast;         ///< the next hours at the subject: "3 h rain, 6 h overcast, 9 h clear"
-    double temperature = 0.0;     ///< °C at the subject
-    double precipitation = 0.0;   ///< mm/h at the subject
-    double wind_heading = 0.0;    ///< degrees, where the wind blows from (0 north, 90 east)
+    std::string limited_by;       ///< why the assist cannot do what is asked ("underpowered: ..."), "" when it can
+    double braking = 0.0;         ///< m/s²: what the assist brakes a descent with near the ground (the craft's)
+    double craft_length = 0.0, craft_width = 0.0, craft_height = 0.0;  ///< the craft collider's box, m
+    std::uint32_t engine_swaps = 0;                                    ///< F4 engine swaps so far
+    std::string weather;         ///< the condition at the subject ("clear", "rain"...), forced weather included
+    std::string weather_forced;  ///< the condition F3 forces (WeatherOverride), "" for the natural weather
+    std::string forecast;        ///< the next hours at the subject: "3 h rain, 6 h overcast, 9 h clear"
+    double temperature = 0.0;    ///< °C at the subject
+    double precipitation = 0.0;  ///< mm/h at the subject
+    double wind_heading = 0.0;   ///< degrees, where the wind blows from (0 north, 90 east)
     bool engine = false;
     bool landed = false;
     double walked = 0.0;     ///< on foot: m from where the character got out
@@ -174,6 +178,9 @@ inline constexpr ButtonAction quit_action{"slice_quit", veach::Key::unknown, vea
 /// rain, thunderstorm, snow, then the natural weather again. Read in the fixed step (a recording replays it); it never
 /// touches the canonical state (the craft's air stays the canonical weather's).
 inline constexpr ButtonAction weather_action{"slice_weather", veach::Key::unknown, veach::Key::f3};
+/// Landed in a ship: swap its main engines for the next in the hangar's list (the same nozzle a tier up, its bell
+/// flipped). Read in the fixed step (a recording replays it): the stats, FlightAssist, collider and mass change.
+inline constexpr ButtonAction swap_action{"slice_swap", veach::Key::unknown, veach::Key::f4};
 inline constexpr ButtonAction look_left_action{"slice_look_left", veach::Key::unknown, veach::Key::j};
 inline constexpr ButtonAction look_right_action{"slice_look_right", veach::Key::unknown, veach::Key::l};
 inline constexpr ButtonAction look_up_action{"slice_look_up", veach::Key::unknown, veach::Key::i};
@@ -187,7 +194,7 @@ inline constexpr ButtonAction view_action{"slice_view", veach::Key::gamepad_left
 
 /// A stand-in for the player (canonical: + − × ÷ √ only): descend from orbit over the landing site, hover 5 s at
 /// 50 m, land, wait 2 s, get out, walk 8 m, dig three times and step into the hole. Reads the readout only.
-/// Route::moon goes to the moon first (ADR 0143): travel out of home's orbit into the moon's sphere of influence,
+/// Route::moon goes to the moon first (ADR 0146): travel out of home's orbit into the moon's sphere of influence,
 /// fly a circular orbit around the moon for 5 s and coast in it for 2 s, then down to its site the same way.
 class Autopilot {
 public:

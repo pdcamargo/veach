@@ -965,6 +965,13 @@ UniverseModule::UniverseModule(World& world) {
         .member(&FlightAssist::v_floor, "v_floor")
         .member(&FlightAssist::orbit_thrust, "orbit_thrust")
         .member(&FlightAssist::tau_travel, "tau_travel")
+        .member(&FlightAssist::accel_right, "accel_right")
+        .member(&FlightAssist::accel_left, "accel_left")
+        .member(&FlightAssist::accel_up, "accel_up")
+        .member(&FlightAssist::accel_down, "accel_down")
+        .member(&FlightAssist::accel_forward, "accel_forward")
+        .member(&FlightAssist::accel_back, "accel_back")
+        .member(&FlightAssist::pitch_rate, "pitch_rate")
         .add<Scriptable>();
     world.component<CharacterControl>()
         .member(&CharacterControl::walk_speed, "walk_speed")

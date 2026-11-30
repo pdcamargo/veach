@@ -40,12 +40,13 @@ struct SkyOcclusionFrame {
     DescriptorHandle<Texture2D<float4>> ratios;
     DescriptorHandle<Texture2D<float>> distances;  ///< the pixel's distance from the camera (m, r16_float)
     uint2 extent;  ///< the cell textures' size
+    /// The height map's heights above its center along `up` (sky_heights: x the highest surface), for what rain and
+    /// snow reach (sky_open_above); valid with reach.w = 1.
+    DescriptorHandle<Texture2D<float4>> heights;
     uint pad0;
     uint pad1;
     uint pad2;
     uint pad3;
-    uint pad4;
-    uint pad5;
 };
 
 /// Azimuth k's direction in the map's frame: cos and sin of k * 45 degrees.
@@ -109,6 +110,38 @@ SkyOcclusionSample sky_occlusion_at(SkyOcclusionFrame f, float2 pixel, float dis
     o.diffuse = ratio.rgb;
     o.specular = ratio.a;
     return o;
+}
+
+/// How open to the sky straight above render-space point `p` is (0: under a roof, a canopy or a craft at least `clear`
+/// m above it; 1: nothing above it), from the height map's highest surfaces: the 2 x 2 texels around it, each
+/// compared on its own, so the edge of a shelter is a texel wide. 1 off the map or without it: what falls on the
+/// ground. What rain wets and snow covers (veach/surface_weather.slang).
+float sky_open_above(SkyOcclusionFrame f, float3 p, float clear) {
+    if (f.reach.w < 0.5) {
+        return 1.0;
+    }
+    const float3 d = p - f.center.xyz;
+    const float half_width = f.center.w;
+    const float texel = f.up.w;
+    const float2 at = float2(dot(d, f.axis_x.xyz) + half_width, half_width - dot(d, f.axis_y.xyz)) / texel - 0.5;
+    const int size = int(2.0 * half_width / texel + 0.5);
+    if (any(at < float2(0.0, 0.0)) || any(at > float2(float(size - 2), float(size - 2)))) {
+        return 1.0;
+    }
+    const float h = dot(d, f.up.xyz);
+    const int2 base = int2(floor(at));
+    const float2 t = at - float2(base);
+    float open = 0.0;
+    [unroll]
+    for (uint i = 0; i < 4; ++i) {
+        const int2 q = base + int2(int(i & 1u), int(i >> 1));
+        const float top = f.heights.Load(int3(q, 0)).x;
+        const float w = ((i & 1u) != 0 ? t.x : 1.0 - t.x) * ((i >> 1) != 0 ? t.y : 1.0 - t.y);
+        open += w * saturate(1.0 - (top - h - clear) / clear);
+    }
+    // Fade to open toward the map's rim.
+    const float edge = saturate(min(min(at.x, at.y), float(size - 2) - max(at.x, at.y)) / 16.0);
+    return lerp(1.0, open, edge);
 }
 
 // ---- the trace's side ---------------------------------------------------------------------------------------------

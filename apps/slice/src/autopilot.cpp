@@ -11,8 +11,7 @@ namespace slice {
 namespace {
 
 constexpr double hover_height = 50.0;
-constexpr double braking = 20.0;       ///< m/s²: the braking curve v = √(2 a h), the cruise drive's entry braking
-constexpr double lag = braking * 0.5;  ///< the assist trails its target by a·τ (τ = 0.5 s)
+constexpr double max_braking = 20.0;   ///< m/s²: the braking curve v = √(2 a h), at most the cruise's entry braking
 constexpr double cruise_tau = 7.0;     ///< s: lateral correction toward the site during cruise
 constexpr double walk_distance = 8.0;  ///< m from the craft before digging
 constexpr double hole_ahead = 2.5;     ///< m: where the hole is, ahead of where the character dug
@@ -111,6 +110,9 @@ Controls Autopilot::next(const SliceReadout& r) {
             if (r.altitude > r.top) {
                 tu = -cap;  // the cruise drive's limit falls to the entry speed at the top by itself
             } else {
+                // The craft's own braking (a heavy ship's lift leaves less over gravity), with a margin.
+                const double braking = r.braking > 0.0 ? std::min(0.8 * r.braking, max_braking) : max_braking;
+                const double lag = braking * 0.5;  // the assist trails its target by a·τ (τ = 0.5 s)
                 const double h = r.height - hover_height;
                 double down = std::min(std::sqrt(2.0 * braking * std::max(h, 0.0)) - lag, cap);
                 down = std::max(down, std::min(2.0, h));
@@ -135,9 +137,10 @@ Controls Autopilot::next(const SliceReadout& r) {
             break;
         case Phase::land:
             tu = -std::clamp(r.height * 0.25, 0.5, 5.0);
-            // Down: low and slow, or at rest for two seconds on uneven ground (legs on a slope hold the center up).
+            // Down: low and slow, or at rest for two seconds on uneven ground (legs on a slope hold the center up)
+            // or on anything (a wide ship's pod on a rock or a trunk; the slice calls that landed too).
             if ((r.height < 0.6 && r.speed < 1.0) || (r.scene == "surface" && r.height < 0.05) ||
-                (r.speed < 0.05 && r.height < 1.5 && timer_ >= 120)) {
+                (r.speed < 0.05 && r.height < 8.0 && timer_ >= 120)) {
                 touchdown_speed = r.speed;
                 landing_offset = std::sqrt(r.to_right * r.to_right + r.to_forward * r.to_forward);
                 phase_ = Phase::landed;

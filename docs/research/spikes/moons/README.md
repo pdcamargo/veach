@@ -1,6 +1,6 @@
 # Landing on the moons (VCH-123)
 
-[ADR 0143](../../../adr/0143-moons-are-reached-by-patched-conics-and-a-travel-drive.md),
+[ADR 0146](../../../adr/0146-moons-are-reached-by-patched-conics-and-a-travel-drive.md),
 [spec](../../../specs/moons/spec.md), [playing guide](../../../guides/playing-the-slice.md#to-the-moon-and-back).
 
 The slice's system (seed 42, `S:1000400100008000`) gives home (b1) one solid moon, b9: airless (`space:airless`:

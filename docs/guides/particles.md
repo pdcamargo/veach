@@ -15,6 +15,11 @@ Make an entity emit particles by adding components to it, from C++, Luau or MCP:
 | `ParticleBurst` | A one-shot: `count` particles on the next step, then it is removed. |
 | `ParticleStats` | Written by the module: `alive` (GPU counts a few frames late) and `spawned`. |
 
+Shapes: `point`, `sphere`, `box`, `disc`, and `surface`: on the surfaces the camera sees inside the box (`extent`
+half extents), facing up by at least half; each try is a point of the box carried along the camera's ray onto the
+depth buffer, and only those that land in the box become particles (a few percent around a chase camera: give it a
+rate of tries). GPU only; a CPU emitter spawns in the box.
+
 `axes` decides what "local" means: `entity` follows the entity's rotation (an exhaust follows its nozzle), `frame`
 uses its reference frame's axes (a box that does not turn with the camera), `up` puts +Y along `veach::up` at the
 emitter with X and Z level (rain falls down anywhere on a planet).
@@ -77,6 +82,12 @@ Put `veach::space::WeatherParticles` on an entity with a `ParticleEmitter`, usua
 the weather at the entity picks rain, snow, dust or ash, the rate from the precipitation (mm/h) or the airborne share,
 and the look and forces of what falls. Give the emitter a capacity for rate x lifetime and a `die` collision.
 `override_mm_h` and `override_kind` replace the weather (demos, tests); the slice reads `VEACH_SLICE_WEATHER=rain:6`.
+
+Put `veach::space::WeatherSplashes` on another emitter (a child of the camera too) for the rain's splashes: it makes
+the emitter a `surface` one `radius` m around (18 by default; 1.5 times as tall), droplets that leap from where drops
+land on the ground, rocks and the craft, `rate` tries per second per mm/h of rain; none in snow or dry weather.
+`override_mm_h` replaces the rain. The sea's rings and the puddles' are drawn by the shading
+([weather on the ground](weather.md#on-the-ground)).
 
 ## GPU or CPU
 

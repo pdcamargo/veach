@@ -1,5 +1,5 @@
 {
-  "$comment": "Ship rules v0 (ADR 0134 decision 7, docs/guides/ships.md): simulation-role data. Tier factors, the thrust law's constant, unique parts (fixed parts plus effects) and sets (matching parts with bonuses). A game ships its own; VCH-207 grows the stat laws.",
+  "$comment": "Ship rules v1 (ADR 0134 decision 7, docs/guides/ships.md): simulation-role data. Tier factors, the thrust law's constant (every nozzle, main or maneuvering: N per m² of exit), the flight laws (boost: every nozzle in overdrive, its thrust times this; turns: rate = turn_k sqrt(torque / inertia) within [turn_min, turn_max] rad/s; drag on the hull's frontal area; the gravity hover margins are measured at), unique parts (fixed parts plus effects) and sets (matching parts with bonuses). A game ships its own.",
   "tiers": {
     "C": { "thrust": 1.0, "mass": 1.0 },
     "B": { "thrust": 1.08, "mass": 0.97 },
@@ -8,7 +8,7 @@
     "U": { "thrust": 1.25, "mass": 0.9 }
   },
   "thrust_per_m2": 1000000.0,
-  "flight": { "assist_share": 0.25, "orbit_share": 0.0625, "yaw_k": 0.45, "yaw_min": 0.2, "yaw_max": 1.2, "drag_coefficient": 0.8 },
+  "flight": { "boost": 2.0, "turn_k": 0.5, "turn_min": 0.2, "turn_max": 1.4, "drag_coefficient": 0.8, "reference_gravity": 9.81 },
   "uniques": {
     "space:unique.ember_drive": {
       "name": "Ember Drive",
@@ -28,6 +28,14 @@
       "bonuses": [
         { "count": 2, "effects": [{ "stat": "lift_area", "mul": 1.05 }] },
         { "count": 4, "effects": [{ "stat": "thrust", "mul": 1.1 }] }
+      ]
+    },
+    "space:set.ornithopter": {
+      "name": "Ornithopter",
+      "generators": ["space:hull.dart@1", "space:cockpit.canopy@1", "space:wing.dragonfly@1", "space:blade.dragonfly@1", "space:engine.nozzle@1"],
+      "bonuses": [
+        { "count": 2, "effects": [{ "stat": "lift_area", "mul": 1.1 }] },
+        { "count": 6, "effects": [{ "stat": "thrust", "mul": 1.05 }] }
       ]
     }
   }

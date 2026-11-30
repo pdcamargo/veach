@@ -41,7 +41,7 @@ renderer pass (VCH-142).
   once, with spheres 1.125 times their slice's (always, so their texels never change size), then not drawn again.
   When something over a kept cascade changes (streaming, a craft, the camera moving, the light turning), it MUST stay
   in use while its next map is drawn a strip a frame into a second layer of the map, on a fit held for the cycle and
-  placed where the slice will be (VCH-214, [ADR 0144](../../adr/0144-far-shadow-cascades-drawn-a-strip-a-frame.md)):
+  placed where the slice will be (VCH-214, [ADR 0147](../../adr/0147-far-shadow-cascades-drawn-a-strip-a-frame.md)):
   16 strips for the third of four, 24 for the last, cut so each costs about as much GPU time as the others (from an
   earlier cycle's), fewer and several a frame when the camera moves too fast for the kept map to cover the slice
   meanwhile; a light's two cascades take turns a frame each while both draw. The new map MUST be swapped in when
@@ -144,7 +144,7 @@ None.
 - ADRs: [0095](../../adr/0095-sun-shadows.md), [0100](../../adr/0100-sun-shadow-culling.md), [0062](../../adr/0062-shadows-ambient-reflections.md),
   [0093](../../adr/0093-gpu-driven-core.md), [0090](../../adr/0090-rhi-texture-kinds-updates-and-raster-state.md),
   [0045](../../adr/0045-large-world-positions-and-reference-frames.md),
-  [0144](../../adr/0144-far-shadow-cascades-drawn-a-strip-a-frame.md)
+  [0147](../../adr/0147-far-shadow-cascades-drawn-a-strip-a-frame.md)
 - Backlog: VCH-142, VCH-143, VCH-214
 - Guides: [rendering](../../guides/rendering.md)
 - Measurements: [sun shadows](../../research/sun-shadows/README.md), [far cascades a strip a frame](../../research/spikes/perf/README.md#far-shadow-cascades-a-strip-a-frame-vch-214)

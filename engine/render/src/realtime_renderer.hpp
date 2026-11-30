@@ -45,10 +45,16 @@ struct RealtimeScene {
     std::function<void(PassBuilder&)> read_sky;  ///< declares it and the sky's LUTs
     bool still = false;   ///< nothing in the scene moved, came, went or changed since the frame before
     bool blends = false;  ///< some instance blends its seams (MeshBlend, VCH-177): the mesh blend pass runs
-    /// Draws over the image after temporal AA and the space backdrop, before bloom and metering (the clouds,
-    /// clouds_renderer.hpp): the image (written in place), the depth and the exposure state. Optional.
-    std::function<void(RenderGraph&, GraphResource image, GraphResource depth, std::optional<GraphResource> exposure)>
+    /// Composites the sky's clouds into the radiance at the internal resolution, after the forward surfaces that write
+    /// depth and before the blended ones and temporal AA (clouds_renderer.hpp, ADR 0132): the radiance and the motion
+    /// (written in place), the depth and the exposure state. Returns the clouds for the stage's later features.
+    /// Optional.
+    std::function<std::optional<CloudLayer>(RenderGraph&, GraphResource radiance, GraphResource depth,
+                                            GraphResource motion, std::optional<GraphResource> exposure)>
         composite_sky;
+    /// After temporal AA and the space backdrop, before bloom and metering, on the output-sized image (the aurora's
+    /// share of the metering). Optional.
+    std::function<void(RenderGraph&, GraphResource image, std::uint32_t width, std::uint32_t height)> after_backdrop;
 };
 
 class RealtimeRenderer {

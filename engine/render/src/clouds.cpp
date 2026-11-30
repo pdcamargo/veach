@@ -63,6 +63,7 @@ struct alignas(16) CloudGpu {
     std::array<std::uint32_t, 4> size{};
     std::array<std::uint32_t, 4> info{};    ///< x: frame, y: history valid, z: flags, w: downscale
     std::array<std::uint32_t, 4> counts{};  ///< x: forced regions
+    math::vec4 jitter{0.0f};                ///< xy: this frame's sub-pixel offset in composite pixels (+y down)
 };
 static_assert(offsetof(CloudGpu, body_x) == 128);
 static_assert(offsetof(CloudGpu, center) == 224);
@@ -72,7 +73,8 @@ static_assert(offsetof(CloudGpu, far_layer) == 592);
 static_assert(offsetof(CloudGpu, structure) == 608);
 static_assert(offsetof(CloudGpu, forced) == 624);
 static_assert(offsetof(CloudGpu, size) == 816);
-static_assert(sizeof(CloudGpu) == 864);
+static_assert(offsetof(CloudGpu, jitter) == 864);
+static_assert(sizeof(CloudGpu) == 880);
 
 /// Mirrors CloudParams in shaders/clouds.slang.
 struct alignas(16) CloudParams {
@@ -94,8 +96,10 @@ struct alignas(16) CloudParams {
     rhi::DescriptorHandle out_color;
     rhi::DescriptorHandle out_distance;
     rhi::DescriptorHandle out_volume;
+    rhi::DescriptorHandle out_motion;
     rhi::DescriptorHandle repeat;
     rhi::DescriptorHandle clamp;
+    std::array<std::uint32_t, 2> pad{};
     std::array<std::uint32_t, 4> extent{};
 };
 static_assert(rhi::parameters_match<CloudParams>(veach_render_shaders::layout::clouds,
@@ -117,8 +121,10 @@ static_assert(rhi::parameters_match<CloudParams>(veach_render_shaders::layout::c
                                                   VEACH_PARAM(CloudParams, out_color),
                                                   VEACH_PARAM(CloudParams, out_distance),
                                                   VEACH_PARAM(CloudParams, out_volume),
+                                                  VEACH_PARAM(CloudParams, out_motion),
                                                   VEACH_PARAM(CloudParams, repeat),
                                                   VEACH_PARAM(CloudParams, clamp),
+                                                  VEACH_PARAM(CloudParams, pad),
                                                   VEACH_PARAM(CloudParams, extent)}));
 
 constexpr std::uint32_t shape_size = 128;
@@ -319,6 +325,7 @@ struct CloudRenderer::Impl {
     rhi::PipelineHandle march_pipeline;
     rhi::PipelineHandle resolve_pipeline;
     rhi::PipelineHandle composite_pipeline;
+    rhi::PipelineHandle aurora_share_pipeline;
     rhi::SamplerHandle repeat;
     rhi::SamplerHandle clamp;
     rhi::TextureHandle shape;
@@ -351,8 +358,9 @@ struct CloudRenderer::Impl {
     Map local;
     std::array<rhi::TextureHandle, 2> history_color{};
     std::array<rhi::TextureHandle, 2> history_distance{};
-    std::uint32_t history_width = 0;
-    std::uint32_t history_height = 0;
+    /// Each slot's size: the march follows the render scale (ADR 0130, 0132), and the resolve reads last frame's
+    /// history by its UV whatever its size, so a dynamic resolution's step keeps the clouds' history.
+    std::array<std::array<std::uint32_t, 2>, 2> history_size{};
     std::uint32_t history_last = 0;
     bool history_valid = false;
     std::uint64_t history_frame = 0;
@@ -370,7 +378,9 @@ struct CloudRenderer::Impl {
         std::uint32_t march_width = 0;
         std::uint32_t march_height = 0;
         bool continuous = false;
+        bool aurora = false;  ///< an aurora is drawn: its share leaves metering after temporal AA
         GraphResource data;
+        std::optional<GraphResource> resolved_distance;  ///< this frame's resolved distances, once composited
         GraphResource shape;
         GraphResource detail;
         GraphResource formation;
@@ -383,8 +393,9 @@ struct CloudRenderer::Impl {
         if (device == nullptr) {
             return;
         }
-        for (rhi::PipelineHandle p : {shape_pipeline, detail_pipeline, formation_pipeline, downsample_pipeline,
-                                      shadow_pipeline, march_pipeline, resolve_pipeline, composite_pipeline}) {
+        for (rhi::PipelineHandle p :
+             {shape_pipeline, detail_pipeline, formation_pipeline, downsample_pipeline, shadow_pipeline, march_pipeline,
+              resolve_pipeline, composite_pipeline, aurora_share_pipeline}) {
             if (p.is_valid()) {
                 device->destroy(p);
             }
@@ -449,33 +460,30 @@ struct CloudRenderer::Impl {
         return {};
     }
 
-    Result<> ensure_history(std::uint32_t w, std::uint32_t h) {
-        if (history_width == w && history_height == h && history_color[0].is_valid()) {
+    /// (Re)creates history slot `k` at this size.
+    Result<> ensure_history(std::uint32_t k, std::uint32_t w, std::uint32_t h) {
+        if (history_size.at(k) == std::array<std::uint32_t, 2>{w, h} && history_color.at(k).is_valid()) {
             return {};
         }
-        for (rhi::TextureHandle* t :
-             {&history_color[0], &history_color[1], &history_distance[0], &history_distance[1]}) {
+        for (rhi::TextureHandle* t : {&history_color.at(k), &history_distance.at(k)}) {
             if (t->is_valid()) {
                 device->destroy(*t);
                 *t = {};
             }
         }
+        history_size.at(k) = {0, 0};
         constexpr rhi::TextureUsage rw = rhi::TextureUsage::storage | rhi::TextureUsage::sampled;
-        for (std::uint32_t k = 0; k < 2; ++k) {
-            auto color = device->create_texture({w, h, rhi::Format::rgba16_float, rw, "clouds history"});
-            if (!color) {
-                return std::unexpected(color.error());
-            }
-            history_color.at(k) = *color;
-            auto distance = device->create_texture({w, h, rhi::Format::rgba32_float, rw, "clouds history distance"});
-            if (!distance) {
-                return std::unexpected(distance.error());
-            }
-            history_distance.at(k) = *distance;
+        auto color = device->create_texture({w, h, rhi::Format::rgba16_float, rw, "clouds history"});
+        if (!color) {
+            return std::unexpected(color.error());
         }
-        history_width = w;
-        history_height = h;
-        history_valid = false;
+        history_color.at(k) = *color;
+        auto distance = device->create_texture({w, h, rhi::Format::rgba32_float, rw, "clouds history distance"});
+        if (!distance) {
+            return std::unexpected(distance.error());
+        }
+        history_distance.at(k) = *distance;
+        history_size.at(k) = {w, h};
         return {};
     }
 
@@ -511,7 +519,7 @@ CloudRenderer::~CloudRenderer() = default;
 Result<> CloudRenderer::prepare(rhi::Device& device) {
     Impl& s = *impl_;
     s.device = &device;
-    const std::array<std::tuple<const char*, rhi::PipelineHandle*, std::array<std::uint32_t, 3>>, 8> entries{{
+    const std::array<std::tuple<const char*, rhi::PipelineHandle*, std::array<std::uint32_t, 3>>, 9> entries{{
         {"cloud_noise_shape", &s.shape_pipeline, {4, 4, 4}},
         {"cloud_noise_detail", &s.detail_pipeline, {4, 4, 4}},
         {"cloud_noise_formation", &s.formation_pipeline, {4, 4, 4}},
@@ -520,6 +528,7 @@ Result<> CloudRenderer::prepare(rhi::Device& device) {
         {"cloud_march", &s.march_pipeline, {8, 8, 1}},
         {"cloud_resolve", &s.resolve_pipeline, {8, 8, 1}},
         {"cloud_composite", &s.composite_pipeline, {8, 8, 1}},
+        {"cloud_aurora_share", &s.aurora_share_pipeline, {8, 8, 1}},
     }};
     for (const auto& [entry, out, group] : entries) {
         auto pipeline = device.create_compute_pipeline({&veach_render_shaders::clouds(), entry, group, entry});
@@ -725,13 +734,14 @@ CloudShadowInfo CloudRenderer::record_shadow(RenderGraph& graph, const FrameCont
     const RenderSpace& space = frame.world.space;
     const std::uint64_t device_frame = device.current_frame().index;
     Impl::Frame& now = s.now;
-    now.width = view.width;
-    now.height = view.height;
-    now.march_width = (view.width + 1) / 2;
-    now.march_height = (view.height + 1) / 2;
+    // The clouds are composited into the scene before temporal AA (ADR 0132), at its internal resolution; the march
+    // at half of it per axis.
+    now.width = view.render_width != 0 ? view.render_width : view.width;
+    now.height = view.render_height != 0 ? view.render_height : view.height;
+    now.march_width = (now.width + 1) / 2;
+    now.march_height = (now.height + 1) / 2;
     now.continuous = s.history_valid && s.history_camera == view.camera && s.history_space == space.frame &&
-                     s.history_frame + 1 == device_frame && s.history_width == now.march_width &&
-                     s.history_height == now.march_height;
+                     s.history_frame + 1 == device_frame && s.history_color.at(s.history_last).is_valid();
     const math::mat4 shift = math::translate(math::mat4(1.0f), math::vec3(space.origin - s.history_origin));
     const math::mat4 previous = now.continuous ? s.history_view_projection * shift : view.view_projection;
     g.reprojection = previous * math::translate(math::mat4(1.0f), camera);
@@ -791,6 +801,7 @@ CloudShadowInfo CloudRenderer::record_shadow(RenderGraph& graph, const FrameCont
     g.counts[0] = static_cast<std::uint32_t>(forced_count);
     if (cf->aurora.enabled && cf->aurora_intensity > 0.0f) {
         g.aurora_pole = math::vec4(math::vec3(math::normalize(cf->magnetic_pole)), cf->aurora_intensity);
+        now.aurora = cf->aurora_intensity > 0.0f;
         g.aurora = math::vec4(std::clamp(cf->aurora_activity, 0.0f, 1.0f), cf->aurora.oval_latitude * 0.0174533f,
                               cf->aurora.speed, 0.0f);
         g.aurora_green = math::vec4(cf->aurora.green, 0.0f);
@@ -822,7 +833,7 @@ CloudShadowInfo CloudRenderer::record_shadow(RenderGraph& graph, const FrameCont
                           static_cast<float>(wrap(cf->time_s * 0.4 * hs * look.evolution, period / 8.0)), view.exposure,
                           view.auto_exposure ? 1.0f : 0.0f);
     const float top_alt = std::max(highest, static_cast<float>(1000.0 * hs));
-    const float pixel = view.height > 0 ? 2.0f / (view.projection[1][1] * static_cast<float>(view.height)) : 1e-3f;
+    const float pixel = now.height > 0 ? 2.0f / (view.projection[1][1] * static_cast<float>(now.height)) : 1e-3f;
     g.far_layer = math::vec4(6.0f * top_alt, 12.0f * top_alt, pixel, 0.0f);
     if (env("VEACH_CLOUDS_LOG")) {
         log::info("render", "clouds: layer {} .. {} m, altitude {} m, period {} m, far from {} m", lowest, highest,
@@ -838,7 +849,8 @@ CloudShadowInfo CloudRenderer::record_shadow(RenderGraph& graph, const FrameCont
         g.structure = math::vec4(static_cast<float>(finest), static_cast<float>(ratio), static_cast<float>(count),
                                  static_cast<float>(radius_m));
     }
-    g.size = {now.march_width, now.march_height, view.width, view.height};
+    g.size = {now.march_width, now.march_height, now.width, now.height};
+    g.jitter = math::vec4(view.jitter, 0.0f, 0.0f);
     std::uint32_t flags = 0;
     if (const std::optional<std::string> debug = env("VEACH_CLOUDS_DEBUG"); debug && *debug == "weather") {
         flags |= flag_debug_weather;
@@ -1011,28 +1023,35 @@ CloudShadowInfo CloudRenderer::record_shadow(RenderGraph& graph, const FrameCont
     return info;
 }
 
-void CloudRenderer::record_composite(RenderGraph& graph, const CloudCompositeInputs& in) {
+std::optional<CloudLayer> CloudRenderer::record_composite(RenderGraph& graph, const CloudCompositeInputs& in) {
     VEACH_ZONE("CloudRenderer::record_composite");
     Impl& s = *impl_;
-    const Impl::Frame& now = s.now;
+    Impl::Frame& now = s.now;
     if (!now.active) {
-        return;
-    }
-    if (auto ready = s.ensure_history(now.march_width, now.march_height); !ready) {
-        log::error("render", ready.error());
-        return;
+        return std::nullopt;
     }
     const std::uint32_t read = s.history_last;
     const std::uint32_t write = 1 - s.history_last;
-    const rhi::ResourceState before = now.continuous ? rhi::ResourceState::shader_read : rhi::ResourceState::undefined;
-    const GraphResource history =
-        graph.import(s.history_color.at(read), "clouds history", before, rhi::ResourceState::shader_read);
-    const GraphResource history_distance =
-        graph.import(s.history_distance.at(read), "clouds history distance", before, rhi::ResourceState::shader_read);
+    if (auto ready = s.ensure_history(write, now.march_width, now.march_height); !ready) {
+        log::error("render", ready.error());
+        return std::nullopt;
+    }
+    // Last frame's slot keeps its own size (a step of the dynamic resolution): the resolve reads it by UV.
+    const bool continuous = now.continuous && s.history_color.at(read).is_valid();
+    const rhi::ResourceState before = continuous ? rhi::ResourceState::shader_read : rhi::ResourceState::undefined;
     const GraphResource next = graph.import(s.history_color.at(write), "clouds history (next)",
                                             rhi::ResourceState::undefined, rhi::ResourceState::shader_read);
     const GraphResource next_distance = graph.import(s.history_distance.at(write), "clouds history distance (next)",
                                                      rhi::ResourceState::undefined, rhi::ResourceState::shader_read);
+    // Without a history the resolve reads none (CloudGpu::info.y).
+    const std::optional<GraphResource> history =
+        continuous ? std::optional(graph.import(s.history_color.at(read), "clouds history", before,
+                                                rhi::ResourceState::shader_read))
+                   : std::nullopt;
+    const std::optional<GraphResource> history_distance =
+        continuous ? std::optional(graph.import(s.history_distance.at(read), "clouds history distance", before,
+                                                rhi::ResourceState::shader_read))
+                   : std::nullopt;
     s.history_last = write;
     s.history_valid = true;
     constexpr rhi::TextureUsage rw = rhi::TextureUsage::storage | rhi::TextureUsage::sampled;
@@ -1076,8 +1095,10 @@ void CloudRenderer::record_composite(RenderGraph& graph, const CloudCompositeInp
             s.read_inputs(b);
             b.read(march);
             b.read(march_distance);
-            b.read(history);
-            b.read(history_distance);
+            if (history) {
+                b.read(*history);
+                b.read(*history_distance);
+            }
             if (exposure) {
                 b.read(*exposure);
             }
@@ -1093,8 +1114,10 @@ void CloudRenderer::record_composite(RenderGraph& graph, const CloudCompositeInp
             }
             p.march = ctx.device.descriptor(ctx.texture(march));
             p.distance = ctx.device.descriptor(ctx.texture(march_distance));
-            p.history = ctx.device.descriptor(ctx.texture(history));
-            p.history_distance = ctx.device.descriptor(ctx.texture(history_distance));
+            if (history) {
+                p.history = ctx.device.descriptor(ctx.texture(*history));
+                p.history_distance = ctx.device.descriptor(ctx.texture(*history_distance));
+            }
             p.out_color = ctx.device.descriptor(ctx.texture(next), rhi::View::storage);
             p.out_distance = ctx.device.descriptor(ctx.texture(next_distance), rhi::View::storage);
             ctx.cmd.set_pipeline(pipeline);
@@ -1105,30 +1128,53 @@ void CloudRenderer::record_composite(RenderGraph& graph, const CloudCompositeInp
         "clouds: composite",
         [&](PassBuilder& b) {
             s.read_inputs(b);
-            in.read_sky(b);  // the clear sky, replaced along silhouettes (temporal AA mixed it into them)
-            if (exposure) {
-                b.read(*exposure);
-            }
             b.read(next);
             b.read(next_distance);
             b.read(in.depth);
             b.write(in.image, rhi::ResourceState::shader_write);
+            b.write(in.motion, rhi::ResourceState::shader_write);
         },
-        [&s, pipeline = s.composite_pipeline, next, next_distance, depth = in.depth, image = in.image, full,
-         sky = in.sky, exposure](PassContext& ctx) {
+        [&s, pipeline = s.composite_pipeline, next, next_distance, depth = in.depth, image = in.image,
+         motion = in.motion, full](PassContext& ctx) {
             CloudParams p;
             s.bind(ctx, p);
-            p.sky = ctx.device.descriptor(sky);
-            if (exposure) {
-                p.exposure_state = ctx.device.descriptor(ctx.buffer(*exposure));
-            }
             p.history = ctx.device.descriptor(ctx.texture(next));
             p.history_distance = ctx.device.descriptor(ctx.texture(next_distance));
             p.depth = ctx.device.descriptor(ctx.texture(depth));
             p.out_color = ctx.device.descriptor(ctx.texture(image), rhi::View::storage);
+            p.out_motion = ctx.device.descriptor(ctx.texture(motion), rhi::View::storage);
             ctx.cmd.set_pipeline(pipeline);
             ctx.cmd.set_parameters(p);
             ctx.cmd.dispatch((full[0] + 7) / 8, (full[1] + 7) / 8);
+        });
+    now.resolved_distance = next_distance;
+    return CloudLayer{.color = next, .distance = next_distance, .width = now.march_width, .height = now.march_height};
+}
+
+void CloudRenderer::record_aurora_share(RenderGraph& graph, GraphResource image, std::uint32_t width,
+                                        std::uint32_t height) {
+    Impl& s = *impl_;
+    const Impl::Frame& now = s.now;
+    if (!now.active || !now.aurora || !now.resolved_distance) {
+        return;
+    }
+    const GraphResource distance = *now.resolved_distance;
+    graph.add_compute_pass(
+        "clouds: aurora share",
+        [&](PassBuilder& b) {
+            s.read_inputs(b);
+            b.read(distance);
+            b.write(image, rhi::ResourceState::shader_write);
+        },
+        [&s, pipeline = s.aurora_share_pipeline, distance, image, width, height](PassContext& ctx) {
+            CloudParams p;
+            s.bind(ctx, p);
+            p.history_distance = ctx.device.descriptor(ctx.texture(distance));
+            p.out_color = ctx.device.descriptor(ctx.texture(image), rhi::View::storage);
+            p.extent = {width, height, 1, 0};
+            ctx.cmd.set_pipeline(pipeline);
+            ctx.cmd.set_parameters(p);
+            ctx.cmd.dispatch((width + 7) / 8, (height + 7) / 8);
         });
 }
 

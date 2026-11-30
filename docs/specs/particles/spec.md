@@ -91,6 +91,8 @@ local listed = veach.call("particles", { entity = "dust" })  -- also the MCP too
 - **particles.AC8** — The slice's landing and dig hashes are unchanged (particles are visual).
 - **particles.AC9** — GPU ms at 2560 x 1440 on the M5 Max for 10k, 100k and 1M particles per emitter, measured
   through `tools/scripts/bench.sh` with `scripts/particles_bench_*.luau`, in the findings.
+- **particles.AC10** — Particles are depth-tested against the clouds composited before them (ADR 0132): one in front of
+  the clouds shows over them, one beyond a closed deck is hidden (with clouds.AC12).
 - **particles.AC11** — `ParticleLook.camera_motion` is the share of the camera's motion a velocity streak counts
   (default 1); the weather's rain and snow set 0, so their streaks stay along their fall in the world however the
   camera moves or swings around.

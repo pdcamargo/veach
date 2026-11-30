@@ -47,8 +47,14 @@ intensity and activity from the star and the body; the component's values win wh
 
 ## How it is drawn
 
-The march runs at a quarter of the pixels with its own temporal history and is composited after temporal AA and the
-space backdrop, so clouds hide the stars and the aurora and auto-exposure meters them. A two-level shadow map on the
+The march runs at half the internal resolution per axis (it follows the render scale) with its own temporal history,
+and is composited into the scene's radiance before temporal AA ([ADR 0132](../adr/0132-clouds-and-transparents-before-temporal-aa.md)):
+after the surfaces that write depth (water), before what blends over them (particles, which fade behind nearer
+clouds) and before temporal AA, which resolves leaves and craft against the clouds themselves (no outline, no trail).
+Over the sky the composite writes the clouds' own motion, so they do not smear while the camera travels; its history
+drops texels something in front hid. The clouds dim the space backdrop's share, so the stars after temporal AA are
+hidden behind them, and auto-exposure meters them; the aurora's light is taken out of metering after temporal AA
+(`clouds: aurora share`). A two-level shadow map on the
 ground under the camera shadows the sun and moons on everything the real-time renderer shades and dims the sky's
 light under the clouds (`cloud_light` in `veach/atmosphere.slang`); the aerial-perspective volume reads it too, so the
 air under an overcast is grey and dim. From above, the layer along the limb fades into the haze (a soft silhouette,

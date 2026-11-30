@@ -75,9 +75,6 @@ struct TaaParams {
     float pad2;
     uint2 input_size;  ///< the internal resolution of radiance, motion, depth and visibility (size when not upsampling)
     float2 jitter;     ///< this frame's sub-pixel offset, in input pixels (+y down)
-    DescriptorHandle<RWTexture2D<float>> depth_out;  ///< with taa_upsample: the nearest sample's depth per output pixel
-    uint pad0;
-    uint pad1;
 };
 [[vk::push_constant]] ConstantBuffer<TaaParams> params;
 
@@ -315,9 +312,6 @@ void taa_resolve(uint3 id: SV_DispatchThreadID, uint3 group: SV_GroupID, uint in
     // A NaN or infinite pixel never enters the history (it would stay forever): it starts over next frame.
     const bool finite = !any(isnan(result)) && !any(isinf(result));
     params.history_out[pixel] = finite ? out_color : float4(0.0, 0.0, 0.0, 1.0);
-    if (upsample) {
-        params.depth_out[pixel] = depth;
-    }
     params.meta_out[pixel] = uint2(surface | ((finite ? count : 0u) << 24) | (moved < still_pixels ? 0u : moving_bit),
                                    asuint(linear_depth));
 }

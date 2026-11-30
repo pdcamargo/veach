@@ -9,7 +9,10 @@
 //                      the diffuse light they let through (sky_lights.slang and ambient.slang read it)
 //   cloud_march        the clouds, the cirrus sheet and the aurora along each ray at reduced resolution
 //   cloud_resolve      temporal accumulation through reprojection by the clouds' distance and the wind
-//   cloud_composite    the clouds over the image (after temporal AA and the space backdrop, before bloom)
+//   cloud_composite    the clouds into the scene's radiance at the internal resolution, after opaque shading and
+//                      the forward surfaces that write depth (water), before the blended ones (particles) and
+//                      temporal AA (ADR 0132): it also writes the clouds' motion and dims the backdrop's share
+//   cloud_aurora_share after temporal AA and the backdrop: the aurora's light left out of metering and mesopic vision
 //
 // Positions: render space relative to the camera, meters. Noise coordinates: body-fixed meters, either wrapped (the
 // camera's body-fixed position plus the drift, modulo the formation period, in double on the CPU: the periodic
@@ -62,6 +65,7 @@ struct CloudGpu {
     uint4 size;              ///< march width, height; full width, height
     uint4 info;              ///< x: frame, y: 1 = history valid, z: flags, w: downscale
     uint4 counts;            ///< x: forced regions
+    float4 jitter;           ///< xy: this frame's sub-pixel offset in composite pixels (+y down, ADR 0130)
 };
 
 struct CloudParams {
@@ -77,14 +81,17 @@ struct CloudParams {
     DescriptorHandle<Texture2D<float4>> local_heights;
     DescriptorHandle<Texture2D<float>> depth;
     DescriptorHandle<Texture2D<float4>> march;
-    DescriptorHandle<Texture2D<float4>> distance;  ///< x: the clouds' distance (m), y: the aurora's luminance
+    /// x: the clouds' distance (m), y: the aurora's luminance, z: where the march stopped (m: the scene's depth)
+    DescriptorHandle<Texture2D<float4>> distance;
     DescriptorHandle<Texture2D<float4>> history;
     DescriptorHandle<Texture2D<float4>> history_distance;
     DescriptorHandle<RWTexture2D<float4>> out_color;
     DescriptorHandle<RWTexture2D<float4>> out_distance;
     DescriptorHandle<RWTexture3D<float4>> out_volume;
+    DescriptorHandle<RWTexture2D<float2>> out_motion;  ///< the composite: the scene's motion vectors (sky pixels)
     DescriptorHandle<SamplerState> repeat;
     DescriptorHandle<SamplerState> clamp;
+    uint2 pad;
     uint4 extent;  ///< the kernel's grid (and for the bakes, the volume's size)
 };
 [[vk::push_constant]] ConstantBuffer<CloudParams> params;
@@ -1247,6 +1254,12 @@ float scene_distance(CloudGpu c, float2 uv, float depth) {
     return length(p.xyz / p.w);
 }
 
+/// Where the scene's pixel `pixel` (composite resolution) took its sample, unjittered: the scene is drawn with this
+/// frame's jitter (ADR 0130), the clouds along unjittered rays.
+float2 sample_uv(CloudGpu c, uint2 pixel) {
+    return (float2(pixel) + 0.5 - c.jitter.xy) / float2(c.size.zw);
+}
+
 float exposure_now(CloudGpu c) {
     return c.evolve.w > 0.5 ? params.exposure_state[0].y : c.evolve.z;
 }
@@ -1275,7 +1288,7 @@ void cloud_march(uint3 id: SV_DispatchThreadID) {
     const uint2 first = id.xy * c.info.w;
     for (uint k = 0; k < c.info.w * c.info.w; ++k) {
         const uint2 full = min(first + uint2(k % c.info.w, k / c.info.w), c.size.zw - 1u);
-        limit = max(limit, scene_distance(c, (float2(full) + 0.5) / float2(c.size.zw), params.depth[full]));
+        limit = max(limit, scene_distance(c, sample_uv(c, full), params.depth[full]));
     }
     const float pixel_angle = c.far_layer.z * float(c.info.w);
 
@@ -1330,7 +1343,7 @@ void cloud_march(uint3 id: SV_DispatchThreadID) {
         }
     }
     params.out_color[id.xy] = float4(m.color.rgb * exposure_now(c), m.color.a);
-    params.out_distance[id.xy] = float4(m.distance, m.aurora * exposure_now(c), 0.0, 0.0);
+    params.out_distance[id.xy] = float4(m.distance, m.aurora * exposure_now(c), limit, 0.0);
 }
 
 [shader("compute")]
@@ -1344,11 +1357,21 @@ void cloud_resolve(uint3 id: SV_DispatchThreadID) {
     const int2 size = int2(c.size.xy);
     float4 sum = float4(0.0, 0.0, 0.0, 0.0);
     float4 squares = float4(0.0, 0.0, 0.0, 0.0);
+    // A texel with no history starts from the mean of the neighbors whose march went as far as its own (one
+    // jittered sample is noise; a neighbor stopped by something in front holds no cloud).
+    const float limit_here = params.distance[pixel].z;
+    float4 alike = float4(0.0, 0.0, 0.0, 0.0);
+    float alike_count = 0.0;
     for (int y = -1; y <= 1; ++y) {
         for (int x = -1; x <= 1; ++x) {
-            const float4 v = params.march[clamp(pixel + int2(x, y), int2(0, 0), size - 1)];
+            const int2 at = clamp(pixel + int2(x, y), int2(0, 0), size - 1);
+            const float4 v = params.march[at];
             sum += v;
             squares += v * v;
+            if (params.distance[at].z >= 0.5 * limit_here) {
+                alike += v;
+                alike_count += 1.0;
+            }
         }
     }
     const float4 mean = sum / 9.0;
@@ -1357,7 +1380,7 @@ void cloud_resolve(uint3 id: SV_DispatchThreadID) {
     const float4 current = lerp(centre, mean, 0.1);
     const float4 met_now = params.distance[pixel];
     const float met = met_now.x;
-    float4 resolved = current;
+    float4 resolved = alike / max(alike_count, 1.0);
     float resolved_distance = met;
     float resolved_aurora = met_now.y;
     if (c.info.y != 0) {
@@ -1367,9 +1390,32 @@ void cloud_resolve(uint3 id: SV_DispatchThreadID) {
         const float3 wind = from_body(c, c.wind.xyz) * (1.0 / 60.0);
         const float3 p = d * min(met, 1.0e7) - (met < 1.0e7 ? wind : float3(0.0, 0.0, 0.0));
         const float4 previous = mul(c.reprojection, float4(p, 1.0));
-        if (previous.w > 0.0) {
-            const float2 last_uv = float2(previous.x / previous.w * 0.5 + 0.5, 0.5 - previous.y / previous.w * 0.5);
-            if (all(last_uv >= 0.0) && all(last_uv <= 1.0)) {
+        bool seen = previous.w > 0.0;
+        float2 last_uv = float2(0.0, 0.0);
+        if (seen) {
+            last_uv = float2(previous.x / previous.w * 0.5 + 0.5, 0.5 - previous.y / previous.w * 0.5);
+            seen = all(last_uv >= 0.0) && all(last_uv <= 1.0);
+        }
+        if (seen) {
+            // Where something in front stopped last frame's march well short of where this one goes (a craft moving
+            // over the clouds, a branch in the wind), the history holds no clouds: kept, it would trail the clear sky
+            // behind the silhouette for as long as the history lasts. Each texel's limit is read texel by texel (a
+            // filtered limit between the sky's and the craft's would be neither).
+            // (The history keeps its own size when the render scale steps: ADR 0132.)
+            uint history_width;
+            uint history_height;
+            params.history_distance.GetDimensions(history_width, history_height);
+            const int2 history_size = int2(int(history_width), int(history_height));
+            const int2 texel = int2(floor(last_uv * float2(history_size) - 0.5));
+            float last_limit = sky_distance;
+            for (uint k = 0; k < 4; ++k) {
+                const int2 at = clamp(texel + int2(int(k & 1u), int(k >> 1)), int2(0, 0), history_size - 1);
+                last_limit = min(last_limit, params.history_distance.Load(int3(at, 0)).z);
+            }
+            seen = last_limit >= 0.5 * met_now.z;
+        }
+        {
+            if (seen) {
                 float4 last = params.history.SampleLevel(params.clamp, last_uv, 0.0);
                 // The history was exposed with last frame's exposure.
                 if (c.evolve.w > 0.5) {
@@ -1393,7 +1439,7 @@ void cloud_resolve(uint3 id: SV_DispatchThreadID) {
     params.out_color[id.xy] = resolved;
     // The aurora's share never more than the light there.
     resolved_aurora = clamp(resolved_aurora, 0.0, dot(max(resolved.rgb, 0.0), float3(0.2126, 0.7152, 0.0722)));
-    params.out_distance[id.xy] = float4(resolved_distance, resolved_aurora, 0.0, 0.0);
+    params.out_distance[id.xy] = float4(resolved_distance, resolved_aurora, met_now.z, 0.0);
 }
 
 [shader("compute")]
@@ -1403,7 +1449,8 @@ void cloud_composite(uint3 id: SV_DispatchThreadID) {
     if (any(id.xy >= c.size.zw)) {
         return;
     }
-    const float2 uv = (float2(id.xy) + 0.5) / float2(c.size.zw);
+    // Where the scene's pixel took its sample: the clouds there, so temporal AA resolves them with the scene.
+    const float2 uv = sample_uv(c, id.xy);
     const float4 clouds = params.history.SampleLevel(params.clamp, uv, 0.0);
     if (clouds.a <= 0.0 && all(clouds.rgb <= 0.0)) {
         return;
@@ -1416,7 +1463,8 @@ void cloud_composite(uint3 id: SV_DispatchThreadID) {
         const int2 at = clamp(low + int2(int(k & 1u), int(k >> 1)), int2(0, 0), int2(c.size.xy) - 1);
         near = min(near, params.history_distance.Load(int3(at, 0)).x);
     }
-    const float scene = scene_distance(c, uv, params.depth[id.xy]);
+    const float depth = params.depth[id.xy];
+    const float scene = scene_distance(c, uv, depth);
     // Geometry clearly in front of every cloud this pixel's neighbors saw (the march itself stops at the scene's depth;
     // this only sharpens the reduced resolution's edges against near geometry). Seen from above, a sea or the ground
     // lies only a little beyond the clouds over it: a tight test would drop them pixel by pixel.
@@ -1433,48 +1481,52 @@ void cloud_composite(uint3 id: SV_DispatchThreadID) {
             entry = max(shell(-c.center.xyz, d, c.center.w, h0, floor_alt).y, 0.0);
         }
         if (scene < entry * 0.98 || (near < sky_distance * 0.5 && scene < near * 0.6)) {
-            // Geometry in front. Along its silhouettes and through foliage, temporal AA mixed the clear sky into the
-            // pixel (the clouds come after it): there the clouds replace that sky's share, or under an overcast every
-            // tree and ridge is outlined, and leaves sparkle, in the clear sky's light. The share: the sky pixels' among
-            // its neighbors, or, where the pixel is nearly as bright as the clear sky in front of a cloudy one (a gap
-            // in the leaves, brighter than leaves under clouds), what its brightness says.
-            if (clouds.a <= 0.01) {
-                return;
-            }
-            float sky = 0.0;
-            for (int y = -1; y <= 1; ++y) {
-                for (int x = -1; x <= 1; ++x) {
-                    const int2 at = clamp(int2(id.xy) + int2(x, y), int2(0, 0), int2(c.size.zw) - 1);
-                    sky += params.depth[uint2(at)] <= 0.0 ? 1.0 : 0.0;
-                }
-            }
-            const float3 luma = float3(0.2126, 0.7152, 0.0722);
-            const float3 clear = sky_radiance_any(params.sky[0], d, false) * exposure_now(c);
-            const float4 edge = params.out_color[id.xy];
-            const float bright = dot(edge.rgb, luma) / max(dot(clear, luma), 1e-6);
-            const float leak = clouds.a > 0.5 ? saturate((bright - 0.35) / 0.65) : 0.0;
-            const float share = max(sky > 0.0 ? clamp(max(sky / 9.0, bright), 0.0, (sky + 2.0) / 9.0) : 0.0, leak);
-            if (share <= 0.0) {
-                return;
-            }
-            // Never more of the clear sky than the pixel holds, channel by channel (no tinted dots).
-            const float3 seen = edge.rgb - min(share * clouds.a * clear, edge.rgb) + share * clouds.rgb;
-            params.out_color[id.xy] = float4(min(seen, float3(65504.0, 65504.0, 65504.0)), edge.a);
-            return;
+            return;  // geometry in front: temporal AA blends its silhouette with the clouds beside it
         }
     }
     const float4 image = params.out_color[id.xy];
-    const float3 rgb = clouds.rgb + (1.0 - clouds.a) * image.rgb;
-    // The share auto-exposure meters (alpha, after the space backdrop): the clouds and what of the image they let
-    // through.
-    const float3 luma = float3(0.2126, 0.7152, 0.0722);
-    const float total = dot(rgb, luma);
-    // The aurora is emission over the night sky: like the stars behind it, never metered nor seen by rods only (its
-    // colors stay, as in photographs and as the eye sees a bright display).
-    const float aurora = params.history_distance.SampleLevel(params.clamp, uv, 0.0).y;
-    const float metered = max(dot(clouds.rgb, luma) - aurora, 0.0) + (1.0 - clouds.a) * dot(image.rgb, luma) * saturate(image.a);
+    // Alpha is 1 + the share of the pixel the space backdrop shows through (the shade pass's, ADR 0091): the clouds
+    // cover their opacity of it, so the stars behind them dim as the sky in front of them does.
+    const float share = saturate(image.a - 1.0) * (1.0 - saturate(clouds.a));
     params.out_color[id.xy] =
-        float4(min(rgb, float3(65504.0, 65504.0, 65504.0)), total > 0.0 ? saturate(metered / total) : 1.0);
+        float4(min(clouds.rgb + (1.0 - clouds.a) * image.rgb, float3(65504.0, 65504.0, 65504.0)), 1.0 + share);
+    // Over the sky the clouds move as what they are, at their distance and with the wind (the sky's motion is a
+    // direction's at infinity): temporal AA reprojects them by it instead of smearing them while the camera travels.
+    // Measured as the sky's is (classify.slang): along the unjittered ray through the pixel's center.
+    if (depth <= 0.0 && near < sky_distance * 0.5) {
+        const float2 center = (float2(id.xy) + 0.5) / float2(c.size.zw);
+        const float distance = min(params.history_distance.SampleLevel(params.clamp, uv, 0.0).x, 1.0e7);
+        const float3 wind = from_body(c, c.wind.xyz) * (1.0 / 60.0);
+        const float4 previous = mul(c.reprojection, float4(pixel_ray(c, center) * distance - wind, 1.0));
+        if (previous.w > 0.0) {
+            const float2 last = float2(previous.x / previous.w * 0.5 + 0.5, 0.5 - previous.y / previous.w * 0.5);
+            params.out_motion[id.xy] = lerp(params.out_motion[id.xy], last - center, saturate(clouds.a));
+        }
+    }
+}
+
+/// After temporal AA and the space backdrop, at the output's resolution: the aurora is emission over the night sky and,
+/// like the stars behind it, neither metered by auto-exposure nor seen by the rods alone (its colors stay, as in
+/// photographs and as the eye sees a bright display). Alpha is the share of the pixel that is metered (the
+/// backdrop's pass wrote it, or 1 and more without one); the aurora's luminance leaves it.
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void cloud_aurora_share(uint3 id: SV_DispatchThreadID) {
+    if (any(id.xy >= params.extent.xy)) {
+        return;
+    }
+    const float2 uv = (float2(id.xy) + 0.5) / float2(params.extent.xy);
+    const float aurora = max(params.history_distance.SampleLevel(params.clamp, uv, 0.0).y, 0.0);
+    if (aurora <= 0.0) {
+        return;
+    }
+    const float4 image = params.out_color[id.xy];
+    const float total = dot(max(image.rgb, float3(0.0, 0.0, 0.0)), float3(0.2126, 0.7152, 0.0722));
+    if (total <= 0.0) {
+        return;
+    }
+    const float metered = total * saturate(image.a);
+    params.out_color[id.xy] = float4(image.rgb, saturate((metered - min(aurora, metered)) / total));
 }
 
 [shader("compute")]

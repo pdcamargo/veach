@@ -1,6 +1,6 @@
 # Volumetric clouds and the aurora
 
-**Status:** Implemented (VCH-186; look round 2 VCH-190, [ADR 0123](../../adr/0123-clouds-look-round-2.md); performance in VCH-170; storms, the limb and forced weather [ADR 0131](../../adr/0131-storms-as-they-rain-forced-weather-and-the-cloud-limb.md))
+**Status:** Implemented (VCH-186; look round 2 VCH-190, [ADR 0123](../../adr/0123-clouds-look-round-2.md); performance in VCH-170; storms, the limb and forced weather [ADR 0131](../../adr/0131-storms-as-they-rain-forced-weather-and-the-cloud-limb.md); composited before temporal AA [ADR 0132](../../adr/0132-clouds-and-transparents-before-temporal-aa.md))
 **Area:** render, space
 **Owner:** dev lead
 
@@ -44,6 +44,11 @@ against the stars, cloud shadows on the ground (opt-out), an aurora; Ultra Dynam
 - The aurora MUST glow in ovals around the magnetic poles, from data (star and body) or the `Aurora` component, and
   keep its colors: it is not metered nor shifted toward rod vision.
 - Without a weather module the `Clouds` component alone MUST give clouds (the Sky's flat world included) (clouds.AC5).
+- The clouds MUST be part of the image temporal AA resolves (ADR 0132): composited into the scene at its internal
+  resolution after the surfaces that write depth (water) and before what blends without it (particles) and temporal
+  AA, so silhouettes in front of them (leaves, the craft) have no clear-sky outline or trail and particles in front of
+  them are drawn over them, particles beyond them hidden by them (clouds.AC12). The march MAY run at a reduced
+  resolution with its own history; its history MUST NOT keep what geometry hid (clouds.AC13).
 
 ## API sketch
 
@@ -84,6 +89,12 @@ out.emplace<render::CloudFrame>(frame);  // cube and local maps of CloudColumn, 
 - **clouds.AC11** A `WeatherOverride` becomes a `render::CloudForcing` region in the CloudFrame (its condition's
   column, center, radius, edge and faded weight), and rain falls under a forced storm where the canonical weather is
   dry.
+- **clouds.AC12** On the GPU, at 75% render scale with temporal AA, under a closed deck: the frame's graph runs the
+  clouds' composite, then the particles' draws, then temporal AA; a bright particle 15 m in front of the camera shows
+  over the clouds, one 3 km away beyond the deck is hidden (`tests/particles_tests.cpp`, with particles.AC10).
+- **clouds.AC13** By eye, in the slice at 75% (the findings' before/after pairs): crowns against an overcast without an
+  outline, standing and while the camera turns; the craft's exhaust in front of the clouds below while it climbs;
+  no clear-sky trail behind the craft moving sideways over clouds.
 
 ## Out of scope
 

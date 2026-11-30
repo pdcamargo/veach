@@ -56,6 +56,13 @@ world.entity("exhaust").child_of(craft)
 `apps/slice/src/slice.cpp` (`effects`, `make_effects`) composes exhaust, speed streaks, weather, touchdown dust and dig
 debris this way.
 
+## Particles and the clouds
+
+Particles draw after the sky's clouds are composited into the scene and before temporal AA (ADR 0132): an exhaust over
+a deck below is drawn over it, and a particle farther than the clouds at its pixel fades by their opacity. A feature
+of your own that blends without writing depth gets the same by returning a `transparent_order()` of
+`render::transparent_order_after_sky` (50) or more and reading `TransparentStage::clouds`.
+
 ## Forces: gravity and wind
 
 Gravity is the physics gravity hook at the emitter (`PhysicsWorld::gravity`), else 9.81 m/s² down `veach::up`. The

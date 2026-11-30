@@ -420,6 +420,21 @@ inline constexpr std::uint32_t forward_surface_bit = 0x80000000u;
 /// A forward surface's 24-bit id from a stable key (an entity, a hash): the same every frame.
 [[nodiscard]] std::uint32_t forward_surface_id(std::uint64_t key);
 
+/// The clouds as composited into the scene (ADR 0132), at their own reduced resolution: what draws after them reads
+/// them to be hidden where a cloud is nearer.
+struct CloudLayer {
+    GraphResource color;  ///< rgba16_float: the clouds' pre-exposed radiance (premultiplied) and their opacity
+    GraphResource
+        distance;  ///< rgba32_float: x their opacity-weighted distance along the unjittered ray (m; 1e8: none)
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+};
+
+/// Where the sky's clouds are composited inside the transparent stage (ADR 0132): features whose transparent_order()
+/// is below this draw before them (surfaces that write depth: water), the others after (what blends without writing
+/// depth: particles, which read TransparentStage::clouds).
+inline constexpr int transparent_order_after_sky = 50;
+
 /// ADR 0060's transparent stage, as built (ADR 0110): the frame's targets after opaque shading and before temporal AA,
 /// handed to every feature's record_transparent. What a feature draws here writes depth, motion and a surface id like
 /// opaque geometry, so temporal AA treats it as a surface (water, glass, particles). Draw with `view_projection`
@@ -428,6 +443,9 @@ inline constexpr std::uint32_t forward_surface_bit = 0x80000000u;
 /// {forward_surface_bit | id, 0} into 2.
 struct TransparentStage {
     const RenderView* view = nullptr;
+    /// The clouds, once composited into `radiance` (ADR 0132): present for the features at or after
+    /// transparent_order_after_sky when the sky has clouds.
+    std::optional<CloudLayer> clouds;
     math::mat4 view_projection{1.0f};           ///< jittered: what this frame's pixels see
     math::mat4 previous_view_projection{1.0f};  ///< last frame's without jitter, in this frame's render space
     math::vec2 jitter_uv{0.0f};                 ///< this frame's jitter in UV: subtract it from the current position
@@ -491,7 +509,8 @@ public:
     /// True to get TransparentStage::opaque_radiance and opaque_depth (a copy each frame).
     [[nodiscard]] virtual bool reads_opaque_copy() const { return false; }
     /// Where in the transparent stage record_transparent is called: lower first, then registration order. Surfaces
-    /// that write depth (water, 0) come before what blends over them without writing it (particles, 100).
+    /// that write depth (water, 0) come before what blends over them without writing it (particles, 100); the clouds
+    /// are composited between the two, at transparent_order_after_sky (ADR 0132).
     [[nodiscard]] virtual int transparent_order() const { return 0; }
     /// True for an overlay: Renderer::render records overlays' record() after every other feature's (each group in
     /// registration order), so what it draws into FrameContext::scene_color lands over the finished, display-referred

@@ -328,3 +328,114 @@ TEST_CASE("[particles.AC5] GPU emitters: counts by rate and lifetime, bursts, an
     CHECK(alive(dies) < 25);      // the few that fell outside the view keep falling
     engine.shutdown();
 }
+
+TEST_CASE(
+    "[clouds.AC12] [particles.AC10] the clouds are composited before temporal AA: particles in front of them "
+    "show, particles beyond them are hidden") {
+    if (!test::gpu_device()) {
+        return;
+    }
+    test::TempProject project("particles-clouds");
+    project.write("veach.project.json", R"({"name": "particles-clouds"})");
+    EngineConfig config = test::headless_config(project.path(), {}, 0);
+#if defined(__APPLE__)
+    config.project.rhi = rhi::Backend::metal;
+#elif defined(_WIN32)
+    config.project.rhi = rhi::Backend::dx12;
+#endif
+    Engine engine(config);
+    engine.import<TestSceneModule>();
+    REQUIRE(engine.init().has_value());
+    World& world = engine.world();
+    render::MeshStore& meshes = services(world).get<render::MeshStore>();
+    render::MeshData ground = ground_mesh(5000.0f);
+    ground.materials = {meshes.add_material({.name = "ground", .base_color = {0.3f, 0.3f, 0.3f, 1.0f}})};
+    world.entity("ground").set(Transform{}).set(RuntimeMeshInstance{*meshes.add(ground)});
+    // Looking up into a closed deck between 300 and 900 m, with temporal AA upsampling from 75% (ADR 0130).
+    const math::dvec3 eye{0.0, 20.0, 0.0};
+    const math::vec3 forward = math::normalize(math::vec3(0.0f, 0.5f, -1.0f));
+    world.entity("camera")
+        .set(Transform{.translation = eye, .rotation = math::quatLookAt(forward, math::vec3(0.0f, 1.0f, 0.0f))})
+        .set(Camera{.fov_y = 1.0f, .near_plane = 0.1f, .ev100 = 13.0f})
+        .set(RenderScale{.scale = 0.75f});
+    world.entity("sky").set(Sky{.time_of_day = 12.0f});
+    world.entity("clouds").set(
+        Clouds{.coverage = 1.0f, .kind = 0.0f, .base = 300.0f, .thickness = 600.0f, .density = 3.0f, .cirrus = 0.0f});
+    // A red glow 15 m in front of the camera, to the left (far in front of the clouds), and a green one 3 km away to
+    // the right, beyond the deck: both bright, additive, emission only.
+    const auto along = [&](float yaw, double distance) {
+        const math::vec3 d = math::angleAxis(yaw, math::vec3(0.0f, 1.0f, 0.0f)) * forward;
+        return eye + math::dvec3(d) * distance;
+    };
+    const auto glow = [&](const char* name, math::dvec3 at, math::vec3 color, float size, float extent) {
+        world.entity(name)
+            .set(Transform{.translation = at})
+            .set(ParticleEmitter{.capacity = 400,
+                                 .rate = 400.0f,
+                                 .shape = ParticleShape::sphere,
+                                 .extent = math::vec3(extent),
+                                 .velocity = math::vec3(0.0f),
+                                 .lifetime = 1.0f,
+                                 .seed = 9})
+            .set(ParticleForces{.gravity = 0.0f})
+            .set(ParticleLook{.blend = ParticleBlend::additive,
+                              .size_start = size,
+                              .size_mid = size,
+                              .size_end = size,
+                              .color_start = color,
+                              .color_mid = color,
+                              .color_end = color,
+                              .alpha_start = 1.0f,
+                              .alpha_mid = 1.0f,
+                              .alpha_end = 1.0f,
+                              .emissive = 50000.0f,
+                              .lit = 0.0f,
+                              .softness = 0.0f});
+    };
+    glow("near", along(0.3f, 15.0), {1.0f, 0.0f, 0.0f}, 0.4f, 0.8f);
+    glow("far", along(-0.3f, 3000.0), {0.0f, 1.0f, 0.0f}, 80.0f, 160.0f);
+    world.entity("window").add<PrimaryWindow>().set(Window{.width = 320, .height = 180});
+    for (int i = 0; i < 60; ++i) {
+        REQUIRE(engine.frame());
+    }
+    auto& renderer = services(world).get<render::Renderer>();
+    render::Image image;
+    renderer.request_capture([&](Result<render::Image> captured) {
+        REQUIRE(captured.has_value());
+        image = std::move(*captured);
+    });
+    REQUIRE(engine.frame());
+    renderer.readbacks().flush();
+    REQUIRE(engine.frame());
+    REQUIRE(image.width == 320);
+
+    // The order (ADR 0132): the clouds' composite, then the particles' draws, then temporal AA.
+    const std::string& graph = renderer.last_graph();
+    const std::size_t composite = graph.find("clouds: composite");
+    const std::size_t draw = graph.find(": draw", graph.find("particles "));
+    const std::size_t taa = graph.find("taa");
+    REQUIRE(composite != std::string::npos);
+    REQUIRE(draw != std::string::npos);
+    REQUIRE(taa != std::string::npos);
+    CHECK(composite < draw);
+    CHECK(draw < taa);
+
+    // How much more of one channel than the others the most saturated pixel of a half of the image shows.
+    const auto excess = [&](std::size_t channel, bool left) {
+        int best = 0;
+        for (std::uint32_t y = 0; y < image.height; ++y) {
+            for (std::uint32_t x = left ? 0u : image.width / 2; x < (left ? image.width / 2 : image.width); ++x) {
+                const std::uint8_t* p = &image.rgba[(std::size_t{y} * image.width + x) * 4];
+                const int others = std::max(int{p[(channel + 1) % 3]}, int{p[(channel + 2) % 3]});
+                best = std::max(best, int{p[channel]} - others);
+            }
+        }
+        return best;
+    };
+    const int red = excess(0, true);
+    const int green = excess(1, false);
+    MESSAGE("red in front of the clouds: ", red, ", green beyond them: ", green);
+    CHECK(red > 80);    // in front: drawn over the clouds (the composite used to paint them over it)
+    CHECK(green < 30);  // beyond the deck: hidden by it (blended after the composite, it used to show through)
+    engine.shutdown();
+}

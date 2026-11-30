@@ -21,6 +21,7 @@ constexpr std::uint32_t bucket_count = 4096;
 constexpr std::uint32_t counter_count = 8;
 constexpr std::uint32_t flag_auto_exposure = 1u;
 constexpr std::uint32_t flag_depth = 2u;
+constexpr std::uint32_t flag_clouds = 4u;  ///< the sky's clouds are bound (TransparentStage::clouds, ADR 0132)
 constexpr std::uint64_t args_emit_offset = 0;
 constexpr std::uint64_t args_update_offset = 16;
 constexpr std::uint64_t args_scatter_offset = 32;
@@ -84,6 +85,8 @@ struct ParticleParams {
     rhi::DescriptorHandle lights;
     rhi::DescriptorHandle shadows;
     rhi::DescriptorHandle exposure_state;
+    rhi::DescriptorHandle clouds;
+    rhi::DescriptorHandle cloud_distance;
     std::uint32_t flags = 0;
     std::uint32_t light_count = 0;
     std::uint32_t list = 0;
@@ -91,13 +94,16 @@ struct ParticleParams {
 };
 static_assert(rhi::parameters_match<ParticleParams>(
     veach_render_shaders::layout::particles,
-    {VEACH_PARAM(ParticleParams, constants), VEACH_PARAM(ParticleParams, particles), VEACH_PARAM(ParticleParams, lists),
-     VEACH_PARAM(ParticleParams, counters), VEACH_PARAM(ParticleParams, args), VEACH_PARAM(ParticleParams, draws),
-     VEACH_PARAM(ParticleParams, sort), VEACH_PARAM(ParticleParams, draws_in), VEACH_PARAM(ParticleParams, sort_in),
-     VEACH_PARAM(ParticleParams, depth), VEACH_PARAM(ParticleParams, sky), VEACH_PARAM(ParticleParams, lights),
-     VEACH_PARAM(ParticleParams, shadows), VEACH_PARAM(ParticleParams, exposure_state),
-     VEACH_PARAM(ParticleParams, flags), VEACH_PARAM(ParticleParams, light_count), VEACH_PARAM(ParticleParams, list),
-     VEACH_PARAM(ParticleParams, pad)}));
+    {VEACH_PARAM(ParticleParams, constants), VEACH_PARAM(ParticleParams, particles),
+     VEACH_PARAM(ParticleParams, lists),     VEACH_PARAM(ParticleParams, counters),
+     VEACH_PARAM(ParticleParams, args),      VEACH_PARAM(ParticleParams, draws),
+     VEACH_PARAM(ParticleParams, sort),      VEACH_PARAM(ParticleParams, draws_in),
+     VEACH_PARAM(ParticleParams, sort_in),   VEACH_PARAM(ParticleParams, depth),
+     VEACH_PARAM(ParticleParams, sky),       VEACH_PARAM(ParticleParams, lights),
+     VEACH_PARAM(ParticleParams, shadows),   VEACH_PARAM(ParticleParams, exposure_state),
+     VEACH_PARAM(ParticleParams, clouds),    VEACH_PARAM(ParticleParams, cloud_distance),
+     VEACH_PARAM(ParticleParams, flags),     VEACH_PARAM(ParticleParams, light_count),
+     VEACH_PARAM(ParticleParams, list),      VEACH_PARAM(ParticleParams, pad)}));
 
 math::vec4 key(const math::vec3& color, float alpha) {
     return {color, alpha};
@@ -377,7 +383,8 @@ void ParticleRenderer::Impl::record_emitter(RenderGraph& graph, const FrameConte
     const std::uint32_t list = e.list;
     e.list = 1 - e.list;
 
-    std::uint32_t flags = depth ? flag_depth : 0u;
+    const std::optional<CloudLayer> clouds = stage.clouds;
+    std::uint32_t flags = (depth ? flag_depth : 0u) | (clouds ? flag_clouds : 0u);
     if (stage.exposure_state) {
         flags |= flag_auto_exposure;
     }
@@ -404,6 +411,10 @@ void ParticleRenderer::Impl::record_emitter(RenderGraph& graph, const FrameConte
         p.shadows = ctx.device.descriptor(shadows);
         p.exposure_state = exposure ? ctx.device.descriptor(ctx.buffer(*exposure))
                                     : ctx.device.null_descriptor(rhi::DescriptorKind::buffer);
+        p.clouds = clouds && graphics ? ctx.device.descriptor(ctx.texture(clouds->color))
+                                      : ctx.device.null_descriptor(rhi::DescriptorKind::texture);
+        p.cloud_distance = clouds && graphics ? ctx.device.descriptor(ctx.texture(clouds->distance))
+                                              : ctx.device.null_descriptor(rhi::DescriptorKind::texture);
         p.flags = flags;
         p.light_count = light_count;
         p.list = list;
@@ -537,6 +548,10 @@ void ParticleRenderer::Impl::record_emitter(RenderGraph& graph, const FrameConte
             b.read(args, rhi::ResourceState::indirect_argument);
             if (depth) {
                 b.read(*depth);
+            }
+            if (clouds) {
+                b.read(clouds->color);
+                b.read(clouds->distance);
             }
         },
         [=, pipeline = additive ? draw_additive : draw_alpha](PassContext& ctx) {

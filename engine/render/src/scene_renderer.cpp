@@ -1252,13 +1252,18 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
                                .still = still,
                                .blends = blends};
         if (clouds.active) {
-            realtime.composite_sky = [&s, sky](RenderGraph& g, GraphResource image, GraphResource depth,
-                                               std::optional<GraphResource> exposure) {
-                s.clouds.record_composite(g, {.image = image,
-                                              .depth = depth,
-                                              .exposure_state = exposure,
-                                              .sky = sky.frame,
-                                              .read_sky = sky.read});
+            realtime.composite_sky = [&s, sky](RenderGraph& g, GraphResource radiance, GraphResource depth,
+                                               GraphResource motion, std::optional<GraphResource> exposure) {
+                return s.clouds.record_composite(g, {.image = radiance,
+                                                     .depth = depth,
+                                                     .motion = motion,
+                                                     .exposure_state = exposure,
+                                                     .sky = sky.frame,
+                                                     .read_sky = sky.read});
+            };
+            realtime.after_backdrop = [&s](RenderGraph& g, GraphResource image, std::uint32_t width,
+                                           std::uint32_t height) {
+                s.clouds.record_aurora_share(g, image, width, height);
             };
         }
         s.realtime.record(graph, frame, *view, realtime);

@@ -32,6 +32,7 @@ static const float bucket_near = 0.05;      ///< m: the nearest depth with a buc
 static const float bucket_log_range = 21.0;  ///< log2(100 km / 5 cm): the farthest
 static const uint flag_auto_exposure = 1u;  ///< params.flags: the pre-exposure is exposure_state[0].y
 static const uint flag_depth = 2u;          ///< params.flags: `depth` is this frame's opaque depth
+static const uint flag_clouds = 4u;  ///< params.flags: `clouds` and `cloud_distance` hold the sky's clouds (ADR 0132)
 static const uint particle_newborn = 1u;    ///< Particle.flags: spawned this frame (moves only `step` seconds)
 static const uint particle_stuck = 2u;      ///< Particle.flags: stuck to a surface
 static const float fp16_max = 65504.0;
@@ -116,6 +117,10 @@ struct ParticleParams {
     DescriptorHandle<StructuredBuffer<LightRecord>> lights;
     DescriptorHandle<StructuredBuffer<ShadowFrame>> shadows;
     DescriptorHandle<StructuredBuffer<float4>> exposure_state;
+    /// The sky's clouds as composited before the particles (render::CloudLayer, at their reduced resolution): their
+    /// premultiplied radiance and opacity, and their distance (m, x).
+    DescriptorHandle<Texture2D<float4>> clouds;
+    DescriptorHandle<Texture2D<float4>> cloud_distance;
     uint flags;
     uint light_count;
     uint list;  ///< the alive list read this frame (0 or 1); the other is written
@@ -549,6 +554,7 @@ struct ParticleVertex {
     float4 radiance : TEXCOORD1;   ///< pre-exposed; w: coverage
     float4 previous : TEXCOORD2;   ///< clip position last frame
     float depth : TEXCOORD3;       ///< view depth, m
+    float distance : TEXCOORD4;    ///< from the camera, m
 };
 
 [shader("vertex")]
@@ -601,6 +607,7 @@ ParticleVertex particles_vs(uint vertex: SV_VertexID, uint instance: SV_Instance
     out.radiance = float4(d.radiance.rgb, coverage);
     out.previous = mul(c.previous_view_projection, float4(world - d.velocity.xyz * c.camera_velocity.w, 1.0));
     out.depth = d.radiance.w;
+    out.distance = distance;
     return out;
 }
 
@@ -626,6 +633,18 @@ ParticleOut particles_fs(ParticleVertex in) {
         if (z > 0.0) {
             alpha *= saturate((c.life.w / z - in.depth) / c.look.w);
         }
+    }
+    // Behind the sky's clouds (composited before the particles, ADR 0132): hidden by their opacity where they are
+    // nearer. An exhaust high over a deck stays in front of it; a plume entering a cloud fades into it.
+    if ((params.flags & flag_clouds) != 0) {
+        const float2 uv = in.position.xy * c.viewport.zw - c.viewport.xy;  // unjittered, as the clouds are marched
+        uint w;
+        uint h;
+        params.clouds.GetDimensions(w, h);
+        const int2 texel = clamp(int2(uv * float2(float(w), float(h))), int2(0, 0), int2(int(w), int(h)) - 1);
+        const float cover = saturate(params.clouds.Load(int3(texel, 0)).a);
+        const float at = params.cloud_distance.Load(int3(texel, 0)).x;
+        alpha *= 1.0 - cover * smoothstep(0.8 * at, at, in.distance);
     }
     if (alpha <= 1e-4) {
         discard;

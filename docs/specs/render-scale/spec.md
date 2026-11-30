@@ -21,9 +21,10 @@ resolution". ADR 0061 had ruled upsampling out; ADR 0130 replaces that part. Bac
 ## Requirements
 
 - Every pass of the real-time renderer before temporal AA (culling, the visibility buffer, shadows' receivers, ambient
-  occlusion, sky occlusion, contact shadows, shading, mesh blend, the transparent stage) MUST run at the internal
-  resolution; temporal AA MUST resolve to the output's resolution; the space backdrop, the clouds' composite, bloom,
-  metering, the display transform and the overlays (text) MUST run at the output's.
+  occlusion, sky occlusion, contact shadows, shading, mesh blend, the transparent stage and the clouds' composite
+  inside it, [ADR 0132](../../adr/0132-clouds-and-transparents-before-temporal-aa.md)) MUST run at the internal
+  resolution; temporal AA MUST resolve to the output's resolution; the space backdrop, the aurora's share of metering,
+  bloom, metering, the display transform and the overlays (text) MUST run at the output's.
 - The jitter MUST stay in internal pixels; below native resolution its sequence MUST be 16 long (8 at native).
 - Upsampling MUST weigh this frame's samples by their distance from each output pixel's center (in output pixels), and
   add a sample to the history by how near it lands, so detail finer than the internal resolution builds up.
@@ -93,8 +94,6 @@ VEACH_RENDER_SCALE_ADAPT=1 veach-slice ...   # dynamic resolution adapts headles
 - A spatial (non-temporal) upsampler for views without temporal AA: they render at native resolution.
 - MetalFX or other vendor upscalers, and ML reconstruction (ADR 0130 keeps ADR 0061's no on those).
 - Render interpolation above 60 fps (VCH-194); dynamic resolution only holds a GPU budget.
-- The clouds' march resolution follows the output's (their own half resolution); scaling it with the render scale is
-  part of the clouds' work.
 
 ## Open questions
 

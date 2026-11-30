@@ -1,8 +1,8 @@
 #pragma once
 
 // The clouds' GPU side (docs/specs/clouds/spec.md, shaders/clouds.slang): the noise volumes, the weather maps, the
-// shadow map the sky's shading reads (before shading), and the march, resolve and composite on the image (after
-// temporal AA and the space backdrop). The scene renderer drives it.
+// shadow map the sky's shading reads (before shading), and the march, resolve and composite into the scene's radiance
+// (before temporal AA, ADR 0132). The scene renderer drives it.
 
 #include <veach/core/error.hpp>
 #include <veach/render/clouds.hpp>
@@ -15,10 +15,11 @@
 
 namespace veach::render {
 
-/// What the composite needs from the real-time renderer.
+/// What the composite needs from the real-time renderer (ADR 0132: before temporal AA, at the internal resolution).
 struct CloudCompositeInputs {
-    GraphResource image;  ///< rgba16_float, pre-exposed radiance after temporal AA and the backdrop (written in place)
-    GraphResource depth;  ///< the frame's depth (reverse-Z)
+    GraphResource image;   ///< rgba16_float, the pre-exposed radiance (written in place): alpha 1 + backdrop share
+    GraphResource depth;   ///< the frame's depth (reverse-Z): opaque and the forward surfaces that write it
+    GraphResource motion;  ///< rg16_float motion vectors: the clouds' own over the sky (written in place)
     std::optional<GraphResource> exposure_state;
     rhi::BufferHandle sky;                       ///< SkyFrame
     std::function<void(PassBuilder&)> read_sky;  ///< declares it and the sky's tables
@@ -39,8 +40,12 @@ public:
     /// sky's passes must declare.
     [[nodiscard]] CloudShadowInfo record_shadow(RenderGraph& graph, const FrameContext& frame, const RenderView& view,
                                                 std::optional<GraphResource>& shadow_read);
-    /// After temporal AA and the backdrop: march, resolve and composite onto `in.image`. Nothing without clouds.
-    void record_composite(RenderGraph& graph, const CloudCompositeInputs& in);
+    /// Before temporal AA, after the forward surfaces that write depth: march, resolve and composite into `in.image`.
+    /// Returns the resolved clouds for what draws after them (TransparentStage::clouds); nothing without clouds.
+    [[nodiscard]] std::optional<CloudLayer> record_composite(RenderGraph& graph, const CloudCompositeInputs& in);
+    /// After temporal AA and the space backdrop, on the output's `image`: the aurora's light leaves the metered share
+    /// (alpha). Nothing without an aurora.
+    void record_aurora_share(RenderGraph& graph, GraphResource image, std::uint32_t width, std::uint32_t height);
 
     struct Impl;
 

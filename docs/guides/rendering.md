@@ -105,7 +105,11 @@ Surfaces that are not in the visibility buffer (water, particles; glass later) d
 stage ([ADR 0110](../adr/0110-canonical-water-foundations.md)): override `RenderFeature::record_transparent`. The
 real-time renderer calls it for every prepared feature, by `transparent_order()` (default 0; particles, which blend
 without writing depth, return 100, [ADR 0119](../adr/0119-particles.md)) then registration order, after opaque shading and before
-temporal AA, inside its own `record` (so possibly before your feature's `record` of the same frame: do your compute
+temporal AA. The sky's clouds are composited into `radiance` between the two groups, at
+`render::transparent_order_after_sky` (50, [ADR 0132](../adr/0132-clouds-and-transparents-before-temporal-aa.md)): a
+surface that writes depth (water, glass) returns less and the clouds are marched against it; what blends without
+writing depth returns 50 or more, is drawn over the clouds and reads them in `TransparentStage::clouds`
+(`render::CloudLayer`: their color and distance at the march's resolution) to fade where a cloud is nearer. The stage runs inside the real-time renderer's own `record` (so possibly before your feature's `record` of the same frame: do your compute
 there or in whichever of the two runs first). `TransparentStage` hands you:
 
 - the targets: `radiance` (rgba16_float, pre-exposed, alpha 1 on a surface), `motion` (rg16_float, previous minus
@@ -369,7 +373,10 @@ renders the goldens with it on WARP, so non-portable Slang fails CI either way.
      window is capped at 1.5 rendered pixels per point (75% at 2x); without TAA the scale is 1. The blackboard's
      `visibility`, `depth` and `motion` are at the internal size. `VEACH_RENDER_SCALE=0.75` forces a fixed scale on
      every camera (comparisons); MCP `gpu_timings` reports `render_scale`.
-  8. `space backdrop` (when there is one); `bloom: down 0..n`, `bloom: up n..0` ([spec](../specs/bloom/spec.md),
+     The clouds (`clouds: march`, `clouds: resolve`, `clouds: composite`) run inside the transparent stage, before
+     this resolve, so its history holds them ([ADR 0132](../adr/0132-clouds-and-transparents-before-temporal-aa.md)).
+  8. `space backdrop` (when there is one, on the share of the sky the clouds left clear); `clouds: aurora share` (when
+     an aurora is drawn: its light leaves metering); `bloom: down 0..n`, `bloom: up n..0` ([spec](../specs/bloom/spec.md),
      [ADR 0099](../adr/0099-bloom.md)): the glare of a lens, threshold-free and energy-conserving, a 13-tap downsample
      chain from half resolution (Karis's average into level 0) and a tent upsample, its levels weighted by their size
      on the screen (`render::bloom_chain`), half the glow per octave farther out ([ADR 0107](../adr/0107-limited-dark-adaptation-and-tight-glare.md)),

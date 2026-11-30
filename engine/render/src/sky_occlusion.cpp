@@ -496,7 +496,9 @@ SkyOcclusionRenderer::Output SkyOcclusionRenderer::record(RenderGraph& graph, co
     const float moved = s.resolved_history ? static_cast<float>(math::length(camera_absolute - s.last_camera)) : -1.0f;
     s.last_camera = camera_absolute;
     f.resolved = s.device->descriptor(s.resolved.at(current).handle);
-    f.resolved_valid = 1;
+    // VEACH_SKY_NO_RESOLVE=1: the cells read directly (before VCH-223), for comparisons.
+    static const bool no_resolve = env_is_one("VEACH_SKY_NO_RESOLVE");
+    f.resolved_valid = no_resolve ? 0u : 1u;
     write_frame();
 
     const GraphResource heights = s.import(graph, s.heights_map, "sky map heights");

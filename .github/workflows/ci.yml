@@ -1,8 +1,10 @@
 name: CI
 
+# Every CPU test runs here, on every branch (ADR 0137): agents push their branches and the dev lead merges a green one.
+# The real Apple GPU is the local gate's (tools/scripts/pre-push.sh): hosted macOS runners have no Metal 3.
 on:
   push:
-    branches: [main]
+    branches: ["**"]
   pull_request:
   workflow_dispatch:
 
@@ -16,7 +18,9 @@ concurrency:
 jobs:
   changes:
     # Docs-only changes skip the build jobs (ADR 0032). "Changed" is measured from the last commit whose hosted
-    # jobs passed, so a docs push that cancels a code push's run still builds that code.
+    # jobs passed (on this branch, else on main), so a docs push that cancels a code push's run still builds that code.
+    # It also picks the build matrix: branches get the CPU suite on macOS and Windows; main and manual runs also the
+    # sanitized and leak-checked builds (ADR 0137), which hold the macOS runners longest.
     name: Detect code changes
     runs-on: ubuntu-latest
     permissions:
@@ -24,6 +28,7 @@ jobs:
       actions: read
     outputs:
       code: ${{ steps.diff.outputs.code }}
+      matrix: ${{ steps.matrix.outputs.include }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -33,7 +38,32 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
-        run: tools/ci/code_changed.sh "$EVENT" "$PR_BASE" >> "$GITHUB_OUTPUT"
+          BRANCH: ${{ github.ref_name }}
+        run: tools/ci/code_changed.sh "$EVENT" "$PR_BASE" "$BRANCH" >> "$GITHUB_OUTPUT"
+      - id: matrix
+        env:
+          REF: ${{ github.ref }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          # ctest_args: hosted macOS has no Metal 3, so its tests labeled `gpu` could only skip; Windows runs them on
+          # WARP. parallel: ctest's -j (3 cores on macos-15; the sanitized builds and WARP stay serial).
+          cat > matrix.json <<'JSON'
+          [
+            {"name": "macOS (Debug, every CPU test)", "os": "macos-15", "preset": "debug",
+             "ctest_args": "-LE gpu", "parallel": "3"},
+            {"name": "macOS (Debug, ASan + UBSan)", "os": "macos-15", "preset": "asan",
+             "ctest_args": "-LE gpu", "parallel": "1", "main_only": true},
+            {"name": "macOS (Debug, leak checks)", "os": "macos-15", "preset": "leaks",
+             "ctest_args": "-LE gpu", "parallel": "1", "main_only": true},
+            {"name": "Windows (Debug, MSVC, DX12 on WARP)", "os": "windows-2025", "preset": "debug",
+             "ctest_args": "", "parallel": "1", "require_gpu": "1", "hosted_windows": "1"}
+          ]
+          JSON
+          filter='map(select(.main_only | not))'
+          if [ "$REF" = refs/heads/main ] || [ "$EVENT" = workflow_dispatch ]; then
+            filter='.'
+          fi
+          echo "include=$(jq -c "$filter" matrix.json)" >> "$GITHUB_OUTPUT"
 
   lint:
     name: Lint (hygiene, format)
@@ -63,19 +93,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
+      # From the changes job. Windows sets require_gpu (DX12 goldens run on WARP, ADR 0033: a skip is a failure) and
+      # hosted_windows (tests/cmake/windowed_test.cmake: the runner's Present quirk, VCH-050).
       matrix:
-        include:
-          - name: macOS (Debug, ASan + UBSan)
-            os: macos-15
-            preset: asan
-          - name: macOS (Debug, leak checks)
-            os: macos-15
-            preset: leaks
-          - name: Windows (Debug, MSVC, DX12 on WARP)
-            os: windows-2025
-            preset: debug
-            require_gpu: "1"  # DX12 goldens run on WARP (ADR 0033): a skip is a failure
-            hosted_windows: "1"  # tests/cmake/windowed_test.cmake: the runner's Present quirk (VCH-050)
+        include: ${{ fromJSON(needs.changes.outputs.matrix) }}
     env:
       CPM_SOURCE_CACHE: ${{ github.workspace }}/.cpm-cache
       LFS_INCLUDE: tests/golden/**,apps/lab/assets/cornell_box/**,apps/lab/assets/flight_helmet/**,apps/lab/assets/thin_triangles/**
@@ -86,6 +107,7 @@ jobs:
       # Only the Git LFS files CI's tests read: the large scenes (Bistro, Sponza) stay out of CI's bandwidth and
       # run in the pre-push gate (ADR 0034). Every download counts against the account's LFS bandwidth, so the
       # objects are cached, keyed on the list of those files: a run downloads only what changed since the cache.
+      # A branch reads main's cache too, so its first run downloads only the files the branch added.
       - name: List Git LFS files used by CI
         shell: bash
         run: git lfs ls-files --long --include="$LFS_INCLUDE" | cut -d' ' -f1 | sort > .lfs-ci-objects
@@ -102,10 +124,13 @@ jobs:
       - name: MSVC developer environment
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
+      # Only main saves its compiler cache; branches restore main's. The repository's caches share 10 GB, and one
+      # per branch would evict main's.
       - uses: hendrikmuhs/ccache-action@v1.2
         with:
           key: ${{ matrix.os }}-${{ matrix.preset }}
           max-size: 1G
+          save: ${{ github.ref == 'refs/heads/main' }}
       - name: Cache dependency sources
         uses: actions/cache@v4
         with:
@@ -115,7 +140,7 @@ jobs:
         run: cmake --preset ${{ matrix.preset }}
       - name: Build
         run: cmake --build --preset ${{ matrix.preset }}
-      # Metal goldens report SKIPPED on hosted macOS (a paravirtual GPU without Metal 3 / ray tracing; the
-      # pre-push gate runs them on a real Mac, ADR 0034). Windows runs the DX12 goldens on WARP and requires them.
-      - name: Test (unit, hello world, luau-analyze, generated files, goldens, hygiene)
-        run: ctest --preset ${{ matrix.preset }}
+      # The tests labeled `gpu` need Metal 3, which hosted macOS lacks (a paravirtual GPU): the macOS jobs leave them
+      # to the local gate on a real Mac (ADR 0137). Windows runs them on WARP and requires them (ADR 0033).
+      - name: Test (unit, lab runs, luau-analyze, generated files, hygiene; goldens on Windows)
+        run: ctest --preset ${{ matrix.preset }} --parallel ${{ matrix.parallel }} ${{ matrix.ctest_args }}

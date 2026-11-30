@@ -70,11 +70,13 @@ struct HullPanels {
 
 HullPanels hull_panels(MaterialContext c, float panel) {
     HullPanels o;
-    // Panels are longer along the spine (u) than around (v); rows alternate by half a panel.
-    const float2 scale = float2(1.0 / (panel * 1.6), 1.0 / panel);
+    // Panels are longer along the spine (u) than around (v); each row (around) has its own panel length and offset,
+    // so seams never line up like bricks.
+    const float row = floor(c.surface.uv.y / panel);
+    const float stretch = 1.1 + 1.2 * hull_rand(float2(row, 3.0), 31u);
+    const float2 scale = float2(1.0 / (panel * stretch), 1.0 / panel);
     float2 q = c.surface.uv * scale;
-    const float row = floor(q.y);
-    q.x += 0.5 * (row - 2.0 * floor(row * 0.5));
+    q.x += hull_rand(float2(row, 7.0), 37u);
     const float2 cell = floor(q);
     const float2 f = q - cell;
     const float2 pix = (abs(c.surface.uv_dx) + abs(c.surface.uv_dy)) * scale;
@@ -154,9 +156,12 @@ struct ShipHull : IMaterial {
             const float chips = hull_fbm(p * 2.7, 41u) * 0.5 + 0.5;
             const float exposure = panels.edge * 0.7 + saturate(hull_fbm(p * 0.6, 43u)) * 0.5;
             const float worn = smoothstep(1.05 - wear * 0.55, 1.15 - wear * 0.55, chips + exposure * 0.45);
-            color = lerp(color, float3(0.42, 0.42, 0.43), worn);
-            metallic = lerp(metallic, 1.0, worn);
-            roughness = lerp(roughness, 0.32, worn);
+            // Chipped to the dark primer; only the very edge of a chip shows bare metal.
+            const float bare = worn * smoothstep(0.3, 0.0, abs(worn - 0.5));
+            color = lerp(color, float3(0.16, 0.155, 0.15), worn);
+            color = lerp(color, float3(0.5, 0.49, 0.47), bare * 0.6);
+            metallic = lerp(metallic, 0.7, bare);
+            roughness = lerp(roughness, 0.7, worn);
         }
         // Dirt: grime under the hull, in seams and streaked along the spine.
         const float dirt = wdp.y;

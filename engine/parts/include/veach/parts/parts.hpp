@@ -80,6 +80,8 @@ struct Section {
     Region cap_region = Region::hull;
     bool cap_start = true;
     bool cap_end = true;
+    /// Faces point toward the spine (a nozzle's or intake's inner wall); no caps.
+    bool inward = false;
     /// Coarsest LOD that still draws it (greebles stop at 1).
     std::uint32_t max_lod = 3;
     /// Kept in the convex hulls (colliders, overlap checks).

@@ -215,17 +215,23 @@ Result<> mesh_section(Builder& b, const Section& section, std::uint32_t lod) {
             orient_sum += math::dot(math::cross(ds, da), rings[im].points[j] - rings[im].center);
         }
     }
-    const double orient = orient_sum < 0.0 ? -1.0 : 1.0;
+    const double orient = (orient_sum < 0.0 ? -1.0 : 1.0) * (section.inward ? -1.0 : 1.0);
     // u: distance along the spine through the ring centers.
     std::vector<double> u(s_count, 0.0);
     for (std::size_t i = 1; i < s_count; ++i) {
         u[i] = u[i - 1] + math::length(rings[i].center - rings[i - 1].center);
     }
-    // v: distance around each ring from point 0.
+    // v: distance around the ring from point 0, as a share of the ring's perimeter times the middle ring's: seams
+    // around stay on the same profile points from end to end instead of spiraling where a section tapers.
     std::vector<std::vector<double>> v(s_count, std::vector<double>(count + 1, 0.0));
+    const double girth = std::max(rings[s_count / 2].perimeter, 1e-9);
     for (std::size_t i = 0; i < s_count; ++i) {
         for (std::size_t j = 1; j <= count; ++j) {
             v[i][j] = v[i][j - 1] + math::length(rings[i].points[j % count] - rings[i].points[j - 1]);
+        }
+        const double scale = v[i][count] > 1e-9 ? girth / v[i][count] : 0.0;
+        for (std::size_t j = 1; j <= count; ++j) {
+            v[i][j] = scale > 0.0 ? v[i][j] * scale : girth * static_cast<double>(j) / static_cast<double>(count);
         }
     }
     // Runs: around (between creases), along (between hard stations).
@@ -332,11 +338,11 @@ Result<> mesh_section(Builder& b, const Section& section, std::uint32_t lod) {
             }
         }
     }
-    if (section.cap_start) {
+    if (section.cap_start && !section.inward) {
         cap(b, rings.front(), section.stations[picked.front()], rings.front().center - rings[1].center,
             section.cap_region);
     }
-    if (section.cap_end) {
+    if (section.cap_end && !section.inward) {
         cap(b, rings.back(), section.stations[picked.back()], rings.back().center - rings[s_count - 2].center,
             section.cap_region);
     }
@@ -497,6 +503,9 @@ Physical section_physics(const std::vector<Section>& sections) {
     Physical out;
     Accumulator acc;
     for (const Section& s : sections) {
+        if (s.density <= 0.0) {
+            continue;  // trim and greebles: no mass, no volume
+        }
         for (std::size_t i = 0; i + 1 < s.stations.size(); ++i) {
             const Station& a = s.stations[i];
             const Station& b = s.stations[i + 1];
@@ -508,7 +517,7 @@ Physical section_physics(const std::vector<Section>& sections) {
             const double g = std::sqrt(a0 * a1);
             const double volume = len * (a0 + a1 + g) / 3.0;
             out.volume_m3 += volume;
-            if (s.density <= 0.0 || volume <= 0.0) {
+            if (volume <= 0.0) {
                 continue;
             }
             const double m = volume * s.density;

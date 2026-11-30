@@ -185,6 +185,7 @@ Result<Assembled> assemble(const PartGenerators& generators, PartCache& cache, c
                              [](const SlotSpec* a, const SlotSpec* b) { return depth(a->slot) < depth(b->slot); });
 
     std::map<std::string, std::size_t> placed{{"", 0}};
+    std::map<std::string, std::string> mirror_of;  // a mirrored slot to the slot it reflects
     std::map<std::string, const SlotSpec*> by_slot;
     for (const SlotSpec* s : order) {
         if (!by_slot.emplace(s->slot, s).second) {
@@ -235,7 +236,15 @@ Result<Assembled> assemble(const PartGenerators& generators, PartCache& cache, c
                 continue;
             }
             const PlacedPart& t = out.parts[twin->second];
-            if (parent_of(s->mirror) != parent_slot || leaf_of(s->mirror) != socket.mirror) {
+            // The twin socket on the same parent, or the same socket on the parent's own twin (wing.r/tip mirrors
+            // wing.l/tip).
+            const bool same_parent = parent_of(s->mirror) == parent_slot && leaf_of(s->mirror) == socket.mirror;
+            const auto parent_twin = mirror_of.find(parent_slot);
+            const bool twin_parents =
+                leaf_of(s->mirror) == leaf &&
+                ((parent_twin != mirror_of.end() && parent_twin->second == parent_of(s->mirror)) ||
+                 (mirror_of.contains(parent_of(s->mirror)) && mirror_of.at(parent_of(s->mirror)) == parent_slot));
+            if (!same_parent && !twin_parents) {
                 out.errors.push_back(Error{
                     ErrorCode::parts_socket_mismatch,
                     std::format("slot '{}' mirrors '{}', but its socket's twin is '{}'", s->slot, s->mirror,
@@ -247,6 +256,7 @@ Result<Assembled> assemble(const PartGenerators& generators, PartCache& cache, c
             p.part = t.part;
             p.mirrored = !t.mirrored;
             ++out.cache_hits;
+            mirror_of[s->slot] = s->mirror;
         } else {
             const Generator* g = generators.find(s->part->generator);
             if (g == nullptr) {

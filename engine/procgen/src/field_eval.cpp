@@ -247,14 +247,33 @@ struct SpotCells {
     std::array<double, 27> tx{}, ty{}, tz{}, r{};
     double radius_cells = 0.0, chance = 0.0, r_lo = 0.0, r_hi = 0.0;
     std::uint64_t seed = 0;
+    /// hash(seed, x, y, z) of the window's cells in steps (core/hash.hpp), each part made the first time a cell
+    /// needs it: the x prefixes, the x-y prefixes and the z words. 0 is "not yet" (a part that hashes to 0 is only
+    /// made again).
+    std::array<std::uint64_t, 3> hx{}, wz{};
+    std::array<std::uint64_t, 9> hxy{};
 
-    void cell(std::size_t k, double cx, double cy, double cz) {
+    void cell(std::size_t k, int dx, int dy, int dz) {
+        const double cx = bx + dx;
+        const double cy = by + dy;
+        const double cz = bz + dz;
         state[k] = none;
         const auto ix = static_cast<std::int64_t>(cx);
         const auto iy = static_cast<std::int64_t>(cy);
         const auto iz = static_cast<std::int64_t>(cz);
-        const std::uint64_t h = veach::hash(seed, static_cast<std::uint64_t>(ix), static_cast<std::uint64_t>(iy),
-                                            static_cast<std::uint64_t>(iz));
+        const auto x = static_cast<std::size_t>(dx + 1);
+        const auto xy = static_cast<std::size_t>((dy + 1) * 3 + dx + 1);
+        const auto z = static_cast<std::size_t>(dz + 1);
+        if (hx[x] == 0) {
+            hx[x] = hash_step(hash_start(seed), hash_word(static_cast<std::uint64_t>(ix)));
+        }
+        if (hxy[xy] == 0) {
+            hxy[xy] = hash_step(hx[x], hash_word(static_cast<std::uint64_t>(iy)));
+        }
+        if (wz[z] == 0) {
+            wz[z] = hash_word(static_cast<std::uint64_t>(iz));
+        }
+        const std::uint64_t h = hash_step(hxy[xy], wz[z]);  // hash(seed, ix, iy, iz)
         if (static_cast<double>(h >> 48) * (1.0 / 65536.0) >= chance) {
             return;
         }
@@ -262,21 +281,23 @@ struct SpotCells {
         const double py = cy + (static_cast<double>((h >> 16) & 0xFFFFu) + 0.5) * (1.0 / 65536.0);
         const double pz = cz + (static_cast<double>((h >> 32) & 0xFFFFu) + 0.5) * (1.0 / 65536.0);
         const double len = std::sqrt(px * px + py * py + pz * pz);
-        const double x = px * (radius_cells / len);
-        const double y = py * (radius_cells / len);
-        const double z = pz * (radius_cells / len);
-        if (std::floor(x) != cx || std::floor(y) != cy || std::floor(z) != cz) {
+        const double x1 = px * (radius_cells / len);
+        const double y1 = py * (radius_cells / len);
+        const double z1 = pz * (radius_cells / len);
+        if (std::floor(x1) != cx || std::floor(y1) != cy || std::floor(z1) != cz) {
             return;  // the sphere does not pass through this cell where its candidate is
         }
         const std::uint64_t h2 = mix64(h ^ 0xD1B54A32D192ED03ULL);
         state[k] = spot;
-        tx[k] = x;
-        ty[k] = y;
-        tz[k] = z;
+        tx[k] = x1;
+        ty[k] = y1;
+        tz[k] = z1;
         r[k] = r_lo + (r_hi - r_lo) * (static_cast<double>(h2 >> 11) * (1.0 / 9007199254740992.0));
     }
 
-    /// The largest 1 - d / r over the spots that reach s.
+    /// The largest 1 - d / r over the spots that reach s. A slab of neighbors that one axis's distance alone keeps out
+    /// of reach is skipped whole: a cell's squared box distance is a sum of non-negative terms, which never rounds
+    /// below one of them, so its cells fail the test anyway; the max takes the rest in any order.
     [[nodiscard]] double value(double sx, double sy, double sz) {
         const double x0 = std::floor(sx);
         const double y0 = std::floor(sy);
@@ -287,25 +308,38 @@ struct SpotCells {
             by = y0;
             bz = z0;
             state.fill(unknown);
+            hx.fill(0);
+            hxy.fill(0);
+            wz.fill(0);
         }
         const double reach2 = r_hi * r_hi;
+        // Distance from s to the slab of cells at each offset along each axis (a spot in a cell lies inside its box).
+        std::array<double, 3> ex{}, ey{}, ez{};
+        for (std::size_t o = 0; o < 3; ++o) {
+            const double d = static_cast<double>(o) - 1.0;
+            ex[o] = std::max(std::max((bx + d) - sx, 0.0), sx - ((bx + d) + 1.0));
+            ey[o] = std::max(std::max((by + d) - sy, 0.0), sy - ((by + d) + 1.0));
+            ez[o] = std::max(std::max((bz + d) - sz, 0.0), sz - ((bz + d) + 1.0));
+        }
         double best = 0.0;
-        std::size_t k = 0;
         for (int dz = -1; dz <= 1; ++dz) {
+            const double ez1 = ez[static_cast<std::size_t>(dz + 1)];
+            if (ez1 * ez1 >= reach2) {
+                continue;
+            }
             for (int dy = -1; dy <= 1; ++dy) {
-                for (int dx = -1; dx <= 1; ++dx, ++k) {
-                    const double cx = bx + dx;
-                    const double cy = by + dy;
-                    const double cz = bz + dz;
-                    // Distance from s to the cell's box: a spot in it lies inside the box.
-                    const double ex = std::max(std::max(cx - sx, 0.0), sx - (cx + 1.0));
-                    const double ey = std::max(std::max(cy - sy, 0.0), sy - (cy + 1.0));
-                    const double ez = std::max(std::max(cz - sz, 0.0), sz - (cz + 1.0));
-                    if (ex * ex + ey * ey + ez * ez >= reach2) {
+                const double ey1 = ey[static_cast<std::size_t>(dy + 1)];
+                if (ey1 * ey1 >= reach2) {
+                    continue;
+                }
+                for (int dx = -1; dx <= 1; ++dx) {
+                    const double ex1 = ex[static_cast<std::size_t>(dx + 1)];
+                    if (ex1 * ex1 + ey1 * ey1 + ez1 * ez1 >= reach2) {
                         continue;
                     }
+                    const auto k = static_cast<std::size_t>(((dz + 1) * 3 + (dy + 1)) * 3 + (dx + 1));
                     if (state[k] == unknown) {
-                        cell(k, cx, cy, cz);
+                        cell(k, dx, dy, dz);
                     }
                     if (state[k] != spot) {
                         continue;
@@ -354,18 +388,38 @@ struct CellPoints {
     std::array<double, 125> px{}, py{}, pz{};
     std::array<double, 125> pv{};  ///< each point's block value in [-1, 1] (veach:blocks@1)
 
-    void point(std::uint64_t seed, int dx, int dy, int dz) {
-        const double cx = bx + dx;
-        const double cy = by + dy;
-        const double cz = bz + dz;
-        const std::uint64_t h = veach::hash(seed, static_cast<std::uint64_t>(static_cast<std::int64_t>(cx)),
-                                            static_cast<std::uint64_t>(static_cast<std::int64_t>(cy)),
-                                            static_cast<std::uint64_t>(static_cast<std::int64_t>(cz)));
+    /// The point of the cell at (dx, dy, dz) from the base, given its hash(seed, x, y, z).
+    void point(std::uint64_t h, int dx, int dy, int dz) {
         const std::size_t k = static_cast<std::size_t>(((dz + 2) * 5 + (dy + 2)) * 5 + (dx + 2));
-        px[k] = cx + (static_cast<double>(h & 0xFFFFu) + 0.5) * (1.0 / 65536.0);
-        py[k] = cy + (static_cast<double>((h >> 16) & 0xFFFFu) + 0.5) * (1.0 / 65536.0);
-        pz[k] = cz + (static_cast<double>((h >> 32) & 0xFFFFu) + 0.5) * (1.0 / 65536.0);
+        px[k] = (bx + dx) + (static_cast<double>(h & 0xFFFFu) + 0.5) * (1.0 / 65536.0);
+        py[k] = (by + dy) + (static_cast<double>((h >> 16) & 0xFFFFu) + 0.5) * (1.0 / 65536.0);
+        pz[k] = (bz + dz) + (static_cast<double>((h >> 32) & 0xFFFFu) + 0.5) * (1.0 / 65536.0);
         pv[k] = (static_cast<double>(h >> 48) + 0.5) * (2.0 / 65536.0) - 1.0;
+    }
+    /// The hashes of the cells within `reach` of the base in steps (core/hash.hpp): each axis's words and each x and
+    /// x-y prefix once, then one step per cell, instead of seven mixes per cell. `ring` only: the cells with an offset
+    /// of exactly `reach` on some axis.
+    void hash_cells(std::uint64_t seed, int reach, bool ring) {
+        const std::uint64_t h0 = hash_start(seed);
+        std::array<std::uint64_t, 5> hx{}, wy{}, wz{};
+        for (int d = -reach; d <= reach; ++d) {
+            const auto i = static_cast<std::size_t>(d + 2);
+            hx[i] = hash_step(h0, hash_word(static_cast<std::uint64_t>(static_cast<std::int64_t>(bx + d))));
+            wy[i] = hash_word(static_cast<std::uint64_t>(static_cast<std::int64_t>(by + d)));
+            wz[i] = hash_word(static_cast<std::uint64_t>(static_cast<std::int64_t>(bz + d)));
+        }
+        for (int dx = -reach; dx <= reach; ++dx) {
+            for (int dy = -reach; dy <= reach; ++dy) {
+                const std::uint64_t hxy =
+                    hash_step(hx[static_cast<std::size_t>(dx + 2)], wy[static_cast<std::size_t>(dy + 2)]);
+                for (int dz = -reach; dz <= reach; ++dz) {
+                    if (ring && std::abs(dx) != reach && std::abs(dy) != reach && std::abs(dz) != reach) {
+                        continue;
+                    }
+                    point(hash_step(hxy, wz[static_cast<std::size_t>(dz + 2)]), dx, dy, dz);
+                }
+            }
+        }
     }
     void fill(double x, double y, double z, std::uint64_t seed) {
         valid = true;
@@ -373,25 +427,11 @@ struct CellPoints {
         bx = x;
         by = y;
         bz = z;
-        for (int dz = -1; dz <= 1; ++dz) {
-            for (int dy = -1; dy <= 1; ++dy) {
-                for (int dx = -1; dx <= 1; ++dx) {
-                    point(seed, dx, dy, dz);
-                }
-            }
-        }
+        hash_cells(seed, 1, false);
     }
     void fill_outer(std::uint64_t seed) {
         outer = true;
-        for (int dz = -2; dz <= 2; ++dz) {
-            for (int dy = -2; dy <= 2; ++dy) {
-                for (int dx = -2; dx <= 2; ++dx) {
-                    if (std::abs(dx) == 2 || std::abs(dy) == 2 || std::abs(dz) == 2) {
-                        point(seed, dx, dy, dz);
-                    }
-                }
-            }
-        }
+        hash_cells(seed, 2, true);
     }
     /// The nearest two squared distances from s to the points of the cells within `reach` (1 or 2) of the base cell.
     void scan(double sx, double sy, double sz, int reach, double& d1, double& d2) const {
@@ -405,12 +445,9 @@ struct CellPoints {
                     const double qy = py[k] - sy;
                     const double qz = pz[k] - sz;
                     const double d = qx * qx + qy * qy + qz * qz;
-                    if (d < d1) {
-                        d2 = d1;
-                        d1 = d;
-                    } else if (d < d2) {
-                        d2 = d;
-                    }
+                    // The two smallest, without branches: the same pair as keeping them in order by tests.
+                    d2 = std::min(d2, std::max(d1, d));
+                    d1 = std::min(d1, d);
                 }
             }
         }
@@ -457,6 +494,9 @@ struct CellPoints {
         c.scan(sx, sy, sz, 2, d1, d2);
     }
     const double first = std::sqrt(d1);
+    // Past (first + j)^2, with a margin far above the rounding of the test below, a point's t is at least 1.
+    const double far = first + j;
+    const double far2 = far * far * (1.0 + 1.0e-9) + 1.0e-12;
     double sum = 0.0, weight = 0.0;
     for (int dz = -reach; dz <= reach; ++dz) {
         for (int dy = -reach; dy <= reach; ++dy) {
@@ -465,7 +505,11 @@ struct CellPoints {
                 const double qx = c.px[k] - sx;
                 const double qy = c.py[k] - sy;
                 const double qz = c.pz[k] - sz;
-                const double t = (std::sqrt(qx * qx + qy * qy + qz * qz) - first) / j;
+                const double q2 = qx * qx + qy * qy + qz * qz;
+                if (q2 > far2) {
+                    continue;  // t >= 1 below for certain: no weight, no square root
+                }
+                const double t = (std::sqrt(q2) - first) / j;
                 if (t >= 1.0) {
                     continue;
                 }
@@ -853,6 +897,95 @@ void evaluate(const FieldProgram& program, const FaceRegion& r, std::span<float>
                               b.z[k] = cz / len;
                           }
                       });
+}
+
+void evaluate(const FieldProgram& program, std::span<const std::array<double, 3>> positions, std::span<float> out,
+              EvalOptions options) {
+    check_out(program, positions.size(), out);
+    drive<LatticeDomain>(program, positions.size(), 0, positions.size(), out, options.batch,
+                         [&](Batch& b, std::size_t first, std::size_t n) {
+                             for (std::size_t k = 0; k < n; ++k) {
+                                 // lattice_position's arithmetic for the origin at the position and point 0.
+                                 const std::array<double, 3>& p = positions[first + k];
+                                 b.px[k] = p[0] + 0.0 * 1.0;
+                                 b.py[k] = p[1] + 0.0 * 1.0;
+                                 b.pz[k] = p[2] + 0.0 * 1.0;
+                             }
+                         });
+}
+
+namespace {
+
+/// A radius that holds a distance computed in double: a part in 10^12 and a nanometer more.
+double holding(double r2) {
+    return std::sqrt(r2) * (1.0 + 1.0e-12) + 1.0e-9;
+}
+
+}  // namespace
+
+void evaluate_local(const FieldProgram& program, const Lattice& lattice, std::span<const LatticePoint> points,
+                    std::span<float> out) {
+    if (points.size() < local_min_points) {
+        evaluate(program, lattice, points, out);
+        return;
+    }
+    LatticePoint lo = points.front(), hi = points.front();
+    for (const LatticePoint& p : points) {
+        for (std::size_t a = 0; a < 3; ++a) {
+            lo[a] = std::min(lo[a], p[a]);
+            hi[a] = std::max(hi[a], p[a]);
+        }
+    }
+    LatticePoint center{};
+    for (std::size_t a = 0; a < 3; ++a) {
+        center[a] = lo[a] + (hi[a] - lo[a]) / 2;
+    }
+    double r2 = 0.0;
+    for (const LatticePoint& p : points) {
+        double d2 = 0.0;
+        for (std::size_t a = 0; a < 3; ++a) {
+            const double d = static_cast<double>(p[a] - center[a]) * lattice.spacing_m;
+            d2 += d * d;
+        }
+        r2 = std::max(r2, d2);
+    }
+    const double radius = holding(r2);
+    if (radius > local_max_radius_m) {
+        evaluate(program, lattice, points, out);
+        return;
+    }
+    evaluate(specialize(program, lattice, center, radius), lattice, points, out);
+}
+
+void evaluate_local(const FieldProgram& program, std::span<const std::array<double, 3>> positions,
+                    std::span<float> out) {
+    if (positions.size() < local_min_points) {
+        evaluate(program, positions, out);
+        return;
+    }
+    std::array<double, 3> lo = positions.front(), hi = positions.front();
+    for (const std::array<double, 3>& p : positions) {
+        for (std::size_t a = 0; a < 3; ++a) {
+            lo[a] = std::min(lo[a], p[a]);
+            hi[a] = std::max(hi[a], p[a]);
+        }
+    }
+    const std::array<double, 3> c{0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1]), 0.5 * (lo[2] + hi[2])};
+    double r2 = 0.0;
+    for (const std::array<double, 3>& p : positions) {
+        const double dx = p[0] - c[0];
+        const double dy = p[1] - c[1];
+        const double dz = p[2] - c[2];
+        r2 = std::max(r2, dx * dx + dy * dy + dz * dz);
+    }
+    // The ball around c: specialize() takes a lattice point, so the lattice is placed with its origin there.
+    const double radius = holding(r2);
+    if (radius > local_max_radius_m) {
+        evaluate(program, positions, out);
+        return;
+    }
+    const Lattice at{.spacing_m = 1.0, .origin_m = c};
+    evaluate(specialize(program, at, {0, 0, 0}, radius), positions, out);
 }
 
 void evaluate(const FieldProgram& program, std::span<const std::array<float, 3>> unit_directions, std::span<float> out,

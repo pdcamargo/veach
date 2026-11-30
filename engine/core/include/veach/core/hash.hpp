@@ -52,6 +52,20 @@ constexpr std::uint64_t hash(std::uint64_t seed, Words... words) {
     return h;
 }
 
+/// hash() one word at a time, for many keys that share their first words (the cells of a lattice box share their x
+/// and y): `hash(s, a, b) == hash_step(hash_step(hash_start(s), hash_word(a)), hash_word(b))`, the same bits. A word's
+/// hash_word and a shared prefix are then computed once instead of once per key (VCH-198).
+constexpr std::uint64_t hash_start(std::uint64_t seed) {
+    return mix64(seed ^ hash_seed_salt);
+}
+constexpr std::uint64_t hash_word(std::uint64_t word) {
+    return mix64(word + hash_golden);
+}
+constexpr std::uint64_t hash_step(std::uint64_t h, std::uint64_t word_hash) {
+    return mix64(h ^ word_hash);
+}
+static_assert(hash_step(hash_step(hash_start(7), hash_word(1)), hash_word(2)) == hash(7, 1, 2));
+
 /// 64-bit FNV-1a over the UTF-8 bytes of a stable string id ("space:system", "orbits").
 constexpr std::uint64_t hash_id(std::string_view id) {
     std::uint64_t h = 0xCBF29CE484222325ULL;

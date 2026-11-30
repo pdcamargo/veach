@@ -88,8 +88,8 @@ public:
     /// scene's sky.
     Output record(RenderGraph& graph, const FrameContext& frame, const RenderView& view, const RealtimeScene& scene,
                   GraphResource depth, GraphResource visibility, GraphResource motion,
-                  const math::mat4& inverse_view_projection,
-                  const ShadowRenderer::Output& shadows, std::uint32_t width, std::uint32_t height);
+                  const math::mat4& inverse_view_projection, const ShadowRenderer::Output& shadows, std::uint32_t width,
+                  std::uint32_t height);
 
     struct Impl;
 

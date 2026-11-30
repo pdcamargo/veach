@@ -174,8 +174,8 @@ struct SkyOcclusionRenderer::Impl {
     std::array<Texture, 2> resolved_distances;
     std::array<std::uint32_t, 2> resolved_size{};
     std::uint32_t resolved_current = 0;
-    bool resolved_history = false;     ///< resolved[1 - current] holds last frame's
-    math::dvec3 last_camera{0.0};      ///< absolute
+    bool resolved_history = false;  ///< resolved[1 - current] holds last frame's
+    math::dvec3 last_camera{0.0};   ///< absolute
 
     Impl() = default;
     ~Impl() {
@@ -198,8 +198,8 @@ struct SkyOcclusionRenderer::Impl {
                 device->destroy(t->handle);
             }
         }
-        for (rhi::PipelineHandle* p :
-             {&cull_reset, &cull_instances, &cull_meshlets, &cull_args, &heights, &heights_mip, &trace, &blur, &resolve}) {
+        for (rhi::PipelineHandle* p : {&cull_reset, &cull_instances, &cull_meshlets, &cull_args, &heights, &heights_mip,
+                                       &trace, &blur, &resolve}) {
             if (p->is_valid()) {
                 device->destroy(*p);
             }
@@ -377,9 +377,9 @@ Result<> SkyOcclusionRenderer::prepare(rhi::Device& device, const SceneShaders& 
             s.casters.at(layer).at(i) = *pipeline;
         }
     }
-    for (const auto& [entry, out] : {std::pair{"sky_heights", &s.heights}, std::pair{"sky_heights_mip", &s.heights_mip},
-                                     std::pair{"sky_trace", &s.trace}, std::pair{"sky_blur", &s.blur},
-                                     std::pair{"sky_resolve", &s.resolve}}) {
+    for (const auto& [entry, out] :
+         {std::pair{"sky_heights", &s.heights}, std::pair{"sky_heights_mip", &s.heights_mip},
+          std::pair{"sky_trace", &s.trace}, std::pair{"sky_blur", &s.blur}, std::pair{"sky_resolve", &s.resolve}}) {
         auto pipeline = device.create_compute_pipeline(
             {&veach_render_shaders::sky_occlusion(), entry, {8, 8, 1}, std::string(entry)});
         if (!pipeline) {
@@ -408,13 +408,10 @@ Result<> SkyOcclusionRenderer::prepare(rhi::Device& device, const SceneShaders& 
     return {};
 }
 
-SkyOcclusionRenderer::Output SkyOcclusionRenderer::record(RenderGraph& graph, const FrameContext& frame,
-                                                          const RenderView& view, const RealtimeScene& scene,
-                                                          GraphResource depth, GraphResource visibility,
-                                                          GraphResource motion,
-                                                          const math::mat4& inverse_view_projection,
-                                                          const ShadowRenderer::Output& shadows, std::uint32_t width,
-                                                          std::uint32_t height) {
+SkyOcclusionRenderer::Output SkyOcclusionRenderer::record(
+    RenderGraph& graph, const FrameContext& frame, const RenderView& view, const RealtimeScene& scene,
+    GraphResource depth, GraphResource visibility, GraphResource motion, const math::mat4& inverse_view_projection,
+    const ShadowRenderer::Output& shadows, std::uint32_t width, std::uint32_t height) {
     VEACH_ZONE("SkyOcclusionRenderer::record");
     Impl& s = *impl_;
     const std::uint32_t slot = s.device->current_frame().slot % static_cast<std::uint32_t>(s.frames.size());

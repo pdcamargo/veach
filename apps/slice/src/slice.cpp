@@ -2015,7 +2015,6 @@ public:
     }
 
 private:
-
     double look_yaw_ = 0.0, look_pitch_ = 0.0;
     bool look_started_ = false, mouse_captured_ = false, cursor_free_ = false, wide_view_ = false, last_view_ = false;
 
@@ -2223,7 +2222,7 @@ private:
                "Readout on / off               F2\n"
                "Force the weather (cycle)      F3\n"
                "Free the mouse (click: back)   Esc\n"
-                       "Quit                           Shift+Esc, Cmd+Q";
+               "Quit                           Shift+Esc, Cmd+Q";
     }
 
     /// The readout, the hint and (F1) the controls list as ScreenText entities. The keys are read here, outside the
@@ -3412,7 +3411,7 @@ SliceModule::SliceModule(veach::World& world) {
          {exit_action, dig_action,       boost_action,      orbit_action,   warp_up_action,   warp_down_action,
           jump_action, pitch_up_action,  pitch_down_action, travel_action,  help_action,      hud_action,
           quit_action, look_left_action, look_right_action, look_up_action, look_down_action, look_reset_action,
-          view_action, weather_action,   swap_action, click_action}) {
+          view_action, weather_action,   swap_action,       click_action}) {
         veach::bind_action(world, b.name, b.key, b.pad);
     }
     // The mouse turns the camera too (radians per window point; up looks up).

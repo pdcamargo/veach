@@ -24,9 +24,11 @@
 #include <veach/procgen/field_graph.hpp>
 #include <veach/voxel/voxel.hpp>
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 
 namespace veach::voxel {
@@ -111,6 +113,10 @@ struct ProgramDensitySettings {
     /// provably cannot see (a biome whose mask is 0 there, a feature's ramp it is past) is not evaluated. The same
     /// samples either way; false is for measuring.
     bool specialize = true;
+    /// With `specialize`, a chunk's grid and faces are evaluated in parts of at most `tile` points along each axis,
+    /// each part's program specialized again from its parent's (halving, VCH-198): a coarse chunk spans biomes and
+    /// features its parts do not, and the values are the same. 0: the whole grid with the chunk's program.
+    std::uint32_t tile = 9;
 };
 
 class ProgramDensity final : public DensitySource {
@@ -127,6 +133,9 @@ public:
 
     /// The signed distance at a body-local point in meters, unquantized (tools, flight, tests). Canonical.
     [[nodiscard]] double distance(double x, double y, double z) const;
+    /// distance() at many points (out[i] for points[i]), the same bits: one batch evaluation with the program
+    /// specialized to the points' ball (procgen::evaluate_local, VCH-198) instead of the whole program per point.
+    void distances(std::span<const std::array<double, 3>> points, std::span<double> out) const;
     [[nodiscard]] std::optional<double> generated_distance(double x, double y, double z) const override {
         return distance(x, y, z);
     }

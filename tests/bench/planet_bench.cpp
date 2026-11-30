@@ -6,6 +6,7 @@
 //   build/release/tests/veach-bench-planet preview [--scale S] (--find FEATURE | --lat D --lon D) [--size-km K]
 //                                                  [--res N] [--out PATH] [--heading D]
 //
+//   build/release/tests/veach-bench-planet chunks  [--scale S] [--find F | --lat D --lon D] [--count N] [--tile T]
 //   build/release/tests/veach-bench-planet mouths  [--scale S] (--find F | --lat D --lon D) [--size-km K] [--res N]
 //   build/release/tests/veach-bench-planet views   [--scale S] (--find F | --lat D --lon D) [--size-km K] [--sea 0]
 //
@@ -20,6 +21,10 @@
 // per second the descent asks for, then chunks/s of the streaming jobs (sample and mesh) on all threads over the
 // 100 m selection, as veach-bench-terrain does for SP-09's field. Each chunk samples the program specialized to its box
 // (VCH-168) unless --specialize 0; with it on, the 100 m chunks are also sampled without and compared, bit for bit.
+//
+// chunks: VCH-198's measure. N chunks spread over the 100 m selection sampled one after another on one thread, timed
+// in that thread's CPU time (a busy machine changes it far less than wall time), best of five, and the hash of every
+// sample they hold: a faster interpreter must leave the hash alone.
 //
 // mouths: where cave passages open at the ground and where chambers are, near a place (for screenshots).
 //
@@ -44,6 +49,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
+
+#if defined(__APPLE__)
+#include <libproc.h>
+#include <unistd.h>
+#endif
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -95,6 +106,8 @@ struct Args {
     int index = 0;
     int specialize = 1;  ///< 0: every chunk samples the whole program (VCH-168's before)
     int descent = 1;     ///< 0: only the 100 m selection's chunks/s
+    int count = 150;     ///< chunks: how many chunks of the selection
+    int tile = -1;       ///< chunks: ProgramDensitySettings::tile (-1: the default)
     int sea = 1;         ///< views: 0 counts ground below sea level as dry (an inland basin the sea does not reach)
 };
 
@@ -647,6 +660,7 @@ void stream(const Args& a) {
                     best_sample / n);
         // The specialized samples against the whole program's, every chunk of the selection, all faces.
         std::vector<std::uint8_t> differs(drawn.size(), 0);
+        std::vector<std::uint64_t> hashes(drawn.size(), 0);
         jobs.parallel_for("bench: compare", drawn.size(), 1, [&](std::size_t begin, std::size_t end) {
             for (std::size_t c = begin; c < end; ++c) {
                 voxel::ChunkSamples x, y;
@@ -664,8 +678,22 @@ void stream(const Args& a) {
                     }
                 }
                 differs[c] = same ? 0 : 1;
+                // Every sample, the faces too: a change to the interpreter must leave this hash alone.
+                std::uint64_t sh = voxel::samples_hash(x);
+                for (std::size_t f = 0; f < 6; ++f) {
+                    for (const voxel::Sample& v : x.faces[f]) {
+                        sh = hash(sh, static_cast<std::uint64_t>(static_cast<std::uint16_t>(v.distance)), v.material);
+                    }
+                }
+                hashes[c] = sh;
             }
         });
+        std::uint64_t all = hash_id("bench:samples");
+        for (const std::uint64_t chunk : hashes) {
+            all = hash(all, chunk);
+        }
+        std::printf("samples hash (the selection's chunks, grids and faces): %016llx\n",
+                    static_cast<unsigned long long>(all));
         std::size_t differ = 0;
         for (const std::uint8_t d : differs) {
             differ += d;
@@ -714,6 +742,107 @@ void stream(const Args& a) {
 /// heading, pitch), from the ground's heights on a grid around the place: `inside`, over the lowest ground looking
 /// along the lowest way out; `rim`, on the highest ground within 1.5 km of it looking at it; `air`, 3 km up and 7 km
 /// away looking down at it.
+/// The process's instructions retired so far (macOS; 0 elsewhere): steadier than time on a busy machine.
+std::uint64_t instructions() {
+#if defined(__APPLE__)
+    rusage_info_v4 info{};
+    if (proc_pid_rusage(getpid(), RUSAGE_INFO_V4, reinterpret_cast<rusage_info_t*>(&info)) == 0) {
+        return info.ri_instructions;
+    }
+#endif
+    return 0;
+}
+
+/// This thread's CPU time, ms.
+double thread_ms() {
+    timespec t{};
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
+    return static_cast<double>(t.tv_sec) * 1000.0 + static_cast<double>(t.tv_nsec) / 1.0e6;
+}
+
+void chunks(const Args& a) {
+    Planet p = make_planet(a);
+    if (a.tile >= 0) {
+        voxel::ProgramDensitySettings settings = p.density->settings();
+        settings.tile = static_cast<std::uint32_t>(a.tile);
+        auto made = voxel::ProgramDensity::make(p.density->program(), std::move(settings));
+        if (!made) {
+            fail(made.error().message);
+        }
+        p.density = *made;
+    }
+    const auto [lat, lon] = place_of(p, a);
+    const dvec3 up = direction(lat, lon);
+    double lo = p.home->radius - 2.0 * p.home->relief - 1000.0, hi = p.home->radius + 2.0 * p.home->relief + 1000.0;
+    for (int i = 0; i < 80; ++i) {
+        const double mid = 0.5 * (lo + hi);
+        (p.density->distance(up.x * mid, up.y * mid, up.z * mid) < 0.0 ? lo : hi) = mid;
+    }
+    voxel::TerrainSettings settings;
+    settings.octree = voxel::OctreeBounds::around_origin(p.density->max_extent() + 16.0);
+    settings.lambda = 4.0;
+    settings.budget.jobs_per_frame = 1'000'000;
+    settings.asynchronous = false;
+    JobSystem jobs(0);
+    voxel::TerrainBody still(p.density, settings);
+    const dvec3 viewer = up * (lo + 100.0);
+    const std::array<double, 3> v{viewer.x, viewer.y, viewer.z};
+    still.set_viewers(std::span(&v, 1));
+    (void)still.update(jobs);
+    // Every chunk of the selection with the faces its mesher asks for, a spread of `count` of them timed.
+    const auto drawn = still.drawn();
+    auto mesher = voxel::make_transvoxel_mesher({.encoding = p.density->encoding()});
+    std::vector<std::pair<voxel::ChunkKey, std::uint8_t>> keys;
+    const std::size_t want = std::min<std::size_t>(static_cast<std::size_t>(std::max(a.count, 1)), drawn.size());
+    for (std::size_t i = 0; i < want; ++i) {
+        const voxel::ChunkSlot& slot = drawn[i * drawn.size() / want]->slot;
+        keys.emplace_back(slot.key, mesher->face_samples_needed(voxel::ChunkNeighbors{.finer = slot.finer}));
+    }
+    std::map<std::uint32_t, std::pair<std::uint32_t, double>> levels;  // level: chunks, best ms
+    double best = 1e30;
+    std::uint64_t all = 0;
+    std::uint64_t fewest = ~std::uint64_t{0};
+    for (int rep = 0; rep < 5; ++rep) {
+        all = hash_id("bench:samples");
+        std::map<std::uint32_t, double> ms;
+        const std::uint64_t i0 = instructions();
+        const double t0 = thread_ms();
+        for (const auto& [k, faces] : keys) {
+            const double c0 = thread_ms();
+            voxel::ChunkSamples s;
+            p.density->sample(k, faces, s);
+            ms[k.level] += thread_ms() - c0;
+            std::uint64_t sh = voxel::samples_hash(s);
+            for (std::size_t f = 0; f < 6; ++f) {
+                for (const voxel::Sample& x : s.faces[f]) {
+                    sh = hash(sh, static_cast<std::uint64_t>(static_cast<std::uint16_t>(x.distance)), x.material);
+                }
+            }
+            all = hash(all, sh);
+        }
+        const double total = thread_ms() - t0;
+        fewest = std::min(fewest, instructions() - i0);
+        if (total < best) {
+            best = total;
+            for (const auto& [l, m] : ms) {
+                levels[l].second = m;
+            }
+        }
+    }
+    for (const auto& [k, faces] : keys) {
+        ++levels[k.level].first;
+    }
+    std::printf("%zu of the %zu chunks 100 m over %.3f, %.3f\n| Level | Chunks | ms per chunk |\n|---|---|---|\n",
+                keys.size(), drawn.size(), lat, lon);
+    for (const auto& [l, e] : levels) {
+        std::printf("| %u | %u | %.2f |\n", l, e.first, e.second / static_cast<double>(e.first));
+    }
+    std::printf("%.2f ms of one thread's CPU and %.1f M instructions per chunk (best of 5), samples hash %016llx\n",
+                best / static_cast<double>(keys.size()),
+                static_cast<double>(fewest) / 1.0e6 / static_cast<double>(keys.size()),
+                static_cast<unsigned long long>(all));
+}
+
 void views(const Args& a) {
     const Planet p = make_planet(a);
     const auto [lat0, lon0] = place_of(p, a);
@@ -891,6 +1020,10 @@ int main(int argc, char** argv) {
             a.size_km = std::strtod(v, nullptr);
         } else if (k == "--res") {
             a.res = static_cast<int>(std::strtol(v, nullptr, 10));
+        } else if (k == "--tile") {
+            a.tile = static_cast<int>(std::strtol(v, nullptr, 10));
+        } else if (k == "--count") {
+            a.count = static_cast<int>(std::strtol(v, nullptr, 10));
         } else if (k == "--heading") {
             a.heading = std::strtod(v, nullptr);
         } else if (k == "--out") {
@@ -907,8 +1040,10 @@ int main(int argc, char** argv) {
         views(a);
     } else if (a.mode == "stream") {
         stream(a);
+    } else if (a.mode == "chunks") {
+        chunks(a);
     } else {
-        fail("the mode is stream, preview or mouths");
+        fail("the mode is stream, chunks, preview, mouths or views");
     }
     return 0;
 }

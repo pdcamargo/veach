@@ -12,10 +12,12 @@
 #include <veach/space/realization.hpp>
 #include <veach/space/surface.hpp>
 #include <veach/space/universe.hpp>
+#include <veach/voxel/edit.hpp>
 
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <format>
@@ -698,4 +700,64 @@ TEST_CASE("[biomes.AC15] chunks sample the same with their box's specialized pro
     }
     CHECK(compared == 9);
     CHECK(lighter == 9);  // every box is far from some biome or feature
+}
+
+TEST_CASE(
+    "[biomes.AC16] coarse chunks sample the same in specialized parts, "
+    "batched distances equal one at a time") {
+    const vs::StarSystem s = realized(0.1);
+    const vs::RealizedBody& home = *s.home();
+    const auto t = terrain_of(s, home, builtin());
+    const voxel::ProgramDensity& d = *t->density();
+    REQUIRE(d.settings().tile > 0);
+    voxel::ProgramDensitySettings one_program = d.settings();
+    one_program.tile = 0;  // the chunk's program over the whole grid (VCH-168's sampling)
+    auto plain = voxel::ProgramDensity::make(d.program(), one_program);
+    REQUIRE(plain);
+    // Chunks from the ground's own level to coarse ones that span biomes and
+    // features, at a canyon and grassland.
+    int compared = 0;
+    for (const math::dvec3& n : {strongest(*t, home.radius, "space:desert/canyons"), direction(20.0, 0.0)}) {
+        const double ground = ground_at(*t, n, home.radius);
+        for (const int level : {0, 5, 8, 11}) {
+            const double size = voxel::lod0_cell_meters * static_cast<double>(voxel::chunk_units(level));
+            const math::dvec3 p = n * ground;
+            const voxel::ChunkKey key{.level = static_cast<std::uint8_t>(level),
+                                      .x = static_cast<std::int32_t>(std::floor(p.x / size)),
+                                      .y = static_cast<std::int32_t>(std::floor(p.y / size)),
+                                      .z = static_cast<std::int32_t>(std::floor(p.z / size))};
+            voxel::ChunkSamples a, b;
+            d.sample(key, 0x3F, a);
+            (*plain)->sample(key, 0x3F, b);
+            CHECK(a.has_surface == b.has_surface);
+            CHECK(voxel::samples_hash(a) == voxel::samples_hash(b));
+            for (std::size_t f = 0; f < 6; ++f) {
+                CHECK(std::equal(a.faces[f].begin(), a.faces[f].end(), b.faces[f].begin(), b.faces[f].end(),
+                                 [](const voxel::Sample& x, const voxel::Sample& y) {
+                                     return x.distance == y.distance && x.material == y.material;
+                                 }));
+            }
+            ++compared;
+        }
+        // A scatter cell's ground queries: distances() in one specialized batch,
+        // distance() one at a time.
+        HashStream pick = HashStream::make(16, "biomes.distances", static_cast<std::uint64_t>(compared));
+        const math::dvec3 e1 = math::normalize(math::cross(n, math::dvec3(0.0, 1.0, 0.0)));
+        const math::dvec3 e2 = math::cross(n, e1);
+        std::vector<std::array<double, 3>> points;
+        for (int i = 0; i < 400; ++i) {
+            const math::dvec3 q = n * (ground + static_cast<double>(pick.range(-4000, 4000)) * 1.0e-3) +
+                                  e1 * (static_cast<double>(pick.range(-40000, 40000)) * 1.0e-3) +
+                                  e2 * (static_cast<double>(pick.range(-40000, 40000)) * 1.0e-3);
+            points.push_back({q.x, q.y, q.z});
+        }
+        std::vector<double> batch(points.size());
+        d.distances(points, batch);
+        int differ = 0;
+        for (std::size_t i = 0; i < points.size(); ++i) {
+            differ += batch[i] == d.distance(points[i][0], points[i][1], points[i][2]) ? 0 : 1;
+        }
+        CHECK(differ == 0);
+    }
+    CHECK(compared == 8);
 }

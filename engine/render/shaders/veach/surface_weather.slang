@@ -32,6 +32,11 @@ struct WeatherSurface {
     bool thin;              ///< a thin sheet that lets light through (a leaf, a blade)
     float3 object_position; ///< the mesh's own space (runs follow a moving hull)
     float3 object_up;       ///< up in the mesh's own space, unit
+    /// Snow settles on it: the world's surfaces (the ground, plants and rocks), not characters or craft (VCH-224).
+    bool snow;
+    /// A grass blade: snow lies on the sward as on the ground under it, never by the blade's own normal (which the
+    /// wind turns every frame).
+    bool blade;
 };
 
 uint weather_hash(uint x) {
@@ -159,13 +164,17 @@ void apply_surface_weather(SkyFrame sky, WeatherSurface w, inout SurfaceSample s
         }
     }
     // ---- snow on what faces up (before the wet look: snow lying is not wet).
+    // Only by the interpolated normal (VCH-224): a normal map's detail at the pixel's scale flipped bark between snow
+    // and its color as the jitter moved the sample. Snow settles on faces up to about 60 degrees from level when it
+    // has snowed most, only on the flattest at first; never on a vertical face or an underside.
     float cover = 0.0;
-    if (snow > 0.0 && open > 0.0) {
-        const float upness = lerp(facing_up, dot(s.normal, up), 0.4);
+    if (snow > 0.0 && open > 0.0 && w.snow) {
+        const float upness = w.blade ? 1.0 : facing_up;
         const float drift = weather_field(q, 2.1, 23u);
-        const float threshold = lerp(1.05, -0.35, snow);
-        cover = smoothstep(threshold - 0.1, threshold + 0.1, upness + 0.3 * (drift - 0.5)) * open;
-        cover *= w.thin ? 0.85 : 1.0;
+        const float threshold = lerp(0.97, 0.5, snow);
+        cover = smoothstep(threshold - 0.08, threshold + 0.08, upness + 0.12 * (drift - 0.5)) *
+                smoothstep(0.35, 0.5, upness) * open;
+        cover *= w.blade ? 0.6 * saturate(snow * 1.5) : (w.thin ? 0.85 : 1.0);
     }
 
     if (wet > 0.0) {

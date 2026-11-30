@@ -88,6 +88,9 @@ constexpr std::uint32_t instance_camera_only = 1u << 4;
 constexpr std::uint32_t instance_shadow_only = 1u << 5;
 /// InstanceRecord::flags: a tile of grass blades (MeshData::grass_reach > 0): its vertices are blade data.
 constexpr std::uint32_t instance_grass = 1u << 6;
+/// InstanceRecord::flags: snow settles on it (veach/surface_weather.slang): an instance batch's plants and rocks. The
+/// ground and grass always take it; other draws (characters, craft) never (VCH-224).
+constexpr std::uint32_t instance_weathers = 1u << 7;
 
 /// InstanceRecord::id for a draw's entity: 24 bits of a hash, never 0xFFFFFF (temporal AA's id of the sky, taa.slang).
 [[nodiscard]] constexpr std::uint32_t surface_id(std::uint64_t entity) {

@@ -82,6 +82,7 @@ static const uint instance_has_deform = 4;    ///< `deform` holds per-vertex bra
 static const uint instance_ground = 8;        ///< a ground draw (render::MeshDraw::ground)
 static const uint instance_camera_only = 16;  ///< the camera's views alone draw it (an instance batch's LOD...)
 static const uint instance_shadow_only = 32;  ///< ...whose shadow comes from this coarser one (ADR 0133)
+static const uint instance_weathers = 128;  ///< snow settles on it: an instance batch's plant or rock (VCH-224)
 static const uint instance_grass = 64;        ///< a tile of grass blades: vertices are blade data (veach/grass.slang)
 
 static const uint light_directional = 0;

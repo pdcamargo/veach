@@ -167,6 +167,8 @@ float4 surface_pixel(SkyFrame sky, uint kind, uint2 visible_id, float2 pixel, fl
         w.thin = double_sided && any(s.transmission > 0.0);
         w.object_position = hit.surface.object_position;
         w.object_up = normalize(mul(sky.weather_up.xyz, hit.surface.object_to_world));
+        w.snow = (inst.flags & (instance_ground | instance_grass | instance_weathers)) != 0;
+        w.blade = (inst.flags & instance_grass) != 0;
         apply_surface_weather(sky, w, s);
     }
     // Which way the surface faces, to keep lights behind it out (ADR 0078). A double-sided material is a thin sheet:
@@ -247,7 +249,7 @@ float4 surface_pixel(SkyFrame sky, uint kind, uint2 visible_id, float2 pixel, fl
                                 : 1.0;
         ambient.distance = distance;
         ambient.sky = (params.flags & shade_sky_occlusion) != 0
-                          ? sky_occlusion_at(params.sky_occlusion[0], pixel, distance)
+                          ? sky_occlusion_pixel(params.sky_occlusion[0], pixel, distance)
                           : sky_occlusion_open();
         ambient.transmission = double_sided ? s.transmission : float3(0.0, 0.0, 0.0);
         if ((params.flags & shade_show_sky_occlusion) != 0) {

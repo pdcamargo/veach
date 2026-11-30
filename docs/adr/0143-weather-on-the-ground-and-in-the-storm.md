@@ -1,13 +1,15 @@
-# 0143: Weather on the ground and in the storm: a ground state the shading applies, splashes on what the camera sees
+# 0143: Weather on the ground and in the storm: a ground state the shading applies, splashes on what the camera sees, rain haze and lightning
 
 Date: 2026-11-30
 
 ## Status
 
-Accepted. Builds VCH-187 (surfaces that react to the weather) and VCH-189 (rain hitting surfaces) on
+Accepted. Builds VCH-187 (surfaces that react to the weather), VCH-189 (rain hitting surfaces) and VCH-202's storm
+leftovers (rain haze, a structured base, lightning) on
 [0112](0112-canonical-weather.md)'s weather and [0131](0131-storms-as-they-rain-forced-weather-and-the-cloud-limb.md)'s
 forced layer; uses [0101](0101-large-scale-sky-occlusion.md)'s height map and [0119](0119-particles.md)'s particles.
-Spec: [surface weather](../specs/surface-weather/spec.md).
+Specs: [surface weather](../specs/surface-weather/spec.md), [clouds](../specs/clouds/spec.md) (`clouds.AC14` to
+`clouds.AC16`). Findings: [spikes/weather-ground](../research/spikes/weather-ground/README.md).
 
 ## Context
 
@@ -39,6 +41,23 @@ The weather is canonical and closed-form in the tick; the forced layer is state 
    runs faded before their features are three pixels apart, puddle edges at least a few pixels soft, a roughness
    floor on wet surfaces with the pixel's footprint so no film glints off detail no pixel resolves.
 
+4. **Splashes are particles born on what the camera sees.** `ParticleShape::surface`: a point of the emitter's box
+   carried along the camera's ray onto this frame's depth, kept if it lands facing up inside the box (a few percent
+   around a chase camera; the rest die the frame they are born). The toolbox's `WeatherSplashes` drives one from the
+   rain under the clouds; puddles and the sea get rings in their shading (the same lattices).
+5. **Rain hazes the air** in the aerial-perspective volume: an extinction from the rain each column carries (the cloud
+   shadow map's fourth channel), 0.4 x (mm/h)^0.6 per km, in-scattering the air's own light in grey, under the layer.
+   The clouds' rain shafts stop scaling their opacity by 1 / s_a (at small scales they closed the sky over the
+   camera into an even grey): the haze is the visibility, the shafts the curtains. A storm's rain deck hangs pouches
+   and varies in thickness (light comes through its thin patches).
+6. **Lightning is an engine component, struck by the toolbox.** `veach::Lightning` on an entity (aged and removed by
+   the renderer module), drawn as additive streaks with the particles (a midpoint-displaced channel with branches, a
+   core and a glow at least a few pixels wide, seen through a share of the cloud and rain in front as its glow
+   would be), its brightest flash in the SkyFrame lighting the clouds' march from inside and the shading. The toolbox
+   (`StormLightning`) strikes each 2 km cell around the camera each half second by a counter hash of the cell and
+   the slot, with a chance from the storm the drawn clouds have there, and gives every stroke a `Thunder` (delay at
+   343 m/s, loudness) for games. Visual tier, replayable (the same run strikes the same).
+
 ## Consequences
 
 - Every opaque material gets the weather with no change to it; a material cannot yet say it is porous (a stone and a
@@ -47,6 +66,12 @@ The weather is canonical and closed-form in the tick; the forced layer is state 
 - One state for the camera's place: the ground kilometers away shares it (from the air a dry valley next to a storm
   is as wet as the ground under the camera). Its error is hidden by aerial perspective near the ground.
 - The SkyFrame grew from 928 to 1,024 bytes; SkyOcclusionFrame keeps 160 (the heights handle took padding).
+- In heavy rain distant bolts are dim, as they are: the rain hides them (a third of their light comes through).
+  A flash's light is 3e10 cd at its peak, so a daytime storm visibly brightens; at night it lights the land.
+- Not found in this round: the rings with darker centres around storm cells seen from 15 to 40 km up. They are not in
+  the weather maps' cover (`VEACH_CLOUDS_DEBUG=cover` shows clean blobs), nor the far layer's relief shading, nor the
+  anvils' erosion (each taken out on its own: the rings stayed); the volumetric march's tops are the next suspect
+  (VCH-220).
 - The shade pass costs a few hundred ALU per pixel where it is wet or white and nothing where it is dry (the block is
   off when the state is dry and bare). Not measured on an idle machine (VCH-170).
 
@@ -60,3 +85,10 @@ The weather is canonical and closed-form in the tick; the forced layer is state 
   camera stands on, which is where it shows (VCH-220).
 - **Exposure from the sky occlusion's ratios** (how much sky a pixel sees): walls in a canyon dim the sky but not the
   rain; the height map says what is overhead.
+- **Splashes from the sky occlusion's height map** (the highest surface from above, where rain really lands, seen or
+  not): the particles feature would need the map and its frame, which the realtime renderer owns; the depth buffer
+  holds what is seen, which is where a splash shows.
+- **Lightning as its own render feature** (a pipeline of its own for the channel): the particles already draw
+  additive streaks lit by nothing, depth-tested, behind the clouds by their opacity and through the air.
+- **Scud** (torn fragments under the base): tried; at small scales its band reached the ground and drew blocks of fog
+  along the map's texels. Left for the clouds' next round.

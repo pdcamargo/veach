@@ -147,7 +147,8 @@ void apply_surface_weather(SkyFrame sky, WeatherSurface w, inout SurfaceSample s
     // ---- puddles: flat ground where the hollows' field lies under the water's level.
     float puddle = 0.0;
     if (puddles > 0.0 && !w.thin && open > 0.0) {
-        const float flat = smoothstep(0.955, 0.99, facing_up);
+        // Water stands only where the ground is within about 5 degrees of level; steeper, it runs off.
+        const float flat = smoothstep(0.992, 0.998, facing_up);
         if (flat > 0.0) {
             const float hollows = weather_field(q, 4.2, 11u);
             const float level = 1.0 - 0.4 * puddles;

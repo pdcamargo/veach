@@ -44,7 +44,7 @@ struct WeatherOverride {
     float fade = 8.0f;            ///< s of simulation (fixed steps, whatever the time warp) to turn the weather
     /// How many times faster the ground answers the forced weather (wets, fills its puddles, gathers snow, dries;
     /// veach::SurfaceWeather): a creator's demo shows in seconds what takes minutes to hours. 1: as the weather would.
-    float ground_speed = 60.0f;
+    float ground_speed = 120.0f;
     float weight = 0.0f;  ///< written each step: how much is blended in now, 0 to 1
 };
 

@@ -165,6 +165,7 @@ export type Clouds = {
 	shadow_strength: number,
 	evolution: number,
 	quality: number,
+	rain_haze: number,
 }
 export type ContactShadows = {
 	enabled: boolean,
@@ -210,6 +211,15 @@ export type GrassInteractor = {
 	strength: number,
 	reach_m: number,
 	downwash: boolean,
+}
+export type Lightning = {
+	cloud_to_ground: boolean,
+	height_m: number,
+	intensity: number,
+	duration: number,
+	age: number,
+	remove: boolean,
+	seed: number,
 }
 export type LoadingScreen = {
 	title: string,
@@ -258,7 +268,7 @@ export type ParticleCollision = {
 	thickness: number,
 }
 export type ParticleSimulation = "gpu" | "cpu"
-export type ParticleShape = "point" | "sphere" | "box" | "disc"
+export type ParticleShape = "point" | "sphere" | "box" | "disc" | "surface"
 export type ParticleAxes = "entity" | "frame" | "up"
 export type ParticleEmitter = {
 	enabled: boolean,
@@ -467,6 +477,28 @@ export type SunShadows = {
 	cascades: number,
 	resolution: number,
 }
+export type SurfaceWeather = {
+	enabled: boolean,
+	wetness: number,
+	puddles: number,
+	snow: number,
+	rain: number,
+	snowfall: number,
+	temperature: number,
+	speed: number,
+	darkening: number,
+	ripples: number,
+	streaks: number,
+}
+export type SurfaceWeatherState = {
+	wetness: number,
+	water_mm: number,
+	snow_mm: number,
+	rain: number,
+	snowfall: number,
+	temperature: number,
+	started: boolean,
+}
 export type Sway = {
 	response: number,
 }
@@ -580,6 +612,7 @@ export type Veach = {
 		read FrameSpin: Component<FrameSpin>,
 		read Grass: Component<Grass>,
 		read GrassInteractor: Component<GrassInteractor>,
+		read Lightning: Component<Lightning>,
 		read LoadingScreen: Component<LoadingScreen>,
 		read MeshBlend: Component<MeshBlend>,
 		read OceanBody: Component<OceanBody>,
@@ -613,6 +646,8 @@ export type Veach = {
 		read SpotLight: Component<SpotLight>,
 		read SunObserver: Component<SunObserver>,
 		read SunShadows: Component<SunShadows>,
+		read SurfaceWeather: Component<SurfaceWeather>,
+		read SurfaceWeatherState: Component<SurfaceWeatherState>,
 		read Sway: Component<Sway>,
 		read TerrainDescent: Component<TerrainDescent>,
 		read TerrainDescentState: Component<TerrainDescentState>,

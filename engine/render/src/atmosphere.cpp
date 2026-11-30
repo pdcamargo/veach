@@ -4,6 +4,8 @@
 
 #include <veach/core/log.hpp>
 #include <veach/core/profile.hpp>
+#include <veach/render/clouds.hpp>
+#include <veach/render/lightning.hpp>
 #include <veach/render/surface_weather.hpp>
 
 #include "veach_render_shaders.hpp"
@@ -106,7 +108,7 @@ struct alignas(16) SkyFrame {
     math::vec4 weather_up{0.0f};      ///< xyz = up at the camera (render space), w = snow depth (m)
     math::vec4 weather_origin{0.0f};  ///< xyz = render space's origin, wrapped (weather_world_period_m); w = 1: on
     math::vec4 flash{0.0f};           ///< xyz = a lightning flash's illuminance at the camera (lux, rgb); w = haze
-    math::vec4 flash_position{0.0f};  ///< xyz = the flash's light (render space, m), w = its spread (m)
+    math::vec4 flash_position{0.0f};  ///< xyz = the flash's light (from the camera, render axes, m), w = its spread
 };
 static_assert(offsetof(SkyFrame, inverse_view_projection) == 128);
 static_assert(offsetof(SkyFrame, transmittance) == 192);
@@ -558,6 +560,14 @@ void fill_weather(SkyFrame& f, const RenderWorld& world, const RenderView& view)
     f.weather_up = math::vec4(math::normalize(view.up), 0.0f);
     f.weather_origin = math::vec4(static_cast<float>(wrap(origin.x)), static_cast<float>(wrap(origin.y)),
                                   static_cast<float>(wrap(origin.z)), 0.0f);
+    if (const LightningFrame* l = world.get<LightningFrame>(); l != nullptr && l->flash_illuminance > 0.0f) {
+        // Lightning's light: a little blue (a hot channel), from where the flash is, camera-relative.
+        f.flash = math::vec4(math::vec3(0.85f, 0.9f, 1.0f) * l->flash_illuminance, 0.0f);
+        f.flash_position = math::vec4(l->flash_position - view.position, l->flash_spread_m);
+    }
+    if (const CloudFrame* clouds = world.get<CloudFrame>()) {
+        f.flash.w = std::max(clouds->look.rain_haze, 0.0f);  // the rain's haze (aerial_volume.slang)
+    }
     if (const SurfaceWeatherFrame* w = world.get<SurfaceWeatherFrame>()) {
         f.weather_state = math::vec4(w->look.wetness, w->look.puddles, w->look.snow, w->look.rain);
         const double t = w->time_s - weather_time_period_s * std::floor(w->time_s / weather_time_period_s);

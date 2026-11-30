@@ -11,6 +11,7 @@
 #include <veach/render/renderer.hpp>
 #include <veach/render/scene_renderer.hpp>
 #include <veach/render/surface_weather.hpp>
+#include <veach/space/lightning.hpp>
 #include <veach/space/universe.hpp>
 #include <veach/space/weather_override.hpp>
 
@@ -171,6 +172,35 @@ TEST_CASE("[surface_weather.AC4] the toolbox drives the ground from its weather,
     }
     CHECK(run.state().snow_mm > 0.1f);
     CHECK(run.state().temperature < 0.0f);
+}
+
+TEST_CASE("[clouds.AC16] storms strike around the camera, each stroke with its thunder's delay and loudness") {
+    GroundRun run;
+    World& world = run.engine->world();
+    world.entity("weather_override").set(vs::WeatherOverride{.condition = "thunderstorm", .fade = 0.2f});
+    world.entity("lightning").set(vs::StormLightning{.rate = 50.0, .radius = 8000.0, .ground_share = 0.5});
+    for (int i = 0; i < 240 && run.engine->frame(); ++i) {
+    }
+    int strokes = 0;
+    int heard = 0;
+    world.each([&](const Lightning& l, const vs::Thunder& t) {
+        ++strokes;
+        CHECK(l.height_m > 0.0f);
+        CHECK(t.distance_m < 80000.0);  // within the radius of the ground under the camera (in orbit, 64 km up)
+        CHECK(t.delay_s == doctest::Approx(t.distance_m / 343.0));
+        CHECK(t.loudness >= 0.0);
+        CHECK(t.loudness <= 1.0);
+        heard += t.heard ? 1 : 0;
+    });
+    MESSAGE(strokes, " strokes, ", heard, " heard");
+    CHECK(strokes > 3);
+    // Off: no new strokes; the old ones go once their thunder has passed (from orbit, minutes later).
+    world.entity("lightning").set(vs::StormLightning{.enabled = false});
+    for (int i = 0; i < 120 && run.engine->frame(); ++i) {
+    }
+    int left = 0;
+    world.each([&](const vs::Thunder&) { ++left; });
+    CHECK(left <= strokes);
 }
 
 namespace {

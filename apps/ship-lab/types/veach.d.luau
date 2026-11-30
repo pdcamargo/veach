@@ -181,6 +181,7 @@ export type Clouds = {
 	shadow_strength: number,
 	evolution: number,
 	quality: number,
+	rain_haze: number,
 }
 export type ContactShadows = {
 	enabled: boolean,
@@ -213,6 +214,28 @@ export type FrameSpin = {
 	tilt: dquat,
 	rate: number,
 	phase: number,
+}
+export type Grass = {
+	enabled: boolean,
+	thin_m: number,
+	density: number,
+	wind: number,
+}
+export type GrassInteractor = {
+	enabled: boolean,
+	radius_m: number,
+	strength: number,
+	reach_m: number,
+	downwash: boolean,
+}
+export type Lightning = {
+	cloud_to_ground: boolean,
+	height_m: number,
+	intensity: number,
+	duration: number,
+	age: number,
+	remove: boolean,
+	seed: number,
 }
 export type LoadingScreen = {
 	title: string,
@@ -250,7 +273,7 @@ export type ParticleCollision = {
 	thickness: number,
 }
 export type ParticleSimulation = "gpu" | "cpu"
-export type ParticleShape = "point" | "sphere" | "box" | "disc"
+export type ParticleShape = "point" | "sphere" | "box" | "disc" | "surface"
 export type ParticleAxes = "entity" | "frame" | "up"
 export type ParticleEmitter = {
 	enabled: boolean,
@@ -327,6 +350,12 @@ export type ReferenceFrame = {
 }
 export type RelativeMouse = {
 	enabled: boolean,
+}
+export type RenderInterpolation = {
+	enabled: boolean,
+	max_fps: number,
+	snap_distance_m: number,
+	snap_angle: number,
 }
 export type RenderScaleMode = "fixed" | "dynamic"
 export type RenderScale = {
@@ -419,6 +448,12 @@ export type ShipStats = {
 	acceleration: number,
 	lift_area_m2: number,
 	hover_margin: number,
+	length_m: number,
+	max_acceleration: number,
+	boost_acceleration: number,
+	orbit_thrust: number,
+	yaw_rate: number,
+	drag_area: number,
 	effects: string,
 }
 export type SkyMode = "physical" | "constant" | "none"
@@ -460,6 +495,28 @@ export type SunShadows = {
 	distance: number,
 	cascades: number,
 	resolution: number,
+}
+export type SurfaceWeather = {
+	enabled: boolean,
+	wetness: number,
+	puddles: number,
+	snow: number,
+	rain: number,
+	snowfall: number,
+	temperature: number,
+	speed: number,
+	darkening: number,
+	ripples: number,
+	streaks: number,
+}
+export type SurfaceWeatherState = {
+	wetness: number,
+	water_mm: number,
+	snow_mm: number,
+	rain: number,
+	snowfall: number,
+	temperature: number,
+	started: boolean,
 }
 export type Sway = {
 	response: number,
@@ -532,6 +589,9 @@ export type Veach = {
 		read DarkAdaptation: Component<DarkAdaptation>,
 		read DirectionalLight: Component<DirectionalLight>,
 		read FrameSpin: Component<FrameSpin>,
+		read Grass: Component<Grass>,
+		read GrassInteractor: Component<GrassInteractor>,
+		read Lightning: Component<Lightning>,
 		read LoadingScreen: Component<LoadingScreen>,
 		read MeshBlend: Component<MeshBlend>,
 		read OceanLook: Component<OceanLook>,
@@ -545,6 +605,7 @@ export type Veach = {
 		read PointLight: Component<PointLight>,
 		read ReferenceFrame: Component<ReferenceFrame>,
 		read RelativeMouse: Component<RelativeMouse>,
+		read RenderInterpolation: Component<RenderInterpolation>,
 		read RenderScale: Component<RenderScale>,
 		read SceneInstance: Component<SceneInstance>,
 		read ScreenFill: Component<ScreenFill>,
@@ -562,6 +623,8 @@ export type Veach = {
 		read SpaceBackdrop: Component<SpaceBackdrop>,
 		read SpotLight: Component<SpotLight>,
 		read SunShadows: Component<SunShadows>,
+		read SurfaceWeather: Component<SurfaceWeather>,
+		read SurfaceWeatherState: Component<SurfaceWeatherState>,
 		read Sway: Component<Sway>,
 		read Transform: Component<Transform>,
 		read Window: Component<Window>,

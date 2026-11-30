@@ -97,8 +97,8 @@ water, what falls now), and the real-time shading applies it to every opaque sur
 
 The toolbox drives it from the weather the drawn clouds let fall on the ground under the camera, flying or not, and
 sets it from the canonical weather's last twelve hours on the first step, a time skip of an hour or more and a jump
-of 20 km. Forced weather is sped up by `WeatherOverride.ground_speed` (60: F3's rain soaks the ground in about ten
-seconds, snow covers it in about thirty). A game drives or forces it itself:
+of 20 km. Forced weather is sped up by `WeatherOverride.ground_speed` (120: F3's rain soaks the ground in about five
+seconds, snow covers it in about twenty). A game drives or forces it itself:
 
 ```luau
 veach.spawn("ground"):set(c.SurfaceWeather, { rain = 6 })                  -- it rains on the ground (mm/h)
@@ -110,6 +110,11 @@ Fields: `enabled`, the look `wetness`, `puddles`, `snow` (0 to 1; < 0: the state
 (mm/h, < 0: the weather's) and `temperature` (°C, below -273: the weather's), `speed`, and the strengths `darkening`,
 `ripples`, `streaks`. In C++ the seam is `SurfaceWeatherSystem::set_source`. Visual only: nothing in the simulation
 reads it. Photo mode does not draw it yet.
+
+## Lightning and thunder
+
+Storms strike around the camera: see [clouds](clouds.md#storms-rain-haze-the-base-lightning). Each stroke carries a
+`Thunder` (its delay at 343 m/s and loudness) for games.
 
 ## What makes it
 

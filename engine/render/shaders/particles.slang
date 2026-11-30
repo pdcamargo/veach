@@ -535,7 +535,10 @@ void particles_update(uint3 id: SV_DispatchThreadID) {
     const float2 uv = clip.w > 0.0 ? float2(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5) : float2(0.5, 0.5);
     const float4 air = aerial_perspective(params.sky[0], -view, saturate(uv), distance);
     const bool additive = c.look2.w > 0.5;
-    radiance = (radiance * air.a + (additive ? float3(0.0, 0.0, 0.0) : air.rgb)) * exposure;
+    // Something as bright as lightning's channel (1e5 nits and more) is seen through rain and haze farther than their
+    // transmittance says: the light its glow scatters forward keeps it a blurred line kilometers deep into rain.
+    const float through = c.look.y >= 1e5 ? pow(max(air.a, 0.0), 0.3) : air.a;
+    radiance = (radiance * through + (additive ? float3(0.0, 0.0, 0.0) : air.rgb)) * exposure;
     ParticleDraw d;
     d.position = float4(position, size);
     d.velocity = float4(velocity, saturate(color.a));
@@ -702,7 +705,10 @@ ParticleOut particles_fs(ParticleVertex in) {
         const int2 texel = clamp(int2(uv * float2(float(w), float(h))), int2(0, 0), int2(int(w), int(h)) - 1);
         const float cover = saturate(params.clouds.Load(int3(texel, 0)).a);
         const float at = params.cloud_distance.Load(int3(texel, 0)).x;
-        alpha *= 1.0 - cover * smoothstep(0.8 * at, at, in.distance);
+        // Something as bright as lightning's channel (1e5 nits and more) still shows through a third of the cloud and
+        // rain in front of it: its own glow.
+        const float hides = c.look.y >= 1e5 ? 0.7 : 1.0;
+        alpha *= 1.0 - hides * cover * smoothstep(0.8 * at, at, in.distance);
     }
     if (alpha <= 1e-4) {
         discard;

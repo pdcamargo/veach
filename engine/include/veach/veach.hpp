@@ -38,6 +38,7 @@
 #include <veach/render/mesh_store.hpp>
 #include <veach/render/ocean.hpp>
 #include <veach/render/particles.hpp>
+#include <veach/render/lightning.hpp>
 #include <veach/render/renderer.hpp>
 #include <veach/render/surface_weather.hpp>
 

@@ -4,6 +4,7 @@
 
 #include <veach/core/log.hpp>
 #include <veach/core/profile.hpp>
+#include <veach/render/lightning.hpp>
 
 #include "veach_render_shaders.hpp"
 
@@ -266,7 +267,9 @@ Result<> ParticleRenderer::prepare(rhi::Device& device) {
 
 void ParticleRenderer::record(RenderGraph& /*graph*/, const FrameContext& frame) {
     const ParticleFrame* particles = frame.world.get<ParticleFrame>();
-    has_emitters_ = particles != nullptr && !particles->emitters.empty();
+    const LightningFrame* lightning = frame.world.get<LightningFrame>();
+    has_emitters_ =
+        (particles != nullptr && !particles->emitters.empty()) || (lightning != nullptr && !lightning->bolts.empty());
     // Emitters that left: their buffers go (the RHI keeps them until the GPU is done with them).
     Impl& s = *impl_;
     if (s.device == nullptr) {
@@ -274,8 +277,10 @@ void ParticleRenderer::record(RenderGraph& /*graph*/, const FrameContext& frame)
     }
     const std::uint64_t now = s.device->current_frame().index;
     for (auto it = s.emitters.begin(); it != s.emitters.end();) {
-        const bool listed = particles != nullptr &&
-                            std::ranges::any_of(particles->emitters, [&](const auto& e) { return e.key == it->first; });
+        const bool listed =
+            (particles != nullptr &&
+             std::ranges::any_of(particles->emitters, [&](const auto& e) { return e.key == it->first; })) ||
+            (lightning != nullptr && it->first - 0x4c49474854000000ull < 2 * lightning->bolts.size());
         if (!listed && now > it->second.seen + 1) {
             s.release(it->second);
             s.counts.erase(it->first);
@@ -286,15 +291,73 @@ void ParticleRenderer::record(RenderGraph& /*graph*/, const FrameContext& frame)
     }
 }
 
+namespace {
+
+/// Lightning's channels (render::LightningFrame) as CPU particles: each piece a streak from one end to the other,
+/// additive and emissive, at least two pixels wide so a far channel never breaks up into dots.
+ParticleEmitterFrame lightning_emitter(const LightningFrame::Bolt& bolt, std::size_t index, const RenderView& view,
+                                       bool glow) {
+    constexpr std::uint32_t most = 1024;
+    ParticleEmitterFrame f;
+    f.key = 0x4c49474854000000ull + 2 * index + (glow ? 1u : 0u);  // "LIGHT"
+    f.generation = 1;
+    f.emitter.simulation = ParticleSimulation::cpu;
+    f.emitter.capacity = most;
+    f.emitter.rate = 0.0f;
+    f.look.blend = ParticleBlend::additive;
+    f.look.facing = ParticleFacing::velocity;
+    f.look.camera_motion = 0.0f;
+    f.look.stretch = 1.0f;  // velocity is the piece itself: a streak exactly its length
+    f.look.size_start = f.look.size_mid = f.look.size_end = 1.0f;
+    f.look.color_start = f.look.color_mid = f.look.color_end = {0.8f, 0.85f, 1.0f};
+    f.look.alpha_start = f.look.alpha_mid = f.look.alpha_end = 1.0f;
+    // The core, white hot, and around it a glow six times as wide and a twentieth as bright (the channel lights the
+    // rain and air around it).
+    f.look.emissive = (glow ? 1.5e5f : 3.0e6f) * bolt.brightness;
+    f.look.lit = 0.0f;
+    f.look.shadows = false;
+    f.look.softness = 0.0f;
+    f.look.hardness = 0.5f;
+    f.look.sort = false;
+    f.cpu = true;
+    const float pixel = view.height > 0 ? 2.0f / (view.projection[1][1] * static_cast<float>(view.height)) : 1e-3f;
+    auto particles = std::make_shared<std::vector<ParticleState>>();
+    particles->reserve(std::min<std::size_t>(bolt.segments.size(), most));
+    for (const LightningSegment& s : bolt.segments) {
+        if (particles->size() >= most) {
+            break;
+        }
+        const math::vec3 mid = 0.5f * (s.a + s.b);
+        ParticleState p;
+        p.position = mid;
+        p.velocity = s.b - s.a;
+        p.age = 0.5f;
+        p.lifetime = 1.0f;
+        p.size = std::max(0.6f * s.width, 2.5f * pixel * math::length(mid - view.position)) * (glow ? 6.0f : 1.0f);
+        particles->push_back(p);
+    }
+    f.cpu_particles = std::move(particles);
+    return f;
+}
+
+}  // namespace
+
 void ParticleRenderer::record_transparent(RenderGraph& graph, const FrameContext& frame,
                                           const TransparentStage& stage) {
     VEACH_ZONE("ParticleRenderer::record_transparent");
-    const ParticleFrame* particles = frame.world.get<ParticleFrame>();
-    if (particles == nullptr || stage.view == nullptr || impl_->device == nullptr) {
+    if (stage.view == nullptr || impl_->device == nullptr) {
         return;
     }
-    for (const ParticleEmitterFrame& f : particles->emitters) {
-        impl_->record_emitter(graph, frame, stage, f);
+    if (const ParticleFrame* particles = frame.world.get<ParticleFrame>()) {
+        for (const ParticleEmitterFrame& f : particles->emitters) {
+            impl_->record_emitter(graph, frame, stage, f);
+        }
+    }
+    if (const LightningFrame* lightning = frame.world.get<LightningFrame>()) {
+        for (std::size_t i = 0; i < lightning->bolts.size(); ++i) {
+            impl_->record_emitter(graph, frame, stage, lightning_emitter(lightning->bolts[i], i, *stage.view, true));
+            impl_->record_emitter(graph, frame, stage, lightning_emitter(lightning->bolts[i], i, *stage.view, false));
+        }
     }
 }
 

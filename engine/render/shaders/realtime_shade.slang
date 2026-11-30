@@ -225,6 +225,15 @@ float4 surface_pixel(SkyFrame sky, uint kind, uint2 visible_id, float2 pixel, fl
             float pdf;
             light += irradiance * shadow * brdf_eval(b, v, frame.to_local(l), pdf);
         }
+        // Lightning's flash (render::LightningFrame): diffuse light from where it is, through the open sky.
+        if (any(sky.flash.xyz > 0.0)) {
+            const float3 to_flash = sky.flash_position.xyz - (hit.surface.position - origin);
+            const float d2 = max(dot(to_flash, to_flash), 1e4);
+            const float3 from_camera = sky.flash_position.xyz;
+            const float falloff = max(dot(from_camera, from_camera), 1e4) / d2;  // flash.xyz is at the camera
+            const float facing_flash = saturate(dot(normal, to_flash * rsqrt(d2)) * 0.7 + 0.3);
+            light += b.diffuse * sky.flash.xyz * min(falloff, 16.0) * facing_flash / pi;
+        }
         // The ambient light: one call, everything it needs about the surface (ADR 0096).
         AmbientSurface ambient;
         ambient.position = hit.surface.position;

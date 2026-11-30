@@ -13,8 +13,10 @@
 #include <veach/render/png.hpp>
 #include <veach/render/text.hpp>
 
+#include <veach/render/lightning.hpp>
 #include <veach/render/surface_weather.hpp>
 #include "atmosphere.hpp"
+#include "lightning_internal.hpp"
 #include "scene_records.hpp"
 #include "surface_weather_internal.hpp"
 #include "veach_render_shaders.hpp"
@@ -569,6 +571,8 @@ Renderer::Renderer(rhi::Device& device) : device_(device), pool_(device), readba
     add_extractor("clouds", cloud_extractor());
     // The ground's weather (veach/render/surface_weather.hpp): the SurfaceWeather component and its state.
     add_extractor("surface_weather", surface_weather_extractor());
+    // Lightning (veach/render/lightning.hpp): its channels and its flash.
+    add_extractor("lightning", lightning_extractor());
 }
 
 Renderer::~Renderer() {
@@ -1084,6 +1088,7 @@ RenderModule::RenderModule(World& world) {
         .member(&Clouds::shadow_strength, "shadow_strength")
         .member(&Clouds::evolution, "evolution")
         .member(&Clouds::quality, "quality")
+        .member(&Clouds::rain_haze, "rain_haze")
         .add<Scriptable>();
     world.component<Aurora>()
         .member(&Aurora::enabled, "enabled")
@@ -1095,6 +1100,7 @@ RenderModule::RenderModule(World& world) {
         .member(&Aurora::red, "red")
         .add<Scriptable>();
     register_surface_weather(world);
+    register_lightning(world);
     // The screen-space text overlay (render/text.hpp, VCH-192): every app has it, on every RHI.
     world.component<TextAnchor>();
     world.component<ScreenText>()

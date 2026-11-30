@@ -2,6 +2,8 @@
 
 #include <veach/space/weather_particles.hpp>
 
+#include <veach/space/lightning.hpp>
+
 #include <veach/space/universe.hpp>
 #include <veach/space/weather_module.hpp>
 #include <veach/space/weather_override.hpp>
@@ -11,6 +13,8 @@
 #include <algorithm>
 #include <cmath>
 #include <optional>
+#include <set>
+#include <tuple>
 
 namespace veach::space {
 
@@ -212,6 +216,154 @@ void splash_style(double radius, ParticleEmitter& e, ParticleForces& forces, Par
     look.sort = false;
 }
 
+/// The active camera and where it is on a body, or nullopt.
+struct CameraPlace {
+    BodyPlace place;
+    math::dvec3 position{0.0};  ///< body-fixed, m
+};
+std::optional<CameraPlace> camera_place(const World& world, const UniverseWorld& universe) {
+    Entity camera;
+    world.each([&](Entity e, const Camera& c, const FrameTransform&) {
+        if (!camera && c.active) {
+            camera = e;
+        }
+    });
+    if (!camera) {
+        return std::nullopt;
+    }
+    const std::optional<BodyPlace> place = place_of(world, universe, frame_of(world, camera));
+    if (!place) {
+        return std::nullopt;
+    }
+    return CameraPlace{*place, place->fixed_from_frame.point(camera.get<FrameTransform>().translation)};
+}
+
+std::uint64_t strike_hash(std::uint64_t x) {
+    x ^= x >> 33;
+    x *= 0xff51afd7ed558ccdull;
+    x ^= x >> 33;
+    x *= 0xc4ceb9fe1a85ec53ull;
+    x ^= x >> 33;
+    return x;
+}
+
+/// The storms' strokes around the camera (StormLightning): each half second, each 2 km cell of a lattice fixed to the
+/// body within the radius strikes with a chance from the storm its drawn clouds have there.
+class StrikeSchedule {
+public:
+    static constexpr std::int64_t slot_ticks = 30;  ///< half a second
+    static constexpr double cell_m = 2000.0;
+
+    void step(World world, const UniverseWorld& universe, Weather& weather) {
+        StormLightning settings;
+        world.each([&](const StormLightning& s) { settings = s; });
+        const std::int64_t tick = universe.tick();
+        const std::int64_t slot = tick / slot_ticks;
+        if (!started_ || slot < slot_ || slot - slot_ > 4) {
+            slot_ = slot - 1;  // a jump: strike from now on
+            started_ = true;
+        }
+        const std::optional<CameraPlace> cam = settings.enabled ? camera_place(world, universe) : std::nullopt;
+        for (; slot_ < slot; ++slot_) {
+            if (cam && cam->place.body->atmosphere) {
+                strike(world, universe, weather, settings, *cam, slot_ + 1);
+            }
+        }
+        // Thunder: heard when the sound arrives; the stroke goes two seconds later.
+        world.each([&](Entity e, Thunder& t) {
+            const std::int64_t arrives = t.tick + static_cast<std::int64_t>(t.delay_s * 60.0);
+            t.heard = tick >= arrives;
+            if (tick >= arrives + 120 || tick < t.tick) {
+                e.destruct();
+            }
+        });
+    }
+
+private:
+    void strike(World world, const UniverseWorld& universe, Weather& weather, const StormLightning& settings,
+                const CameraPlace& cam, std::int64_t slot) {
+        const std::uint32_t body = cam.place.body->index;
+        const double s_a = universe.system().scale.s_a;
+        const math::dvec3 up = math::normalize(cam.position);
+        const math::dvec3 ground = up * weather.ground_radius(body, cam.position);
+        math::dvec3 e1 = math::cross(up, math::dvec3(0.0, 1.0, 0.0));
+        if (math::dot(e1, e1) < 1e-8) {
+            e1 = math::dvec3(1.0, 0.0, 0.0);
+        }
+        e1 = math::normalize(e1);
+        const math::dvec3 e2 = math::cross(up, e1);
+        const int reach = static_cast<int>(std::ceil(std::max(settings.radius, 0.0) / cell_m));
+        std::set<std::tuple<std::int64_t, std::int64_t, std::int64_t>> cells;
+        for (int j = -reach; j <= reach; ++j) {
+            for (int i = -reach; i <= reach; ++i) {
+                const math::dvec3 g = ground + e1 * (i * cell_m) + e2 * (j * cell_m);
+                if (math::length(g - ground) > settings.radius) {
+                    continue;
+                }
+                cells.insert({static_cast<std::int64_t>(std::floor(g.x / cell_m)),
+                              static_cast<std::int64_t>(std::floor(g.y / cell_m)),
+                              static_cast<std::int64_t>(std::floor(g.z / cell_m))});
+            }
+        }
+        if (seed_ == 0) {
+            seed_ = universe.system().realized_hash() | 1u;  // the system's, once
+        }
+        const std::uint64_t seed = seed_;
+        for (const auto& [cx, cy, cz] : cells) {
+            std::uint64_t h = strike_hash(seed ^ strike_hash(static_cast<std::uint64_t>(cx) * 0x9E3779B97F4A7C15ull ^
+                                                             static_cast<std::uint64_t>(cy) * 0xC2B2AE3D27D4EB4Full ^
+                                                             static_cast<std::uint64_t>(cz) * 0x165667B19E3779F9ull ^
+                                                             static_cast<std::uint64_t>(slot) * 0x27D4EB2F165667C5ull));
+            const auto unit = [&h]() {
+                h = strike_hash(h + 0x9E3779B97F4A7C15ull);
+                return static_cast<double>(h >> 11) * (1.0 / 9007199254740992.0);
+            };
+            const double chance = unit();
+            if (chance > 0.006 * settings.rate) {
+                continue;  // most cells never strike: no weather to sample
+            }
+            const math::dvec3 corner(static_cast<double>(cx) * cell_m, static_cast<double>(cy) * cell_m,
+                                     static_cast<double>(cz) * cell_m);
+            const math::dvec3 inside = corner + math::dvec3(unit(), unit(), unit()) * cell_m;
+            const math::dvec3 dir = math::normalize(inside);
+            const math::dvec3 at = dir * weather.ground_radius(body, inside);
+            const WeatherSample w = weather_under_clouds(world, weather, body, at, 2.0, universe.tick(), s_a);
+            const double storm = w.storm_kind == Storm::thunderstorm || w.storm_kind == Storm::tropical_cyclone ||
+                                         (w.storm > 0.0 && w.precipitation > 3.0)
+                                     ? w.storm
+                                     : 0.0;
+            // A full storm strikes each cell about once a minute (0.006 a half second x storm squared).
+            if (chance > 0.006 * settings.rate * storm * storm) {
+                continue;
+            }
+            const bool to_ground = unit() < settings.ground_share;
+            const double base = std::max(w.cloud_base, 300.0 * s_a);
+            const double top = std::max(w.cloud_top, base + 500.0 * s_a);
+            const double distance = math::length(at - cam.position);
+            Entity e = world.entity().child_of(universe.fixed_frame(body));
+            e.set(Transform{.translation = at});
+            e.set(Lightning{.cloud_to_ground = to_ground,
+                            .height_m = static_cast<float>(to_ground ? base : base + 0.4 * (top - base)),
+                            .intensity = static_cast<float>(0.6 + 0.8 * unit()),
+                            .duration = static_cast<float>(0.45 + 0.4 * unit()),
+                            .age = -static_cast<float>(unit() * 0.5),  // somewhere in its half second
+                            .remove = false,
+                            .seed = static_cast<std::uint32_t>(h >> 32)});
+            e.set(
+                Thunder{.tick = slot * slot_ticks,
+                        .distance_m = distance,
+                        .delay_s = distance / 343.0,
+                        .loudness = std::clamp(
+                            std::pow(1.0 - std::min(distance / 25000.0, 1.0), 2.0) * (to_ground ? 1.0 : 0.6), 0.0, 1.0),
+                        .cloud_to_ground = to_ground});
+        }
+    }
+
+    bool started_ = false;
+    std::int64_t slot_ = 0;
+    std::uint64_t seed_ = 0;
+};
+
 /// What falls on the ground under the camera, for the ground's weather (veach::SurfaceWeather, ADR 0143): the drawn
 /// clouds' weather on the ground below the camera wherever it is (flying over a storm, the ground under it is wet),
 /// with the forced weather sped up by its ground_speed; on the first step, a time skip or a jump, the state the
@@ -318,6 +470,20 @@ WeatherParticlesModule::WeatherParticlesModule(World& world) {
         .member(&WeatherParticles::override_kind, "override_kind")
         .member(&WeatherParticles::kind, "kind")
         .add<Scriptable>();
+    world.component<StormLightning>()
+        .member(&StormLightning::enabled, "enabled")
+        .member(&StormLightning::rate, "rate")
+        .member(&StormLightning::radius, "radius")
+        .member(&StormLightning::ground_share, "ground_share")
+        .add<Scriptable>();
+    world.component<Thunder>()
+        .member(&Thunder::tick, "tick")
+        .member(&Thunder::distance_m, "distance_m")
+        .member(&Thunder::delay_s, "delay_s")
+        .member(&Thunder::loudness, "loudness")
+        .member(&Thunder::cloud_to_ground, "cloud_to_ground")
+        .member(&Thunder::heard, "heard")
+        .add<Scriptable>();
     world.component<WeatherSplashes>()
         .member(&WeatherSplashes::rate, "rate")
         .member(&WeatherSplashes::max_rate, "max_rate")
@@ -338,6 +504,17 @@ WeatherParticlesModule::WeatherParticlesModule(World& world) {
     if (auto* ground = registry.find<SurfaceWeatherSystem>()) {
         ground->set_source(std::make_shared<GroundWeatherSource>(*universe, *weather));
     }
+
+    // Lightning: the storms' strokes around the camera, and their thunder.
+    auto strikes = std::make_shared<StrikeSchedule>();
+    world.system("StormLightningStep")
+        .kind<phase::PostSimulation>()
+        .immediate()
+        .run([universe, weather, strikes](Iter& it) {
+            if (universe->ready()) {
+                strikes->step(it.world(), *universe, *weather);
+            }
+        });
 
     // The splashes: the rain under the clouds at the entity, as droplets where it lands.
     world.system<WeatherSplashes, const FrameTransform>("WeatherSplashesStep")
@@ -376,10 +553,6 @@ WeatherParticlesModule::WeatherParticlesModule(World& world) {
             emitter.rate = rate;
             emitter.enabled = rate > 0.0f;
             ws.rain = rain;
-            if (const ParticleStats* stats = e.try_get<ParticleStats>();
-                stats != nullptr && w.has<Time>() && w.get<Time>().fixed_step % 300 == 0) {
-                log::debug("space", "splashes: rain {:.1f} mm/h, rate {:.0f}/s, {} alive", rain, rate, stats->alive);
-            }
             if (changed) {
                 e.set<ParticleEmitter>(emitter);
             }

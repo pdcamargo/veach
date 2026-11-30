@@ -387,6 +387,94 @@ TEST_CASE("[surface_weather.AC6] a surface emitter spawns on the surfaces the ca
     engine.shutdown();
 }
 
+TEST_CASE("[clouds.AC15] a lightning stroke draws its channel to the ground and lights the scene" *
+          doctest::test_suite("gpu")) {
+    if (!test::gpu_device()) {
+        return;
+    }
+    test::TempProject project("lightning-gpu");
+    project.write("veach.project.json", R"({"name": "lightning-gpu"})");
+    EngineConfig config = test::headless_config(project.path(), {}, 0);
+#if defined(__APPLE__)
+    config.project.rhi = rhi::Backend::metal;
+#elif defined(_WIN32)
+    config.project.rhi = rhi::Backend::dx12;
+#endif
+    Engine engine(config);
+    engine.import<TestSceneModule>();
+    REQUIRE(engine.init().has_value());
+    World& world = engine.world();
+    render::MeshStore& meshes = services(world).get<render::MeshStore>();
+    render::MeshData ground = ground_mesh(400.0f);
+    ground.materials = {meshes.add_material({.name = "ground", .base_color = {0.3f, 0.3f, 0.3f, 1.0f}})};
+    world.entity("ground").set(Transform{}).set(RuntimeMeshInstance{*meshes.add(ground)});
+    world.entity("camera")
+        .set(Transform{.translation = {0.0, 2.0, 0.0},
+                       .rotation = math::quatLookAt(math::normalize(math::vec3(0.0f, 0.15f, -1.0f)),
+                                                    math::vec3(0.0f, 1.0f, 0.0f))})
+        .set(Camera{.fov_y = 1.0f, .near_plane = 0.1f, .ev100 = 12.0f})
+        .set(AntiAliasing{.temporal = false});
+    world.entity("sky").set(Sky{.mode = SkyMode::constant, .color = math::vec3(20.0f)});
+    world.entity("window").add<PrimaryWindow>().set(Window{.width = 320, .height = 180});
+    auto& renderer = services(world).get<render::Renderer>();
+    const auto capture = [&] {
+        render::Image image;
+        renderer.request_capture([&](Result<render::Image> captured) {
+            REQUIRE(captured.has_value());
+            image = std::move(*captured);
+        });
+        REQUIRE(engine.frame());
+        renderer.readbacks().flush();
+        REQUIRE(engine.frame());
+        return image;
+    };
+    const auto brightest = [](const render::Image& image) {
+        int best = 0;
+        for (std::size_t i = 0; i < image.rgba.size(); i += 4) {
+            best = std::max(best, int{image.rgba[i]} + image.rgba[i + 1] + image.rgba[i + 2]);
+        }
+        return best;
+    };
+    const auto mean = [](const render::Image& image) {
+        double sum = 0.0;
+        for (std::size_t i = 0; i < image.rgba.size(); i += 4) {
+            sum += image.rgba[i + 1];
+        }
+        return sum / static_cast<double>(image.rgba.size() / 4);
+    };
+    for (int i = 0; i < 10; ++i) {
+        REQUIRE(engine.frame());
+    }
+    const render::Image dark = capture();
+    // A stroke 300 m ahead, its first return stroke under way, kept (no removal) while the test looks.
+    world.entity("stroke")
+        .set(Transform{.translation = {0.0, 0.0, -300.0}})
+        .set(Lightning{
+            .height_m = 150.0f, .intensity = 1.0f, .duration = 30.0f, .age = 0.06f, .remove = false, .seed = 7});
+    const render::Image lit = capture();
+    MESSAGE("brightest ", brightest(dark), " -> ", brightest(lit), ", mean ", mean(dark), " -> ", mean(lit));
+    CHECK(brightest(lit) > brightest(dark) + 150);  // the channel: near white
+    CHECK(mean(lit) > mean(dark) + 2.0);            // and the ground lit by it
+    // Its brightness: a leader, return strokes, an afterglow, nothing after it ends.
+    CHECK(lightning_brightness(-0.1f, 0.7f, 1) == 0.0f);
+    CHECK(lightning_brightness(0.03f, 0.7f, 1) < 0.2f);
+    float peak = 0.0f;
+    for (float t = 0.05f; t < 0.15f; t += 0.002f) {
+        peak = std::max(peak, lightning_brightness(t, 0.7f, 1));
+    }
+    CHECK(peak > 0.9f);  // the first return stroke
+    CHECK(lightning_brightness(0.8f, 0.7f, 1) == 0.0f);
+    // Its channel: the same pieces for the same seed, from the top to the ground, with branches.
+    const auto a = lightning_channel({0.0f, 100.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, 3);
+    const auto b = lightning_channel({0.0f, 100.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, 3);
+    REQUIRE(a.size() == b.size());
+    CHECK(a.size() > 128);
+    CHECK(a.front().a == math::vec3(0.0f, 100.0f, 0.0f));
+    CHECK(a[127].b == math::vec3(0.0f, 0.0f, 0.0f));
+    CHECK(a[40].b == b[40].b);
+    engine.shutdown();
+}
+
 TEST_CASE(
     "[clouds.AC12] [particles.AC10] the clouds are composited before temporal AA: particles in front of them "
     "show, particles beyond them are hidden" *

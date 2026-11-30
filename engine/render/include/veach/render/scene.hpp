@@ -282,6 +282,7 @@ struct Clouds {
     float shadow_strength = 1.0f;  ///< 0 to 1
     float evolution = 1.0f;        ///< how fast the shapes form, boil and fade, times this
     float quality = 1.0f;          ///< march steps, times this (0.5 to 2)
+    float rain_haze = 1.0f;        ///< the falling rain's haze in the air under raining clouds, times this (0: none)
 };
 
 /// On any one entity: the aurora (docs/specs/clouds/spec.md): light emitted 100 to 300 km up (times s_a) in ovals

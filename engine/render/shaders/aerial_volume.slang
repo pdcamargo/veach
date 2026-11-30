@@ -54,11 +54,27 @@ void aerial_volume(uint3 id: SV_DispatchThreadID) {
             if (height > top_height || height < -top_height) {
                 continue;  // past the top, or deep under the ground where nothing is seen: no air
             }
-            const Medium m = medium_at(s.atmosphere, height);
-            const float3 step_transmittance = exp(-m.extinction * dt);
+            Medium m = medium_at(s.atmosphere, height);
             const float t0 = ray.t_in + previous + float(j) * dt;
             float3 in_scatter =
                 planet_in_scatter(s, s.origin.xyz, direction, t0, t0 + dt, m, ph, sh) * sky_visibility_at(s, t);
+            // Rain under raining clouds (VCH-202): grey droplets, lit as the air around them is (its in-scattered
+            // light over its extinction: the haze's own brightness), so distant hills fade into the rain.
+            float rain_sigma = 0.0;
+            if (s.cloud_center.w > 0.0 && s.flash.w > 0.0) {
+                const float below_base = 1.0 - smoothstep(0.2 * s.cloud_up.w, 0.35 * s.cloud_up.w, height * 1000.0);
+                if (below_base > 0.0) {
+                    rain_sigma = rain_extinction(cloud_rain_above(s, direction * (t * 1000.0), float3(0.0, 0.0, 0.0))) *
+                                 below_base * s.flash.w;
+                }
+            }
+            if (rain_sigma > 0.0) {
+                const float3 air_light = in_scatter / max(m.extinction, float3(1e-6, 1e-6, 1e-6));
+                const float grey = dot(air_light, float3(0.2126, 0.7152, 0.0722));
+                in_scatter += rain_sigma * 0.85 * float3(grey, grey, grey);
+                m.extinction += float3(rain_sigma, rain_sigma, rain_sigma);
+            }
+            const float3 step_transmittance = exp(-m.extinction * dt);
             if (s.cloud_center.w > 0.0) {
                 // Under the cloud layer: the main light's direct share the clouds let through, plus what they diffuse
                 // and the sky they let through for the rest; above the tops, sunlight.

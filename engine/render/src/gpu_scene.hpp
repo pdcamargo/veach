@@ -45,6 +45,11 @@ public:
     /// Whether the last update() found every record as the frame before left it, in the same render space: nothing
     /// in the scene moved, came or went (what a cached shadow cascade needs to stay valid).
     [[nodiscard]] bool still() const { return still_; }
+    /// What the last update() changed among the CPU's records: their bounding spheres (render space: center, radius),
+    /// before and after, unless `changed_all()` (a new buffer, records came or went, render space moved, too many).
+    /// Cached far shadow cascades hold while nothing changed in their reach (shadows.cpp).
+    [[nodiscard]] std::span<const math::vec4> changed() const { return changed_; }
+    [[nodiscard]] bool changed_all() const { return changed_all_; }
 
 private:
     rhi::Device& device_;
@@ -59,6 +64,8 @@ private:
     bool has_space_ = false;
     std::uint64_t uploaded_bytes_ = 0;
     bool still_ = false;
+    std::vector<math::vec4> changed_;
+    bool changed_all_ = true;
 };
 
 }  // namespace veach::render

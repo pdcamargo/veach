@@ -148,3 +148,4 @@ An ADR records one decision: the context, what we chose, what it costs, and what
 | 0135 | [Ship parts are lofted hard-surface sections meshed by one shared mesher](0135-ship-parts-are-lofted-hard-surface-sections.md) | Accepted |
 | 0136 | [Ships with interiors are frames with their own physics scene; interiors are a build grid stored whole once edited](0136-capital-ships-are-frames-with-their-own-scene-and-a-build-grid.md) | Accepted |
 | 0140 | [Scatter items stand on the distance field, sink by their slope and follow the drawn ground; rocks collide as their mesh](0140-scatter-footing-and-rock-colliders.md) | Accepted |
+| 0141 | [Canyon walls break into joint blocks in the canonical field; talus blocks are scattered](0141-canyon-walls-break-into-joint-blocks.md) | Accepted |

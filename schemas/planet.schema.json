@@ -90,6 +90,44 @@
                   "beds": {
                     "type": "number"
                   },
+                  "cliffs": {
+                    "additionalProperties": false,
+                    "description": "Rock detail on the region's steep walls (ADR 0141): joint blocks that cut the beds at their own heights and thin beds that break a wall into ledges. slope: the eroded ground's rise over run where it fades in; cell_m: a block's width; depth_m: how far its beds move; joint: the share of a block over which it meets its neighbor; beds_m, cliff, bench: the thin beds (as strata's).",
+                    "properties": {
+                      "beds_m": {
+                        "type": "number"
+                      },
+                      "bench": {
+                        "type": "number"
+                      },
+                      "cell_m": {
+                        "type": "number"
+                      },
+                      "cliff": {
+                        "items": {
+                          "type": "number"
+                        },
+                        "maxItems": 2,
+                        "minItems": 2,
+                        "type": "array"
+                      },
+                      "depth_m": {
+                        "type": "number"
+                      },
+                      "joint": {
+                        "type": "number"
+                      },
+                      "slope": {
+                        "items": {
+                          "type": "number"
+                        },
+                        "maxItems": 2,
+                        "minItems": 2,
+                        "type": "array"
+                      }
+                    },
+                    "type": "object"
+                  },
                   "keep": {
                     "type": "number"
                   },
@@ -386,6 +424,7 @@
               "space:canyons@1",
               "space:canyons@2",
               "space:canyons@3",
+              "space:canyons@4",
               "space:ranges@1",
               "space:ranges@2",
               "space:rifts@1",
@@ -432,6 +471,7 @@
               "space:canyons@1",
               "space:canyons@2",
               "space:canyons@3",
+              "space:canyons@4",
               "space:ranges@1",
               "space:ranges@2",
               "space:rifts@1",

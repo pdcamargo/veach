@@ -254,7 +254,7 @@ TEST_CASE("[erosion.AC5] a planet type's erosion region: eroded once, cached on 
       "veach_planet": 1, "id": "test:eroded", "extends": "space:temperate", "priority": 100,
       "erosion": { "regions": [ {
         "id": "canyon", "at": "space:desert/canyons", "size": { "relief": 6 }, "nodes": 64,
-        "input": { "space:desert/canyons": { "kind": "space:canyons@3", "params": { "profile": "valley", "forks": 0 } } },
+        "input": { "space:desert/canyons": { "kind": "space:canyons@4", "params": { "profile": "valley", "forks": 0 } } },
         "exclude": ["detail"],
         "erosion": { "iterations": 30, "incision": 0.01, "weathering": 0.05 },
         "strata": { "thickness": 0.05, "cliff": [0.3, 0.5] },
@@ -317,8 +317,8 @@ TEST_CASE("[erosion.AC5] a planet type's erosion region: eroded once, cached on 
     CHECK(in_e != in_p);
     CHECK(out_e == out_p);
     MESSAGE("map " << hex(info.map_hash) << ", terrain " << hex((*eroded)->terrain_hash()));
-    CHECK(hex(info.map_hash) == "0x343f80392b9877e2");
-    CHECK(hex((*eroded)->terrain_hash()) == "0x47862abdd377c37c");
+    CHECK(hex(info.map_hash) == "0xb5569e121a82ef5c");
+    CHECK(hex((*eroded)->terrain_hash()) == "0x05cb8c105703dc8c");
 }
 
 namespace {
@@ -404,7 +404,7 @@ TEST_CASE("[erosion.AC7] canyon country inland: placed away from the sea, its co
       "erosion": { "regions": [ {
         "id": "canyon", "at": "space:desert/canyons", "size": { "relief": 6 }, "nodes": 64,
         "inland": { "relief": 6 }, "max_latitude": 45, "seek": "area",
-        "input": { "space:desert/canyons": { "kind": "space:canyons@3", "params": { "profile": "valley", "forks": 0 } } },
+        "input": { "space:desert/canyons": { "kind": "space:canyons@4", "params": { "profile": "valley", "forks": 0 } } },
         "exclude": ["detail"],
         "erosion": { "iterations": 20, "incision": 0.02, "routing": "mfd", "diffusion": 0.1 },
         "strata": { "thickness": 0.05, "cliff": [0.3, 0.5], "colors": { "formations": [

@@ -45,10 +45,11 @@ struct Expected {
 // VCH-193 (the flight assist's landing limit near the ground changes the autopilot's descent), VCH-199 (rocks and
 // trees along the descent get colliders in the surface scene, ADR 0128; with VEACH_SLICE_SCATTER_COLLISION=0 the run
 // gives VCH-193's values, so the new controls changed no bits), VCH-215 (the scatter's footing moved and dropped
-// trees and rocks, and the rocks collide as their meshes, ADR 0140).
+// trees and rocks, and the rocks collide as their meshes, ADR 0140), VCH-185 (canyon walls in joint blocks and the
+// region's cliffs, ADR 0141: the weather and the ocean mask read the new ground).
 constexpr Expected expected[] = {
-    {0.01, "scripts/slice_s0.01.luau", 0x66764da6ae71d040ULL, 0xb7b7cc3d1967dc60ULL},
-    {1.0, "scripts/slice_s1.luau", 0xe17907f02363d7d2ULL, 0x78b6e10c58ff80f0ULL},
+    {0.01, "scripts/slice_s0.01.luau", 0x831b429cff288d0aULL, 0x2f9b694f49e313ecULL},
+    {1.0, "scripts/slice_s1.luau", 0xcdf0c0c4a180a635ULL, 0x12fbfcf9504e6367ULL},
 };
 
 std::string hex(std::uint64_t v) {
@@ -767,7 +768,8 @@ TEST_CASE("[slice.AC14] [scatter.AC8] the pilot and the craft collide with trees
     CHECK_MESSAGE(p.run.logs.errors().empty(), p.run.logs.errors());
 }
 
-TEST_CASE("[slice.AC15] [scatter.AC12] the pilot stops at a boulder at the start, and walks into it with the colliders off") {
+TEST_CASE(
+    "[slice.AC15] [scatter.AC12] the pilot stops at a boulder at the start, and walks into it with the colliders off") {
     Player p("scripts/slice.luau", "ground");
     p.get_out();
     auto& u = p.run.engine->services().get<veach::space::UniverseWorld>();

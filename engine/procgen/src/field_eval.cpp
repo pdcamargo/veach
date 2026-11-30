@@ -352,6 +352,7 @@ struct CellPoints {
     bool outer = false;  ///< the 98 outside the inner 27 are filled too
     double bx = 0.0, by = 0.0, bz = 0.0;
     std::array<double, 125> px{}, py{}, pz{};
+    std::array<double, 125> pv{};  ///< each point's block value in [-1, 1] (veach:blocks@1)
 
     void point(std::uint64_t seed, int dx, int dy, int dz) {
         const double cx = bx + dx;
@@ -364,6 +365,7 @@ struct CellPoints {
         px[k] = cx + (static_cast<double>(h & 0xFFFFu) + 0.5) * (1.0 / 65536.0);
         py[k] = cy + (static_cast<double>((h >> 16) & 0xFFFFu) + 0.5) * (1.0 / 65536.0);
         pz[k] = cz + (static_cast<double>((h >> 32) & 0xFFFFu) + 0.5) * (1.0 / 65536.0);
+        pv[k] = (static_cast<double>(h >> 48) + 0.5) * (2.0 / 65536.0) - 1.0;
     }
     void fill(double x, double y, double z, std::uint64_t seed) {
         valid = true;
@@ -432,6 +434,50 @@ struct CellPoints {
     }
 };
 
+/// veach:blocks@1 at s (its base cell this one): the blocks' values weighted by 1 - smoothstep(0, j, d_k - d1)
+/// (d_k each point's distance, d1 the nearest's): the nearest block's value inside it, the mean of two at the wall
+/// between them, continuous everywhere (a point enters the sum with weight 0). Every point within d1 + j is summed:
+/// the inner 27 cells hold them unless d1 + j passes 1 + the distance to the base cell's nearest face, then the 125
+/// (d1 <= sqrt(3) and j <= 0.25 keep d1 + j under 2, where the points outside them start). Double, + - * / sqrt floor
+/// and integer hashing (ADR 0043).
+[[nodiscard]] double blocks_value(CellPoints& c, double sx, double sy, double sz, double j, std::uint64_t seed) {
+    double d1 = 0.0, d2 = 0.0;
+    c.scan(sx, sy, sz, 1, d1, d2);
+    const double fx = sx - std::floor(sx);
+    const double fy = sy - std::floor(sy);
+    const double fz = sz - std::floor(sz);
+    const double edge = std::min(std::min(std::min(fx, 1.0 - fx), std::min(fy, 1.0 - fy)), std::min(fz, 1.0 - fz));
+    const double nearest = std::sqrt(d1);
+    int reach = 1;
+    if (nearest + j > 1.0 + edge) {
+        if (!c.outer) {
+            c.fill_outer(seed);
+        }
+        reach = 2;
+        c.scan(sx, sy, sz, 2, d1, d2);
+    }
+    const double first = std::sqrt(d1);
+    double sum = 0.0, weight = 0.0;
+    for (int dz = -reach; dz <= reach; ++dz) {
+        for (int dy = -reach; dy <= reach; ++dy) {
+            for (int dx = -reach; dx <= reach; ++dx) {
+                const std::size_t k = static_cast<std::size_t>(((dz + 2) * 5 + (dy + 2)) * 5 + (dx + 2));
+                const double qx = c.px[k] - sx;
+                const double qy = c.py[k] - sy;
+                const double qz = c.pz[k] - sz;
+                const double t = (std::sqrt(qx * qx + qy * qy + qz * qz) - first) / j;
+                if (t >= 1.0) {
+                    continue;
+                }
+                const double w = 1.0 - t * t * (3.0 - 2.0 * t);
+                sum += w * c.pv[k];
+                weight += w;
+            }
+        }
+    }
+    return sum / weight;
+}
+
 /// veach:cells@1 over many samples, reusing each base cell's points while consecutive samples share it.
 struct CellsBatch {
     CellPoints points;
@@ -449,6 +495,37 @@ struct CellsBatch {
 
 template <class Domain>
 void cells_kernel(const Batch& b, bool sphere, float* __restrict out, std::size_t n, const std::uint32_t* payload);
+
+/// veach:blocks@1 over many samples, the points of each base cell reused as veach:cells@1 does.
+template <class Domain>
+void blocks_kernel(const Batch& b, bool sphere, float* __restrict out, std::size_t n, const std::uint32_t* payload) {
+    const std::uint64_t seed = std::uint64_t{payload[1]} | (std::uint64_t{payload[2]} << 32);
+    const double j = as_float(payload[5]);
+    CellPoints points;
+    const auto at = [&](double sx, double sy, double sz) {
+        const double bx = std::floor(sx);
+        const double by = std::floor(sy);
+        const double bz = std::floor(sz);
+        if (!points.valid || bx != points.bx || by != points.by || bz != points.bz) {
+            points.fill(bx, by, bz, seed);
+        }
+        return static_cast<float>(blocks_value(points, sx, sy, sz, j, seed));
+    };
+    if constexpr (std::is_same_v<Domain, FaceDomain>) {
+        const double f = as_float(payload[0]);
+        for (std::size_t i = 0; i < n; ++i) {
+            out[i] = at(b.x[i] * f, b.y[i] * f, b.z[i] * f);
+        }
+    } else {
+        const double f = as_double(payload + 3);
+        const double* px = sphere ? b.sx : b.px;
+        const double* py = sphere ? b.sy : b.py;
+        const double* pz = sphere ? b.sz : b.pz;
+        for (std::size_t i = 0; i < n; ++i) {
+            out[i] = at(px[i] * f, py[i] * f, pz[i] * f);
+        }
+    }
+}
 
 template <>
 void cells_kernel<FaceDomain>(const Batch& b, bool /*sphere*/, float* __restrict out, std::size_t n,
@@ -639,6 +716,7 @@ void run(const FieldProgram& program, Batch& b, std::size_t n, float* trace = nu
                 break;
             }
             case Op::cells: cells_kernel<Domain>(b, w[pc + 2] == 1, d, n, payload); break;
+            case Op::blocks: blocks_kernel<Domain>(b, w[pc + 2] == 1, d, n, payload); break;
             case Op::map: {
                 // A FieldMap channel at the sample's direction (field_map.hpp): a double B-spline, rounded once.
                 const FieldMap& map = *program.maps[payload[0]];

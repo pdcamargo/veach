@@ -72,6 +72,7 @@ a changed hash is a version bump, never a test update (see [Changing output](#ch
 | `veach:altitude@1` | `p` | `range` [−1e5, 1e5] | \|p\| − R in realized meters (R the body's radius), clamped |
 | `veach:fold@1` | `x` | `period` | the distance from x to the nearest multiple of `period`, in [0, period / 2] (levels, crests) |
 | `veach:cells@1` | `p` | `cell` (length) | F2 − F1 over one point per cell of a cubic lattice: 0 on the walls between Voronoi cells, below 1.9 (joints, blocks) |
+| `veach:blocks@1` | `p` | `cell` (length), `joint` 0.1 (0.01 to 0.25 of a cell) | a value in [-1, 1] per Voronoi cell of a cubic lattice (a joint block: flat inside it), crossing to its neighbors' over `joint` at the walls: continuous ([ADR 0141](../adr/0141-canyon-walls-break-into-joint-blocks.md)) |
 | `veach:map@1` | `p` | `map`, `channel` (names) | a channel of a generated map the body supplies (`BodyConstants::maps`) at p's direction: a cubic B-spline of the map's nodes, its outside value beyond them ([ADR 0118](../adr/0118-terrain-from-generated-erosion-maps.md)) |
 
 `veach:map@1` reads data computed once and cached, such as an eroded region (`veach/procgen/field_map.hpp`,

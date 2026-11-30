@@ -590,7 +590,7 @@ json scatter_item_schema() {
                 {"minimum", 0},
                 {"maximum", 1},
                 {"description",
-                 "Footing (ADR 0137): the radius of what touches the ground as a share of the size (a trunk 0.03, a "
+                 "Footing (ADR 0140): the radius of what touches the ground as a share of the size (a trunk 0.03, a "
                  "rock 0.3). Above 0 the ground is refined on the distance field, spots without rock under them are "
                  "skipped and the item goes down by its footprint's drop across the slope."}}},
               {"bury",
@@ -724,7 +724,28 @@ json planet_type_schema() {
                            {"colors", colors}}},
                          {"additionalProperties", false}};
     const json detail = {{"type", "object"},
-                         {"properties", {{"keep", number}, {"beds", number}, {"wetness", number}, {"talus", number}}},
+                         {"properties",
+                          {{"keep", number},
+                           {"beds", number},
+                           {"wetness", number},
+                           {"talus", number},
+                           {"cliffs",
+                            {{"type", "object"},
+                             {"description",
+                              "Rock detail on the region's steep walls (ADR 0141): joint blocks that cut the beds at "
+                              "their own heights and thin beds that break a wall into ledges. slope: the eroded "
+                              "ground's rise over run where it fades in; cell_m: a block's width; depth_m: how far its "
+                              "beds move; joint: the share of a block over which it meets its neighbor; beds_m, cliff, "
+                              "bench: the thin beds (as strata's)."},
+                             {"properties",
+                              {{"slope", {{"type", "array"}, {"items", number}, {"minItems", 2}, {"maxItems", 2}}},
+                               {"cell_m", number},
+                               {"depth_m", number},
+                               {"joint", number},
+                               {"beds_m", number},
+                               {"cliff", {{"type", "array"}, {"items", number}, {"minItems", 2}, {"maxItems", 2}}},
+                               {"bench", number}}},
+                             {"additionalProperties", false}}}}},
                          {"additionalProperties", false}};
     const json input_source = {{"type", "object"},
                                {"properties", {{"kind", {{"type", "string"}}}, {"params", {{"type", "object"}}}}},

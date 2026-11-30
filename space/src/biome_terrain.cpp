@@ -50,6 +50,10 @@ constexpr std::array<std::string_view, 19> canyon3_params{
     "profile",     "wavelength", "octaves", "width",         "depth", "widening", "gorge",
     "gorge_width", "rim",        "buttes",  "tributaries",   "reach", "forks",    "layers",
     "formations",  "cliff",      "bench",   "joint_spacing", "joints"};
+constexpr std::array<std::string_view, 22> canyon4_params{
+    "profile", "wavelength",    "octaves",     "width",  "depth",       "widening",   "gorge",      "gorge_width",
+    "rim",     "buttes",        "tributaries", "reach",  "forks",       "layers",     "formations", "cliff",
+    "bench",   "joint_spacing", "joints",      "blocks", "block_shift", "block_joint"};
 constexpr std::array<std::string_view, 9> range2_params{
     "belt_wavelength", "belt_width", "wavelength", "height", "octaves", "warp", "massifs", "base", "valleys"};
 constexpr std::array<std::string_view, 8> range_params{"belt_wavelength", "belt_width", "wavelength", "height",
@@ -61,7 +65,7 @@ constexpr std::array<std::string_view, 7> escarpment_params{"wavelength", "octav
 constexpr std::array<std::string_view, 10> cave2_params{
     "cell", "chance", "radius", "spacing", "height", "width", "wavelength", "undulation", "chambers", "chamber_height"};
 
-constexpr std::array<FeatureKindInfo, 18> kinds{{
+constexpr std::array<FeatureKindInfo, 19> kinds{{
     {"space:continents@1", "continents and ridged ranges in planet meters (the planetary band; fixed node ids)",
      continents_params, true},
     {"space:basins@1", "rolling basins in planet meters (a moon's planetary band; fixed node ids)", basins_params,
@@ -81,6 +85,11 @@ constexpr std::array<FeatureKindInfo, 18> kinds{{
      "of horizontal rock layers (sheer cliffs over talus and benches) broken along joints, an inner gorge; or a "
      "smooth river valley",
      canyon3_params, false},
+    {"space:canyons@4",
+     "space:canyons@3 whose walls break into joint blocks (ADR 0141): each block of rock (meters across) stands out "
+     "from or back into the wall by its own few meters, so cliffs, ledges and benches step across the joints and a "
+     "wall reads as fractured rock; plateaus and floors stay whole",
+     canyon4_params, false},
     {"space:ranges@1",
      "mountain ranges: chains of parallel ridges along long belts, peaks and saddles along each crest, ridged "
      "spurs and gullies on the flanks",
@@ -184,6 +193,7 @@ bool restricts(const TerrainWindow& w) {
 struct Ctx {
     double relief = 1.0;        ///< m, realized
     double relief_scale = 1.0;  ///< s_p^relief_exponent: planet_m heights to meters
+    double planet_m = 1.0;      ///< s_p: realized meters per planet_m along the ground
     double sea_m = 0.0;         ///< the sea level above the radius (0 without a sea, and for planet features)
     std::string where;          ///< for errors: "<file> (<owner>) feature '<id>'"
 };
@@ -432,8 +442,13 @@ double zero_slope(double octaves) {
 /// Buttes stand where a noise stops the erosion short. Joints (veach:cells@1's cell walls) notch the cut surface,
 /// and veach:strata@1 over its absolute height turns it into sheer cliffs over talus and benches: the same horizontal
 /// beds in every wall, broken along the joints.
+///
+/// space:canyons@4 (ADR 0141) adds joint blocks: every distance across a canyon (main, side and fork) moves by a
+/// veach:blocks@1 value per block of `blocks` meters (on the sphere: columns through every bed) times `block_shift`
+/// meters, so the wall's whole profile (its cut, beds and cliffs) stands out or back block by block, a shift along
+/// the ground: the flat plateau and floors it moves over stay flat.
 Result<Lowered> lower_canyon3(Builder& g, const Ctx& ctx, const json& params, const std::string& s,
-                              const std::string& base) {
+                              const std::string& base, bool blocks_default = false) {
     const std::string profile = params.value("profile", "canyon");
     if (profile != "canyon" && profile != "valley") {
         return invalid(ctx, std::format("'profile' is '{}'", profile),
@@ -458,6 +473,9 @@ Result<Lowered> lower_canyon3(Builder& g, const Ctx& ctx, const json& params, co
     VEACH_TRY(bench, number(ctx, params, "bench", 0.2, 0.0, 0.9));
     VEACH_TRY(spacing, horizontal(ctx, params, "joint_spacing", times(width->first, 0.05)));
     VEACH_TRY(joints, number(ctx, params, "joints", canyon ? 0.3 : 0.0, 0.0, 1.0));
+    VEACH_TRY(block_m, height(ctx, params, "blocks", {{"m", 16}}));
+    VEACH_TRY(block_shift, height(ctx, params, "block_shift", {{"m", blocks_default && canyon ? 5.0 : 0.0}}));
+    VEACH_TRY(block_joint, number(ctx, params, "block_joint", 0.12, 0.01, 0.25));
     for (const auto& [other, name] : {std::pair{&*width, "width"}, std::pair{&*spacing, "joint_spacing"}}) {
         if (auto ok = same_unit(ctx, *w, "wavelength", *other, name); !ok) {
             return std::unexpected(ok.error());
@@ -492,8 +510,24 @@ Result<Lowered> lower_canyon3(Builder& g, const Ctx& ctx, const json& params, co
     g.fbm(s + "wide_n", at, times(w->first, 0.35), 1);
     g.ramp(s + "wide", s + "wide_n", -0.8, 0.8, k * (1.0 + 0.7 * *widening), k * (1.0 - 0.7 * *widening));
     g.mul(s + "x", s + "dist", s + "wide");
+    // Joint blocks (canyons@4): a distance across a canyon of half width `half` (realized m) moved by the block's
+    // shift, in that distance's units.
+    // A valley has no blocks by default; one given a shift (an erosion region's input inherits its feature's params)
+    // has them: the region erodes jointed walls, and its eroded walls keep them as ledges and blocks (ADR 0141).
+    const bool blocky = *block_shift > 0.0;
+    const double W_m = W * (width->first.contains("planet_m") ? ctx.planet_m : 1.0);
+    if (blocky) {
+        g.node(s + "blocks", "veach:blocks@1", {{"p", "qs"}}, {{"cell", {{"m", *block_m}}}, {"joint", *block_joint}});
+    }
+    const auto jointed = [&](const std::string& id, const std::string& xv, double half) {
+        if (!blocky) {
+            return xv;
+        }
+        return g.add(id + "_jointed", xv, g.scale(id + "_shift", s + "blocks", *block_shift / half));
+    };
+    const std::string x_main = jointed(s + "x", s + "x", 0.5 * W_m);
     // The main canyon: a floor 10 % of the half width wide, walls up to the rim.
-    g.ramp(s + "xr", s + "x", 0.1, 1.0, 0.0, 1.0);
+    g.ramp(s + "xr", x_main, 0.1, 1.0, 0.0, 1.0);
     std::string carve = profile_of(s + "main", s + "xr");
     if (*tributaries > 0.0) {
         // The floors of the side canyons: from the main floor near the river up to the plateau `reach` half widths
@@ -505,7 +539,7 @@ Result<Lowered> lower_canyon3(Builder& g, const Ctx& ctx, const json& params, co
         g.fbm(s + "side_n", at, times(width->first, 1.7), 2);
         g.abs(s + "side_d", s + "side_n");
         g.scale(s + "x1", s + "side_d", line(1.7 * W, 2, 0.5 * W1));
-        g.ramp(s + "x1r", s + "x1", 0.08, 1.0, 0.0, 1.0);
+        g.ramp(s + "x1r", jointed(s + "x1", s + "x1", 0.5 * 0.36 * W_m), 0.08, 1.0, 0.0, 1.0);
         profile_of(s + "side_p", s + "x1r");
         g.mul(s + "side", s + "side_p", s + "floor1");
         carve = g.max(s + "carve1", carve, s + "side");
@@ -520,7 +554,7 @@ Result<Lowered> lower_canyon3(Builder& g, const Ctx& ctx, const json& params, co
             g.fbm(s + "fork_n", at, times(width->first, 0.6), 2);
             g.abs(s + "fork_d", s + "fork_n");
             g.scale(s + "x2", s + "fork_d", line(0.6 * W, 2, 0.5 * W2));
-            g.ramp(s + "x2r", s + "x2", 0.05, 1.0, 0.0, 1.0);
+            g.ramp(s + "x2r", jointed(s + "x2", s + "x2", 0.5 * 0.13 * W_m), 0.05, 1.0, 0.0, 1.0);
             profile_of(s + "fork_p", s + "x2r");
             g.mul(s + "fork", s + "fork_p", s + "floor2");
             carve = g.max(s + "carve2", carve, s + "fork");
@@ -950,6 +984,9 @@ Result<Lowered> lower_feature(Builder& g, const Ctx& ctx, const FeatureSpec& f, 
     if (f.kind == "space:canyons@3") {
         return lower_canyon3(g, ctx, params, s, base);
     }
+    if (f.kind == "space:canyons@4") {
+        return lower_canyon3(g, ctx, params, s, base, true);
+    }
     if (f.kind == "space:ranges@1") {
         return lower_ranges(g, ctx, params, s, base);
     }
@@ -1340,6 +1377,7 @@ Result<std::shared_ptr<const PlanetTerrain>> build_terrain(const StarSystem& sys
     impl->radius = body.radius;
     Ctx ctx{.relief = relief,
             .relief_scale = body.relief_physical > 0.0 ? body.relief / body.relief_physical : 1.0,
+            .planet_m = system.scale.s_p,
             .where = {}};
 
     // The biomes in blend order: priority, then id.
@@ -1696,7 +1734,27 @@ Result<std::shared_ptr<const PlanetTerrain>> build_terrain(const StarSystem& sys
                                                                .size_m = r.info.size_m};
                 }
             }
-            const std::string surface = g.add(id + "_surface", unfinished, delta);
+            std::string surface = g.add(id + "_surface", unfinished, delta);
+            const auto cliffs = r.spec->detail.find("cliffs");
+            std::string rock_mask;  // where the cliffs' rock detail goes: steep eroded ground (ADR 0141)
+            if (cliffs != r.spec->detail.end()) {
+                // Joint blocks (VCH-185, ADR 0141): each block of the rock (a Voronoi cell on the sphere, so a
+                // column through every bed) cuts the beds at its own height, so a wall's cliffs and benches step
+                // from block to block across the joints instead of running as one smooth band. Only on steep eroded
+                // ground: plateaus, benches and floors keep their beds whole.
+                const auto pair = [&](const char* key, double a, double b) {
+                    const json v = cliffs->value(key, json::array({a, b}));
+                    return std::array<double, 2>{v.at(0).get<double>(), v.at(1).get<double>()};
+                };
+                const std::array<double, 2> steep = pair("slope", 0.6, 1.1);
+                g.node(id + "_steep", "veach:window@1", {{"x", map_node(r, "slope")}},
+                       {{"above", {steep[0], steep[1]}}});
+                rock_mask = g.mul(id + "_rock", id + "_steep", map_node(r, "weight"));
+                g.node(id + "_blocks", "veach:blocks@1", {{"p", "qs"}},
+                       {{"cell", {{"m", cliffs->value("cell_m", 14.0)}}}, {"joint", cliffs->value("joint", 0.1)}});
+                const std::string offset = g.scale(id + "_offset", id + "_blocks", cliffs->value("depth_m", 6.0));
+                surface = g.add(id + "_jointed", surface, g.mul(id + "_offset_masked", offset, rock_mask));
+            }
             g.node(id, "veach:strata@1", {{"x", surface}},
                    {{"thickness", beds->thickness_m},
                     {"cliff", {beds->cliff[0], beds->cliff[1]}},
@@ -1705,6 +1763,20 @@ Result<std::shared_ptr<const PlanetTerrain>> build_terrain(const StarSystem& sys
             const std::string w =
                 strength == 1.0 ? map_node(r, "weight") : g.scale(id + "_strength", map_node(r, "weight"), strength);
             h = g.add(id + "_sum", h, g.mul(id + "_in", id, w));
+            if (!rock_mask.empty()) {
+                // Thin beds in the walls (ADR 0141): a second, finer layering over the jointed surface, each joint
+                // block's at its own height, so a wall breaks into ledges a few meters high, stepped across the
+                // joints, over its formations' bands.
+                const std::array<double, 2> cliff{
+                    cliffs->value("cliff", json::array({0.35, 0.75})).at(0).get<double>(),
+                    cliffs->value("cliff", json::array({0.35, 0.75})).at(1).get<double>()};
+                const std::string layered = g.add(id + "_layered", surface, id);
+                g.node(id + "_thin", "veach:strata@1", {{"x", layered}},
+                       {{"thickness", cliffs->value("beds_m", 8.0)},
+                        {"cliff", {cliff[0], cliff[1]}},
+                        {"bench", cliffs->value("bench", 0.15)}});
+                h = g.add(id + "_thin_sum", h, g.mul(id + "_thin_in", id + "_thin", rock_mask));
+            }
         }
         eroded_base = g.add(std::format("erosion/{}/base", r.spec->id), eroded_base, delta);
         query_outputs[std::format("f{:02}", impl->features.size())] = delta;

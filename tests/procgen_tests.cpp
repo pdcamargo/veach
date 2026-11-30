@@ -831,3 +831,67 @@ TEST_CASE("[procgen.AC16] a program specialized to a box gives the same outputs 
     CHECK(folded > 10);  // far from the belt: the peaks' six octaves are gone
     CHECK(kept > 0);
 }
+
+TEST_CASE("[procgen.AC17] veach:blocks@1: a value per joint block, flat inside, continuous across joints, canonical") {
+    const pg::BodyConstants body{.seed = 42, .radius_planet_m = 6.0e6, .planet_m_per_m = 100.0};
+    const std::string_view json = R"({"veach_graph": 1, "id": "t", "inputs": {"q": "p_local", "qs": "sphere_local"},
+        "nodes": [
+        {"id": "blocks", "type": "veach:blocks@1", "inputs": {"p": "q"}, "params": {"cell": {"m": 40}, "joint": 0.1}},
+        {"id": "columns", "type": "veach:blocks@1", "inputs": {"p": "qs"}, "params": {"cell": {"m": 14}, "joint": 0.25}}],
+        "outputs": {"blocks": "blocks", "columns": "columns"}})";
+    const pg::FieldProgram p = program_of(json, body);
+    const std::int64_t r = 120'000;
+    const pg::LatticeBox box{.first = {r - 400, -3000, -3000}, .step = 16, .count = {16, 48, 48}};
+    const std::vector<float> a = eval_box(p, box);
+    CHECK(bit_equal(a, eval_box(p, box, {.batch = 1})));
+    INFO(std::format("blocks 0x{:016X}", hash_floats(a)));
+    CHECK(hash_floats(a) == 0x2D8A1B2EDC93F280ull);
+
+    // Values across [-1, 1], within the bound; most samples sit inside a block (the same value as a step away).
+    const std::vector<pg::FieldBound> bounds = pg::lattice_bounds(p);
+    float lo = 1e9f, hi = -1e9f;
+    for (const float v : std::span(a).first(box.size())) {
+        lo = std::min(lo, v);
+        hi = std::max(hi, v);
+    }
+    CHECK(lo < -0.8f);
+    CHECK(hi > 0.8f);
+    CHECK(lo >= bounds[0].lo);
+    CHECK(hi <= bounds[0].hi);
+
+    // Continuous: nearby points never differ by more than the Lipschitz bound times their distance, where the nearest
+    // block changes nor where the search widens; flat: pairs inside one block are equal.
+    HashStream pick = HashStream::make(17, "procgen.blocks", 0);
+    std::vector<pg::LatticePoint> pairs;
+    for (int k = 0; k < 20000; ++k) {
+        const pg::LatticePoint q{r + pick.range(-400, 400), pick.range(-20000, 20000), pick.range(-20000, 20000)};
+        const std::int64_t step = pick.range(1, 40);
+        pairs.push_back(q);
+        pairs.push_back({q[0] + (k % 3 == 0 ? step : 0), q[1] + step, q[2] + (k % 2 == 0 ? step : 0)});
+    }
+    std::vector<float> out(pairs.size() * 2);
+    pg::evaluate(p, lod0, pairs, out);
+    for (std::size_t o = 0; o < 2; ++o) {
+        int steep = 0;
+        int same = 0;
+        for (std::size_t i = 0; i < pairs.size(); i += 2) {
+            double d2 = 0.0;
+            for (std::size_t ax = 0; ax < 3; ++ax) {
+                const double d = static_cast<double>(pairs[i + 1][ax] - pairs[i][ax]) * lod0.spacing_m;
+                d2 += d * d;
+            }
+            const float x = out[o * pairs.size() + i];
+            const float y = out[o * pairs.size() + i + 1];
+            const double change = std::fabs(static_cast<double>(y) - static_cast<double>(x)) - 2.0 * bounds[o].error;
+            steep += change > bounds[o].lipschitz * std::sqrt(d2) ? 1 : 0;
+            same += x == y ? 1 : 0;
+        }
+        INFO("output " << p.outputs[o].name);
+        CHECK(steep == 0);
+        CHECK(same > 500);  // pairs within one block (up to 20 m apart, blocks of 14 and 40 m)
+    }
+    CHECK(compile_error(R"({"veach_graph": 1, "id": "t", "inputs": {"q": "p_local"}, "nodes": [
+        {"id": "c", "type": "veach:blocks@1", "inputs": {"p": "q"}, "params": {"cell": {"m": 4}, "joint": 0.6}}],
+        "outputs": {"c": "c"}})")
+              .message.find("joint") != std::string::npos);
+}

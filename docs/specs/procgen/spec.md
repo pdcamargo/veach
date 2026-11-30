@@ -167,6 +167,10 @@ auto built = sandbox.build_graph(graph_source, "terrain.graph.luau");      // th
   gives the same bits in boxes and batches of 1 and 256 (a committed hash), on p and on the sphere; it reaches near 0
   (cell walls) and past 0.8; on 20,000 point pairs it never changes faster than its bound (no jumps where the nearest
   points change or the search widens); a cell without a unit class is refused.
+- **procgen.AC17** — `veach:blocks@1` ([ADR 0141](../../adr/0141-canyon-walls-break-into-joint-blocks.md)) gives the
+  same bits in boxes and batches of 1 and 256 (a committed hash), on p and on the sphere; it spans [-1, 1] within its
+  bound, is flat inside a block and on 20,000 point pairs never changes faster than its Lipschitz bound; a joint
+  outside 0.01 to 0.25 is refused.
 - **procgen.AC16** — A program specialized to a box (`specialize`, VCH-168) gives outputs equal to the program's at
   every point of 60 boxes of several sizes, and on most of them, far from a mask's window, evaluates fewer noise
   octaves. Chunk samples are compared on the real terrain by `[biomes.AC15]` and `veach-bench-planet stream`.

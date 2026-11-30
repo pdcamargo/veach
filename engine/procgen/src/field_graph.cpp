@@ -24,7 +24,7 @@ namespace {
 
 using nlohmann::json;
 
-constexpr std::array<NodeType, 19> node_types{{
+constexpr std::array<NodeType, 20> node_types{{
     {"veach:fbm", 1, Op::fbm, {"p"}, {"wavelength", "octaves", "lacunarity", "gain", "amplitude"}},
     {"veach:ridge", 1, Op::ridge, {"x"}, {"offset"}},
     {"veach:remap", 1, Op::remap, {"x"}, {"from", "to"}},
@@ -44,6 +44,7 @@ constexpr std::array<NodeType, 19> node_types{{
     {"veach:fold", 1, Op::fold, {"x"}, {"period"}},
     {"veach:cells", 1, Op::cells, {"p"}, {"cell"}},
     {"veach:map", 1, Op::map, {"p"}, {"map", "channel"}},
+    {"veach:blocks", 1, Op::blocks, {"p"}, {"cell", "joint"}},
 }};
 
 constexpr std::string_view unit_name(LengthUnit u) {
@@ -377,6 +378,23 @@ Result<> parse_params(const Errors& err, const json& node_json, NodeIR& node) {
             node.unit = cell->second;
             return {};
         }
+        case Op::blocks: {
+            auto cell = read.length("cell");
+            if (!cell) {
+                return std::unexpected(cell.error());
+            }
+            node.values[0] = cell->first;
+            node.unit = cell->second;
+            if (auto ok = take(read.number("joint", 0.1), node.values[1]); !ok) {
+                return ok;
+            }
+            if (!(node.values[1] >= 0.01 && node.values[1] <= 0.25)) {
+                return err.node(ErrorCode::procgen_graph_invalid, node.id, "'joint' must be 0.01 to 0.25",
+                                "the share of a cell over which a block's value crosses to its neighbor's at the "
+                                "wall between them (a joint's width)");
+            }
+            return {};
+        }
         case Op::map: {
             // Names, not numbers: the map a body supplies (BodyConstants::maps) and one of its channels.
             for (std::size_t k = 0; k < 2; ++k) {
@@ -598,7 +616,8 @@ Result<FieldGraph> parse_field_graph_json(const json& doc, std::string_view sour
             }
             if (position) {
                 node.position = *kind;
-                if ((node.type->op == Op::fbm || node.type->op == Op::spots || node.type->op == Op::cells) &&
+                if ((node.type->op == Op::fbm || node.type->op == Op::spots || node.type->op == Op::cells ||
+                     node.type->op == Op::blocks) &&
                     node.unit != unit_of(*kind)) {
                     return err.node(ErrorCode::procgen_graph_invalid, node.id,
                                     std::format("'{}' is in {} but its position '{}' is {}",
@@ -794,6 +813,7 @@ Result<FieldProgram> compile(const FieldGraph& graph, const BodyConstants& body)
                 payload.insert(payload.end(), {bits(v[0]), bits(v[1])});
                 break;
             case Op::fold: payload.insert(payload.end(), {bits(v[0]), bits(1.0 / v[0])}); break;
+            case Op::blocks:
             case Op::cells: {
                 // As veach:fbm@1: cells per unit direction (cube faces) and per realized meter (lattice).
                 const double radius =
@@ -803,6 +823,9 @@ Result<FieldProgram> compile(const FieldGraph& graph, const BodyConstants& body)
                 payload.insert(payload.end(), {bits(radius / v[0]), static_cast<std::uint32_t>(node_seed),
                                                static_cast<std::uint32_t>(node_seed >> 32)});
                 push_double(payload, (in_planet_m(node.position) ? body.planet_m_per_m : 1.0) / v[0]);
+                if (node.type->op == Op::blocks) {
+                    payload.push_back(bits(v[1]));
+                }
                 break;
             }
             case Op::map: {

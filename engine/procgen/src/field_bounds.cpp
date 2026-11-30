@@ -220,6 +220,16 @@ std::vector<Value> pass(const FieldProgram& program, double radius, std::vector<
                 out = {0.0, 1.9, radius < 0.0 ? slope : slope * radius, 1.0e-6};
                 break;
             }
+            case Op::blocks: {
+                // A weighted mean of values in [-1, 1]: each weight 1 - smoothstep(0, j, d_k - d1) moves by at most
+                // 1.5 / j times twice the distances' 1-Lipschitz slope, and the mean of values two apart by at most the
+                // sum of the weights' slopes over their sum (at least 1): under 8 / j per cell, generously.
+                const double j = as_float(payload[5]);
+                const double slope =
+                    (8.0 / j) * as_double(payload + 3) * (w[pc + 2] == 1 ? sphere_stretch : 1.0) * (1.0 + 1.0e-9);
+                out = {-1.0, 1.0, radius < 0.0 ? slope : slope * radius, 1.0e-6};
+                break;
+            }
             case Op::constant: {
                 const double v = as_float(payload[0]);
                 out = {v, v, 0.0, 0.0};
@@ -402,6 +412,7 @@ std::vector<Span> range_ops(const FieldProgram& program, const Lattice& lattice,
             case Op::axis:
             case Op::spots:
             case Op::cells:
+            case Op::blocks:
             case Op::altitude: out = leaf; break;
             case Op::map: {
                 // The nodes under the box's footprint bound every sample in it (field_map.hpp): tighter than the
@@ -582,6 +593,7 @@ std::array<bool, 3> register_inputs(Op op) {
         case Op::spots:
         case Op::altitude:
         case Op::cells:
+        case Op::blocks:
         case Op::map:
         case Op::constant: return {false, false, false};
         case Op::ridge:

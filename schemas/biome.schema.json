@@ -133,6 +133,7 @@
               "space:canyons@1",
               "space:canyons@2",
               "space:canyons@3",
+              "space:canyons@4",
               "space:ranges@1",
               "space:ranges@2",
               "space:rifts@1",
@@ -250,10 +251,22 @@
                   "minimum": 0,
                   "type": "number"
                 },
+                "bury": {
+                  "description": "A share of the size below the ground, added to sink_m (rocks).",
+                  "maximum": 1,
+                  "minimum": 0,
+                  "type": "number"
+                },
                 "collides": {
                   "type": "boolean"
                 },
                 "draw_m": {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "footprint": {
+                  "description": "Footing (ADR 0141): the radius of what touches the ground as a share of the size (a trunk 0.03, a rock 0.3). Above 0 the ground is refined on the distance field, spots without rock under them are skipped and the item goes down by its footprint's drop across the slope.",
+                  "maximum": 1,
                   "minimum": 0,
                   "type": "number"
                 },
@@ -263,6 +276,12 @@
                 },
                 "harvestable": {
                   "type": "boolean"
+                },
+                "max_slope": {
+                  "description": "Degrees: none where the ground is steeper (0: any slope).",
+                  "maximum": 90,
+                  "minimum": 0,
+                  "type": "number"
                 },
                 "model": {
                   "description": "A handmade model: an asset path or id.",

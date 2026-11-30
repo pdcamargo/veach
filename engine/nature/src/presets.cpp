@@ -11,7 +11,7 @@ namespace veach::nature {
 
 namespace {
 
-const std::array<Preset, 20> builtin_presets{{
+const std::array<Preset, 23> builtin_presets{{
     // ---- Earth-like plants -----------------------------------------------------------------------------------
     {"veach:oak", "veach:plant@1", "A broad oak-like tree: spreading crown, lobed leaves",
      R"({"height_m": 11, "crown": "hemispherical",
@@ -174,6 +174,15 @@ const std::array<Preset, 20> builtin_presets{{
     {"veach:dry_grass", "veach:grass@1", "A tall dry grass tuft",
      R"({"cards": 9, "height_m": 0.7, "lean": 0.4, "color": [0.25, 0.2, 0.08], "color_tip": [0.5, 0.42, 0.22],
          "blades": 12, "blade_width": 0.35})"},
+    {"veach:meadow_blades", "veach:blades@1", "A tile of meadow grass: dense geometric blades, drifts of dry tips",
+     R"({})"},
+    {"veach:tall_blades", "veach:blades@1", "A tile of tall, sparse field grass",
+     R"({"density": 36, "height_m": 0.85, "width_m": 0.022, "lean": 0.45, "color": [0.05, 0.1, 0.02],
+         "color_tip": [0.2, 0.21, 0.06], "color_dry": [0.3, 0.25, 0.1], "dry": 0.6})"},
+    {"veach:alien_blades", "veach:blades@1", "Alien: a tile of wide, soft, rounded blades in a palette hue",
+     R"({"density": 70, "height_m": 0.6, "height_v": 0.3, "width_m": 0.07, "lean": 0.6, "tip": 0.7, "ground": 0.1,
+         "color": [0.08, 0.02, 0.1], "color_tip": [0.32, 0.1, 0.38], "color_dry": [0.1, 0.3, 0.38], "dry": 0.5,
+         "translucency": 0.45, "roughness": 0.5})"},
     {"veach:alien_stalks", "veach:grass@1", "Alien: glowing-tipped stalks",
      R"({"cards": 8, "height_m": 0.5, "lean": 0.1, "curl": 0.6, "style": "stalks", "blades": 6,
          "color": [0.15, 0.05, 0.25], "color_tip": [0.3, 0.9, 1.0], "glow": 1.0})"},

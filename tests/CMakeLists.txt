@@ -33,6 +33,7 @@ add_executable(veach-tests
     scene_tests.cpp
     script_tests.cpp
     frames_tests.cpp
+    interpolation_tests.cpp
     sky_tests.cpp
     atmosphere_tests.cpp  # VCH-131: the planet atmosphere
     sp10_atmosphere_tests.cpp  # spike SP-10 (VCH-086)
@@ -50,8 +51,10 @@ add_executable(veach-tests
     slice_tests.cpp  # VCH-115: the first slice, end to end (links the slice app's module)
     mcp_tools_tests.cpp
     nature_tests.cpp  # VCH-152: procedural plants, rocks and grass
+    ship_tests.cpp  # VCH-206: ships from generated parts at sockets
     scatter_tests.cpp  # VCH-159: scatter placement, cover, canopies, harvest edits
     foliage_tests.cpp  # VCH-204: foliage that holds still and reads green (ADR 0133)
+    grass_tests.cpp  # VCH-215: grass as geometric blades on world tiles (ADR 0140)
     space_tests.cpp
     transform_tests.cpp
     voxel_tests.cpp

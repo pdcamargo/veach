@@ -57,8 +57,18 @@ struct InstanceRecord {
     float blend_m = 0.0f;                          ///< MeshDraw::blend_m (MeshBlend, VCH-177)
     math::vec4 wind{0.0f};                         ///< object space m/s times the response; w: phase time (s)
     math::vec4 wind_before{0.0f};                  ///< last frame's
+    // A tile of grass blades (instance_grass, docs/specs/grass/spec.md): its vertices are blade data
+    // (shaders/veach/grass.slang).
+    rhi::DescriptorHandle grass;  ///< this frame's GrassFrame: the ground maps, the trample map, the wind
+    float grass_density = 0.0f;   ///< the share of the tile's blades that grow (the cover's weight there)
+    float grass_thin_m = 0.0f;    ///< the camera distance where half the blades remain
+    float grass_end_m = 0.0f;     ///< where the blades have shrunk to nothing
+    float grass_reach = 0.0f;     ///< object space: how far a vertex may move from its root (culling)
+    float grass_wind = 0.0f;      ///< the wind's response (the scatter item's `wind` times Scatter::sway)
+    float grass_pad = 0.0f;
 };
-static_assert(sizeof(InstanceRecord) == 304);
+static_assert(sizeof(InstanceRecord) == 336);
+static_assert(offsetof(InstanceRecord, grass) == 304);
 static_assert(offsetof(InstanceRecord, deform) == 256);
 static_assert(offsetof(InstanceRecord, wind) == 272);
 static_assert(offsetof(InstanceRecord, material_origin) == 240);
@@ -76,6 +86,8 @@ constexpr std::uint32_t instance_ground = 1u << 3;        ///< InstanceRecord::f
 /// batch's LOD and the coarser one its shadow comes from (InstanceBatch::shadow_lod_m, ADR 0133).
 constexpr std::uint32_t instance_camera_only = 1u << 4;
 constexpr std::uint32_t instance_shadow_only = 1u << 5;
+/// InstanceRecord::flags: a tile of grass blades (MeshData::grass_reach > 0): its vertices are blade data.
+constexpr std::uint32_t instance_grass = 1u << 6;
 
 /// InstanceRecord::id for a draw's entity: 24 bits of a hash, never 0xFFFFFF (temporal AA's id of the sky, taa.slang).
 [[nodiscard]] constexpr std::uint32_t surface_id(std::uint64_t entity) {

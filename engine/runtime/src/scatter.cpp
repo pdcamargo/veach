@@ -8,6 +8,7 @@
 #include <veach/core/profile.hpp>
 #include <veach/ecs/components.hpp>
 #include <veach/ecs/frames.hpp>
+#include <veach/ecs/interpolation.hpp>
 #include <veach/ecs/phases.hpp>
 #include <veach/ecs/reflection.hpp>
 #include <veach/ecs/services.hpp>
@@ -18,6 +19,7 @@
 #include <veach/render/mesh_store.hpp>
 #include <veach/render/renderer.hpp>
 #include <veach/render/scene.hpp>
+#include <veach/runtime/grass.hpp>
 #include <veach/runtime/loading.hpp>
 #include <veach/runtime/nature.hpp>
 #include <veach/runtime/terrain.hpp>
@@ -175,6 +177,15 @@ struct ScatterBodies::Body {
         layers.clear();
         for (const ScatterLayerSpec& l : source->layers()) {
             layers.push_back(l.placement);
+            // Ground cover whose items are blade tiles (veach:blades@1) is laid as abutting tiles (ADR 0140).
+            const auto blades = [](const ScatterItemSpec& item) {
+                if (!item.generator.empty()) {
+                    return item.generator == "veach:blades@1";
+                }
+                const nature::Preset* preset = nature::find_preset(item.preset);
+                return preset != nullptr && preset->generator == "veach:blades@1";
+            };
+            layers.back().tiles = l.placement.cover && !l.items.empty() && std::ranges::all_of(l.items, blades);
         }
         cells.clear();
         models.clear();
@@ -311,6 +322,11 @@ std::span<const ScatterEdit> ScatterBodies::journal(Entity frame) const {
     return it == bodies_.end() ? std::span<const ScatterEdit>{} : std::span<const ScatterEdit>(it->second->journal);
 }
 
+const ScatterSource* ScatterBodies::source(Entity frame) const {
+    const auto it = bodies_.find(frame.id());
+    return it == bodies_.end() ? nullptr : it->second->source.get();
+}
+
 std::uint64_t ScatterBodies::journal_hash(Entity frame) const {
     std::uint64_t h = hash(0x5CA7'ED17u, 1u);
     for (const ScatterEdit& e : journal(frame)) {
@@ -401,8 +417,10 @@ void build_cell(ScatterBodies::Body& b, NatureModels& natures, const nature::Sca
     std::map<std::uint64_t, std::array<std::uint32_t, 3>> what;
     std::map<std::uint64_t, float> reach_of;
     const auto add = [&](const nature::ScatterInstance& s, float tier) {
-        // The density knob thins drawn instances by their id: the same ones go at every distance and frame.
-        if (density < 1.0f && unit_float(mix64(s.id ^ 0xD15Cu)) >= density) {
+        // The density knob thins drawn instances by their id: the same ones go at every distance and frame. Grass
+        // tiles keep every tile and thin their blades instead (a hole would show the tile's square).
+        const bool tile = b.layers[s.layer].tiles;
+        if (!tile && density < 1.0f && unit_float(mix64(s.id ^ 0xD15Cu)) >= density) {
             return;
         }
         ScatterModel& m = model_of(b, natures, s.layer, s.item, s.variant);
@@ -425,6 +443,8 @@ void build_cell(ScatterBodies::Body& b, NatureModels& natures, const nature::Sca
         inst.rotation = math::vec4(static_cast<float>(s.rotation[0]), static_cast<float>(s.rotation[1]),
                                    static_cast<float>(s.rotation[2]), static_cast<float>(s.rotation[3]));
         inst.id = static_cast<std::uint32_t>(s.id & 0xFFFFFFFFu);
+        inst.weight = static_cast<float>(s.weight) * (tile ? std::min(density, 1.0f) : 1.0f);
+        inst.ground_m = static_cast<float>(s.sink_m);
         data->instances.push_back(inst);
         data->min_scale = std::min(data->min_scale, inst.scale);
         data->max_scale = std::max(data->max_scale, inst.scale);
@@ -435,7 +455,8 @@ void build_cell(ScatterBodies::Body& b, NatureModels& natures, const nature::Sca
         }
     }
     for (const nature::ScatterInstance& s : cell.cover) {
-        add(s, cover_reach(s.id));
+        // Grass tiles reach the whole cover distance: their blades thin, never the tiles (ADR 0140).
+        add(s, b.layers[s.layer].tiles ? 1.0f : cover_reach(s.id));
     }
     for (auto& [key, data] : groups) {
         // A sphere around every instance: the cell's extent plus the largest model's reach.
@@ -679,7 +700,7 @@ ScatterColliderStats ScatterBodies::update_colliders(Entity frame, physics::Phys
                 found = b.cells.find(c);
             }
             for (const nature::ScatterInstance& s : found->second.instances) {
-                if (!b.source->layers()[s.layer].items[s.item].collides) {
+                if (!b.source->layers()[s.layer].items[s.item].collides || s.size_m < settings.min_size_m) {
                     continue;
                 }
                 const double d = segment_distance(s.position, a, e);
@@ -705,16 +726,23 @@ ScatterColliderStats ScatterBodies::update_colliders(Entity frame, physics::Phys
         ++stats.removed;
     }
     // New ones in id order. A plant's trunk is a capsule from the instance's origin up `trunk_height` of its size (its
-    // radius from the model's first branch); anything else a sphere, as the promoted entities have.
+    // radius from the model's first branch); a rock is its model's coarsest mesh at its size (canonical: the rock
+    // generator is); without the model, a sphere.
     for (const auto& [id, s] : wanted) {
         if (b.colliders.contains(id) || b.removed.contains(id)) {
             continue;
         }
         double trunk = 0.0;
+        const nature::Lod* hull = nullptr;
+        double model_scale = 1.0;
         if (natures != nullptr) {
             const ScatterModel& m = model_of(b, *natures, s.layer, s.item, s.variant);
             if (m.entry) {
-                trunk = static_cast<double>(m.trunk_radius) * (s.size_m / static_cast<double>(m.extent));
+                model_scale = s.size_m / static_cast<double>(m.extent);
+                trunk = static_cast<double>(m.trunk_radius) * model_scale;
+                if (trunk <= 0.0 && !m.entry->model->lods.empty() && !m.entry->model->lods.back().indices.empty()) {
+                    hull = &m.entry->model->lods.back();
+                }
             }
         }
         const math::dquat rotation =
@@ -729,6 +757,25 @@ ScatterColliderStats ScatterBodies::update_colliders(Entity frame, physics::Phys
                              ? physics::Shape::capsule(static_cast<float>(half_height), static_cast<float>(r))
                              : physics::Shape::sphere(static_cast<float>(r));
             center = s.position + axis * (half_height + r);
+        } else if (hull != nullptr) {
+            // Static triangles at the instance's size around its origin (a rock's center), turned by the body.
+            std::vector<math::vec3> vertices;
+            vertices.reserve(hull->vertices.size());
+            const auto k = static_cast<float>(model_scale);
+            for (const nature::Vertex& v : hull->vertices) {
+                vertices.emplace_back(v.position[0] * k, v.position[1] * k, v.position[2] * k);
+            }
+            std::vector<std::array<std::uint32_t, 3>> triangles(hull->indices.size() / 3);
+            for (std::size_t t = 0; t < triangles.size(); ++t) {
+                triangles[t] = {hull->indices[3 * t], hull->indices[3 * t + 1], hull->indices[3 * t + 2]};
+            }
+            auto shape = physics::Shape::mesh(vertices, triangles);
+            if (!shape) {
+                log::error("scatter", shape.error());
+                continue;
+            }
+            body.shape = *shape;
+            center = s.position;
         } else {
             const double r = 0.42 * s.size_m;
             body.shape = physics::Shape::sphere(static_cast<float>(r));
@@ -807,6 +854,7 @@ ScatterModule::ScatterModule(World& world) {
         .member(&ScatterCollision::lookahead_s, "lookahead_s")
         .member(&ScatterCollision::keep_m, "keep_m")
         .member(&ScatterCollision::trunk_height, "trunk_height")
+        .member(&ScatterCollision::min_size_m, "min_size_m")
         .add<Scriptable>();
     world.component<ScatterPromoted>()
         .member(&ScatterPromoted::id, "id")
@@ -1151,12 +1199,16 @@ ScatterModule::ScatterModule(World& world) {
                     continue;
                 }
                 const math::mat3 axes(*rotation);
-                // The wind near the viewer, into render space; its time from the simulation's clock.
+                // The wind near the viewer, into render space; its time from the simulation's clock, at the moment
+                // the frame shows (RenderTime: between steps when frames are blended).
                 const math::vec3 wind = axes * settings.wind;
-                if (const Time* time = w.try_get<Time>(); time != nullptr && math::length(wind) > 0.0f) {
-                    out.wind.velocity = wind;
-                    out.wind.time_s = time->elapsed;
+                if (w.try_get<Time>() != nullptr) {
+                    if (math::length(wind) > 0.0f) {
+                        out.wind.velocity = wind;
+                    }
+                    out.wind.time_s = render_elapsed(w);  // also the grass's trample map's clock
                 }
+                const Grass grass = frame.try_get<Grass>() ? *frame.try_get<Grass>() : Grass{};
                 const math::vec3 dir =
                     math::length(settings.wind) > 1e-4f ? math::normalize(settings.wind) : math::vec3(0.0f);
                 std::uint32_t drawn = 0;
@@ -1183,6 +1235,10 @@ ScatterModule::ScatterModule(World& world) {
                             ib.lod_end_m.at(k) = m.lod_end.at(k) * settings.lod_scale;
                         }
                         const bool cover = b.layers[batch.layer].cover;
+                        const bool tiles = b.layers[batch.layer].tiles;
+                        if (tiles && !grass.enabled) {
+                            continue;
+                        }
                         const float window = cover ? settings.cover_m : settings.mid_m;
                         ib.visible_to_m = (spec.draw_m > 0.0f ? std::min(spec.draw_m, window) : window) * batch.reach;
                         ib.world = world;
@@ -1191,8 +1247,23 @@ ScatterModule::ScatterModule(World& world) {
                         ib.wind_reach_m = settings.near_m;
                         ib.wind_phase_s = phase;
                         ib.blend_m = spec.blend_m;
-                        ib.snap = cover;  // cover sits on the ground as drawn
+                        ib.snap = cover;               // cover sits on the ground as drawn
+                        ib.ground = !cover && !tiles;  // trees and rocks follow it (ADR 0141)
                         ib.shadow_lod_m = settings.shadow_lod_m;
+                        if (tiles) {
+                            // Blade tiles (ADR 0140): LOD k keeps the ranks below 2^-k, handed over where the
+                            // blades' thinning has left only those (half at thin_m, then as the square of the
+                            // distance); no dither band, the swap shows nothing. Shadows from the LOD seen.
+                            constexpr float band = 0.02f;
+                            for (std::uint32_t k = 0; k < m.lods; ++k) {
+                                ib.lod_end_m.at(k) = grass.thin_m * std::pow(2.0f, 0.5f * static_cast<float>(k)) *
+                                                     settings.lod_scale / (1.0f - band);
+                            }
+                            ib.fade_band = band;
+                            ib.shadow_lod_m = 0.0f;
+                            ib.wind_response = spec.wind * settings.sway * grass.wind;
+                            ib.grass_density = grass.density;
+                        }
                         out.batches.push_back(std::move(ib));
                         ++drawn;
                     }

@@ -516,7 +516,8 @@ build/debug/tools/veach-cli/veach imgdiff tests/golden/flight_helmet_realtime.pn
 
 - `--screenshot` captures the last frame's scene color (needs `--frames N` and a GPU RHI). `VEACH_SCREENSHOT_FRAMES=n`
   also captures the n - 1 frames before it, as `PATH-1` .. `PATH-(n-1)` counted back from the last: consecutive frames
-  of one run, to measure flicker with `veach imgdiff` ([foliage findings](../research/spikes/foliage/README.md)).
+  of one run, to measure flicker with `veach imgdiff` ([foliage findings](../research/spikes/foliage/README.md));
+  `VEACH_SCREENSHOT_STEP=k` keeps only every k-th of them (a sequence over a long run, such as a landing).
 - `veach imgdiff` compares with NVIDIA FLIP. On failure it writes a magma error map with `--diff`. Mean FLIP 0
   means identical; up to about 0.01 is invisible.
 - Golden tests are CTest tests named `golden: ...` (Metal on macOS, DX12/WARP on Windows CI). They **skip**, never

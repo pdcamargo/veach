@@ -100,6 +100,7 @@ over the built-ins).
 | `space:craters@1` | bowls with a raised rim, scattered | `cell`, `chance`, `radius`, `depth`, `rim` |
 | `space:canyons@2` | a deep meandering gorge: walls of rock layers (cliffs over benches), an inner gorge, side canyons and amphitheaters, buttes; or (`"valley"`) a smooth river valley | `profile`, `wavelength` (the course's meanders), `octaves`, `width` (rim to rim), `depth`, `widening`, `gorge`, `gorge_width`, `rim`, `buttes`, `tributaries`, `reach`, `layers`, `cliff`, `bench` |
 | `space:canyons@3` | a canyon system: a meandering main canyon, side canyons and their forks eaten back into the plateau (amphitheaters, promontories), buttes and temples, walls of horizontal beds and formations (sheer cliffs over talus and benches) broken along joints, an inner gorge; or (`"valley"`) a smooth river valley | `profile`, `wavelength` (meanders), `octaves`, `width` (main canyon, rim to rim), `depth`, `widening`, `gorge`, `gorge_width`, `rim`, `buttes`, `tributaries`, `reach`, `forks`, `layers`, `formations`, `cliff`, `bench`, `joint_spacing`, `joints` |
+| `space:canyons@4` | canyons@3 whose walls break into joint blocks: each block (meters across) stands out or back by a few meters, so cliffs, ledges and benches step across the joints; plateaus and floors stay whole ([ADR 0142](../adr/0142-canyon-walls-break-into-joint-blocks.md)) | canyons@3's, `blocks` (a block's width, `{"m": 16}`), `block_shift` (`{"m": 5}`), `block_joint` (0.12) |
 | `space:canyons@2` | phase 2's gorge (superseded by @3; kept for saved universes, and the arid planet's badlands) | as @3 without `forks`, `formations`, `joint_spacing`, `joints` |
 | `space:canyons@1` | phase 1's channels (superseded; kept for saved universes) | `profile`, `wavelength`, `octaves`, `width`, `depth`, `steps`, `sharpness` |
 | `space:ranges@2` | mountain ranges: a chain along a long belt, the main divide down its middle, massifs and passes, a network of V valleys with sharp divides between, ridged spurs | `belt_wavelength`, `belt_width`, `wavelength` (the widest valleys' spacing), `height`, `octaves`, `warp`, `massifs`, `base`, `valleys` (octaves carved as valleys) |
@@ -187,7 +188,7 @@ talus. The result is cached and the terrain reads it as maps; noise still adds t
   "id": "canyon", "at": "space:desert/canyons",
   "avoid": ["ranges", "volcanoes", "rifts"],
   "size": { "relief": 12 }, "nodes": 1024, "blend": 0.15,
-  "input": { "space:desert/canyons": { "kind": "space:canyons@3", "params": { "profile": "valley", "forks": 0 } } },
+  "input": { "space:desert/canyons": { "kind": "space:canyons@4", "params": { "profile": "valley", "forks": 0 } } },
   "exclude": ["detail"],
   "inland": { "relief": 8 }, "max_latitude": 45, "seek": "area",
   "erosion": { "iterations": 400, "incision": 0.03, "weathering": 0.06, "routing": "mfd", "diffusion": 0.15,
@@ -227,7 +228,10 @@ talus. The result is cached and the terrain reads it as maps; noise still adds t
   drawn per run), the list repeating below; `soft` (how much darker a bed's soft part is), `vary` (each bed's
   brightness, either way). Slots with `"strata"` show them.
 - **`detail`**: `keep` (the excluded detail's strength inside), `beds` (0 to 1), `wetness` (the drainage makes the
-  surface's moisture field wetter: green valley floors), `talus` (thick debris does).
+  surface's moisture field wetter: green valley floors), `talus` (thick debris does), `cliffs` (rock detail on the
+  region's steep walls, [ADR 0142](../adr/0142-canyon-walls-break-into-joint-blocks.md): `slope` [lo, hi] (the eroded
+  ground's rise over run where it fades in; the map gains a `slope` channel), `cell_m`, `depth_m`, `joint` (joint
+  blocks that move the beds up or down), `beds_m`, `cliff`, `bench` (thin beds that break a wall into ledges)).
 - **Rivers end at the sea**: ground below the body's sea level where the ocean mask has open sea is held; a basin below
   sea level cut off from it erodes like land.
 - **Cached** under the project's `.veach/cache/erosion/` (`VEACH_CACHE_DIR` overrides), one file per region keyed by

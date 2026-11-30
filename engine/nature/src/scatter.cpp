@@ -100,6 +100,26 @@ std::array<double, 4> orientation(const math::dvec3& up, double yaw) {
     return {a[0] * c - a[2] * s, a[1] * c + a[3] * s, a[2] * c + a[0] * s, a[3] * c - a[1] * s};
 }
 
+/// The rotation (x y z w) whose columns are the unit, orthogonal axes x, y, z (canonical: sqrt only).
+std::array<double, 4> quaternion_of(const math::dvec3& x, const math::dvec3& y, const math::dvec3& z) {
+    const double trace = x.x + y.y + z.z;
+    std::array<double, 4> q{};
+    if (trace > 0.0) {
+        const double t = std::sqrt(trace + 1.0) * 2.0;
+        q = {(y.z - z.y) / t, (z.x - x.z) / t, (x.y - y.x) / t, 0.25 * t};
+    } else if (x.x > y.y && x.x > z.z) {
+        const double t = std::sqrt(1.0 + x.x - y.y - z.z) * 2.0;
+        q = {0.25 * t, (y.x + x.y) / t, (z.x + x.z) / t, (y.z - z.y) / t};
+    } else if (y.y > z.z) {
+        const double t = std::sqrt(1.0 + y.y - x.x - z.z) * 2.0;
+        q = {(y.x + x.y) / t, 0.25 * t, (z.y + y.z) / t, (z.x - x.z) / t};
+    } else {
+        const double t = std::sqrt(1.0 + z.z - x.x - y.y) * 2.0;
+        q = {(z.x + x.z) / t, (z.y + y.z) / t, 0.25 * t, (x.y - y.x) / t};
+    }
+    return q;
+}
+
 struct Candidate {
     std::uint32_t layer = 0;
     std::uint64_t hash = 0;
@@ -284,7 +304,13 @@ std::vector<ScatterInstance> place(const ScatterGrid& grid, const ScatterCell& c
     // 3. The weights, then the survivors' choices.
     std::vector<double> weights(points.size() * layers.size());
     sampler.weights(cell, points, layers.size(), weights);
-    std::vector<ScatterInstance> out;
+    struct Survivor {
+        std::size_t candidate = 0;
+        std::uint32_t item = 0;
+        double radius = 0.0;  ///< the ground under it, refined when the item has a footing
+        bool keep = true;
+    };
+    std::vector<Survivor> survivors;
     for (std::size_t i = 0; i < candidates.size(); ++i) {
         const Candidate& c = candidates[i];
         const double weight = std::clamp(weights[i * layers.size() + c.layer], 0.0, 1.0);
@@ -307,22 +333,103 @@ std::vector<ScatterInstance> place(const ScatterGrid& grid, const ScatterCell& c
                 break;
             }
         }
-        const ScatterChoice& choice = layer.items[item];
-        const ScatterPoint& p = points[i];
+        survivors.push_back({i, item, points[i].radius_m, true});
+    }
+
+    // 4. Footing (ADR 0141): the ground under each item with a footprint, found on the distance field by secant steps
+    // from the radii's (a field with 3D detail leaves those off by up to meters), then rock under it. Batched per
+    // step: every footed survivor's point at once.
+    std::vector<std::size_t> footed;
+    for (std::size_t k = 0; k < survivors.size(); ++k) {
+        const Survivor& v = survivors[k];
+        if (layers[candidates[v.candidate].layer].items[v.item].footprint > 0.0) {
+            footed.push_back(k);
+        }
+    }
+    if (!footed.empty()) {
+        std::vector<math::dvec3> at(footed.size());
+        std::vector<double> d(footed.size());
+        std::vector<double> r_prev(footed.size());
+        std::vector<double> d_prev(footed.size());
+        const auto measure = [&] {
+            for (std::size_t f = 0; f < footed.size(); ++f) {
+                const Survivor& v = survivors[footed[f]];
+                at[f] = candidates[v.candidate].direction * v.radius;
+            }
+            return sampler.distances(at, d);
+        };
+        if (measure()) {
+            constexpr int secant_steps = 4;
+            for (int round = 0; round < secant_steps; ++round) {
+                for (std::size_t f = 0; f < footed.size(); ++f) {
+                    Survivor& v = survivors[footed[f]];
+                    double move = -d[f];
+                    if (round > 0 && std::abs(d[f] - d_prev[f]) > 1e-9) {
+                        move = -d[f] * (v.radius - r_prev[f]) / (d[f] - d_prev[f]);
+                    }
+                    move = std::clamp(move, -4.0, 4.0);
+                    r_prev[f] = v.radius;
+                    d_prev[f] = d[f];
+                    v.radius += move;
+                }
+                measure();
+            }
+            // On the surface (within 5 cm), and rock under it: a cave's mouth or an overhang's lip has air there.
+            std::vector<math::dvec3> below(2 * footed.size());
+            std::vector<double> solid(2 * footed.size());
+            for (std::size_t f = 0; f < footed.size(); ++f) {
+                const Survivor& v = survivors[footed[f]];
+                const math::dvec3& dir = candidates[v.candidate].direction;
+                below[2 * f] = dir * (v.radius - 0.5);
+                below[2 * f + 1] = dir * (v.radius - 2.0);
+            }
+            sampler.distances(below, solid);
+            for (std::size_t f = 0; f < footed.size(); ++f) {
+                Survivor& v = survivors[footed[f]];
+                v.keep = std::abs(d[f]) <= 0.05 && solid[2 * f] < 0.0 && solid[2 * f + 1] < 0.0;
+            }
+        }
+    }
+
+    // 5. The survivors' instances.
+    std::vector<ScatterInstance> out;
+    for (const Survivor& v : survivors) {
+        if (!v.keep) {
+            continue;
+        }
+        const Candidate& c = candidates[v.candidate];
+        const ScatterChoice& choice = layers[c.layer].items[v.item];
+        const ScatterPoint& p = points[v.candidate];
+        if (choice.max_slope_deg > 0.0 &&
+            dot(p.normal, p.direction) < dmath::cos(choice.max_slope_deg * (pi / 180.0))) {
+            continue;
+        }
         const double align = std::clamp(choice.align, 0.0, 1.0);
         const math::dvec3 up = normalized(p.direction * (1.0 - align) + p.normal * align);
         const double yaw = 2.0 * pi * unit_double(mix64(c.hash ^ 0x54u));
         ScatterInstance s;
         s.id = mix64(c.hash ^ 0x1D5u);
         s.layer = c.layer;
-        s.item = item;
+        s.item = v.item;
         s.variant = choice.variants > 1
                         ? static_cast<std::uint32_t>(mix64(c.hash ^ 0x53u) % std::uint64_t{choice.variants})
                         : 0u;
         s.size_m = choice.size_m[0] + (choice.size_m[1] - choice.size_m[0]) * unit_double(mix64(c.hash ^ 0x52u));
-        s.position = p.direction * (p.radius_m - choice.sink_m);
+        double sink = choice.sink_m;
+        if (choice.bury > 0.0) {
+            sink += choice.bury * s.size_m;
+        }
+        if (choice.footprint > 0.0) {
+            // A base turned off the ground's plane by the tilt between its up and the normal drops by the footprint's
+            // radius times the tangent of that tilt on the downhill side: it goes down by that.
+            const double cosine = std::clamp(dot(up, p.normal), 0.25, 1.0);
+            const double tangent = std::sqrt(std::max(1.0 - cosine * cosine, 0.0)) / cosine;
+            sink += choice.footprint * s.size_m * tangent;
+        }
+        s.position = p.direction * (v.radius - sink);
         s.rotation = orientation(up, yaw);
         s.up = p.direction;
+        s.sink_m = sink;
         out.push_back(s);
     }
     return out;
@@ -406,6 +513,66 @@ std::vector<ScatterInstance> place_cover(const ScatterGrid& grid, const ScatterC
         hash(seed, layer.id, cell.face, static_cast<std::uint32_t>(cell.i), static_cast<std::uint32_t>(cell.j));
     const std::uint64_t patch_seed = hash(seed, layer.id, 0xFA7Cu);
     std::vector<ScatterInstance> out;
+    const auto pick_item = [&](double drift) {
+        double pick = std::clamp(drift, 0.0, 0.999999) * total;
+        std::uint32_t item = 0;
+        for (; item + 1 < layer.items.size(); ++item) {
+            pick -= std::max(layer.items[item].weight, 0.0);
+            if (pick < 0.0) {
+                break;
+            }
+        }
+        return item;
+    };
+    if (layer.tiles) {
+        // Grass tiles: one per slot at its center, its edges along the cell's lattice (turned by quarter turns, so
+        // neighbors still abut), as wide as the slot there plus a sliver of overlap. Every slot with weight gets one:
+        // density varies per blade, never by holes in the carpet.
+        const double share = std::min(layer.density, 1.0);
+        const double half = 0.5 / per_edge;
+        for (std::uint32_t b = 0; b < per_edge; ++b) {
+            for (std::uint32_t a = 0; a < per_edge; ++a) {
+                const std::uint64_t h = hash(cell_hash, b * per_edge + a);
+                const double u = (a + 0.5) / per_edge;
+                const double v = (b + 0.5) / per_edge;
+                const math::dvec3 dir = grid.direction(cell, u, v);
+                const double weight = share * cluster_at(layer, seed, dir * radius) * weight_at(u, v);
+                if (weight < 0.02) {
+                    continue;
+                }
+                const math::dvec3 du = grid.direction(cell, u + half, v) - grid.direction(cell, u - half, v);
+                const math::dvec3 dv = grid.direction(cell, u, v + half) - grid.direction(cell, u, v - half);
+                const double edge = std::max(std::sqrt(dot(du, du)), std::sqrt(dot(dv, dv))) * radius;
+                const math::dvec3 x0 = normalized(du - dir * dot(du, dir));
+                const math::dvec3 z0 = cross(x0, dir);
+                // A quarter turn picked by the hash: (x, z) -> (z, -x) each.
+                math::dvec3 x = x0;
+                math::dvec3 z = z0;
+                for (std::uint64_t k = mix64(h ^ 0x54u) % 4; k > 0; --k) {
+                    const math::dvec3 t = x;
+                    x = z;
+                    z = -t;
+                }
+                const double drift = value_noise(dir * (radius / std::max(layer.patch_m, 1.0)), patch_seed);
+                const std::uint32_t item = pick_item(drift);
+                const ScatterChoice& choice = layer.items[item];
+                ScatterInstance s;
+                s.id = mix64(h ^ 0x1D5u);
+                s.layer = layer_index;
+                s.item = item;
+                s.variant = choice.variants > 1
+                                ? static_cast<std::uint32_t>(mix64(h ^ 0x53u) % std::uint64_t{choice.variants})
+                                : 0u;
+                s.size_m = edge * 1.03;
+                s.position = dir * (height_at(u, v) - choice.sink_m);
+                s.rotation = quaternion_of(x, dir, z);
+                s.up = dir;
+                s.weight = std::min(weight, 1.0);
+                out.push_back(s);
+            }
+        }
+        return out;
+    }
     for (std::uint32_t b = 0; b < per_edge; ++b) {
         for (std::uint32_t a = 0; a < per_edge; ++a) {
             const std::uint64_t h = hash(cell_hash, b * per_edge + a);

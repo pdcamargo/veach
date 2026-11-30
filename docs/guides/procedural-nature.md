@@ -58,7 +58,8 @@ the path and the fix (`'leaves.colour' unknown — did you mean 'color'?`) and d
 | `veach:alien_tendril` | plant | weeping red tendrils with spikes |
 | `veach:boulder`, `veach:chipped`, `veach:strata`, `veach:pebble` | rock | mossy boulder, sharp facets, layered sandstone, pebble |
 | `veach:alien_crystal`, `veach:alien_ridged` | rock | spiky glowing host rock; ridged porous outcrop |
-| `veach:meadow`, `veach:dry_grass`, `veach:alien_stalks` | grass | ground cover clumps |
+| `veach:meadow`, `veach:dry_grass`, `veach:alien_stalks` | grass | ground cover clumps (cards) |
+| `veach:meadow_blades`, `veach:tall_blades`, `veach:alien_blades` | blades | tiles of geometric grass blades ([grass](grass.md)) |
 
 `veach::nature::presets()` lists them with their parameters (engine/nature/src/presets.cpp).
 
@@ -94,6 +95,8 @@ their edges are); `noise`, `noise_scale`, `octaves`, `ridged`, `detail` (relief)
 `moss`, `moss_color`, `glow`, `glow_color`, `roughness`, `scan` (projected triplanar).
 
 ## Ground cover parameters (`veach:grass@1`)
+
+Clumps of cards for sparse cover (tufts, stalks). Meadows and carpets are `veach:blades@1` tiles: [grass](grass.md).
 
 `cards`, `height_m`, `height_v`, `width_m`, `radius_m` (clump), `lean`, `curl`, `segments`; what each card draws:
 `blades`, `blade_width`, `style` (`blades`, `stalks`, `fronds`, `tendrils`); `color`, `color_tip`, `color_v`,

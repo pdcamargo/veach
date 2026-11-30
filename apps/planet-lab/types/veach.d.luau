@@ -229,6 +229,19 @@ export type FrameSpin = {
 	rate: number,
 	phase: number,
 }
+export type Grass = {
+	enabled: boolean,
+	thin_m: number,
+	density: number,
+	wind: number,
+}
+export type GrassInteractor = {
+	enabled: boolean,
+	radius_m: number,
+	strength: number,
+	reach_m: number,
+	downwash: boolean,
+}
 export type LoadingScreen = {
 	title: string,
 	hold: boolean,
@@ -409,6 +422,12 @@ export type ReferenceFrame = {
 export type RelativeMouse = {
 	enabled: boolean,
 }
+export type RenderInterpolation = {
+	enabled: boolean,
+	max_fps: number,
+	snap_distance_m: number,
+	snap_angle: number,
+}
 export type RenderScaleMode = "fixed" | "dynamic"
 export type RenderScale = {
 	mode: RenderScaleMode,
@@ -452,6 +471,7 @@ export type ScatterCollision = {
 	lookahead_s: number,
 	keep_m: number,
 	trunk_height: number,
+	min_size_m: number,
 }
 export type ScatterPromoted = {
 	id: string,
@@ -696,6 +716,8 @@ export type Veach = {
 		read DirectionalLight: Component<DirectionalLight>,
 		read FlightAssist: Component<FlightAssist>,
 		read FrameSpin: Component<FrameSpin>,
+		read Grass: Component<Grass>,
+		read GrassInteractor: Component<GrassInteractor>,
 		read LoadingScreen: Component<LoadingScreen>,
 		read MeshBlend: Component<MeshBlend>,
 		read OceanLook: Component<OceanLook>,
@@ -718,6 +740,7 @@ export type Veach = {
 		read ProceduralModelInfo: Component<ProceduralModelInfo>,
 		read ReferenceFrame: Component<ReferenceFrame>,
 		read RelativeMouse: Component<RelativeMouse>,
+		read RenderInterpolation: Component<RenderInterpolation>,
 		read RenderScale: Component<RenderScale>,
 		read RigidBody: Component<RigidBody>,
 		read Scatter: Component<Scatter>,

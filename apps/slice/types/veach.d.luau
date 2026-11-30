@@ -108,6 +108,38 @@ export type AmbientOcclusion = {
 export type AntiAliasing = {
 	temporal: boolean,
 }
+export type Assembly = {
+	root: string,
+	parts: string,
+	paint: string,
+	lod: number,
+	colliders: boolean,
+}
+export type AssemblyInfo = {
+	keys: string,
+	parts: number,
+	generated: number,
+	cache_hits: number,
+	triangles: number,
+	size: vector,
+	mass_kg: number,
+	build_ms: number,
+	valid: boolean,
+	errors: string,
+	warnings: string,
+}
+export type AssemblyPart = {
+	slot: string,
+	generator: string,
+	key: string,
+	mirrored: boolean,
+}
+export type AssemblySocket = {
+	slot: string,
+	kind: string,
+	size: number,
+	filled: boolean,
+}
 export type Aurora = {
 	enabled: boolean,
 	intensity: number,
@@ -228,6 +260,19 @@ export type FrameSpin = {
 	tilt: dquat,
 	rate: number,
 	phase: number,
+}
+export type Grass = {
+	enabled: boolean,
+	thin_m: number,
+	density: number,
+	wind: number,
+}
+export type GrassInteractor = {
+	enabled: boolean,
+	radius_m: number,
+	strength: number,
+	reach_m: number,
+	downwash: boolean,
 }
 export type LoadingScreen = {
 	title: string,
@@ -375,6 +420,12 @@ export type ReferenceFrame = {
 export type RelativeMouse = {
 	enabled: boolean,
 }
+export type RenderInterpolation = {
+	enabled: boolean,
+	max_fps: number,
+	snap_distance_m: number,
+	snap_angle: number,
+}
 export type RenderScaleMode = "fixed" | "dynamic"
 export type RenderScale = {
 	mode: RenderScaleMode,
@@ -418,6 +469,7 @@ export type ScatterCollision = {
 	lookahead_s: number,
 	keep_m: number,
 	trunk_height: number,
+	min_size_m: number,
 }
 export type ScatterPromoted = {
 	id: string,
@@ -466,6 +518,45 @@ export type ScreenText = {
 export type SealedInterior = {
 	sealed: boolean,
 }
+export type Ship = {
+	type: string,
+	style: string,
+	style_seed: string,
+	paint: string,
+	hull: string,
+	slots: string,
+	derive_flight: boolean,
+}
+export type ShipGenerate = {
+	type: string,
+	style: string,
+	seed: string,
+}
+export type ShipInfo = {
+	record_hash: string,
+	valid: boolean,
+	errors: string,
+	warnings: string,
+	parts: number,
+	generated: number,
+	cache_hits: number,
+	tiers: string,
+	record: string,
+}
+export type ShipStats = {
+	mass_kg: number,
+	thrust_n: number,
+	acceleration: number,
+	lift_area_m2: number,
+	hover_margin: number,
+	length_m: number,
+	max_acceleration: number,
+	boost_acceleration: number,
+	orbit_thrust: number,
+	yaw_rate: number,
+	drag_area: number,
+	effects: string,
+}
 export type SkyMode = "physical" | "constant" | "none"
 export type Sky = {
 	mode: SkyMode,
@@ -500,6 +591,10 @@ export type Slice = {
 	camera_pitch: number,
 	camera_yaw: number,
 	camera_turn: number,
+	craft: string,
+	ship_type: string,
+	ship_style: string,
+	ship_seed: string,
 }
 export type SliceReadout = {
 	tick: number,
@@ -722,6 +817,10 @@ export type Veach = {
 	read components: {
 		read AmbientOcclusion: Component<AmbientOcclusion>,
 		read AntiAliasing: Component<AntiAliasing>,
+		read Assembly: Component<Assembly>,
+		read AssemblyInfo: Component<AssemblyInfo>,
+		read AssemblyPart: Component<AssemblyPart>,
+		read AssemblySocket: Component<AssemblySocket>,
 		read Aurora: Component<Aurora>,
 		read Bloom: Component<Bloom>,
 		read Boardable: Component<Boardable>,
@@ -735,6 +834,8 @@ export type Veach = {
 		read DirectionalLight: Component<DirectionalLight>,
 		read FlightAssist: Component<FlightAssist>,
 		read FrameSpin: Component<FrameSpin>,
+		read Grass: Component<Grass>,
+		read GrassInteractor: Component<GrassInteractor>,
 		read LoadingScreen: Component<LoadingScreen>,
 		read MeshBlend: Component<MeshBlend>,
 		read OceanLook: Component<OceanLook>,
@@ -754,6 +855,7 @@ export type Veach = {
 		read ProceduralModelInfo: Component<ProceduralModelInfo>,
 		read ReferenceFrame: Component<ReferenceFrame>,
 		read RelativeMouse: Component<RelativeMouse>,
+		read RenderInterpolation: Component<RenderInterpolation>,
 		read RenderScale: Component<RenderScale>,
 		read RigidBody: Component<RigidBody>,
 		read Scatter: Component<Scatter>,
@@ -764,6 +866,10 @@ export type Veach = {
 		read ScreenFill: Component<ScreenFill>,
 		read ScreenText: Component<ScreenText>,
 		read SealedInterior: Component<SealedInterior>,
+		read Ship: Component<Ship>,
+		read ShipGenerate: Component<ShipGenerate>,
+		read ShipInfo: Component<ShipInfo>,
+		read ShipStats: Component<ShipStats>,
 		read Sky: Component<Sky>,
 		read SkyVisibility: Component<SkyVisibility>,
 		read Slice: Component<Slice>,

@@ -439,17 +439,23 @@ Result<std::optional<dvec3>> place_of(const RegionError& err, const PlanetTerrai
 }
 
 /// The region's map from the input ground and the eroded one: the change, faded to 0 over the border band (and 0 on
-/// the outer two rings), the fade itself (the weight of the region's input params), the sediment and the flow.
+/// the outer two rings), the fade itself (the weight of the region's input params), the sediment and the flow; with
+/// `detail.cliffs` (ADR 0142) also the eroded ground's slope (rise over run, central differences), faded the same:
+/// where the cliffs' rock detail goes. Regions without it keep their four channels bit for bit.
 Result<std::shared_ptr<const procgen::FieldMap>> map_of(const procgen::MapChart& chart, const ErosionRegionSpec& spec,
                                                         std::span<const float> input,
                                                         const procgen::ErosionResult& eroded, double cell_m) {
     const std::uint32_t n = spec.nodes;
     const double band = std::max(spec.blend * static_cast<double>(n - 1), 4.0);
-    std::vector<procgen::FieldMap::Channel> ch(4);
+    const bool cliffs = spec.detail.contains("cliffs");
+    std::vector<procgen::FieldMap::Channel> ch(cliffs ? 5 : 4);
     ch[0].name = "delta";
     ch[1].name = "weight";
     ch[2].name = "sediment";
     ch[3].name = "flow";
+    if (cliffs) {
+        ch[4].name = "slope";
+    }
     for (auto& c : ch) {
         c.values.resize(std::size_t{n} * n);
     }
@@ -467,6 +473,17 @@ Result<std::shared_ptr<const procgen::FieldMap>> map_of(const procgen::MapChart&
             ch[1].values[k] = static_cast<float>(t);
             ch[2].values[k] = static_cast<float>(t * eroded.sediment[k]);
             ch[3].values[k] = static_cast<float>(t * flow);
+            if (cliffs) {
+                const std::size_t i0 = i > 0 ? k - 1 : k;
+                const std::size_t i1 = i + 1 < n ? k + 1 : k;
+                const std::size_t j0 = j > 0 ? k - n : k;
+                const std::size_t j1 = j + 1 < n ? k + n : k;
+                const double gx = (static_cast<double>(eroded.height[i1]) - static_cast<double>(eroded.height[i0])) /
+                                  (static_cast<double>(i1 - i0) * cell_m);
+                const double gy = (static_cast<double>(eroded.height[j1]) - static_cast<double>(eroded.height[j0])) /
+                                  (static_cast<double>((j1 - j0) / n) * cell_m);
+                ch[4].values[k] = static_cast<float>(t * std::sqrt(gx * gx + gy * gy));
+            }
             if (t == 0.0) {
                 for (auto& c : ch) {
                     c.values[k] = 0.0f;  // not -0: the border must hold the outside value bit for bit in the hash
@@ -529,7 +546,13 @@ Result<std::vector<ErodedRegion>> erode_regions(const StarSystem& system, const 
                        "a region is a patch of ground: keep its side under half the radius");
         }
 
-        // The key: the generator, the body, the region's data and the input terrain (its graph and every map).
+        // The key: the generator, the body, the region's data and the input terrain (its graph and every map). The
+        // cliffs' rock detail only adds the slope channel: its presence is in the key, its params (read when the
+        // terrain is lowered) are not.
+        json detail_key = spec.detail;
+        if (detail_key.contains("cliffs")) {
+            detail_key["cliffs"] = true;
+        }
         const json spec_json = {{"id", spec.id},
                                 {"at", spec.at},
                                 {"size", spec.size},
@@ -538,7 +561,7 @@ Result<std::vector<ErodedRegion>> erode_regions(const StarSystem& system, const 
                                 {"input", spec.input},
                                 {"erosion", spec.erosion},
                                 {"strata", strata_shape(spec)},
-                                {"detail", spec.detail},
+                                {"detail", detail_key},
                                 {"exclude", spec.exclude},
                                 {"avoid", spec.avoid},
                                 {"inland", spec.inland},

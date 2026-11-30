@@ -100,8 +100,9 @@ frame time ([mcp-server](../specs/mcp-server/spec.md)). Measure in a release or 
 null RHI reports why it has no timings.
 
 For a number to compare, let the engine take the median itself: `VEACH_GPU_TIMINGS=samples[,warmup]` (warmup
-defaults to 120 frames) makes the renderer log one `gpu_timings {"frames", "total_ms", "passes": {...}}` line with
-the median GPU ms of every pass over `samples` frames after frame `warmup`, while frames run back to back. Reading
+defaults to 120 frames) makes the renderer log one `gpu_timings {"frames", "total_ms", "passes": {...}, "means": {...}}` line with
+the median GPU ms of every pass over `samples` frames after frame `warmup`, while frames run back to back, and its mean
+(a pass drawn every few frames, a cached shadow cascade, has a median of 0: its mean is its share of a frame). Reading
 `gpu_timings` over MCP between single steps leaves the GPU idle, and an Apple GPU left idle clocks down: every pass,
 even untouched ones, then looks two to three times slower. The same holds when the CPU is the bottleneck, so compare
 builds at the same CPU cost per frame, or say what each one's was. `docs/research/gpu-driven/scripts/timings.py`
@@ -110,10 +111,13 @@ drives a run this way, and resizes the window over MCP first.
 ## Frame times per frame (VEACH_FRAME_CSV)
 
 Every app writes one row per frame to a CSV when `VEACH_FRAME_CSV=path` is set: `frame, steps, frame_ms, cpu_ms,
-wait_ms, gpu_ms, label`. `frame_ms` is wall clock from one frame's start to the next (pacing and waits included);
+wait_ms, gpu_ms, scale, width, height, label`. `frame_ms` is wall clock from one frame's start to the next (pacing and waits included);
 `cpu_ms` is the main thread's work (the frame minus the time `Renderer::render` spent blocked on the GPU for a free
 frame slot or the next drawable, `wait_ms`, and minus pacing); `gpu_ms` is the GPU's time for the last completed
-frame; `label` is whatever the app put in the `FrameStats` service's `label` this frame. The same numbers are the
+frame; `scale` is the primary view's render scale (dynamic resolution, ADR 0130) and `width` x `height` its output's;
+`label` is whatever the app put in the `FrameStats` service's `label` this frame. Windowed frames blend between
+fixed steps and are paced to a whole number of the display's refreshes (ADR 0139): on a 120 Hz display `steps`
+alternates 0 and 1 at 120 fps, and `frame_ms` is an even 8.3 or 16.7. The same numbers are the
 `FrameStats` service (`services(world).find<veach::FrameStats>()`), the last finished frame's, for a HUD.
 
 The slice's benchmark (VCH-170, [findings](../research/spikes/perf/README.md)) uses it: `VEACH_SLICE_BENCH=flight`

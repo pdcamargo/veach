@@ -72,6 +72,13 @@ struct ScatterChoice {
     double align = 0.0;          ///< 0 upright (trees), 1 along the ground's normal (rocks), between: partly
     double sink_m = 0.0;         ///< how far below the ground its origin goes (a rock's buried part, a trunk's flare)
     std::uint32_t variants = 1;  ///< how many seeds of its model a layer shares
+    // Footing (ADR 0141): 0 leaves an item placed as before (its hashes unchanged). With `footprint` above 0 the
+    // ground under it is found on the sampler's distance field (ScatterSampler::distances), a spot with no solid
+    // ground under it (a cave's mouth, an overhang) or no surface is skipped, and its origin goes down by the
+    // footprint's drop across the slope, so its downhill side never shows air.
+    double footprint = 0.0;      ///< the radius of what touches the ground, as a share of the size (a trunk ~0.03)
+    double bury = 0.0;           ///< a share of the size added to sink_m (a rock's buried part, growing with it)
+    double max_slope_deg = 0.0;  ///< none where the ground is steeper than this (0: no limit)
 };
 
 /// One scatter layer: a biome's scatter set, flattened.
@@ -89,6 +96,10 @@ struct ScatterLayer {
     /// field's color varies in drifts, not per clump. Visual tier: deterministic, but nothing gameplay reads.
     bool cover = false;
     double patch_m = 18.0;
+    /// Ground cover drawn as tiles of grass blades (veach:blades@1, docs/specs/grass/spec.md): one tile per slot,
+    /// `spacing_m` apart, abutting along the cell's lattice so the field is continuous; every slot with any weight
+    /// gets its tile, and the weight (times `density`, at most 1) is the share of its blades that grow.
+    bool tiles = false;
     std::vector<ScatterChoice> items;
 };
 
@@ -116,6 +127,10 @@ public:
     /// out[point * layer_count + layer].
     virtual void weights(const ScatterCell& cell, std::span<const ScatterPoint> points, std::size_t layer_count,
                          std::span<double> out) const = 0;
+    /// The signed distance to the ground at body-frame points (negative inside rock, about meters near the surface):
+    /// what an item's footing refines its ground on. False when the sampler has no such field (footing then keeps
+    /// the radii's ground).
+    virtual bool distances(std::span<const math::dvec3> /*points*/, std::span<double> /*out*/) const { return false; }
 };
 
 /// A placed instance.
@@ -128,6 +143,10 @@ struct ScatterInstance {
     std::array<double, 4> rotation{0.0, 0.0, 0.0, 1.0};  ///< quaternion x y z w, body frame
     double size_m = 1.0;
     math::dvec3 up{0.0, 1.0, 0.0};  ///< the radial up there
+    double weight = 1.0;            ///< a grass tile (ScatterLayer::tiles): the share of its blades that grow
+    /// How far the canonical ground lies above the origin, along `up` (its total sink): what a renderer moves the
+    /// instance by to sit it on a coarser drawn ground (visual only). Not hashed: it follows from the rest.
+    double sink_m = 0.0;
 };
 
 /// Every instance of every layer in `cell`, in a fixed order (layer, then slot). Pure and thread-safe.

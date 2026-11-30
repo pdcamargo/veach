@@ -2,6 +2,8 @@
 
 #include <veach/render/ocean.hpp>
 
+#include <veach/core/assert.hpp>
+#include <veach/core/env.hpp>
 #include <veach/core/log.hpp>
 #include <veach/core/profile.hpp>
 #include <veach/render/upload.hpp>
@@ -23,6 +25,15 @@ constexpr std::uint32_t vertex_float4s = 7;  ///< ocean_displace's output per ve
 constexpr std::uint32_t max_sea_cells = 32;
 constexpr std::uint32_t auto_exposure_flag = 1u;
 constexpr std::uint32_t opaque_copy_flag = 2u;
+constexpr std::uint32_t gate_open_flag = 4u;
+/// The gate buffer (shaders/ocean.slang's ocean_visible, ocean_gate): [0] water seen, then a dispatch's three arguments
+/// for each of rows 0-3, columns 0-3, foam 0-3 and the vertices, then the surface's DrawIndexedIndirectArgs.
+constexpr std::uint32_t gate_dispatches = 13;
+constexpr std::uint32_t gate_draw = 1 + 3 * gate_dispatches;
+constexpr std::uint32_t gate_uints = gate_draw + 5;
+constexpr std::uint64_t gate_offset(std::uint32_t dispatch) {
+    return std::uint64_t{1 + 3 * dispatch} * 4;
+}
 constexpr std::uint32_t band_count = 4;
 const std::array<double, 4>& band_size_m = ocean_band_size_m;
 
@@ -108,8 +119,9 @@ struct OceanConstants {
     std::array<math::vec4, ocean_shore_levels> shore_e2{};
     math::vec4 look{1.0f};
     math::vec4 foam{0.0f};
+    math::vec4 gate{0.0f};  ///< x: how far the water may reach above or below the still level (m), ocean_visible's
 };
-static_assert(sizeof(OceanConstants) == 1328);
+static_assert(sizeof(OceanConstants) == 1344);
 static_assert(offsetof(OceanConstants, counts) == 352);
 static_assert(offsetof(OceanConstants, faces) == 480);
 
@@ -135,6 +147,7 @@ struct OceanParams {
     rhi::DescriptorHandle lights;
     rhi::DescriptorHandle shadows;
     rhi::DescriptorHandle exposure_state;
+    rhi::DescriptorHandle gate;
     std::uint32_t band = 0;
     std::uint32_t flags = 0;
     std::uint32_t light_count = 0;
@@ -161,6 +174,7 @@ static_assert(rhi::parameters_match<OceanParams>(veach_render_shaders::layout::o
                                                   VEACH_PARAM(OceanParams, lights),
                                                   VEACH_PARAM(OceanParams, shadows),
                                                   VEACH_PARAM(OceanParams, exposure_state),
+                                                  VEACH_PARAM(OceanParams, gate),
                                                   VEACH_PARAM(OceanParams, band),
                                                   VEACH_PARAM(OceanParams, flags),
                                                   VEACH_PARAM(OceanParams, light_count),
@@ -311,6 +325,8 @@ struct OceanSurface::Impl {
     rhi::PipelineHandle displace_pipeline;
     rhi::PipelineHandle probe_pipeline;
     rhi::PipelineHandle surface_pipeline;
+    rhi::PipelineHandle visible_pipeline;
+    rhi::PipelineHandle gate_pipeline;
     std::vector<rhi::BufferHandle> constants;  ///< upload memory, one per frame in flight
     std::vector<rhi::BufferHandle> weights;
     std::vector<rhi::BufferHandle> probe_in;
@@ -322,8 +338,13 @@ struct OceanSurface::Impl {
     std::array<rhi::BufferHandle, 2> foam;  ///< ping-pong
     rhi::BufferHandle shore;
     rhi::BufferHandle vertices;
-    rhi::BufferHandle indices;    ///< the rings' triangles, indexing ring vertices (static)
-    rhi::BufferHandle draw_args;  ///< one DrawIndexedIndirectArgs (static)
+    rhi::BufferHandle indices;  ///< the rings' triangles, indexing ring vertices (static)
+    /// The gate (VCH-195): the passes run, and the surface draws, only when this frame's opaque depth lets water
+    /// through (ocean_visible). VEACH_OCEAN_NO_GATE=1 keeps them always on.
+    rhi::BufferHandle gate;
+    bool gate_written = false;
+    bool gate_always = env_is_one("VEACH_OCEAN_NO_GATE");
+    std::optional<GraphResource> gate_resource;  ///< this frame's
     bool waves_written = false;
     bool mask_written = false;
     bool grids_written = false;
@@ -364,13 +385,13 @@ struct OceanSurface::Impl {
             }
         }
         for (const rhi::BufferHandle b :
-             {waves, mask, rows, grids, probe_out, foam[0], foam[1], shore, vertices, indices, draw_args}) {
+             {waves, mask, rows, grids, probe_out, foam[0], foam[1], shore, vertices, indices, gate}) {
             if (b.is_valid()) {
                 device->destroy(b);
             }
         }
-        for (const rhi::PipelineHandle p :
-             {rows_pipeline, columns_pipeline, foam_pipeline, displace_pipeline, probe_pipeline, surface_pipeline}) {
+        for (const rhi::PipelineHandle p : {rows_pipeline, columns_pipeline, foam_pipeline, displace_pipeline,
+                                            probe_pipeline, surface_pipeline, visible_pipeline, gate_pipeline}) {
             if (p.is_valid()) {
                 device->destroy(p);
             }
@@ -468,7 +489,9 @@ Result<> OceanSurface::prepare(rhi::Device& device) {
           std::tuple{"ocean_columns", std::array<std::uint32_t, 3>{8, 8, 1}, &s.columns_pipeline},
           std::tuple{"ocean_foam", std::array<std::uint32_t, 3>{8, 8, 1}, &s.foam_pipeline},
           std::tuple{"ocean_displace", std::array<std::uint32_t, 3>{64, 1, 1}, &s.displace_pipeline},
-          std::tuple{"ocean_probe", std::array<std::uint32_t, 3>{64, 1, 1}, &s.probe_pipeline}}) {
+          std::tuple{"ocean_probe", std::array<std::uint32_t, 3>{64, 1, 1}, &s.probe_pipeline},
+          std::tuple{"ocean_visible", std::array<std::uint32_t, 3>{8, 8, 1}, &s.visible_pipeline},
+          std::tuple{"ocean_gate", std::array<std::uint32_t, 3>{1, 1, 1}, &s.gate_pipeline}}) {
         auto pipeline = device.create_compute_pipeline({&library, entry, group, entry});
         if (!pipeline) {
             return std::unexpected(pipeline.error());
@@ -549,15 +572,18 @@ Result<> OceanSurface::prepare(rhi::Device& device) {
         return std::unexpected(index_buffer.error());
     }
     s.indices = *index_buffer;
-    const rhi::DrawIndexedIndirectArgs args{.index_count = static_cast<std::uint32_t>(index_data.size()),
-                                            .instance_count = 1};
-    auto args_buffer =
-        device.create_buffer({.size = sizeof(args), .usage = rhi::BufferUsage::indirect, .debug_name = "ocean draw"},
-                             std::as_bytes(std::span(&args, 1)));
-    if (!args_buffer) {
-        return std::unexpected(args_buffer.error());
+    VEACH_ASSERT(index_data.size() == std::size_t{rings - 1} * segments * 6,
+                 "ocean_gate draws (rings - 1) x segments quads");
+    const std::array<std::uint32_t, gate_uints> zeros{};
+    auto gate_buffer = device.create_buffer({.size = sizeof(zeros),
+                                             .usage = rhi::BufferUsage::indirect | rhi::BufferUsage::storage,
+                                             .debug_name = "ocean gate",
+                                             .stride = 4},
+                                            std::as_bytes(std::span(zeros)));
+    if (!gate_buffer) {
+        return std::unexpected(gate_buffer.error());
     }
-    s.draw_args = *args_buffer;
+    s.gate = *gate_buffer;
     return s.ensure_mask(1);
 }
 
@@ -749,6 +775,18 @@ void OceanSurface::Impl::prepare_frame(RenderGraph& graph, const FrameContext& f
     for (std::size_t i = 0; i < raiser_count; ++i) {
         c.raisers.at(i) = ocean.raisers[i];
     }
+    {
+        // The gate's shell: the highest crests of any sea state drawn (twice the significant height), the tides, the
+        // swash's run-up (sea.w, below) and a meter for the visual bands.
+        float shell = 1.0f;
+        for (const OceanFrame::Slot* sl : slots) {
+            shell = std::max(shell, 1.0f + 2.0f * sl->significant_height_m);
+        }
+        for (std::size_t i = 0; i < raiser_count; ++i) {
+            shell += std::abs(ocean.raisers[i].w);
+        }
+        c.gate = {shell, 0.0f, 0.0f, 0.0f};
+    }
     std::uint32_t local_face = 0;
     double best = -2.0;
     for (std::size_t f = 0; f < 6; ++f) {
@@ -867,6 +905,57 @@ void OceanSurface::Impl::prepare_frame(RenderGraph& graph, const FrameContext& f
     weights_resource = graph.import(weights[slot], "ocean weights", rhi::ResourceState::shader_read);
     const GraphResource probes_resource = graph.import(probe_in[slot], "ocean probes", rhi::ResourceState::shader_read);
 
+    // ---- the gate (VCH-195): this frame's opaque depth against the water the waves can reach, then the passes'
+    // arguments. Without the stage's depth (record() before the stage, probes to read back) they always run.
+    const bool gate_open = gate_always || stage == nullptr || !stage->opaque_depth || probe_count > 0;
+    const GraphResource gate_r = graph.import(
+        gate, "ocean gate", gate_written ? rhi::ResourceState::indirect_argument : rhi::ResourceState::undefined,
+        rhi::ResourceState::indirect_argument);
+    gate_written = true;
+    gate_resource = gate_r;
+    {
+        const GraphResource constants_g = *constants_resource;
+        const GraphResource mask_g = *mask_resource;
+        if (!gate_open) {
+            const GraphResource depth_g = *stage->opaque_depth;
+            const std::uint32_t width = stage->width;
+            const std::uint32_t height = stage->height;
+            graph.add_compute_pass(
+                "ocean: visible",
+                [&](PassBuilder& pb) {
+                    pb.read(constants_g);
+                    pb.read(mask_g);
+                    pb.read(depth_g);
+                    pb.write(gate_r);
+                },
+                [=, pipeline = visible_pipeline](PassContext& ctx) {
+                    OceanParams p;
+                    p.constants = ctx.device.descriptor(ctx.buffer(constants_g));
+                    p.mask = ctx.device.descriptor(ctx.buffer(mask_g));
+                    p.opaque_depth = ctx.device.descriptor(ctx.texture(depth_g));
+                    p.gate = ctx.device.descriptor(ctx.buffer(gate_r), rhi::View::storage);
+                    ctx.cmd.set_pipeline(pipeline);
+                    ctx.cmd.set_parameters(p);
+                    ctx.cmd.dispatch((width + 63) / 64, (height + 63) / 64);
+                });
+        }
+        graph.add_compute_pass(
+            "ocean: gate",
+            [&](PassBuilder& pb) {
+                pb.read(constants_g);
+                pb.write(gate_r);
+            },
+            [=, pipeline = gate_pipeline](PassContext& ctx) {
+                OceanParams p;
+                p.constants = ctx.device.descriptor(ctx.buffer(constants_g));
+                p.gate = ctx.device.descriptor(ctx.buffer(gate_r), rhi::View::storage);
+                p.flags = gate_open ? gate_open_flag : 0u;
+                ctx.cmd.set_pipeline(pipeline);
+                ctx.cmd.set_parameters(p);
+                ctx.cmd.dispatch(1, 1);
+            });
+    }
+
     // ---- the grids: each band's rows, then its columns.
     const GraphResource rows_resource = graph.import(rows, "ocean rows", rhi::ResourceState::undefined);
     grids_resource = import(grids, "ocean grids", grids_written);
@@ -886,30 +975,31 @@ void OceanSurface::Impl::prepare_frame(RenderGraph& graph, const FrameContext& f
     };
     if (slot_count > 0) {
         for (std::uint32_t b = 0; b < band_count; ++b) {
-            const std::uint32_t count = b < 2 ? slot_count : 1u;
             graph.add_compute_pass(
                 std::format("ocean: rows {}", b),
                 [&](PassBuilder& pb) {
                     pb.read(constants_r);
                     pb.read(waves_r);
+                    pb.read(gate_r, rhi::ResourceState::indirect_argument);
                     pb.write(rows_resource);
                 },
                 [=, pipeline = rows_pipeline](PassContext& ctx) {
                     ctx.cmd.set_pipeline(pipeline);
                     bind(ctx, b);
-                    ctx.cmd.dispatch((ocean_band_grid.at(b) + 63) / 64, band_side(b), count);
+                    ctx.cmd.dispatch_indirect(ctx.buffer(gate_r), gate_offset(b));
                 });
             graph.add_compute_pass(
                 std::format("ocean: columns {}", b),
                 [&](PassBuilder& pb) {
                     pb.read(constants_r);
                     pb.read(rows_resource);
+                    pb.read(gate_r, rhi::ResourceState::indirect_argument);
                     pb.write(grids_r);
                 },
                 [=, pipeline = columns_pipeline](PassContext& ctx) {
                     ctx.cmd.set_pipeline(pipeline);
                     bind(ctx, b);
-                    ctx.cmd.dispatch(ocean_band_grid.at(b) / 8, ocean_band_grid.at(b) / 8, count);
+                    ctx.cmd.dispatch_indirect(ctx.buffer(gate_r), gate_offset(band_count + b));
                 });
         }
     }
@@ -929,6 +1019,7 @@ void OceanSurface::Impl::prepare_frame(RenderGraph& graph, const FrameContext& f
                     pb.read(constants_r);
                     pb.read(grids_r);
                     pb.read(foam_in);
+                    pb.read(gate_r, rhi::ResourceState::indirect_argument);
                     pb.write(foam_out);
                 },
                 [=, pipeline = foam_pipeline](PassContext& ctx) {
@@ -940,7 +1031,7 @@ void OceanSurface::Impl::prepare_frame(RenderGraph& graph, const FrameContext& f
                     p.band = b;
                     ctx.cmd.set_pipeline(pipeline);
                     ctx.cmd.set_parameters(p);
-                    ctx.cmd.dispatch(ocean_band_grid.at(b) / 8, ocean_band_grid.at(b) / 8);
+                    ctx.cmd.dispatch_indirect(ctx.buffer(gate_r), gate_offset(2 * band_count + b));
                 });
         }
     }
@@ -955,6 +1046,7 @@ void OceanSurface::Impl::prepare_frame(RenderGraph& graph, const FrameContext& f
             pb.read(grids_r);
             pb.read(weights_r);
             pb.read(shore_r);
+            pb.read(gate_r, rhi::ResourceState::indirect_argument);
             pb.write(vertices_r);
         },
         [=, pipeline = displace_pipeline](PassContext& ctx) {
@@ -966,7 +1058,7 @@ void OceanSurface::Impl::prepare_frame(RenderGraph& graph, const FrameContext& f
             p.vertices_out = ctx.device.descriptor(ctx.buffer(vertices_r), rhi::View::storage);
             ctx.cmd.set_pipeline(pipeline);
             ctx.cmd.set_parameters(p);
-            ctx.cmd.dispatch((rings * segments + 63) / 64, 1);
+            ctx.cmd.dispatch_indirect(ctx.buffer(gate_r), gate_offset(3 * band_count));
         });
 
     // ---- the probes, read back (tests: water.AC10).
@@ -1018,7 +1110,9 @@ void OceanSurface::Impl::prepare_frame(RenderGraph& graph, const FrameContext& f
 
 void OceanSurface::record(RenderGraph& graph, const FrameContext& frame) {
     const OceanFrame* ocean = frame.world.get<OceanFrame>();
-    if (ocean == nullptr || ocean->radius_m <= 0.0) {
+    // Only the probes need the grids without the stage: the surface's frame is prepared in record_transparent, after
+    // the opaque depth its gate tests (features may record in either order).
+    if (ocean == nullptr || ocean->radius_m <= 0.0 || ocean->probes.empty()) {
         return;
     }
     impl_->prepare_frame(graph, frame, *ocean, nullptr);
@@ -1044,7 +1138,7 @@ void OceanSurface::record_transparent(RenderGraph& graph, const FrameContext& fr
     const std::optional<GraphResource> opaque_depth = stage.opaque_depth;
     const std::function<void(PassBuilder&)> read_lighting = stage.read_lighting;
     const GraphResource indices_r = graph.import(s.indices, "ocean indices", rhi::ResourceState::index_read);
-    const GraphResource args_r = graph.import(s.draw_args, "ocean draw", rhi::ResourceState::indirect_argument);
+    const GraphResource args_r = *s.gate_resource;  // the gate's draw: the rings, or none
     graph.add_graphics_pass(
         "ocean surface",
         [&](PassBuilder& b) {
@@ -1092,7 +1186,7 @@ void OceanSurface::record_transparent(RenderGraph& graph, const FrameContext& fr
             p.surface_id = id;
             ctx.cmd.set_pipeline(pipeline);
             ctx.cmd.set_parameters(p);
-            ctx.cmd.draw_indexed_indirect(ctx.buffer(indices_r), ctx.buffer(args_r));
+            ctx.cmd.draw_indexed_indirect(ctx.buffer(indices_r), ctx.buffer(args_r), std::uint64_t{gate_draw} * 4);
         });
 }
 

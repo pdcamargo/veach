@@ -29,6 +29,8 @@ public:
     void radii(std::span<const math::dvec3> directions, std::span<double> out) const override;
     void weights(const nature::ScatterCell& cell, std::span<const nature::ScatterPoint> points, std::size_t layer_count,
                  std::span<double> out) const override;
+    /// The voxel terrain's distance field (what its chunks and colliders are meshed from), caves included.
+    bool distances(std::span<const math::dvec3> points, std::span<double> out) const override;
 
 private:
     struct Layer {

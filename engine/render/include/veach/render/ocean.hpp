@@ -166,7 +166,8 @@ public:
 
     [[nodiscard]] std::string_view name() const override { return "veach.ocean"; }
     [[nodiscard]] Result<> prepare(rhi::Device& device) override;
-    /// The waves' grids (if the transparent stage has not made them this frame) and the probes.
+    /// With probes to read back: the waves' grids (if the transparent stage has not made them this frame) and the
+    /// probes.
     void record(RenderGraph& graph, const FrameContext& frame) override;
     /// The waves' grids, then the surface.
     void record_transparent(RenderGraph& graph, const FrameContext& frame, const TransparentStage& stage) override;

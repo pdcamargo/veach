@@ -903,16 +903,26 @@ void Renderer::collect_timings() {
         std::ranges::sort(v);
         return v.size() % 2 == 1 ? v[v.size() / 2] : 0.5 * (v[v.size() / 2 - 1] + v[v.size() / 2]);
     };
+    const auto mean = [](const std::vector<double>& v) {
+        double sum = 0.0;
+        for (const double x : v) {
+            sum += x;
+        }
+        return v.empty() ? 0.0 : sum / static_cast<double>(v.size());
+    };
     std::string passes;
+    std::string means;  // a pass drawn every few frames (a cached cascade, a map in strips): its share of a frame
     for (const auto& [name, values] : r.passes) {
         std::vector<double> padded = values;
         padded.resize(r.samples, 0.0);  // a pass missing from some frames counts 0 there
         passes += std::format("{}\"{}\": {:.4f}", passes.empty() ? "" : ", ", name, median(padded));
+        means += std::format("{}\"{}\": {:.4f}", means.empty() ? "" : ", ", name, mean(padded));
     }
     // total_ms sums the passes; frame_ms is the command buffer's span, where passes that overlap count once.
     log::info("render",
-              "gpu_timings {{\"frames\": {}, \"total_ms\": {:.4f}, \"frame_ms\": {:.4f}, \"passes\": {{{}}}}}",
-              r.samples, median(r.totals), median(r.frames), passes);
+              "gpu_timings {{\"frames\": {}, \"total_ms\": {:.4f}, \"frame_ms\": {:.4f}, \"mean_total_ms\": {:.4f}, "
+              "\"mean_frame_ms\": {:.4f}, \"passes\": {{{}}}, \"means\": {{{}}}}}",
+              r.samples, median(r.totals), median(r.frames), mean(r.totals), mean(r.frames), passes, means);
     r.samples = 0;  // once
 }
 

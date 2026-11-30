@@ -61,13 +61,13 @@ VisibilityVertex vis_vs(uint vertex: SV_VertexID, uint draw_instance: SV_Instanc
     const TriangleRef t = meshlet_triangle(inst, meshlet, triangle);
     const uint corner = vertex % 3;
     const uint index = corner == 0 ? t.vertices.x : (corner == 1 ? t.vertices.y : t.vertices.z);
-    const Corner c = fetch_rest(inst, index);
-    const float3 now = sway_position(inst, index, c.position, inst.wind);
-    const float3 before = sway_position(inst, index, c.position, inst.wind_before);
+    float3 now;
+    float3 before;
+    vertex_positions(inst, index, now, before);
     out.position = mul(visibility.view_projection, float4(to_world(inst.object_to_world, now, 1.0), 1.0));
     out.previous =
         mul(visibility.previous_view_projection, float4(to_world(inst.previous_object_to_world, before, 1.0), 1.0));
-    out.uv = c.uv;
+    out.uv = float2(nonuniform(inst.vertices)[index * 12 + 10], nonuniform(inst.vertices)[index * 12 + 11]);
     return out;
 }
 
@@ -146,10 +146,7 @@ uint meshlet_corner(InstanceRecord inst, uint meshlet, uint triangle, uint corne
 
 /// A caster's corner in the cascade's clip space, flattened onto its near plane if beyond it.
 float4 shadow_position(InstanceRecord inst, uint vertex) {
-    const uint b = vertex * 12;
-    const float3 rest = float3(nonuniform(inst.vertices)[b], nonuniform(inst.vertices)[b + 1],
-                               nonuniform(inst.vertices)[b + 2]);
-    const float3 p = (visibility.flags & visibility_rigid) != 0 ? rest : sway_position(inst, vertex, rest, inst.wind);
+    const float3 p = vertex_position(inst, vertex, false, (visibility.flags & visibility_rigid) != 0, true);
     float4 position = mul(visibility.view_projection, float4(to_world(inst.object_to_world, p, 1.0), 1.0));
     position.z = min(position.z, position.w);  // orthographic: w is 1
     return position;
@@ -209,6 +206,53 @@ ShadowDepthVertex ground_vs(uint vertex: SV_VertexID) {
     ShadowDepthVertex out;
     out.position = mul(visibility.view_projection, float4(to_world(inst.object_to_world, p, 1.0), 1.0));
     return out;
+}
+
+/// The ground map with the ground's albedo (grass blades take it at their roots, veach/grass.slang): the same draw,
+/// each fragment knowing its triangle and barycentrics, so the material can be evaluated there.
+struct GroundAlbedoVertex {
+    float4 position : SV_Position;
+    float2 bary : TEXCOORD0;
+    nointerpolation uint primitive : TEXCOORD1;
+};
+
+[shader("vertex")]
+GroundAlbedoVertex ground_albedo_vs(uint vertex: SV_VertexID) {
+    veach_scene.instances = visibility.instances;
+    const InstanceRecord inst = visibility.instances[visibility.list_offset];
+    const float3 p = fetch_rest(inst, nonuniform(inst.indices)[vertex]).position;
+    GroundAlbedoVertex out;
+    out.position = mul(visibility.view_projection, float4(to_world(inst.object_to_world, p, 1.0), 1.0));
+    const uint corner = vertex % 3;
+    out.bary = float2(corner == 1 ? 1.0 : 0.0, corner == 2 ? 1.0 : 0.0);
+    out.primitive = vertex / 3;
+    return out;
+}
+
+/// The ground's albedo under the fragment: its material's base color, filtered over the map's texel (`jitter` holds
+/// the texel's size in meters; previous_view_projection's first column the map's up).
+[shader("fragment")]
+float4 ground_albedo_fs(GroundAlbedoVertex in) : SV_Target0 {
+    veach_scene.instances = visibility.instances;
+    veach_scene.materials = visibility.materials;
+    const InstanceRecord inst = visibility.instances[visibility.list_offset];
+    const float3 up = visibility.previous_view_projection[0].xyz;
+    const TriangleRef tri = triangle_of(inst, in.primitive);
+    Corner c0;
+    Corner c1;
+    Corner c2;
+    triangle_corners(inst, tri, c0, c1, c2);
+    const float3 w = float3(1.0 - in.bary.x - in.bary.y, in.bary.x, in.bary.y);
+    const float3 at = to_world(inst.object_to_world, c0.position * w.x + c1.position * w.y + c2.position * w.z, 1.0);
+    TriangleHit hit = surface_of_corners(inst, tri, c0, c1, c2, in.bary, at + up * 100.0);
+    const float texel = visibility.jitter.x;
+    hit.surface.object_dx = float3(texel, 0.0, 0.0);
+    hit.surface.object_dy = float3(0.0, 0.0, texel);
+    hit.surface.uv_dx = float2(texel, 0.0);
+    hit.surface.uv_dy = float2(0.0, texel);
+    MaterialContext ctx = { hit.surface, hit.material };
+    const SurfaceSample sample = evaluateSurface(hit.material.kind, ctx);
+    return float4(sample.base_color, 1.0);
 }
 
 /// Alpha-tested casters: the visibility pass's coverage test, so foliage casts the shadow of its cards' texels.

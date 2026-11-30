@@ -18,6 +18,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 
 namespace veach::render {
 
@@ -43,7 +44,13 @@ struct RealtimeScene {
     std::uint32_t light_count = 0;
     rhi::BufferHandle sky;                       ///< SkyFrame (ADR 0038)
     std::function<void(PassBuilder&)> read_sky;  ///< declares it and the sky's LUTs
-    bool still = false;   ///< nothing in the scene moved, came, went or changed since the frame before
+    bool still = false;  ///< nothing in the scene moved, came, went or changed since the frame before
+    /// What changed since the frame before, for the far shadow cascades that draw without the wind (shadows.cpp):
+    /// the CPU's records' bounding spheres (render space; both ends of a move), or everything; and whether the
+    /// instance batches (their placement, LODs and windows, not the wind) are the same.
+    std::span<const math::vec4> changed;
+    bool changed_all = true;
+    bool batches_same = false;
     bool blends = false;  ///< some instance blends its seams (MeshBlend, VCH-177): the mesh blend pass runs
     /// Composites the sky's clouds into the radiance at the internal resolution, after the forward surfaces that write
     /// depth and before the blended ones and temporal AA (clouds_renderer.hpp, ADR 0132): the radiance and the motion

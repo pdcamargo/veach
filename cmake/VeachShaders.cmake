@@ -162,6 +162,13 @@ function(veach_add_nature_materials target)
     veach_add_material(${target} NatureLeaf "${file}")
     veach_add_material(${target} NatureGrass "${file}")
     veach_add_material(${target} NatureRock "${file}")
+    veach_add_material(${target} NatureBlade "${file}")
+endfunction()
+
+# The engine's hard-surface part material (ADR 0135 decision 8, docs/guides/ships.md): ShipHull, drawn by
+# veach::AssemblyModule's parts with the host's paint. Opt-in like the nature materials.
+function(veach_add_part_materials target)
+    veach_add_material(${target} ShipHull "${PROJECT_SOURCE_DIR}/engine/parts/shaders/ship_hull.slang")
 endfunction()
 
 # Compiles the reference path tracer into <target>'s shader library with its materials: generates
@@ -235,7 +242,8 @@ ${kinds}}};
     # kind, an entry point per bin.
     veach_add_shader(${target} "${PROJECT_SOURCE_DIR}/engine/render/shaders/realtime_visibility.slang"
         ENTRIES vis_vs:vertex vis_fs:fragment vis_fs_masked:fragment shadow_vs:vertex shadow_vs_opaque:vertex shadow_fs:fragment
-            shadow_fs_masked:fragment ground_vs:vertex INCLUDES ${include_dirs})
+            shadow_fs_masked:fragment ground_vs:vertex ground_albedo_vs:vertex ground_albedo_fs:fragment
+            INCLUDES ${include_dirs})
     veach_shade_bins("${gen_dir}" ${kind} shade_entries)
     veach_add_shader(${target} "${gen_dir}/realtime_shade_bins.slang" ENTRIES ${shade_entries} INCLUDES ${include_dirs})
 endfunction()

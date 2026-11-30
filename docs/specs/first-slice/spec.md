@@ -201,9 +201,12 @@ VEACH_SLICE_AUTOPILOT=1 VEACH_SLICE_SHOTS=out veach-slice --script scripts/slice
 - **slice.AC14** — At s = 0.1 the pilot walking at a tree stops at its bark and walks through it with
   `ScatterCollision.enabled` off; the craft flown at a tall tree at up to 85 m/s has its trunk's collider 60 m ahead
   of it or more, meets it and never passes through it.
+- **slice.AC15** — At s = 0.1 the pilot walking at the nearest boulder of 2 m or more stops at it or climbs onto it,
+  never closer than 0.3 of its size to its center, and walks into it with `ScatterCollision.enabled` off
+  ([ADR 0141](../../adr/0141-scatter-footing-and-rock-colliders.md)).
 
 Tests: `[slice.AC1]` to `[slice.AC4]` in `tests/space_realization_tests.cpp`, `[slice.AC5] [slice.AC6]` and
-`[slice.AC8]` to `[slice.AC14]` in `tests/slice_tests.cpp` (one case per scale), `[slice.AC10]`'s warp and
+`[slice.AC8]` to `[slice.AC15]` in `tests/slice_tests.cpp` (one case per scale), `[slice.AC10]`'s warp and
 two-body cases in `tests/space_tests.cpp`, all in `veach-tests`.
 
 ## Out of scope

@@ -129,6 +129,7 @@ picked when it starts, from the planet and the weather at that moment, so it is 
 | `slice_orbit.luau` | Coasting in orbit, one planet radius up | the planet, its clouds and seas from space (V: the wide view), the galaxy; burn with W/S, F with Space to go down |
 | `slice_s1_ground.luau` | Landed at s = 1 | the real-size planet: a flatter horizon, a longer climb |
 | `slice_meadow.luau` | In the equatorial grassland at a forest's edge, 10:00 local (the clock skips ahead) | dense grass under oaks and pines; hop up a few meters to see the meadows and forests |
+| `slice_ship.luau` | Landed on flat land at 40°N in a generated industrial shuttle instead of the box | a ship made of generated parts; it is heavier and climbs slower than the box (about 4 g with the boost); edit `ship_type`, `ship_style` and `ship_seed` in the script for another ([ships](ships.md)) |
 | `slice_coast.luau` | 50 m inland of the nearest shore, facing the sea | palms, the beach, waves and glint; fly out over the sea |
 | `slice_storm.luau` | Where rain falls hardest on land now, in daylight (a thunderstorm) | a dark storm base overhead, heavy rain around you, brighter clouds past the storm's edge |
 | `slice_snow.luau` | Where snow or sleet falls on land, in daylight (the clock skips ahead a day and a half to find it) | snow-covered ground in the far north |
@@ -172,7 +173,7 @@ starts around the craft) and `camera_turn` (degrees a second it keeps turning), 
   where the GPU is the limit; flying low and fast past canyon walls still stutters now and then.
 - Render resolution ([render scale](../specs/render-scale/spec.md)): the slice shades the scene below the window's
   resolution and temporal AA upsamples it; the readout's text stays sharp. It starts at 75% and adjusts between 50%
-  and 100% to keep the GPU at 16.6 ms a frame (60 fps); the readout's `render NN%` shows where it is. On a Retina
-  screen it never goes above 75% (1.5 rendered pixels per point): the 2560 x 1440 point window is 3024 x 1834
-  pixels there, and 75% of that is less than 1440p. To try a fixed scale, start it with `VEACH_RENDER_SCALE=1` (native)
+  and 100% to keep the GPU at 15 ms a frame (60 fps with a tenth to spare); the readout's `render NN%` shows where
+  it is. On a Retina screen it never goes above 75% (1.5 rendered pixels per point): the 2560 x 1440 point window is
+  3024 x 1834 pixels there, and 75% of that is less than 1440p. To try a fixed scale, start it with `VEACH_RENDER_SCALE=1` (native)
   or `VEACH_RENDER_SCALE=0.75`. At 75% the finest grass and fern detail is a little softer than native.

@@ -6,6 +6,7 @@ veach_add_engine_library(render
         src/bloom.cpp
         src/clouds.cpp
         src/gpu_scene.cpp
+        src/grass.cpp
         src/instance_batches.cpp
         src/mesh_store.cpp
         src/ocean.cpp
@@ -39,6 +40,7 @@ veach_add_shader(veach_render shaders/path_tracer.slang ENTRIES trace_pixels:com
 veach_add_shader(veach_render shaders/realtime_visibility.slang
     ENTRIES vis_vs:vertex vis_fs:fragment vis_fs_masked:fragment
             shadow_vs:vertex shadow_vs_opaque:vertex shadow_fs:fragment shadow_fs_masked:fragment ground_vs:vertex
+            ground_albedo_vs:vertex ground_albedo_fs:fragment
     INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/shaders/default_materials")
 veach_shade_bins("${CMAKE_CURRENT_BINARY_DIR}/generated" 1 _shade_entries)
 veach_add_shader(veach_render "${CMAKE_CURRENT_BINARY_DIR}/generated/realtime_shade_bins.slang"
@@ -50,6 +52,8 @@ veach_add_shader(veach_render shaders/gpu_cull.slang
 # Instance batches: the scatter's instances to GPU-scene records every frame (instance_batches.cpp, VCH-159).
 veach_add_shader(veach_render shaders/instance_batches.slang ENTRIES batch_expand:compute
     INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/shaders/default_materials")
+# Grass (grass.cpp, ADR 0140): the trample map bodies press into the field.
+veach_add_shader(veach_render shaders/grass_trample.slang ENTRIES trample:compute)
 veach_add_shader(veach_render shaders/hiz.slang ENTRIES hiz_reduce:compute)
 # Screen-space contact shadows toward the main sun (VCH-178, realtime_renderer.cpp).
 veach_add_shader(veach_render shaders/contact_shadows.slang ENTRIES contact_trace:compute)
@@ -82,7 +86,7 @@ veach_add_shader(veach_render shaders/backdrop_composite.slang ENTRIES backdrop_
 veach_add_shader(veach_render shaders/transparent_copy.slang ENTRIES transparent_copy:compute)
 # The ocean's GPU side: the waves' grids, foam, the rings' vertices, probes and the surface (ADR 0110, ADR 0111).
 veach_add_shader(veach_render shaders/ocean.slang
-    ENTRIES ocean_rows:compute ocean_columns:compute ocean_foam:compute ocean_displace:compute ocean_probe:compute ocean_vs:vertex ocean_fs:fragment
+    ENTRIES ocean_rows:compute ocean_columns:compute ocean_foam:compute ocean_displace:compute ocean_probe:compute ocean_visible:compute ocean_gate:compute ocean_vs:vertex ocean_fs:fragment
     INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/shaders/default_materials")
 # Volumetric clouds and the aurora (docs/specs/clouds/spec.md, clouds.cpp).
 veach_add_shader(veach_render shaders/clouds.slang

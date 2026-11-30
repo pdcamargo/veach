@@ -16,6 +16,7 @@
 #include <veach/asset/asset_server.hpp>
 #include <veach/core/error.hpp>
 #include <veach/core/time.hpp>
+#include <veach/ecs/interpolation.hpp>
 #include <veach/ecs/module.hpp>
 #include <veach/ecs/phases.hpp>
 #include <veach/ecs/services.hpp>
@@ -25,6 +26,7 @@
 
 #include <veach/rhi/types.hpp>
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <fstream>
@@ -109,6 +111,8 @@ private:
                       std::function<void()> teardown);
     void run_phase(PhaseId phase, double delta);
     void write_frame_stats();  ///< the last frame's row, when VEACH_FRAME_CSV names a file
+    /// Seconds between windowed frames: a fixed step without blending, else 1 / max_fps or the display's refresh.
+    double frame_period(const RenderInterpolation& settings, bool interpolate);
 
     EngineConfig config_;
     std::optional<Error> config_error_;
@@ -144,6 +148,17 @@ private:
     FrameStats frame_stats_;                  ///< the FrameStats service: the last finished frame
     SimulationHolds holds_;                   ///< the SimulationHolds service: no fixed step while one is taken
     double frame_start_ = 0.0;
+    PoseInterpolation interpolation_;  ///< windowed frames between steps (RenderInterpolation, VCH-194)
+    double shown_elapsed_ = 0.0;       ///< RenderTime.elapsed of the last frame
+    double refresh_hz_ = 0.0;          ///< the primary window's display (0: unknown)
+    double refresh_checked_ = -1.0;    ///< when it was last asked
+    static constexpr std::size_t pacing_window = 30;
+    std::array<double, pacing_window> pacing_costs_{};  ///< the last frames' max(GPU, CPU) ms (frame_period)
+    std::size_t pacing_next_ = 0;
+    std::uint32_t pacing_refreshes_ = 1;        ///< refreshes a frame is paced to
+    std::uint32_t pacing_hold_ = 0;             ///< frames before a faster pace may be tried
+    std::uint32_t pacing_backoff_ = 120;        ///< the next hold
+    std::uint32_t pacing_steady_ = 0;           ///< frames at the same pace
     std::unique_ptr<std::ofstream> frame_csv_;  ///< VEACH_FRAME_CSV
     bool frame_csv_checked_ = false;
 };

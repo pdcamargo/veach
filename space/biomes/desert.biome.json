@@ -2,12 +2,12 @@
   "$schema": "../../schemas/biome.schema.json",
   "veach_biome": 1,
   "id": "space:desert",
-  "version": 4,
+  "version": 6,
   "name": "Desert",
   "description": "Where a temperate world is dry and warm: sand on the plateaus, canyon systems with layered red walls broken along joints, side canyons and amphitheaters, buttes and temples, caves opening in the canyon walls.",
   "envelope": { "priority": 10, "temperature": { "above": [1, 5] }, "moisture": { "below": [0.2, 0.3] } },
   "features": [
-    { "id": "canyons", "kind": "space:canyons@3" },
+    { "id": "canyons", "kind": "space:canyons@4", "params": { "blocks": { "m": 28 }, "block_shift": { "m": 12 } } },
     { "id": "caves", "kind": "space:caves@2", "params": { "chance": 0.15 } }
   ],
   "surface": [
@@ -51,7 +51,7 @@
       "cluster": {"wavelength_m": 200, "cover": 0.5, "edge": 0.2, "floor": 0.3},
       "rules": [{"slope": {"below": [0.06, 0.14]}, "depth": "surface"}],
       "items": [
-        {"preset": "veach:bush", "params": {"height_m": 1.4, "leaves": {"color": [0.16, 0.13, 0.05], "color_tip": [0.22, 0.18, 0.07]}}, "weight": 1, "size_m": [0.9, 2.0], "variants": 3, "wind": 1.2, "draw_m": 500}
+        {"preset": "veach:bush", "params": {"height_m": 1.4, "leaves": {"color": [0.16, 0.13, 0.05], "color_tip": [0.22, 0.18, 0.07]}}, "weight": 1, "size_m": [0.9, 2.0], "variants": 3, "footprint": 0.08, "max_slope": 40, "wind": 1.2, "draw_m": 500}
       ]
     },
     {
@@ -61,8 +61,19 @@
       "cluster": {"wavelength_m": 260, "cover": 0.4, "edge": 0.15, "floor": 0.15},
       "rules": [{"depth": "surface"}],
       "items": [
-        {"preset": "veach:strata", "weight": 2, "size_m": [1.0, 4.0], "variants": 3, "align": 0.5, "sink_m": 0.3, "collides": true, "wind": 0, "blend_m": 0.25},
-        {"preset": "veach:chipped", "weight": 1, "size_m": [0.4, 1.5], "variants": 2, "align": 0.8, "sink_m": 0.1, "wind": 0, "blend_m": 0.125, "draw_m": 300}
+        {"preset": "veach:strata", "weight": 2, "size_m": [1.0, 4.0], "variants": 3, "align": 0.85, "bury": 0.12, "footprint": 0.35, "max_slope": 45, "collides": true, "wind": 0, "blend_m": 0.25},
+        {"preset": "veach:chipped", "weight": 1, "size_m": [0.4, 1.5], "variants": 2, "align": 0.9, "bury": 0.15, "footprint": 0.35, "max_slope": 50, "collides": true, "wind": 0, "blend_m": 0.125, "draw_m": 300}
+      ]
+    },
+    {
+      "id": "talus",
+      "density": 0.012,
+      "spacing_m": 5,
+      "cluster": {"wavelength_m": 120, "cover": 0.55, "edge": 0.2, "floor": 0.25},
+      "rules": [{"slope": {"above": [0.05, 0.1], "below": [0.3, 0.4]}, "depth": "surface"}],
+      "items": [
+        {"preset": "veach:strata", "weight": 2, "size_m": [2.0, 7.0], "variants": 4, "align": 0.8, "bury": 0.15, "footprint": 0.35, "max_slope": 45, "collides": true, "wind": 0, "blend_m": 0.35},
+        {"preset": "veach:chipped", "weight": 2, "size_m": [1.0, 3.5], "variants": 3, "align": 0.85, "bury": 0.15, "footprint": 0.35, "max_slope": 48, "collides": true, "wind": 0, "blend_m": 0.2}
       ]
     },
     {
@@ -73,8 +84,8 @@
       "cluster": {"wavelength_m": 260, "cover": 0.4, "edge": 0.15, "floor": 0.15},
       "rules": [{"depth": "surface"}],
       "items": [
-        {"preset": "veach:alien_ridged", "weight": 2, "size_m": [1.2, 4.5], "variants": 3, "align": 0.5, "sink_m": 0.3, "collides": true, "wind": 0, "blend_m": 0.25},
-        {"preset": "veach:alien_crystal", "weight": 1, "size_m": [0.8, 2.4], "variants": 3, "align": 0.6, "sink_m": 0.2, "collides": true, "wind": 0, "blend_m": 0.15}
+        {"preset": "veach:alien_ridged", "weight": 2, "size_m": [1.2, 4.5], "variants": 3, "align": 0.8, "bury": 0.12, "footprint": 0.35, "max_slope": 45, "collides": true, "wind": 0, "blend_m": 0.25},
+        {"preset": "veach:alien_crystal", "weight": 1, "size_m": [0.8, 2.4], "variants": 3, "align": 0.7, "bury": 0.1, "footprint": 0.35, "max_slope": 45, "collides": true, "wind": 0, "blend_m": 0.15}
       ]
     },
     {

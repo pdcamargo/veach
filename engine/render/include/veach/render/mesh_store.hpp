@@ -39,6 +39,10 @@ struct MeshData {
     std::vector<math::vec4> deform;
     /// The height (object space) a swaying draw's bend grows with; 0: the mesh's bounds' top.
     float sway_height = 0.0f;
+    /// A tile of grass blades (docs/specs/grass/spec.md): its vertices carry blade data in the grass layout
+    /// (nature's veach:blades@1, shaders/veach/grass.slang), which the renderer turns into bent blades on the ground,
+    /// and this is how far a blade reaches from its root (object space). 0: an ordinary mesh.
+    float grass_reach = 0.0f;
 };
 
 /// float4s of RuntimeMesh::deform per vertex: the vertex's branch chain from the first level down, at most three.
@@ -54,6 +58,7 @@ struct RuntimeMesh {
     std::vector<AssetId> materials;
     std::vector<math::vec4> deform;  ///< MeshData::deform: deform_per_vertex per vertex, or empty
     float sway_height = 0.0f;        ///< MeshData::sway_height, or the bounds' top
+    float grass_reach = 0.0f;        ///< MeshData::grass_reach
 };
 
 /// Everything in the store at one moment. Extraction copies the pointer into RenderWorld::runtime_assets.

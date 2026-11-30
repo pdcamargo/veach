@@ -11,6 +11,7 @@
 #include <veach/core/dmath.hpp>
 #include <veach/core/jobs.hpp>
 #include <veach/ecs/frames.hpp>
+#include <veach/ecs/interpolation.hpp>
 #include <veach/physics/module.hpp>
 #include <veach/platform/clock.hpp>
 #include <veach/platform/platform.hpp>
@@ -590,6 +591,20 @@ void extract_reflectors(const UniverseWorld& u, const PositionOf& position_of, c
     }
 }
 
+}  // namespace
+
+std::pair<std::int64_t, double> shown_tick(const World& world, const UniverseWorld& u) {
+    const RenderTime* shown = world.try_get<RenderTime>();
+    std::int64_t rate = 0;
+    world.each([&](const UniverseClock& clock) { rate = clock.rate; });
+    if (shown == nullptr || shown->alpha >= 1.0 || rate != 1 || u.tick() <= 0) {
+        return {u.tick(), 0.0};
+    }
+    return {u.tick() - 1, std::clamp(shown->alpha, 0.0, 1.0)};
+}
+
+namespace {
+
 /// What the ocean's extractor keeps between frames.
 struct OceanExtraction {
     OceanFrames frames;
@@ -622,10 +637,12 @@ void extract_ocean(const World& world, const UniverseWorld& u, OceanExtraction& 
             continue;  // far away, or no water the rings could reach
         }
         apply_camera_medium(*ocean, body_fixed, u.tick(), fixed.id(), view.medium);
+        const std::pair<std::int64_t, double> shown = shown_tick(world, u);  // the waves when the frame shows
         render::OceanFrame frame = frames.build(*ocean, {.camera_body_fixed = body_fixed,
                                                          .render_from_body = pose->rotation,
                                                          .camera_render = view.position,
-                                                         .tick = u.tick(),
+                                                         .tick = shown.first,
+                                                         .fraction = static_cast<float>(shown.second),
                                                          .surface = fixed.id()});
         // The look a game set (OceanLook on any entity), else the defaults.
         world.each([&](const OceanLook& look) { frame.look = look; });
@@ -782,6 +799,10 @@ void extract_sky(const World& world, const UniverseWorld& u, render::RenderWorld
     extract_reflectors(u, position_of, camera, best, out.sky);
     render::AutoExposureSettings exposure;
     exposure.reset = out.frame <= 1;
+    // The eye adapts in wall-clock time: the frame's (120 frames a second adapt no faster than 60).
+    if (const Time* time = world.try_get<Time>(); time != nullptr && time->delta > 0.0) {
+        exposure.delta_time = static_cast<float>(time->delta);
+    }
     view.auto_exposure = exposure;
 }
 

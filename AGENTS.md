@@ -18,7 +18,8 @@ decision and the code.
 - **Ask only** when a decision changes the product or vision: anything that contradicts
   [docs/VISION.md](docs/VISION.md) or a non-negotiable in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Bring a
   recommendation, not an open question. An accepted ADR that is wrong for engineering reasons is yours to supersede.
-- **Commit and push without asking.** Work directly on `main` (no branches or PRs at this stage). Make small,
+- **Commit and push without asking.** Work on `main` (no PRs at this stage); agents working in parallel push their
+  own branch for CI, and the dev lead merges it (Workflow, step 5). Make small,
   coherent [Conventional Commits](https://www.conventionalcommits.org/): `feat(script): ...`, `fix(ecs): ...`,
   `docs(adr): ...`, `build: ...`, `test: ...`, `ci: ...`.
 - **Docs move with code.** If a change alters a decision, spec or backlog item, update that file in the same commit.
@@ -50,7 +51,9 @@ decision and the code.
 
 ```sh
 cmake --preset debug && cmake --build --preset debug     # or: cmake --workflow --preset debug (configure+build+test)
-ctest --preset debug                                     # all tests; CI also runs 'asan' and 'leaks' on macOS
+ctest --preset debug -j 4 -R "unit:\[water"              # your area's tests while working (the Mac is shared)
+ctest --preset debug -j 4 -L gpu -LE full                # the GPU tests (label gpu): what the local gate runs
+ctest --preset debug                                     # every test; CI runs the CPU ones on every branch
 build/debug/tests/veach-tests -tc="*script*"             # filter unit tests
 build/debug/apps/lab/veach-lab --script scripts/hello.luau --frames 3 --headless
 build/debug/apps/lab/veach-lab --window --log-level debug
@@ -114,7 +117,8 @@ running window. Look at screenshots you take; a successful call is not a correct
   hand. Shaders are Slang only, and resources are reached through `DescriptorHandle`s
   ([docs/guides/rendering.md](docs/guides/rendering.md)). Check visual changes with `--screenshot` and look at
   the image. Golden tests skip on GPUs without Metal 3 (photo-mode ones also without ray tracing), so a skip is
-  not a pass.
+  not a pass. A unit test that takes `test::gpu_device()` goes in the gpu suite,
+  `TEST_CASE("..." * doctest::test_suite("gpu"))`, or only the GPU-less CI runs it (`check_repo.py` checks).
 - **The real-time renderer is raster.** No real-time GI or path tracing, and no real-time feature may require
   hardware ray tracing; only photo mode uses it ([ADR 0003](docs/adr/0003-platforms-and-hardware-target.md),
   [ADR 0039](docs/adr/0039-realtime-renderer-is-raster-pbr.md)). The renderer is
@@ -163,17 +167,20 @@ running window. Look at screenshots you take; a successful call is not a correct
 3. Implement. Name tests after the criteria: `TEST_CASE("[script.AC4] ...")`.
 4. Update the spec status, the backlog ([docs/backlog/BACKLOG.md](docs/backlog/BACKLOG.md), `/backlog`) and any
    affected docs **in the same commit**.
-5. Push with `tools/push.sh`: it runs the local gate (`tools/scripts/pre-push.sh`: the build, the tests with GPU
-   goldens required on macOS, the hygiene check and clang-format), then `git push`, so no connection sits idle during
-   the gate. The fast test set by default; the full set, which adds the tests labeled `full`
-   (Bistro and other heavy GPU tests), when the pushed commits touch rendering code, or with `--full`. Run the full
-   set (`VEACH_TESTS=full tools/scripts/pre-push.sh`) before any milestone summary. The same gate is the git hook
-   (`git config core.hooksPath tools/githooks`) for a plain `git push`.
-   Then check CI (`gh run list`). CI has no real Apple GPU, so this gate is what verifies Metal
-   ([ADR 0034](docs/adr/0034-pre-push-gate-no-gpu-runner.md)): never push around it. Docs-only pushes skip the
-   build jobs. **Cadence while spiking and building foundations:** commit per task, push in batches at natural
-   milestones, and run the push and the CI watch in the background; never make the owner wait on them, and report
-   only failures.
+5. Verify and push ([ADR 0137](docs/adr/0137-cpu-tests-in-hosted-ci-gpu-tests-in-the-local-gate.md)).
+   **Hosted CI runs every CPU test, on every branch; the local gate runs only what needs the Mac's GPU.** While
+   working, run your area's tests locally. Push with `tools/push.sh` (agents: `tools/push.sh origin <branch>`): it
+   runs the gate (`tools/scripts/pre-push.sh`), then `git push`. The gate builds and runs `check_repo.py` and
+   clang-format; it runs the `gpu`-labeled tests (GPU goldens required) only when the pushed commits touch what they
+   see (renderer, shaders, assets, the lab, goldens: `GPU_PATHS` in the script), with Bistro when
+   `engine/render/`, `engine/rhi/` or a shader changed. `--gpu`, `--full` and `--all` (every test locally) override
+   it. The same gate is the git hook (`git config core.hooksPath tools/githooks`) for a plain `git push`; never push
+   around it. Then watch CI (`gh run watch <id> --interval 90`, never faster): macOS Debug and Windows on every
+   branch, plus ASan and leaks on `main`. Docs-only pushes skip the build jobs. The dev lead merges a branch when its
+   CI is green and the GPU set passes on the merged result, and runs `VEACH_TESTS=full tools/scripts/pre-push.sh`
+   before any milestone summary. **Cadence while spiking and building foundations:** commit per task, push in
+   batches at natural milestones, and run the push and the CI watch in the background; never make the owner wait on
+   them, and report only failures.
 
 How to add a module, component, system, Luau binding, loader, error code or engine subsystem:
 [docs/guides/extending.md](docs/guides/extending.md).

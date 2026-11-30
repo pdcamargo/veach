@@ -3,8 +3,18 @@
 # LFS objects (golden images). core.hooksPath replaces .git/hooks, so LFS must be called from here.
 # Enable with: git config core.hooksPath tools/githooks
 command -v git-lfs >/dev/null 2>&1 || { echo >&2 "pre-push: git-lfs is required (brew install git-lfs)"; exit 2; }
+# git passes the refs being pushed on stdin ("<local ref> <local sha> <remote ref> <remote sha>"); Git LFS reads them
+# too, so keep them. The gate compares HEAD with what the remote has (ADR 0137); a new branch has nothing there.
+refs=$(cat)
+remote_sha=$(printf '%s\n' "$refs" | awk 'NF == 4 && $4 !~ /^0+$/ { print $4; exit }')
+if [ -n "$remote_sha" ] && git cat-file -e "${remote_sha}^{commit}" 2>/dev/null; then
+    export VEACH_GATE_BASE="$remote_sha"
+fi
 # tools/push.sh runs the gate before connecting and passes the commit it checked: no need to run it again.
 if [ "${VEACH_GATE_PASSED:-}" != "$(git rev-parse HEAD)" ]; then
     sh "$(git rev-parse --show-toplevel)/tools/scripts/pre-push.sh" </dev/null || exit $?
 fi
-exec git lfs pre-push "$@"
+if [ -z "$refs" ]; then
+    exec git lfs pre-push "$@" </dev/null
+fi
+printf '%s\n' "$refs" | git lfs pre-push "$@"

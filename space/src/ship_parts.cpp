@@ -370,7 +370,6 @@ Result<Part> generate_dart(const nlohmann::json& j, std::uint64_t seed) {
     const double ze = z1 - 0.02;
     const double er = r.n("engine_radius_m");
     const auto engine_env = parts::Envelope{dvec3(-er * 1.6, -er * 1.6, -0.45 * L), dvec3(er * 1.6, er * 1.6, 0.6 * L)};
-    const Shape round{2.0, 0.0, 1.0};
     const Shape collar{std::max(shape.exponent, 2.0), shape.chamfer, 1.0};
     if (r.i("engines") == 1) {
         const double y = body.oy(ze);
@@ -449,7 +448,6 @@ Result<Part> generate_dart(const nlohmann::json& j, std::uint64_t seed) {
              "gear.r");
     }
     hull_greebles(part, body, zc_back + 0.3, z1 - 0.15 * L, r.n("greebles"), shape, seed, scale);
-    (void)round;
     finish_physics(part);
     part.physical.frontal_area_m2 = parts::profile_area(body.stations[5].profile);
     return part;

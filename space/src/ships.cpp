@@ -703,7 +703,7 @@ Candidate make_candidate(const ShipType& t, const Style& style, std::uint64_t se
     const double gear_len = std::min(brick ? H * 0.22 : H * 0.42, L * 0.07);
     gp["length_m"] = gear_len;
     gp["width_m"] = std::clamp(L * 0.012, 0.08, 0.4);
-    gp["foot"] = sh.exponent > 4.0 ? std::string("pad") : std::string("pad");
+    gp["foot"] = "pad";
     gp["foot_m"] = std::clamp(L * 0.025, 0.15, 0.9);
     shape(gp, std::max(sh.exponent, 3.0), std::max(sh.chamfer, 0.15), 1.0);
     const std::string gear_tier = pick_tier(d);

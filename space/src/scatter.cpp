@@ -8,6 +8,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace veach::space {
@@ -70,23 +71,39 @@ void PlanetScatter::radii(std::span<const math::dvec3> directions, std::span<dou
         at[i] = directions[i] * (radius_ + static_cast<double>(first[i]));
     }
     const std::vector<float> second = planet_->heights(at);
-    const voxel::ProgramDensity* density = planet_->density().get();
     for (std::size_t i = 0; i < directions.size(); ++i) {
-        double r = radius_ + static_cast<double>(second[i]);
-        // The ground is where the voxel terrain's distance crosses zero (negative solid): what its chunks and
-        // colliders are meshed from. The biome height is the field before what only the density adds (eroded
-        // regions, the finish band), so two Newton steps along the radius land on the drawn surface.
-        if (density != nullptr) {
-            for (int step = 0; step < 2; ++step) {
-                const math::dvec3 p = directions[i] * r;
-                const double d = density->distance(p.x, p.y, p.z);
-                if (!(std::abs(d) < 50.0)) {
-                    break;  // far off or not finite: keep the height
-                }
-                r -= d;
+        out[i] = radius_ + static_cast<double>(second[i]);
+    }
+    // The ground is where the voxel terrain's distance crosses zero (negative solid): what its chunks and colliders
+    // are meshed from. The biome height is the field before what only the density adds (eroded regions, the finish
+    // band), so two Newton steps along the radius land on the drawn surface; a point far off (or not finite) keeps
+    // its height and takes no further step. Each step is one batch over the points still stepping (VCH-198).
+    const voxel::ProgramDensity* density = planet_->density().get();
+    if (density == nullptr) {
+        return;
+    }
+    std::vector<std::size_t> stepping(directions.size());
+    for (std::size_t i = 0; i < directions.size(); ++i) {
+        stepping[i] = i;
+    }
+    std::vector<std::array<double, 3>> points;
+    std::vector<double> d;
+    for (int step = 0; step < 2 && !stepping.empty(); ++step) {
+        points.resize(stepping.size());
+        d.resize(stepping.size());
+        for (std::size_t k = 0; k < stepping.size(); ++k) {
+            const math::dvec3 p = directions[stepping[k]] * out[stepping[k]];
+            points[k] = {p.x, p.y, p.z};
+        }
+        density->distances(points, d);
+        std::size_t kept = 0;
+        for (std::size_t k = 0; k < stepping.size(); ++k) {
+            if (std::abs(d[k]) < 50.0) {
+                out[stepping[k]] -= d[k];
+                stepping[kept++] = stepping[k];
             }
         }
-        out[i] = r;
+        stepping.resize(kept);
     }
 }
 
@@ -95,9 +112,11 @@ bool PlanetScatter::distances(std::span<const math::dvec3> points, std::span<dou
     if (density == nullptr) {
         return false;
     }
+    std::vector<std::array<double, 3>> at(points.size());
     for (std::size_t i = 0; i < points.size(); ++i) {
-        out[i] = density->distance(points[i].x, points[i].y, points[i].z);
+        at[i] = {points[i].x, points[i].y, points[i].z};
     }
+    density->distances(at, out);
     return true;
 }
 

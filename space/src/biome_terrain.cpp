@@ -1953,7 +1953,8 @@ std::vector<float> PlanetTerrain::heights(std::span<const math::dvec3> positions
                                   static_cast<std::int64_t>(std::floor(p.z / 0.5 + 0.5))});
             }
             std::vector<float> values(points.size() * outputs);
-            procgen::evaluate(q.program, lattice, points, values);
+            // Specialized to the points' ball: a scatter cell's queries see a biome or two of the planet's (VCH-198).
+            procgen::evaluate_local(q.program, lattice, points, values);
             for (std::size_t i = 0; i < points.size(); ++i) {
                 out[begin + i] = values[column * points.size() + i];  // planar
             }

@@ -30,7 +30,7 @@ struct CullView {
     float4 receiver_planes[6];
     float4 sweep;  ///< ...the way shadows go (xyz, away from the light), w: the smallest sphere radius that casts
     uint occluder_base;  ///< a shadow cascade with occlusion: its occluder pyramid in CullParams::pyramids
-    uint pad0;
+    float instance_radius;  ///< cull_shadow_view: the smallest instance (its whole sphere) that casts
     uint pad1;
     uint pad2;
 };
@@ -328,7 +328,14 @@ void cull_instances(uint3 group: SV_GroupID, uint3 thread: SV_GroupThreadID) {
     if (inst.meshlet_count == 0) {
         return;
     }
+    const bool shadow_view = (v.flags & cull_shadow_view) != 0;
+    if ((inst.flags & (shadow_view ? instance_camera_only : instance_shadow_only)) != 0) {
+        return;  // drawn by the other kind of view (an instance batch's shadow LOD, ADR 0133)
+    }
     const Sphere s = world_sphere(inst, inst.sphere);
+    if (shadow_view && s.radius < v.instance_radius) {
+        return;  // too small to cast into this cascade
+    }
     if (phase == 0) {
         if (!in_frustum(v, s)) {
             return;

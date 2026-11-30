@@ -175,8 +175,11 @@ float4 surface_pixel(SkyFrame sky, uint kind, uint2 visible_id, float2 pixel, fl
             // direction, then, if the surface faces it, what reaches it.
             const bool per_receiver = sky_light_direction(sky, veach_scene.lights[i], hit.surface.position, origin, l);
             const float cos_l = dot(facing, l);
-            if (cos_l <= 0.0) {
-                continue;  // behind the surface: a normal map would otherwise leak it in
+            // Behind the surface: a normal map would otherwise leak it in. A thin sheet that transmits (a leaf, a
+            // grass blade) lets it through from its far side (ADR 0133).
+            const bool through = cos_l <= 0.0;
+            if (through && (!double_sided || all(s.transmission <= 0.0))) {
+                continue;
             }
             if (per_receiver) {
                 irradiance = sky_light_irradiance(sky, veach_scene.lights[i], hit.surface.position, origin, l);
@@ -187,12 +190,16 @@ float4 surface_pixel(SkyFrame sky, uint kind, uint2 visible_id, float2 pixel, fl
                 irradiance *= cloud_light(sky, hit.surface.position, origin, l).x;  // the clouds' shadow
             }
             // The one seam for shadows: the share of this light its shadow map lets through (1 if it casts none).
-            float shadow = light_shadow(shadows, i, hit.surface.position, facing, l, cos_l,
+            float shadow = light_shadow(shadows, i, hit.surface.position, through ? -facing : facing, l, abs(cos_l),
                                         length(hit.surface.position - origin), veach_scene.lights[i].size);
             if ((params.flags & shade_contact_shadows) != 0 && i == params.contact_light) {
                 shadow *= params.contact_shadows.Load(int3(int2(pixel), 0));  // what the cascades are too coarse for
             }
             if (shadow <= 0.0) {
+                continue;
+            }
+            if (through) {
+                light += irradiance * shadow * s.transmission * (-cos_l / pi);
                 continue;
             }
             float pdf;
@@ -213,6 +220,7 @@ float4 surface_pixel(SkyFrame sky, uint kind, uint2 visible_id, float2 pixel, fl
         ambient.sky = (params.flags & shade_sky_occlusion) != 0
                           ? sky_occlusion_at(params.sky_occlusion[0], pixel, distance)
                           : sky_occlusion_open();
+        ambient.transmission = double_sided ? s.transmission : float3(0.0, 0.0, 0.0);
         if ((params.flags & shade_show_sky_occlusion) != 0) {
             ambient.diffuse = float3(1.0, 1.0, 1.0);
             ambient.f0 = float3(0.0, 0.0, 0.0);

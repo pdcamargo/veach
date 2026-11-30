@@ -384,8 +384,9 @@ ScatterModel& model_of(ScatterBodies::Body& b, NatureModels& natures, std::uint3
     for (std::uint32_t k = 0; k < m.lods; ++k) {
         const float screen = std::max(model.lods[k].min_screen, 1e-3f);
         // Ground cover is seen in the mass, not clump by clump: a clump's coarse LODs (cards dropped) would open
-        // holes in the carpet a few meters out, so cover keeps its fine LODs several times farther.
-        const float cover = b.layers[layer].cover ? 6.0f : 1.0f;
+        // holes in the carpet a few meters out, so cover keeps its fine LODs several times farther (three: six cost
+        // the visibility pass a few tenths of a millisecond in the meadow for cards a few pixels high, ADR 0133).
+        const float cover = b.layers[layer].cover ? 3.0f : 1.0f;
         m.lod_end.at(k) = cover * m.extent / (1.1547f * screen);
     }
     m.trunk_radius = model.branches.empty() ? 0.0f : model.branches.front().radius;
@@ -785,6 +786,7 @@ ScatterModule::ScatterModule(World& world) {
         .member(&Scatter::wind, "wind")
         .member(&Scatter::sway, "sway")
         .member(&Scatter::cells_per_frame, "cells_per_frame")
+        .member(&Scatter::shadow_lod_m, "shadow_lod_m")
         .add<Scriptable>();
     world.component<ScatterReadout>()
         .member(&ScatterReadout::layers, "layers")
@@ -1027,7 +1029,9 @@ ScatterModule::ScatterModule(World& world) {
                             }
                             MaterialAsset asset;
                             asset.name = std::format("far canopy {}", b.source->layers()[l].name);
-                            asset.base_color = math::vec4(color * 1.25f, 1.0f);
+                            // Brighter than the leaves' color: the crowns it stands for also let the sun through
+                            // their leaves (ADR 0133), which a solid canopy cannot.
+                            asset.base_color = math::vec4(color * 1.5f, 1.0f);
                             asset.metallic = 0.0f;
                             asset.roughness = 0.95f;
                             b.far_slots[model_key(l, i, 0)] = static_cast<std::uint32_t>(b.far_materials.size());
@@ -1188,6 +1192,7 @@ ScatterModule::ScatterModule(World& world) {
                         ib.wind_phase_s = phase;
                         ib.blend_m = spec.blend_m;
                         ib.snap = cover;  // cover sits on the ground as drawn
+                        ib.shadow_lod_m = settings.shadow_lod_m;
                         out.batches.push_back(std::move(ib));
                         ++drawn;
                     }

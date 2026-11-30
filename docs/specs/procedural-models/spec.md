@@ -1,6 +1,6 @@
 # Procedural models: plants, rocks and ground cover
 
-**Status:** Implemented (prototype, VCH-152; the plant lab VCH-163)
+**Status:** Implemented (prototype, VCH-152; the plant lab VCH-163; holding still and reading green VCH-204)
 **Area:** nature | runtime | render | apps
 **Owner:** dev lead
 
@@ -30,6 +30,11 @@ resolve to. Decision and survey: [ADR 0117](../../adr/0117-procedural-nature-par
 - MUST draw a model on any entity with a `ProceduralModel` (Scriptable: C++, Luau and MCP alike) through the MeshStore,
   and report its key, triangles and any error in `ProceduralModelInfo`.
 - MUST let a material name a scan (textures under the local assets) and fall back to its procedural look without it.
+- Cards MUST hold still and read green ([ADR 0133](../../adr/0133-foliage-that-holds-still-and-reads-green.md)): their
+  coverage filtered by the pixel's footprint in every alpha test (a scan's coverage-keeping mips; grass blades merging
+  in pairs and leaf lobes and teeth fading into their average width where the pixel cannot hold them), leaf normals
+  on the viewer's side of the card whichever side is seen (the crown's lean kept), and leaves and blades letting light
+  through (`SurfaceSample::transmission`: the sun and the sky's diffuse light from the far side).
 - SHOULD let a game register its own generators and override presets key by key.
 - The plant lab MUST lay out a specimens file, rebuild when it changes, and orbit a focus under the physical sky with
   sun shadows and temporal AA.
@@ -66,10 +71,18 @@ CMake: `veach_add_nature_materials(<target>)` registers `NatureBark`, `NatureLea
 - **nature.AC5** — Two entities with the same `ProceduralModel` draw the same mesh; a different seed or LOD draws
   another; a bad parameter draws nothing and reports the error. The plant lab starts headless and generates every
   specimen of its default file.
+- **nature.AC6** — A card of forty grass blades 60 m away (half a pixel a blade) is as much grass as up close (within
+  35 %), and stays within 30 % of its mean as the camera moves by eighths of a pixel (it swung from 0.12 to 0.23 of the
+  card, 20 % below and above, with every blade drawn) (`tests/foliage_tests.cpp`).
+- **nature.AC7** — A leaf card whose normals lean away from the camera (the crown's far side) shades within 25 % of
+  one leaning toward it and stays green; lit from behind, a leaf is over 1.3 times as bright as an opaque sheet of its
+  color (`tests/foliage_tests.cpp`).
 
 ## Out of scope
 
 - LOD selection and draw distances in the renderer (VCH-139); octahedral impostors (VCH-180); wind (VCH-181).
+- Per-species translucency (a `translucency` parameter): models are hashed with their materials, so it comes with a
+  generator version; photo mode's transmission (VCH-204's follow-up).
 - Rocks with overhangs, arches and formations from an SDF (VCH-182); other growth models: space colonization and a
   Luau skeleton hook (VCH-183).
 - The disk cache and background generation (VCH-153); the scatter engine (VCH-159).

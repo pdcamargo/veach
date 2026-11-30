@@ -410,6 +410,7 @@ export type Scatter = {
 	wind: vector,
 	sway: number,
 	cells_per_frame: number,
+	shadow_lod_m: number,
 }
 export type ScatterCollision = {
 	enabled: boolean,

@@ -88,6 +88,10 @@ VEACH_RENDER_SCALE_ADAPT=1 veach-slice ...   # dynamic resolution adapts headles
   native`).
 - **rscale.AC6** — The slice's meadow, coast and ground start at 100%, 75% and dynamic: screenshots, FLIP against
   100% still and in flight, and the GPU frame at each, in the [findings](../../research/spikes/render-scale/README.md).
+- **rscale.AC7** — Instance batches hand their LODs over sooner by the render scale (LODs by rendered pixels,
+  [ADR 0133](../../adr/0133-foliage-that-holds-still-and-reads-green.md)): the forest view at 50% renders in 15.4 ms
+  instead of 16.7, at 75% in 19.4 instead of 20.3 (visibility 3.4 to 2.4 ms and 3.5 to 3.0); native unchanged;
+  measured in the [foliage findings](../../research/spikes/foliage/README.md).
 
 ## Out of scope
 

@@ -306,7 +306,27 @@ struct InstanceBatch {
     /// Sit every instance on the ground as drawn (MeshDraw::ground) near the camera, instead of where its data puts it:
     /// visual-tier cover over terrain chunks that are coarser than the surface its placement read.
     bool snap = false;
+    /// Beyond this camera distance (m) an instance's shadow comes from its next coarser LOD, drawn into the shadow maps
+    /// alone (ADR 0133): a far cascade's texels are coarser than the difference. 0: shadows from the LOD the camera
+    /// sees.
+    float shadow_lod_m = 0.0f;
 };
+
+/// The ground map snapping batches sit on (InstanceBatch::snap): the ground draws near the camera seen from above,
+/// depth only, ground_map_texels texels over ground_map_half_m on each side of `center`, which is the camera's position
+/// moved onto a grid of whole texels anchored near the camera (ADR 0133), so a camera that moves by a fraction of a
+/// texel never changes where the ground's texels are, nor any clump's height.
+struct GroundMapFit {
+    math::vec3 center{0.0f};  ///< render space
+    math::vec3 up{0.0f, 1.0f, 0.0f};
+    math::vec3 e1{1.0f, 0.0f, 0.0f};  ///< the map's x axis
+    math::vec3 e2{0.0f, 0.0f, 1.0f};  ///< its y axis
+};
+inline constexpr std::uint32_t ground_map_texels = 512;
+inline constexpr float ground_map_half_m = 128.0f;
+/// The ground map around a camera at `position` (render space) with `up`, render space's origin being `origin` in the
+/// frame (double).
+[[nodiscard]] GroundMapFit fit_ground_map(const math::vec3& position, const math::vec3& up, const math::dvec3& origin);
 
 /// A punctual light this frame (ADR 0036). `radiance` is color x intensity (lux or candela).
 struct RenderLight {

@@ -33,7 +33,11 @@ agrees across machines. VCH-159, VCH-184, VCH-181, VCH-177, VCH-178, VCH-180 (fa
   viewers' promotion.
 - A removal MUST be a canonical edit in a hashed journal that every tier and every later placement respects.
 - Ground cover MUST cover the ground continuously near the camera, vary in color in patches, thin with distance and
-  sit on the ground as drawn.
+  sit on the ground as drawn, the ground map's texels on a grid anchored near the camera so a clump's height never
+  changes as the camera moves ([ADR 0133](../../adr/0133-foliage-that-holds-still-and-reads-green.md)).
+- Shadows MUST cost what the cascades can show: beyond `Scatter::shadow_lod_m` an instance casts from its next coarser
+  LOD (its coarsest from four times as far), drawn into the shadow maps alone; LODs hand over sooner by the render
+  scale (LODs by rendered pixels, ADR 0133).
 - Plants MUST sway in the scene's wind from their branch hierarchy, the same in the visibility pass, shadows and
   shading, with motion vectors.
 - Mesh blending and contact shadows MUST be components usable on any entity or camera.
@@ -75,6 +79,12 @@ camera.set(veach::ContactShadows{.length_m = 0.6f});
   a trunk hits it), in ascending ids, and does nothing on a repeat; a probe at 100 m/s gets the trees 90 m ahead of
   it and not those behind; a harvest drops its collider; `enabled = false` drops all; two fresh engines make the same
   colliders; a 20 t box at 100 m/s at a trunk 150 m ahead finds it promoted 60 m out and stops at it.
+- **scatter.AC9** — The ground map keeps its texel grid while the camera moves by fractions of a texel and when render
+  space moves to the next 64 m cell; it stays centered within a texel of the camera (`tests/foliage_tests.cpp`).
+- **scatter.AC10** — At the meadow and a forest beside it (frame 600, 2560 x 1440, 75%), consecutive frames differ by
+  a mean FLIP under 0.035 with under 200 pixels above 0.5 (they were 0.049 and 3,000), and the forest renders in under
+  16.6 ms of GPU at 50% (dynamic resolution's floor); measured in the
+  [foliage findings](../../research/spikes/foliage/README.md) (VCH-204).
 
 ## Out of scope
 

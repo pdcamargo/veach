@@ -53,6 +53,13 @@ Set on the body's frame entity (`Scatter`, Scriptable; the toolbox writes its `w
 | `cover_m` | 110 | ground cover placed and drawn out to here, thinning in three tiers |
 | `promote_m` | 30 | `collides` instances near a viewer become entities (with colliders where the frame has a `PhysicsScene` and no `ScatterCollision`) |
 | `density`, `lod_scale`, `sway`, `cells_per_frame` | 1, 1, 1, 32 | look and budget knobs |
+| `shadow_lod_m` | 60 | beyond it an instance casts from its next coarser LOD (its coarsest from four times as far), drawn into the shadow maps alone; 0: the camera's LOD |
+
+LODs hand over sooner by the render scale (at 75%, a quarter nearer): a model the same size in the image's pixels
+draws the same LOD at any scale, and dynamic resolution lowers the vertex work along with the pixels. Ground cover
+keeps its fine LODs three times farther than its size asks. Cover sits on the ground map (the chunks near the camera
+seen from above), whose texels stay on a grid anchored near the camera, so a clump's height never changes as the
+camera moves ([ADR 0133](../adr/0133-foliage-that-holds-still-and-reads-green.md)).
 
 `ScatterReadout` on the same entity reports cells, pending cells, instances, models, batches, far regions, promoted
 entities and edits. Cells are placed and built one by one, but drawn merged: one `InstanceBatch` per model and

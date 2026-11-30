@@ -71,6 +71,8 @@ static const uint instance_has_alpha = 1;     ///< some slot is alpha-masked or 
 static const uint instance_cone_culling = 2;  ///< uniform scale, not mirrored: normal cones hold in render space
 static const uint instance_has_deform = 4;    ///< `deform` holds per-vertex branch data (wind, VCH-181)
 static const uint instance_ground = 8;        ///< a ground draw (render::MeshDraw::ground)
+static const uint instance_camera_only = 16;  ///< the camera's views alone draw it (an instance batch's LOD...)
+static const uint instance_shadow_only = 32;  ///< ...whose shadow comes from this coarser one (ADR 0133)
 
 static const uint light_directional = 0;
 static const uint light_point = 1;
@@ -310,6 +312,7 @@ TriangleHit surface_of(InstanceRecord inst, TriangleRef tri, float2 bary, float3
         }
     }
     hit.surface.geometric_normal = geometric;
+    hit.surface.side = hit.front ? 1.0 : -1.0;
     hit.surface.normal = normal;
     hit.surface.object_normal = object_normal;
     return hit;

@@ -321,7 +321,15 @@ renders the goldens with it on WARP, so non-portable Slang fails CI either way.
   (as stored), pixel gradients (`object_dx`, `object_dy`), `object_to_world` and the draw's `material_origin`; a
   `MaterialAsset` gives a kind two 2D arrays (`array_textures`), a `custom` vec4 and anisotropic filtering
   (`max_anisotropy`), with runtime textures from `MeshStore::add_texture`. The engine's `TerrainMaterial` is one
-  (`veach_add_terrain_material(<app>)`, [terrain materials](terrain-materials.md)).
+  (`veach_add_terrain_material(<app>)`, [terrain materials](terrain-materials.md)). A material's alpha is tested in the
+  visibility and shadow passes with the pixel's UV gradients (`uv_dx`, `uv_dy`; times the render scale in the
+  visibility pass, the shadow texel's footprint in a cascade), so it must filter its coverage by them: a texture from
+  its mip (cutouts are cooked with coverage-keeping mips: `TextureCookSettings::coverage_cutoff`, which glTF masked
+  base colors get), a procedural pattern band-limited to what a pixel holds
+  ([ADR 0133](../adr/0133-foliage-that-holds-still-and-reads-green.md); `NatureGrass` merges its blades). A thin,
+  double-sided sheet lets light through with `evalTransmission` (`SurfaceSample::transmission`, a diffuse
+  transmittance): the lights and the sky's diffuse light behind it reach the viewer. `SurfaceInput::side` says which
+  side of the triangle faces the viewer (1 front, -1 back).
 - **Lights:** `DirectionalLight` (lux), `PointLight` and `SpotLight` (candela), shining down −Z, and emissive
   surfaces (nits) ([ADR 0036](../adr/0036-lights-in-photometric-units.md)). `PointLight.radius`, `SpotLight.radius`
   (meters) and `DirectionalLight.angle` (angular diameter, radians) give a light a size: soft shadows in photo mode.
@@ -347,6 +355,9 @@ renders the goldens with it on WARP, so non-portable Slang fails CI either way.
      eight compacted draw lists (opaque and alpha-tested, by meshlet size); the occluded go to recheck lists.
   3. `visibility`: the lists drawn indirectly, opaque then alpha-tested, into the `rg32_uint` visibility buffer
      (`{instance, meshlet << 7 | triangle}`), reverse-Z depth and `rg16_float` motion (previous minus current UV).
+     Instance batches pick each instance's LOD by distance times the render scale (LODs by rendered pixels, ADR 0133);
+     a record flagged `instance_camera_only` or `instance_shadow_only` is drawn by one kind of view only (a batch's
+     shadow LOD, `InstanceBatch::shadow_lod_m`).
   4. `hiz 0..n` (`hiz.slang`): the pyramid of that depth, a pass per mip (`RenderGraph::mips`).
   5. **Culling, phase 2**: the rechecked instances and meshlets against the new pyramid; `visibility (late)` draws what
      became visible, so a camera that jumps never shows a hole.
@@ -403,7 +414,7 @@ renders the goldens with it on WARP, so non-portable Slang fails CI either way.
   or the sun turns with a planet, [ADR 0129](../adr/0129-stable-foliage-shadow-grid-and-taa-history.md)), culled by `gpu_cull.slang` with `cull_shadow_view` (no
   normal cones; casters must be big enough and their shadow must reach the camera's slice) into its own draw lists,
   and drawn depth-only into a layer of one `depth32_float` 2D array (`shadow_vs_opaque`, `shadow_vs`,
-  `shadow_fs_masked` in `realtime_visibility.slang`). Culling also drops casters that shadow none of this frame's
+  `shadow_fs_masked` in `realtime_visibility.slang`; instances under 2.5 texels cast nothing into a cascade, and cascades with texels of 10 cm or more draw their casters without the wind's sway, ADR 0133). Culling also drops casters that shadow none of this frame's
   pixels (receiver pyramids marked from the camera's depth) and casters hidden from the light behind others (two
   phases, as the camera's HiZ), both in `shadow_pyramids.slang`; the last two of three or four cascades are kept from
   frame to frame while the scene, render frame and lights are still. `VEACH_SHADOW_NO_RECEIVERS=1`,
@@ -503,7 +514,9 @@ veach-lab --rhi metal --headless --frames 3 --script scripts/flight_helmet_realt
 build/debug/tools/veach-cli/veach imgdiff tests/golden/flight_helmet_realtime.png out.png --max-mean 0.01 --diff diff.png
 ```
 
-- `--screenshot` captures the last frame's scene color (needs `--frames N` and a GPU RHI).
+- `--screenshot` captures the last frame's scene color (needs `--frames N` and a GPU RHI). `VEACH_SCREENSHOT_FRAMES=n`
+  also captures the n - 1 frames before it, as `PATH-1` .. `PATH-(n-1)` counted back from the last: consecutive frames
+  of one run, to measure flicker with `veach imgdiff` ([foliage findings](../research/spikes/foliage/README.md)).
 - `veach imgdiff` compares with NVIDIA FLIP. On failure it writes a magma error map with `--diff`. Mean FLIP 0
   means identical; up to about 0.01 is invisible.
 - Golden tests are CTest tests named `golden: ...` (Metal on macOS, DX12/WARP on Windows CI). They **skip**, never

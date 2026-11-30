@@ -200,6 +200,7 @@ public float3 shade_point(Scene s, Material m, ShadePoint p) {
     surface.metallic = m.metallic;
     surface.roughness = m.roughness;
     surface.emission = float3(0.0, 0.0, 0.0);
+    surface.transmission = float3(0.0, 0.0, 0.0);
     const Frame frame = frame_of(n);
     const float3 v = frame.to_local(view);
     const Brdf brdf = brdf_of(surface, max(v.z, 1e-4));

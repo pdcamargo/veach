@@ -51,6 +51,7 @@ add_executable(veach-tests
     mcp_tools_tests.cpp
     nature_tests.cpp  # VCH-152: procedural plants, rocks and grass
     scatter_tests.cpp  # VCH-159: scatter placement, cover, canopies, harvest edits
+    foliage_tests.cpp  # VCH-204: foliage that holds still and reads green (ADR 0133)
     space_tests.cpp
     transform_tests.cpp
     voxel_tests.cpp
@@ -73,8 +74,9 @@ veach_add_shader(veach-tests shaders/texture_kinds.slang ENTRIES write_volume:co
 veach_add_shader(veach-tests shaders/sampler_states.slang ENTRIES compare_depth:compute sample_grad:compute)
 veach_add_shader(veach-tests shaders/blend_states.slang ENTRIES vs_main:vertex fs_main:fragment)
 veach_add_shader(veach-tests shaders/msaa_triangle.slang ENTRIES vs_main:vertex fs_main:fragment)
-# The scene shaders with StandardMaterial only, for the renderer tests (gpu_driven_renderer_tests.cpp).
+# The scene shaders with StandardMaterial, the terrain's and the nature kinds, for the renderer tests (gpu_driven_renderer_tests.cpp).
 veach_add_terrain_material(veach-tests)  # terrain_material_tests.cpp
+veach_add_nature_materials(veach-tests)  # foliage_tests.cpp
 veach_add_scene_shaders(veach-tests NAMESPACE test_shaders)
 veach_shader_library(veach-tests NAMESPACE test_shaders)
 target_compile_definitions(veach-tests PRIVATE VEACH_SOURCE_DIR="${PROJECT_SOURCE_DIR}")

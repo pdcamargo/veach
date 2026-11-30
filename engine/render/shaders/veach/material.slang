@@ -18,6 +18,9 @@ struct SurfaceInput {
     float3 position;
     float3 geometric_normal;  ///< faces the viewer
     float3 normal;            ///< interpolated vertex normal, same side as geometric_normal
+    /// 1: the triangle's front faces the viewer; -1: its back does (geometric_normal and, for a double-sided material,
+    /// normal were turned to the viewer); 0: unknown, taken as the front.
+    float side;
     float4 tangent;           ///< xyz, w = bitangent sign
     float2 uv;
     float2 uv_dx;             ///< UV change to the next pixel in x and y (texture filtering); 0 = sample mip 0
@@ -79,6 +82,9 @@ struct SurfaceSample {
     float metallic;
     float roughness;
     float3 emission;  ///< radiance leaving the front side, nits
+    /// A thin sheet's diffuse transmittance (a leaf, a grass blade): the share of the light reaching its far side that
+    /// leaves the near side, spread as Lambert's. 0 for anything solid or opaque (ADR 0133).
+    float3 transmission;
 };
 
 /// Material handles come from per-hit records, so they differ across a wave: `nonuniform` is required (without it
@@ -150,6 +156,8 @@ interface IMaterial {
     float2 evalMetallicRoughness(MaterialContext c) { return standardMetallicRoughness(c); }
     /// Emitted radiance, nits.
     float3 evalEmission(MaterialContext c) { return standardEmission(c); }
+    /// Diffuse transmittance of a thin sheet (SurfaceSample::transmission); none by default.
+    float3 evalTransmission(MaterialContext c) { return float3(0.0, 0.0, 0.0); }
     /// Everything at once. The default asks the four functions above; a material whose channels share their work
     /// (terrain: one set of texture fetches for color, normal and roughness) overrides this instead.
     SurfaceSample evalSurface(MaterialContext c) { return evaluateChannels(this, c); }
@@ -173,5 +181,6 @@ SurfaceSample evaluateChannels<M : IMaterial>(M material, MaterialContext c) {
     s.metallic = mr.x;
     s.roughness = mr.y;
     s.emission = material.evalEmission(c);
+    s.transmission = material.evalTransmission(c);
     return s;
 }

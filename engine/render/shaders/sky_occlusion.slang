@@ -184,7 +184,16 @@ float sky_map_visible(SkyOcclusionFrame f, float3 start, float3 l) {
     return 1.0;
 }
 
-/// Whether the air at `q` is in light `slot`'s sun: the shadow map of its view depth, one 2 x 2 comparison. Reads the
+/// The finest shadow-map texel the sunlit tests read (m): the air in front of a wall or a canopy is in the sun or not
+/// at the scale of the trace's steps, not of a leaf. One 2 x 2 comparison in the nearest cascade (centimeter texels)
+/// gave each of those points the shadow of whichever leaf or blade it fell behind, which the sun's turning, the wind's
+/// sway and the jitter (which surface a cell's pixel shows) changed every frame: blobs of a cell's size blinking on
+/// foliage under temporal AA (ADR 0133).
+static const float sky_sunlit_texel_m = 0.15;
+
+/// Whether the air at `q` is in light `slot`'s sun: the shadow map of its view depth, or the first cascade after it
+/// with texels of sky_sunlit_texel_m or more, four 2 x 2 comparisons around it. The point moves toward the light by
+/// two texels of the cascade its depth picks (as it always did), not of the coarser one read. Reads the
 /// shadow frame's fields where they are (a copy of the whole frame would hold its 8 cascades in registers). The
 /// cascades cover what the camera sees; elsewhere (behind the camera, beyond the shadows' distance) the height map
 /// says, as for a sun no shadow map follows: read as sunlit, a cave's walls behind the camera lit its chamber.
@@ -203,14 +212,29 @@ float sky_sunlit(SkyOcclusionFrame f, uint slot, float3 q, float3 l) {
     while (c < count && depth > splits[c]) {
         ++c;
     }
+    if (c >= count) {
+        return sky_map_visible(f, q, l);
+    }
+    const float3 lifted = q + l * (2.0 * params.shadows[0].cascades[slot * count + c].scale.x);
+    while (c + 1 < count && params.shadows[0].cascades[slot * count + c].scale.x < sky_sunlit_texel_m) {
+        ++c;
+    }
     for (; c < count; ++c) {
         const uint layer = slot * count + c;
-        const float4x4 clip_from_render = params.shadows[0].cascades[layer].clip_from_render;
-        const float texel = params.shadows[0].cascades[layer].scale.x;
-        const float4 clip = mul(clip_from_render, float4(q + l * (2.0 * texel), 1.0));
+        const float4 clip = mul(params.shadows[0].cascades[layer].clip_from_render, float4(lifted, 1.0));
         const float2 uv = float2(clip.x * 0.5 + 0.5, 0.5 - clip.y * 0.5);
         if (all(uv > float2(0.0, 0.0)) && all(uv < float2(1.0, 1.0)) && clip.z > 0.0 && clip.z < 1.0) {
-            return params.shadows[0].map.SampleCmpLevelZero(params.shadows[0].compare, float3(uv, float(layer)), clip.z);
+            // Four lookups a texel apart (the radius, scale.z, is half the map's width in meters).
+            const float4 scale = params.shadows[0].cascades[layer].scale;
+            const float spread = 0.5 * scale.x / scale.z;
+            float lit = 0.0;
+            [unroll]
+            for (uint k = 0; k < 4; ++k) {
+                const float2 offset = float2((k & 1u) != 0u ? spread : -spread, (k & 2u) != 0u ? spread : -spread);
+                lit += params.shadows[0].map.SampleCmpLevelZero(params.shadows[0].compare,
+                                                                float3(uv + offset, float(layer)), clip.z);
+            }
+            return 0.25 * lit;
         }
     }
     return sky_map_visible(f, q, l);

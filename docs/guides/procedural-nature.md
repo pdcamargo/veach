@@ -107,6 +107,21 @@ cutout's coverage, and cached in `local-assets/cache/nature/`. A leaf atlas take
 each); every card picks a sprite. Without the folder the material draws its procedural look from the same parameters,
 so a preset works on every machine. Scans are third-party assets and are never committed.
 
+## How leaves and grass are drawn
+
+So foliage holds still under temporal AA and reads green ([ADR 0133](../adr/0133-foliage-that-holds-still-and-reads-green.md),
+[findings](../research/spikes/foliage/README.md)):
+
+- **Coverage follows the pixel.** Every alpha test filters by the pixel's footprint: a scan's alpha comes from the mip
+  its color does (cooked to keep a cutout's coverage); a grass card's blades merge in pairs once a blade and its gap
+  span under four pixels (fewer, wider blades, the same coverage); fronds' leaflets and leaves' lobes and teeth fade
+  into their average width. Photo mode draws every blade.
+- **Leaves face the viewer.** Leaf normals lean out of the crown (`leaves.normals`); the part across the card follows
+  the side the camera sees, so a crown seen through its leaves' backs shades like its front.
+- **Light comes through.** Leaves transmit 0.4 of their color, grass blades 0.3, deepened in hue: a light behind a card
+  and the sky's light on its far side reach the viewer (`SurfaceSample::transmission`). Not yet per species, nor in
+  photo mode.
+
 ## The plant lab
 
 `veach-plant-lab` (apps/plant-lab) lays out a specimens file in rows: `specimens.json` by default,

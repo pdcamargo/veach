@@ -40,7 +40,11 @@ struct BatchHeader {
     float wind_reach;
     float wind_phase;
     float blend_m;
-    uint flags;  ///< batch_snaps
+    uint flags;             ///< batch_snaps
+    float shadow_lod_from;  ///< beyond this camera distance (m) the shadow comes from the next LOD; 0: never
+    uint pad0;
+    uint pad1;
+    uint pad2;
 };
 
 struct BatchExpandParams {
@@ -191,12 +195,24 @@ void batch_expand(uint3 group_id: SV_GroupID, uint3 thread: SV_GroupThreadID) {
     const float4 wind_then =
         float4(mul(to_object, params.wind_before.xyz) * sway, wrap_time(params.wind_before.w - lag + jitter));
 
+    // Far enough, and not crossing over to the next LOD: the second record draws that LOD into the shadow maps alone
+    // and the first one is the camera's (ADR 0133). While crossing over, both dither for every view, as before.
+    const bool shadow_lod = h.shadow_lod_from > 0.0 && d >= h.shadow_lod_from && t_lod <= 0.0 && k < h.lod_last;
+    // The shadow's LOD: the next coarser one, the coarsest from four times as far (the far cascades' texels are tens of
+    // centimeters there).
+    const uint shadow_lod_k = d >= 4.0 * h.shadow_lod_from ? h.lod_last : k + 1;
     for (uint n = 0; n < 2; ++n) {
-        const uint lod = k + n;
+        const uint lod = (n == 1 && shadow_lod) ? shadow_lod_k : k + n;
         float dissolve = 0.0;
         bool drawn = true;
+        uint only = 0u;
         if (n == 0) {
             dissolve = t_out > 0.0 ? -t_out : (t_in < 1.0 ? t_in : (t_lod > 0.0 ? -t_lod : 0.0));
+            only = shadow_lod ? instance_camera_only : 0u;
+        } else if (shadow_lod) {
+            // The window's fade still applies: the coarser LOD dissolves as the camera's does.
+            dissolve = t_out > 0.0 ? -t_out : (t_in < 1.0 ? t_in : 0.0);
+            only = instance_shadow_only;
         } else {
             drawn = t_lod > 0.0 && t_out <= 0.0 && t_in >= 1.0 && lod <= h.lod_last;
             dissolve = t_lod;
@@ -212,7 +228,7 @@ void batch_expand(uint3 group_id: SV_GroupID, uint3 thread: SV_GroupThreadID) {
         rec.normal_to_world[0] = float4(now[0].xyz * (inv * inv), 0.0);
         rec.normal_to_world[1] = float4(now[1].xyz * (inv * inv), 0.0);
         rec.normal_to_world[2] = float4(now[2].xyz * (inv * inv), 0.0);
-        rec.flags |= instance_cone_culling;
+        rec.flags |= instance_cone_culling | only;
         rec.id = (b.id & 0xFFFFFFu) == 0xFFFFFFu ? 0xFFFFFEu : (b.id & 0xFFFFFFu);
         rec.dissolve = dissolve;
         rec.blend_m = h.blend_m;

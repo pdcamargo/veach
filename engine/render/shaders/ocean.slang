@@ -908,6 +908,7 @@ OceanVertex ocean_vs(uint vertex: SV_VertexID) {
     above.occlusion = 1.0;
     above.distance = length(p0.xyz - c.camera_position.xyz);
     above.sky = sky_occlusion_open();
+    above.transmission = float3(0.0, 0.0, 0.0);
     out.sky_down = ambient_light(sky, c.camera_position.xyz, above);
     return out;
 }
@@ -1282,6 +1283,7 @@ OceanOut ocean_fs(OceanVertex in) {
     ambient.occlusion = 1.0;
     ambient.distance = distance;
     ambient.sky = sky_occlusion_open();
+    ambient.transmission = float3(0.0, 0.0, 0.0);
     if (alpha > 0.08) {
         const float3 rough_sky = ambient_light(sky, origin, ambient);
         reflected = lerp(reflected, rough_sky, smoothstep(0.08, 0.35, alpha));

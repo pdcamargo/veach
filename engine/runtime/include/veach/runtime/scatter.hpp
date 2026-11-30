@@ -53,6 +53,10 @@ struct Scatter {
     math::vec3 wind{0.0f};
     float sway = 1.0f;                   ///< scales every item's wind response
     std::uint32_t cells_per_frame = 32;  ///< placement jobs launched per frame
+    /// Beyond this camera distance, instances cast their shadows from their next coarser LOD (ADR 0133): the far
+    /// cascades' texels are coarser than the difference, and their caster passes cost the most in a forest. 0: shadows
+    /// from the LOD the camera sees.
+    float shadow_lod_m = 60.0f;
 };
 
 /// What the module did for a body, each frame. Written by the module. Scriptable.

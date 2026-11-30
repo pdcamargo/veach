@@ -28,8 +28,10 @@ renderer pass (VCH-142).
   a grid fixed in the render frame, so static shadows neither change size as the camera turns nor shimmer as it moves,
   including when render space moves to another 64 m cell (ADR 0045, ADR 0085).
 - Casters MUST be culled per cascade on the GPU by the GPU-driven culling, against the cascade's box and against the
-  camera's frustum slice swept away from the light, dropping casters under 0.35 texel in radius; survivors MUST
-  be drawn by indirect draws from compacted lists (ADR 0089), alpha-tested ones with their alpha test.
+  camera's frustum slice swept away from the light, dropping casters under 0.35 texel in radius and instances under
+  2.5 texels (grass clumps and pebbles in a far cascade, [ADR 0133](../../adr/0133-foliage-that-holds-still-and-reads-green.md));
+  survivors MUST be drawn by indirect draws from compacted lists (ADR 0089), alpha-tested ones with their alpha test
+  filtered by the shadow texel's footprint, and cascades with texels of 10 cm or more without the wind's sway.
 - Casters MUST also be culled, without changing any pixel, where they shadow none of this frame's receivers (the
   camera's depth, marked on each cascade's map as far as its lookups reach) and where they hide behind other casters
   as the light sees them (two-phase occlusion from the light: last frame's map of the cascade, then this frame's first

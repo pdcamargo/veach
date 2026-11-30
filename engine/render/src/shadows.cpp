@@ -27,6 +27,13 @@ constexpr float cascade_blend = 0.1f;  ///< the share of a cascade's far distanc
 /// Casters whose bounding sphere is smaller than this many texels of a cascade are left out of it: their shadow
 /// would be under a texel (the far cascades' small details).
 constexpr float small_caster_texels = 0.35f;
+/// Cascades with texels this coarse (m) draw their casters without the wind's sway (ADR 0133): a far tree's branches
+/// move by less than a texel, and the sway's vertex work was most of the far cascades' cost in a forest.
+constexpr float rigid_caster_texel_m = 0.1f;
+/// Instances whose whole bounding sphere is smaller than this many texels of a cascade cast nothing into it (ADR 0133):
+/// a grass clump or a pebble in a far cascade, whose shadow would be a texel or two that flickers as the sun turns and
+/// the grass sways.
+constexpr float small_instance_texels = 2.5f;
 constexpr float fade_share = 0.2f;  ///< the last cascade fades out over this share of the distance
 /// A cached cascade's sphere is this many times its slice's: the camera can move by the difference before the cached
 /// map stops covering the slice (12.5% wider texels in the far cascades, which are 35 cm and more at 2048^2).
@@ -711,7 +718,8 @@ ShadowRenderer::Output ShadowRenderer::record(RenderGraph& graph, const FrameCon
                 .receiver_planes = receiver_planes(view, near, splits.at(c),
                                                    (max_penumbra_texels + normal_offset_texels + 2.0f) * fit.texel),
                 .sweep = math::vec4(-toward, small_caster_texels * fit.texel),
-                .occluder_base = (layers + layer) * layer_stride};
+                .occluder_base = (layers + layer) * layer_stride,
+                .instance_radius = small_instance_texels * fit.texel};
             if (whole) {
                 // Every receiver the slice may hold later: the slice planes widened to the whole cached sphere.
                 cull.receiver_planes = receiver_planes(view, near, splits.at(c), 2.0f * fit.radius);
@@ -894,7 +902,8 @@ ShadowRenderer::Output ShadowRenderer::record(RenderGraph& graph, const FrameCon
             const VisibilityParams params{
                 .view_projection = c.fit.clip_from_render,
                 .previous_view_projection = c.fit.clip_from_render,
-                .inverse_size = {1.0f / static_cast<float>(resolution), 1.0f / static_cast<float>(resolution)}};
+                .inverse_size = {1.0f / static_cast<float>(resolution), 1.0f / static_cast<float>(resolution)},
+                .flags = c.fit.texel >= rigid_caster_texel_m ? visibility_rigid : 0u};
             graph.add_graphics_pass(
                 std::format("shadow {}: casters{}", c.layer, phase == 0 ? "" : " (late)"),
                 [&](PassBuilder& pb) {

@@ -84,6 +84,9 @@ VEACH_DISABLE_TAA=1 veach-lab ...   # every camera without TAA (the goldens)
   mean FLIP of 0.06 with under 5,000 pixels above 0.5 (it was 0.083 and about 12,000: grass and leaves blinking on
   dark dots), and the image is the same as before; measured in the
   [render scale findings](../../research/spikes/render-scale/README.md#the-blinking-dots) (VCH-200).
+  With VCH-204 ([ADR 0133](../../adr/0133-foliage-that-holds-still-and-reads-green.md)): 0.030 and about 100 at 75%,
+  0.036 and about 60 at native; the blend reaches its moving weight at 4 pixels a frame (it was 1), so a camera turning
+  1.5 degrees a second keeps its history as the jitter alone would.
 
 ## Out of scope
 

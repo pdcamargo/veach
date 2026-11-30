@@ -21,8 +21,15 @@ struct VisibilityParams {
     uint list_offset;                                   ///< this draw's list in `visible`
     uint frame;  ///< the device frame: dissolving instances' dither changes every frame (MeshDraw::dissolve)
     float2 jitter;  ///< UV: how far view_projection's sub-pixel jitter moves every point this frame (ADR 0061)
+    /// The alpha test's UV footprint scale: the render scale here (ADR 0130), 1 for a shadow map.
+    float gradient_scale;
+    uint flags;  ///< visibility_rigid
+    uint pad1;
+    uint pad2;
 };
 [[vk::push_constant]] ConstantBuffer<VisibilityParams> visibility;
+/// VisibilityParams::flags: casters without the wind's sway (a far shadow cascade, texels coarser than it: ADR 0133).
+static const uint visibility_rigid = 1u;
 
 struct VisibilityVertex {
     float4 position : SV_Position;
@@ -80,22 +87,35 @@ VisibilityTargets vis_fs(VisibilityVertex in) {
     return out;
 }
 
+/// A masked material's coverage at `uv`, filtered over the pixel's footprint (the UV's screen derivatives, times the
+/// render scale): a texture's alpha from the mip the shading reads its color from (mips cooked to keep a cutout's
+/// coverage), a procedural pattern band-limited to what the pixel can hold (ADR 0133). At mip 0 a leaf atlas or a card
+/// of blades thinner than a pixel was sampled at random points of its detail, a different set each frame of jitter.
+float masked_alpha(MaterialRecord material, float2 uv, float2 uv_dx, float2 uv_dy) {
+    SurfaceInput surface = {};
+    surface.uv = uv;
+    surface.uv_dx = uv_dx * visibility.gradient_scale;
+    surface.uv_dy = uv_dy * visibility.gradient_scale;
+    MaterialContext ctx = { surface, material };
+    return evaluateAlpha(material.kind, ctx);
+}
+
 /// Alpha-tested lists: masked materials test their cutoff, blended ones 0.5 (no transparency yet); dissolving
 /// instances (terrain LOD cross-fades) cover their share of a per-pixel dither.
 [shader("fragment")]
 VisibilityTargets vis_fs_masked(VisibilityVertex in) {
+    // The footprint first, in uniform control flow (before any discard).
+    const float2 uv_dx = ddx(in.uv);
+    const float2 uv_dy = ddy(in.uv);
     const InstanceRecord inst = visibility.instances[in.id.x];
     if (!dissolve_covers(inst.dissolve, in.position.xy, visibility.frame)) {
         discard;
     }
     const uint slot = nonuniform(inst.meshlets)[(in.id.y >> 7) * 8 + 4];
     const MaterialRecord material = visibility.materials[inst.material_base + slot];
-    SurfaceInput surface = {};
-    surface.uv = in.uv;
-    MaterialContext ctx = { surface, material };
     const float cutoff = (material.flags & material_alpha_mask) != 0 ? material.alpha_cutoff : 0.5;
     if ((material.flags & (material_alpha_mask | material_alpha_blend)) != 0 &&
-        evaluateAlpha(material.kind, ctx) < cutoff) {
+        masked_alpha(material, in.uv, uv_dx, uv_dy) < cutoff) {
         discard;
     }
     VisibilityTargets out;
@@ -129,7 +149,7 @@ float4 shadow_position(InstanceRecord inst, uint vertex) {
     const uint b = vertex * 12;
     const float3 rest = float3(nonuniform(inst.vertices)[b], nonuniform(inst.vertices)[b + 1],
                                nonuniform(inst.vertices)[b + 2]);
-    const float3 p = sway_position(inst, vertex, rest, inst.wind);
+    const float3 p = (visibility.flags & visibility_rigid) != 0 ? rest : sway_position(inst, vertex, rest, inst.wind);
     float4 position = mul(visibility.view_projection, float4(to_world(inst.object_to_world, p, 1.0), 1.0));
     position.z = min(position.z, position.w);  // orthographic: w is 1
     return position;
@@ -194,15 +214,14 @@ ShadowDepthVertex ground_vs(uint vertex: SV_VertexID) {
 /// Alpha-tested casters: the visibility pass's coverage test, so foliage casts the shadow of its cards' texels.
 [shader("fragment")]
 void shadow_fs_masked(ShadowVertex in) {
+    const float2 uv_dx = ddx(in.uv);
+    const float2 uv_dy = ddy(in.uv);
     const InstanceRecord inst = visibility.instances[in.id.x];
     const uint slot = nonuniform(inst.meshlets)[in.id.y * 8 + 4];
     const MaterialRecord material = visibility.materials[inst.material_base + slot];
-    SurfaceInput surface = {};
-    surface.uv = in.uv;
-    MaterialContext ctx = { surface, material };
     const float cutoff = (material.flags & material_alpha_mask) != 0 ? material.alpha_cutoff : 0.5;
     if ((material.flags & (material_alpha_mask | material_alpha_blend)) != 0 &&
-        evaluateAlpha(material.kind, ctx) < cutoff) {
+        masked_alpha(material, in.uv, uv_dx, uv_dy) < cutoff) {
         discard;
     }
 }

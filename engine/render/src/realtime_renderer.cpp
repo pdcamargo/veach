@@ -303,7 +303,7 @@ constexpr std::uint32_t taa_upsample = 4u;  ///< the input is smaller than the o
 // sharpened by up to taa_sharpness where it moves.
 constexpr float taa_min_weight = 1.0f / 12.0f;
 constexpr float taa_moving_weight = 0.5f;
-constexpr float taa_moving_pixels = 1.0f;
+constexpr float taa_moving_pixels = 4.0f;
 constexpr float taa_edge_weight = 1.0f;
 constexpr float taa_clip_gamma = 1.0f;
 constexpr float taa_sharpness = 1.0f;
@@ -1018,7 +1018,8 @@ void RealtimeRenderer::record(RenderGraph& graph, const FrameContext& frame, con
         .previous_view_projection = previous_view_projection,
         .inverse_size = {1.0f / static_cast<float>(width), 1.0f / static_cast<float>(height)},
         .frame = static_cast<std::uint32_t>(s.device->current_frame().index),
-        .jitter = {view.jitter.x / static_cast<float>(width), view.jitter.y / static_cast<float>(height)}};
+        .jitter = {view.jitter.x / static_cast<float>(width), view.jitter.y / static_cast<float>(height)},
+        .gradient_scale = static_cast<float>(width) / static_cast<float>(out_width)};
     const auto draw = [&](std::uint32_t phase) {
         graph.add_graphics_pass(
             phase == 0 ? "visibility" : "visibility (late)",

@@ -158,16 +158,21 @@ float3 sky_pair(AmbientSun sun, SkyOcclusionTerms o, uint k, float4 w) {
 
 /// The sky's diffuse (irradiance / pi) and specular (pre-filtered radiance toward `dominant`) light at `position`
 /// (render space, meters) for a physical sky, in nits, before any occlusion. Each sun contributes its own entry,
-/// scaled by its color and the fraction of its disk the occluders leave there.
+/// scaled by its color and the fraction of its disk the occluders leave there. With `behind`, `back` is the diffuse
+/// light on the far side (-normal) too, for a thin sheet that lets it through (ADR 0133).
 void sky_ambient_at(SkyFrame s, float3 position, float3 camera, float3 normal, float3 dominant, float alpha,
-                    out float3 diffuse, out float3 specular) {
+                    bool behind, out float3 diffuse, out float3 specular, out float3 back) {
     diffuse = float3(0.0, 0.0, 0.0);
     specular = float3(0.0, 0.0, 0.0);
+    back = float3(0.0, 0.0, 0.0);
     const float3 lobe = ambient_specular_lobe(alpha);
     for (uint i = 0; i < s.sun_count; ++i) {
         const AmbientSun sun = ambient_sun(s, position, camera, i);
         diffuse += sun.color * ambient_sun_eval(sun, normal, ambient_cosine_lobe);
         specular += sun.color * ambient_sun_eval(sun, dominant, lobe);
+        if (behind) {
+            back += sun.color * ambient_sun_eval(sun, -normal, ambient_cosine_lobe);
+        }
     }
 }
 
@@ -250,12 +255,16 @@ struct AmbientSurface {
     float occlusion;   ///< ambient occlusion: 1 open, 0 closed (ambient_occlusion.slang)
     float distance;    ///< meters from the camera, along the view ray
     SkyOcclusionSample sky;  ///< the large-scale sky occlusion here (sky_occlusion_at; sky_occlusion_open: none)
+    /// A thin sheet's diffuse transmittance (SurfaceSample::transmission: a leaf, a grass blade): the sky's diffuse
+    /// light on its far side comes through, occluded as the near side's is (ADR 0133). 0 for anything else.
+    float3 transmission;
 };
 
-/// The ambient light leaving `surface` toward the camera (nits): the sky's diffuse light on its normal and its
-/// specular light along its reflection, less what the scene hides from it at large scale (veach/sky_occlusion.slang),
-/// occluded by its ambient occlusion (with interreflection) and, where the large-scale occlusion does not reach, near
-/// the camera by the camera's sky visibility (ADR 0092). A constant sky is uniform radiance; no sky gives none.
+/// The ambient light leaving `surface` toward the camera (nits): the sky's diffuse light on its normal (and, through a
+/// thin sheet, on its far side) and its specular light along its reflection, less what the scene hides from it at large
+/// scale (veach/sky_occlusion.slang), occluded by its ambient occlusion (with interreflection) and, where the
+/// large-scale occlusion does not reach, near the camera by the camera's sky visibility (ADR 0092). A constant sky is
+/// uniform radiance; no sky gives none.
 float3 ambient_light(SkyFrame s, float3 camera, AmbientSurface surface) {
     if (s.mode != sky_physical && s.mode != sky_constant) {
         return float3(0.0, 0.0, 0.0);
@@ -266,6 +275,8 @@ float3 ambient_light(SkyFrame s, float3 camera, AmbientSurface surface) {
     const float3 specular_albedo = surface.f0 * env.x + env.y;
     float3 diffuse;
     float3 specular;
+    float3 back;
+    const bool behind = any(surface.transmission > 0.0);
     // The dominant direction of the GGX lobe leans from the mirror direction to the normal as it widens (Lagarde and
     // de Rousiers 2014).
     const float3 mirror = reflect(-surface.view, surface.normal);
@@ -274,17 +285,20 @@ float3 ambient_light(SkyFrame s, float3 camera, AmbientSurface surface) {
     if (s.mode == sky_constant) {
         diffuse = s.constant.xyz;
         specular = s.constant.xyz;
+        back = s.constant.xyz;
     } else {
-        sky_ambient_at(s, surface.position, camera, surface.normal, dominant, alpha, diffuse, specular);
+        sky_ambient_at(s, surface.position, camera, surface.normal, dominant, alpha, behind, diffuse, specular, back);
     }
     // The large-scale sky occlusion: the share of this light the scene leaves (sky_occlusion_at).
     diffuse *= surface.sky.diffuse;
     specular *= surface.sky.specular;
+    back *= surface.sky.diffuse;
     const float diffuse_visibility = surface.occlusion;
     const float specular_visibility = ambient_specular_occlusion(n_dot_v, surface.occlusion, surface.roughness);
     const float3 light = diffuse * surface.diffuse * (1.0 - specular_albedo) *
                              ambient_multibounce(diffuse_visibility, surface.diffuse) +
-                         specular * specular_albedo * ambient_multibounce(specular_visibility, surface.f0);
+                         specular * specular_albedo * ambient_multibounce(specular_visibility, surface.f0) +
+                         (behind ? back * surface.transmission * diffuse_visibility : float3(0.0, 0.0, 0.0));
     // The camera's sky visibility stands in for the scene where the large-scale occlusion does not reach.
     return light * lerp(sky_visibility_at(s, surface.distance * 0.001), 1.0, surface.sky.fade);
 }

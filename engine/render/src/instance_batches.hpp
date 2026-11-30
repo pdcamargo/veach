@@ -42,10 +42,14 @@ struct BatchHeader {
     float wind_reach = 0.0f;
     float wind_phase = 0.0f;
     float blend_m = 0.0f;
-    std::uint32_t flags = 0;  ///< batch_snaps
+    std::uint32_t flags = 0;       ///< batch_snaps
+    float shadow_lod_from = 0.0f;  ///< InstanceBatch::shadow_lod_m (0: none)
+    std::uint32_t pad0 = 0;
+    std::uint32_t pad1 = 0;
+    std::uint32_t pad2 = 0;
 };
 constexpr std::uint32_t batch_snaps = 1u;  ///< BatchHeader::flags: instances sit on the drawn ground
-static_assert(sizeof(BatchHeader) == 192);
+static_assert(sizeof(BatchHeader) == 208);
 static_assert(offsetof(BatchHeader, instances) == 96);
 static_assert(offsetof(BatchHeader, lod_end_lo) == 128);
 

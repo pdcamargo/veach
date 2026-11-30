@@ -25,7 +25,9 @@ camera-wide `SkyVisibility` (ADR 0092) is one number for every surface near the 
   street, under a roof or a ceiling, and in a hole, and the ground's bounce where the ground is in shade.
 - A facade in shadow at sunset MUST NOT receive the bright sky the buildings in front of it hide.
 - What hides the sky MUST bounce light in its place by whether the sun reaches it (the sun shadow maps), with the sky's
-  light where it does not.
+  light where it does not. The sunlit tests MUST read the sun at the trace's scale, not a leaf's: a cascade with texels
+  of 15 cm or more, four comparisons a texel apart ([ADR 0133](../../adr/0133-foliage-that-holds-still-and-reads-green.md):
+  the nearest cascade's leaf shadows blinked in blobs of a cell's size on foliage).
 - It MUST reach from the camera to a few hundred meters and fade to the open sky beyond, at s = 0.01 and s = 1.
 - It MUST NOT need ray tracing and MUST NOT need TAA; a still camera MUST render the same image every frame, whatever
   frame the scene was last drawn from above in.

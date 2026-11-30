@@ -143,3 +143,4 @@ An ADR records one decision: the context, what we chose, what it costs, and what
 | 0130 | [Render scale with temporal upsampling, and dynamic resolution](0130-render-scale-and-dynamic-resolution.md) | Accepted |
 | 0131 | [Storms drawn as they rain, forced weather over the canonical one, the clouds' limb and the air in their shade](0131-storms-as-they-rain-forced-weather-and-the-cloud-limb.md) | Accepted |
 | 0132 | [The frame's order: clouds and transparents before temporal AA, so its history holds the whole image](0132-clouds-and-transparents-before-temporal-aa.md) | Accepted |
+| 0133 | [Foliage that holds still and reads green: filtered alpha tests, band-limited grass, leaves lit through, stable inputs](0133-foliage-that-holds-still-and-reads-green.md) | Accepted |

@@ -34,8 +34,8 @@ namespace {
 
 // The ground map (InstanceBatch::snap): 512 x 512 texels over 256 m around the camera, depth along the camera's up
 // from 2 km above it over 4 km.
-constexpr std::uint32_t ground_map_size = 512;
-constexpr float ground_half_m = 128.0f;
+constexpr std::uint32_t ground_map_size = ground_map_texels;
+constexpr float ground_half_m = ground_map_half_m;
 constexpr float ground_above_m = 2000.0f;
 constexpr float ground_range_m = 4000.0f;
 
@@ -879,6 +879,10 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
     std::unordered_map<std::uint64_t, math::mat4> batch_worlds;
     if (!photo && !frame.world.batches.empty()) {
         const math::vec3 camera = view->position;
+        // LODs by rendered pixels (ADR 0133): at a render scale below 1 every LOD hands over sooner by the scale, so a
+        // model of the same size in the image's pixels draws the same LOD at 75% as at 100%, and dynamic resolution
+        // lowers the visibility pass's vertex work (which no pixel count lowers) along with its pixels.
+        const float lod_reach = std::clamp(view->render_scale, 0.25f, 1.0f);
         const bool same_space = s.has_batch_space && s.batch_space.frame == frame.world.space.frame;
         const math::vec3 shift =
             same_space ? math::vec3(s.batch_space.origin - frame.world.space.origin) : math::vec3(0.0f);
@@ -967,7 +971,7 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
             }
             const auto lod_at = [&](float distance) {
                 std::uint32_t k = 0;
-                while (k + 1 < n && distance >= batch.lod_end_m.at(k)) {
+                while (k + 1 < n && distance >= batch.lod_end_m.at(k) * lod_reach) {
                     ++k;
                 }
                 return k;
@@ -1016,7 +1020,7 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
             h.lod_first = first;
             h.lod_last = last;
             for (std::uint32_t k = 0; k < batch_max_lods; ++k) {
-                const float end = k + 1 < n ? batch.lod_end_m.at(k) : 1e30f;
+                const float end = k + 1 < n ? batch.lod_end_m.at(k) * lod_reach : 1e30f;
                 if (k < 4) {
                     h.lod_end_lo[static_cast<math::length_t>(k)] = end;
                 } else {
@@ -1031,6 +1035,7 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
             h.wind_phase = batch.wind_phase_s;
             h.blend_m = batch.blend_m;
             h.flags = batch.snap ? batch_snaps : 0u;
+            h.shadow_lod_from = batch.shadow_lod_m;
             blends = blends || batch.blend_m > 0.0f;
             snaps = snaps || batch.snap;
             const auto index = static_cast<std::uint32_t>(headers.size());
@@ -1145,11 +1150,11 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
                                  .group_count = static_cast<std::uint32_t>(group_batch.size())};
         std::optional<GraphResource> ground_map;
         if (snaps && !ground_draws.empty() && s.ground_pipeline.is_valid()) {
-            const math::vec3 up = math::normalize(view->up);
-            const math::vec3 e1 = math::normalize(
-                math::cross(std::abs(up.y) < 0.9f ? math::vec3(0.0f, 1.0f, 0.0f) : math::vec3(1.0f, 0.0f, 0.0f), up));
-            const math::vec3 e2 = math::cross(up, e1);
-            const math::vec3 center = view->position;
+            const GroundMapFit fit = fit_ground_map(view->position, view->up, frame.world.space.origin);
+            const math::vec3 up = fit.up;
+            const math::vec3 e1 = fit.e1;
+            const math::vec3 e2 = fit.e2;
+            const math::vec3 center = fit.center;
             const float top = math::dot(center, up) + ground_above_m;
             math::mat4 m(0.0f);  // column-major: m[column][row]
             for (int c = 0; c < 3; ++c) {
@@ -1515,6 +1520,27 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
         });
     slot.frame = info.index;
     slot.samples = s.samples;
+}
+
+GroundMapFit fit_ground_map(const math::vec3& position, const math::vec3& up, const math::dvec3& origin) {
+    GroundMapFit fit;
+    fit.up = math::normalize(up);
+    fit.e1 = math::normalize(
+        math::cross(std::abs(fit.up.y) < 0.9f ? math::vec3(0.0f, 1.0f, 0.0f) : math::vec3(1.0f, 0.0f, 0.0f), fit.up));
+    fit.e2 = math::cross(fit.up, fit.e1);
+    // Whole texels of a grid through an anchor at the render origin rounded to 256 m, in double (render space moves
+    // by 64 m cells), as the shadow cascades' grid (ADR 0129). Centered on the camera itself, the grid slid under the
+    // ground with every move, each clump's bilinear height changed by millimeters to centimeters every frame and the
+    // carpet crawled while the camera moved (ADR 0133).
+    const double texel = 2.0 * static_cast<double>(ground_map_half_m) / ground_map_texels;
+    const math::dvec3 anchor = math::floor(origin / 256.0 + 0.5) * 256.0;
+    const math::dvec3 absolute = (origin - anchor) + math::dvec3(position);
+    const auto snap = [&](const math::vec3& axis) {
+        const double u = math::dot(absolute, math::dvec3(axis));
+        return static_cast<float>(std::floor(u / texel + 0.5) * texel - u);
+    };
+    fit.center = position + fit.e1 * snap(fit.e1) + fit.e2 * snap(fit.e2);
+    return fit;
 }
 
 }  // namespace veach::render

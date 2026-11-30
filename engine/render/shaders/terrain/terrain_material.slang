@@ -667,6 +667,7 @@ struct TerrainMaterial : IMaterial {
         result.metallic = 0.0;
         result.roughness = saturate(out_roughness + macro_strength * 0.3 * macro);
         result.emission = float3(0.0, 0.0, 0.0);
+        result.transmission = float3(0.0, 0.0, 0.0);
         const float3 n_object = normalize(s.object_normal + out_bump * normal_scale);
         float3 n = normalize(mul(s.object_to_world, n_object));
         // A bump must not tip the shading normal below the surface the viewer sees.

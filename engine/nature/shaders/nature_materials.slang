@@ -121,7 +121,9 @@ LeafShape leaf_shape(MaterialContext c) {
 }
 
 /// Coverage of the procedural leaf at local (x across 0..1, y base to tip 0..1), and how far along the blade.
-float leaf_coverage(LeafShape s, float2 local, float seed, out float along, out float edge) {
+/// `footprint`: the pixel's extent along the blade (local units); lobes and teeth finer than the pixel can hold fade
+/// into their average width, so a leaf far away keeps its coverage without a pattern the jitter redraws (ADR 0133).
+float leaf_coverage(LeafShape s, float2 local, float seed, float footprint, out float along, out float edge) {
     const float u = local.x * 2.0 - 1.0;
     const float stalk = 0.07;
     const float v = (local.y - stalk) / (1.0 - stalk);
@@ -135,10 +137,12 @@ float leaf_coverage(LeafShape s, float2 local, float seed, out float along, out 
     float w = s.width * pow(saturate(sin(nature_pi * pow(saturate(v), k))), e);
     if (s.lobes > 0.0 && s.lobe_depth > 0.0) {
         const float phase = v * s.lobes - abs(u) * s.slant * s.lobes * 0.6 + seed * 0.3;
-        w *= 1.0 - s.lobe_depth * (0.5 - 0.5 * cos(2.0 * nature_pi * phase));
+        const float fine = saturate(footprint * s.lobes * 4.0 - 1.0);  // from 2 to 4 pixels a lobe
+        w *= 1.0 - s.lobe_depth * lerp(0.5 - 0.5 * cos(2.0 * nature_pi * phase), 0.5, fine);
     }
     if (s.serration > 0.0) {
-        w *= 1.0 - s.serration * 0.2 * abs(frac(v * 34.0 + seed) - 0.5) * 2.0;
+        const float fine = saturate(footprint * 34.0 * 4.0 - 1.0);
+        w *= 1.0 - s.serration * 0.2 * lerp(abs(frac(v * 34.0 + seed) - 0.5) * 2.0, 0.5, fine);
     }
     float covered = abs(u) < w ? 1.0 : 0.0;
     covered = max(covered, abs(u) < 0.025 * (1.0 - v) + 0.008 ? 1.0 : 0.0);  // the midrib holds fronds together
@@ -150,6 +154,32 @@ float leaf_coverage(LeafShape s, float2 local, float seed, out float along, out 
     }
     edge = saturate(abs(u) / max(w, 1e-3));
     return covered;
+}
+
+/// How much light a leaf or a blade lets through, as a share of its color (ADR 0133): a green leaf transmits about what
+/// it reflects (Jacquemoud and Baret's PROSPECT spectra), deeper in hue, as the light crossed the whole blade. Half of
+/// that here: a crown's inner leaves, which the shadow maps shade only coarsely, glowed as much as its outer ones, and
+/// forests seen from the air turned paler than the meadows around them.
+static const float leaf_transmittance = 0.4;
+static const float grass_transmittance = 0.3;
+
+float3 nature_transmission(float3 base_color, float share) {
+    const float y = max(dot(base_color, float3(0.2126, 0.7152, 0.0722)), 1e-4);
+    const float3 deeper = base_color * base_color / y;  // the same luminance, more saturated
+    return share * lerp(base_color, deeper, 0.5);
+}
+
+/// A leaf card's shading normal on the viewer's side of the card. Its vertex normals lean out of the crown (the
+/// `normals` parameter) so a canopy shades like a volume; seen from behind, a double-sided card turns its whole normal,
+/// which turned the crown's outward lean inward too: half the leaves faced away from the camera, the shading bent them
+/// to grazing, and their sky reflection at grazing Fresnel washed whole canopies out to grey-white. The lean along the
+/// card is the crown's, whichever side is seen; only the part across the card follows the viewer.
+float3 leaf_volume_normal(SurfaceInput s) {
+    const float side = s.side < 0.0 ? -1.0 : 1.0;
+    const float3 n = normalize(s.normal) * side;  // as the mesh stores it
+    const float3 g = s.geometric_normal;          // the card, toward the viewer
+    const float across = dot(n, g * side);
+    return normalize(n - g * side * across + g * max(abs(across), 0.2));
 }
 
 struct NatureLeaf : IMaterial {
@@ -167,7 +197,8 @@ struct NatureLeaf : IMaterial {
             return float4(t.rgb * shade, t.a);
         }
         float along, edge;
-        const float covered = leaf_coverage(s, local, r * 7.0, along, edge);
+        const float footprint = length(float2(c.surface.uv_dx.y, c.surface.uv_dy.y));
+        const float covered = leaf_coverage(s, local, r * 7.0, footprint, along, edge);
         float3 color = lerp(c.record.base_color.rgb, tip_color, saturate(along * along * 0.8 + edge * 0.35));
         color *= 1.0 + s.variation * 0.6 * (r - 0.5);
         color = lerp(color, tip_color, s.variation * 0.5 * nature_rand(cell, 2.0));
@@ -177,6 +208,16 @@ struct NatureLeaf : IMaterial {
         const float lateral = 1.0 - smoothstep(0.0, 0.08, abs(frac(along * 9.0 - u * 1.5) - 0.5) * 2.0 - 0.9);
         color *= 1.0 + s.vein * (0.45 * rib + 0.12 * lateral * (1.0 - u));
         return float4(color, covered);
+    }
+    override SurfaceSample evalSurface(MaterialContext c) {
+        SurfaceSample s = evaluateChannels(this, c);
+        s.transmission = nature_transmission(s.base_color, leaf_transmittance);
+        return s;
+    }
+    override float3 evalNormal(MaterialContext c) {
+        MaterialContext v = c;
+        v.surface.normal = leaf_volume_normal(c.surface);
+        return standardNormal(v);
     }
     override float2 evalMetallicRoughness(MaterialContext c) { return float2(0.0, c.record.roughness); }
 };
@@ -229,6 +270,38 @@ struct NatureBark : IMaterial {
 
 // ---- grass ---------------------------------------------------------------------------------------------------------
 
+/// The fewest pixels a grass blade and the gap beside it span before pairs of blades merge (NatureGrass).
+static const float grass_pixels_per_blade = 4.0;
+
+/// One blade of a grass card (NatureGrass), in the units of its level's cells (below).
+struct GrassBlade {
+    float2 key;    ///< its first blade's, for the random choices
+    float center;  ///< across the pair, 0..2
+    float scale;   ///< width and lean, in cells: 1, growing to 2 as it merges with its sibling
+    float tall;
+    float lean;
+    float curl;  ///< tendrils' phase
+};
+
+/// Blade k (0, 1) of pair `pair` at a level of cells `size` blades wide, `merge` of the way to the next level.
+GrassBlade grass_blade(float2 card, float pair, float size, uint k, float merge) {
+    GrassBlade g;
+    const float first = (2.0 * pair + float(k)) * size;
+    const float2 key0 = float2(2.0 * pair * size + card.x * 64.0, card.y + 17.0);
+    g.key = float2(first + card.x * 64.0, card.y + 17.0);
+    g.center = k == 0u ? 0.5 + 0.5 * merge : 1.5 - 0.5 * merge;
+    g.scale = 1.0 + merge;
+    // The odd blade takes on its sibling's looks as they merge, so the next level shows no seam.
+    const float m = k == 0u ? 0.0 : merge;
+    g.tall = 0.5 + 0.5 * lerp(nature_rand(g.key, 3.0), nature_rand(key0, 3.0), m);
+    g.lean = (lerp(nature_rand(g.key, 7.0), nature_rand(key0, 7.0), m) - 0.5) * 0.8;
+    g.curl = lerp(nature_rand(g.key, 9.0), nature_rand(key0, 9.0), m) * 6.0;
+    if (k == 1u && merge >= 0.5) {
+        g.key = key0;
+    }
+    return g;
+}
+
 struct NatureGrass : IMaterial {
     override float4 evalBaseColor(MaterialContext c) {
         const float3 a = nature_unpack3(c.record.custom0.x);  // blades / 40, blade width, color variation
@@ -240,31 +313,55 @@ struct NatureGrass : IMaterial {
         const uint style = uint(d.x * 3.0 + 0.5);
         const float h = local.y;
         const float x = local.x * blades;
-        const float b = floor(x);
-        const float2 key = float2(b + cell.x * 64.0, cell.y + 17.0);
-        const float tall = 0.5 + 0.5 * nature_rand(key, 3.0);
-        const float lean = (nature_rand(key, 7.0) - 0.5) * 0.8;
-        float across = frac(x) - 0.5 - lean * h * h;
-        if (style == 3u) {
-            across += 0.25 * sin(h * 18.0 + nature_rand(key, 9.0) * 6.0) * h;  // tendrils curl
-        }
-        const float t = h / tall;
-        float half_width = 0.5 * a.y;
+        // Band-limited (ADR 0133): blades thinner than the pixel's footprint can hold (two pixels a blade) merge in
+        // pairs, each pair into one blade as wide as both, so a card far away keeps its coverage in fewer, wider blades
+        // instead of a moire the jitter redraws every frame. Levels of 1, 2, 4... blades a cell; between two levels
+        // the pairs slide together and widen. No footprint (photo mode): every blade.
+        const float footprint = length(float2(c.surface.uv_dx.x, c.surface.uv_dy.x)) * blades;  // blades a pixel
+        const float top = floor(log2(blades));
+        const float level = clamp(log2(max(footprint, 1e-6) * grass_pixels_per_blade), 0.0, top);
+        const float l = floor(level);
+        const float merge = l < top ? level - l : 0.0;
+        const float size = exp2(l);
+        const float pair = floor(x / (2.0 * size));
+        const float v = x / size - 2.0 * pair;  // across the pair, in cells
+        // Leaflets along a frond: cycles a pixel, to fade the pattern into its average coverage.
+        const float along = length(float2(c.surface.uv_dx.y, c.surface.uv_dy.y)) * 14.0;
         float alpha = 0.0;
-        if (style == 1u) {
-            // Stalks: a thin stem and a round head.
-            half_width = 0.09;
-            alpha = (abs(across) < half_width && t < 1.0) ? 1.0 : 0.0;
-            const float2 q = float2(across / 0.3, (t - 0.9) * blades * 1.3 / 0.3);
-            alpha = max(alpha, length(q) < 1.0 ? 1.0 : 0.0);
-        } else if (style == 2u) {
-            // Fronds: a midrib with leaflets.
-            const float leaflets = abs(frac(t * 14.0 - abs(across) * 3.0) - 0.5) * 2.0;
-            const float w = half_width * 1.6 * saturate(1.0 - t) * smoothstep(0.0, 0.2, t) * step(0.35, leaflets);
-            alpha = (abs(across) < max(w, 0.04 * (1.0 - t)) && t < 1.0) ? 1.0 : 0.0;
-        } else {
-            const float w = half_width * saturate(1.0 - pow(t, 1.5));
-            alpha = abs(across) < w ? 1.0 : 0.0;
+        float t = 0.0;
+        float2 key = float2(0.0, 0.0);
+        for (uint k = 0; k < 2; ++k) {
+            if ((2.0 * pair + float(k)) * size >= blades) {
+                break;  // a level's last pair may be half outside the card
+            }
+            const GrassBlade g = grass_blade(cell, pair, size, k, merge);
+            float across = v - g.center - g.lean * g.scale * h * h;
+            if (style == 3u) {
+                across += 0.25 * g.scale * sin(h * 18.0 + g.curl) * h;  // tendrils curl
+            }
+            const float tk = h / g.tall;
+            const float half_width = 0.5 * a.y * g.scale;
+            float covered = 0.0;
+            if (style == 1u) {
+                // Stalks: a thin stem and a round head.
+                covered = (abs(across) < 0.09 * g.scale && tk < 1.0) ? 1.0 : 0.0;
+                const float2 q = float2(across / (0.3 * g.scale), (tk - 0.9) * blades / size * 1.3 / (0.3 * g.scale));
+                covered = max(covered, length(q) < 1.0 ? 1.0 : 0.0);
+            } else if (style == 2u) {
+                // Fronds: a midrib with leaflets; finer than the pixel, their average width.
+                const float leaflets = abs(frac(tk * 14.0 - abs(across) * 3.0) - 0.5) * 2.0;
+                const float mask = lerp(step(0.35, leaflets), 0.65, saturate(along / g.tall * 2.0 - 0.5));
+                const float w = half_width * 1.6 * saturate(1.0 - tk) * smoothstep(0.0, 0.2, tk) * mask;
+                covered = (abs(across) < max(w, 0.04 * g.scale * (1.0 - tk)) && tk < 1.0) ? 1.0 : 0.0;
+            } else {
+                const float w = half_width * saturate(1.0 - pow(tk, 1.5));
+                covered = abs(across) < w ? 1.0 : 0.0;
+            }
+            if (k == 0u || covered > alpha) {
+                alpha = max(alpha, covered);
+                t = tk;
+                key = g.key;
+            }
         }
         float3 color = lerp(c.record.base_color.rgb, tip_color, saturate(pow(t, 1.3)));
         color *= lerp(1.0 - d.y, 1.0, saturate(h * 3.0));
@@ -272,6 +369,11 @@ struct NatureGrass : IMaterial {
         return float4(color, alpha);
     }
     override float2 evalMetallicRoughness(MaterialContext c) { return float2(0.0, c.record.roughness); }
+    override SurfaceSample evalSurface(MaterialContext c) {
+        SurfaceSample s = evaluateChannels(this, c);
+        s.transmission = nature_transmission(s.base_color, grass_transmittance);
+        return s;
+    }
     override float3 evalEmission(MaterialContext c) {
         // Glow (alien tips) brightens toward the tips.
         return standardEmission(c) * saturate(frac(c.surface.uv.y) * 1.4 - 0.3);

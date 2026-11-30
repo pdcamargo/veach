@@ -25,7 +25,7 @@ GrassModule::GrassModule(World& world) {
         .member(&GrassInteractor::downwash, "downwash")
         .add<Scriptable>();
 
-    // The bodies pressing the grass this frame, in render space (the renderer's trample map, ADR 0137).
+    // The bodies pressing the grass this frame, in render space (the renderer's trample map, ADR 0139).
     if (auto* renderer = find_services(world) ? find_services(world)->find<render::Renderer>() : nullptr) {
         renderer->add_extractor("grass", [](const World& w, render::RenderWorld& out) {
             VEACH_ZONE("grass: extract");

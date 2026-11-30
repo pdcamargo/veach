@@ -1,4 +1,4 @@
-// Grass blades (docs/specs/grass/spec.md, ADR 0137): a tile of blades is a mesh whose vertices are blade data, not
+// Grass blades (docs/specs/grass/spec.md, ADR 0139): a tile of blades is a mesh whose vertices are blade data, not
 // positions (nature's veach:blades@1 writes them; render::MeshData::grass_reach marks the mesh). Every pass that reads
 // a vertex (the visibility pass, the shadow casters, the shading's reconstruction, through scene.slang's fetch) turns
 // it into the same bent blade on the ground as drawn:

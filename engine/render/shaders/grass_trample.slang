@@ -1,4 +1,4 @@
-// The trample map (docs/specs/grass/spec.md, ADR 0137): a texture around the camera of how far bodies have pushed the
+// The trample map (docs/specs/grass/spec.md, ADR 0139): a texture around the camera of how far bodies have pushed the
 // grass and which way (a horizontal vector in the map's axes; its length 0 upright to 1 flat). Each frame, one thread
 // per texel: last frame's value where this texel's ground was (the grid moves in whole texels with the camera),
 // recovered toward upright, then every body near the ground pressed in (the stronger push wins). Blades read it at

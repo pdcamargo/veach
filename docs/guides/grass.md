@@ -1,7 +1,7 @@
 # Grass: fields of blades that move with the wind and under your feet
 
 How meadows and alien carpets are made and drawn, and how to steer them from biome data, C++, Luau and MCP. Decision:
-[ADR 0137](../adr/0137-grass-is-geometric-blades-on-world-tiles.md); spec: [grass](../specs/grass/spec.md); research:
+[ADR 0139](../adr/0139-grass-is-geometric-blades-on-world-tiles.md); spec: [grass](../specs/grass/spec.md); research:
 [grass](../research/grass/README.md); screenshots and numbers: [findings](../research/spikes/grass/README.md).
 
 ## What it is

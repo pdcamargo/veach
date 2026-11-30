@@ -52,7 +52,7 @@ veach_add_shader(veach_render shaders/gpu_cull.slang
 # Instance batches: the scatter's instances to GPU-scene records every frame (instance_batches.cpp, VCH-159).
 veach_add_shader(veach_render shaders/instance_batches.slang ENTRIES batch_expand:compute
     INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/shaders/default_materials")
-# Grass (grass.cpp, ADR 0137): the trample map bodies press into the field.
+# Grass (grass.cpp, ADR 0139): the trample map bodies press into the field.
 veach_add_shader(veach_render shaders/grass_trample.slang ENTRIES trample:compute)
 veach_add_shader(veach_render shaders/hiz.slang ENTRIES hiz_reduce:compute)
 # Screen-space contact shadows toward the main sun (VCH-178, realtime_renderer.cpp).

@@ -151,9 +151,9 @@ struct SceneRenderer::Impl {
     RealtimeRenderer realtime;            ///< ADR 0093
     BatchExpander batches;                ///< instance batches' GPU side (VCH-159)
     rhi::PipelineHandle ground_pipeline;  ///< the ground map: ground draws from above, depth only (VCH-184)
-    /// The ground map with the ground's albedo too, when grass is drawn (ADR 0137).
+    /// The ground map with the ground's albedo too, when grass is drawn (ADR 0139).
     rhi::PipelineHandle ground_albedo_pipeline;
-    GrassTrample trample;        ///< the trample map bodies press into the grass (ADR 0137)
+    GrassTrample trample;        ///< the trample map bodies press into the grass (ADR 0139)
     double grass_time_s = -1.0;  ///< the last frame's scene time (the trample map's recovery)
     rhi::SamplerHandle linear_clamp;
     std::unordered_map<std::uint64_t, math::mat4> batch_worlds;  ///< last frame's InstanceBatch::world by key
@@ -866,7 +866,7 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
         inst.blend_m = draw.blend_m;
         inst.flags |= draw.ground ? instance_ground : 0u;
         if ((inst.flags & instance_grass) != 0) {
-            // A blade tile drawn on its own (an entity's veach:blades@1 model, ADR 0137): every blade, never thinned,
+            // A blade tile drawn on its own (an entity's veach:blades@1 model, ADR 0139): every blade, never thinned,
             // swaying with its draw's response. Its frame is set below, once this frame's GrassFrame exists.
             inst.flags &= ~instance_cone_culling;
             inst.grass_density = 1.0f;
@@ -908,7 +908,7 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
     std::vector<InstanceRecord> templates;
     std::uint32_t gpu_records = 0;
     bool snaps = false;  ///< some batch sits on the ground map
-    bool grass = false;  ///< some batch draws grass blades (ADR 0137)
+    bool grass = false;  ///< some batch draws grass blades (ADR 0139)
     std::unordered_map<std::uint64_t, math::mat4> batch_worlds;
     if (!photo && !frame.world.batches.empty()) {
         const math::vec3 camera = view->position;
@@ -1121,7 +1121,7 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
         lights.push_back(r);
     }
 
-    // Grass blades (ADR 0137): this frame's GrassFrame, in an upload buffer every grass record names (the batches'
+    // Grass blades (ADR 0139): this frame's GrassFrame, in an upload buffer every grass record names (the batches'
     // tiles and entities' own); the ground map's handles are written into it when its pass records (transient
     // textures exist only then).
     const bool cpu_grass =
@@ -1177,7 +1177,7 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
         b.read(texture_data);
         b.read(light_data);
     };
-    // What the passes that build grass blades read besides the meshes (ADR 0137): set below when grass is drawn.
+    // What the passes that build grass blades read besides the meshes (ADR 0139): set below when grass is drawn.
     std::function<void(PassBuilder&)> grass_reads;
     std::optional<GraphResource> ground_map;
     std::optional<GraphResource> ground_albedo;

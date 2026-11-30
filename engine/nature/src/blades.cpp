@@ -1,5 +1,5 @@
 // veach: canonical
-// veach:blades@1 (docs/specs/grass/spec.md, ADR 0137): a square tile of grass blades on a jittered grid, drawn as
+// veach:blades@1 (docs/specs/grass/spec.md, ADR 0139): a square tile of grass blades on a jittered grid, drawn as
 // geometry: each blade a strip of segments the renderer bends every frame (the cubic Bézier of its lean, the wind and
 // whatever tramples it), sets on the ground as drawn and thins with distance. Tiles abut on the scatter's cover
 // lattice, so a field is one continuous carpet, not clumps.

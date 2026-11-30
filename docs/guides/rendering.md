@@ -417,8 +417,11 @@ renders the goldens with it on WARP, so non-portable Slang fails CI either way.
   `shadow_fs_masked` in `realtime_visibility.slang`; instances under 2.5 texels cast nothing into a cascade, and cascades with texels of 10 cm or more draw their casters without the wind's sway, ADR 0133). Culling also drops casters that shadow none of this frame's
   pixels (receiver pyramids marked from the camera's depth) and casters hidden from the light behind others (two
   phases, as the camera's HiZ), both in `shadow_pyramids.slang`; the last two of three or four cascades are kept from
-  frame to frame while the scene, render frame and lights are still. `VEACH_SHADOW_NO_RECEIVERS=1`,
-  `VEACH_SHADOW_NO_OCCLUSION=1` and `VEACH_SHADOW_NO_CACHE=1` turn each off, to compare. Shading calls `light_shadow` (`veach/shadows.slang`) once per light: the cascade by
+  frame to frame while nothing over them changes, and when something does, their next map is drawn a strip a frame
+  into a second layer of the array and swapped in when whole ([ADR 0145](../adr/0145-far-shadow-cascades-drawn-a-strip-a-frame.md));
+  a lookup reads the layer its cascade names (`shadow_map_layer`). `VEACH_SHADOW_NO_RECEIVERS=1`,
+  `VEACH_SHADOW_NO_OCCLUSION=1` and `VEACH_SHADOW_NO_CACHE=1` turn each off, to compare; `VEACH_SHADOW_LOG=1` logs
+  what stales a kept cascade and each whole redraw. Shading calls `light_shadow` (`veach/shadows.slang`) once per light: the cascade by
   view depth, a blocker search, then comparison-sampler PCF as wide as the light's angular radius makes the
   penumbra; the last tenth of each cascade blends into the next and the last fifth of the distance fades out.
   Beyond `distance` only a surface's own facing darkens it. `CullStats::shadow_meshlets_drawn` reports each

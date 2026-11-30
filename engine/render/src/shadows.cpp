@@ -49,6 +49,18 @@ constexpr float cache_radius_scale = 1.125f;
 /// texel each frame, re-rasterizing thin casters (grass, leaves) into new shadow speckles every frame. Near the camera
 /// the slide is a hundredth of a texel a frame.
 constexpr double grid_anchor_m = 256.0;
+/// A cached cascade's next map is drawn a strip a frame (VCH-214): the last cascade's in this many strips across its
+/// x axis, the one before's in far_strips; fewer (at least min_strips) when the camera moves too fast for the map to
+/// still cover the slice by the time it is whole. Whole redraws of the last cascade cost 11 to 15 ms of GPU in the
+/// slice's forest at 2048^2, the one before 5 to 7.
+constexpr std::uint32_t far_strips_last = 24;
+constexpr std::uint32_t far_strips = 16;
+constexpr std::uint32_t min_strips = 2;
+/// The casters are not spread evenly over a map (a forest around the camera, open ground beyond), so a cycle's strips
+/// are cut from what an earlier cycle's cost (their passes' GPU time, or without timestamps the meshlets they drew,
+/// both known frames later) to cost about as much each; this share of each strip's weight is spread evenly, so a strip
+/// that cost nothing still gets a width.
+constexpr float strip_floor_share = 0.15f;
 constexpr rhi::DepthBias caster_bias{.constant = 0, .slope = -1.5f, .clamp = 0.0f};
 
 /// Mirrors PyramidParams in shaders/shadow_pyramids.slang.
@@ -70,7 +82,7 @@ struct alignas(16) PyramidParams {
     std::uint32_t map_size = 0;
     std::uint32_t receivers = 0;
     std::uint32_t map_layer = 0;
-    std::uint32_t pad0 = 0;
+    std::uint32_t receiver_layer = 0;
     std::uint32_t pad1 = 0;
     std::uint32_t pad2 = 0;
 };
@@ -92,9 +104,16 @@ static_assert(rhi::parameters_match<PyramidParams>(veach_render_shaders::layout:
                                                     VEACH_PARAM(PyramidParams, map_size),
                                                     VEACH_PARAM(PyramidParams, receivers),
                                                     VEACH_PARAM(PyramidParams, map_layer),
-                                                    VEACH_PARAM(PyramidParams, pad0),
+                                                    VEACH_PARAM(PyramidParams, receiver_layer),
                                                     VEACH_PARAM(PyramidParams, pad1),
                                                     VEACH_PARAM(PyramidParams, pad2)}));
+
+/// The map's layers: a cascade each, and a second one for each cached cascade (two per light), which draws its next
+/// map a strip a frame while the other is looked up.
+constexpr std::uint32_t max_map_layers = max_shadowed_lights * (max_shadow_cascades + 2);
+
+/// Strips at most in a cycle.
+constexpr std::uint32_t max_strips = 24;
 
 /// The culling pyramids' level 0 has a texel per 16 x 16 texels of the map (16 to 256 per side), so a lookup's reach
 /// (receiver_margin_texels) touches at most 2 x 2 of them.
@@ -123,7 +142,7 @@ std::array<float, max_shadow_cascades> cascade_splits(float distance, std::uint3
 }
 
 CascadeFit fit_cascade(const RenderView& view, const math::dvec3& origin, math::vec3 l, float near, float far,
-                       std::uint32_t resolution, float toward_light, float radius_scale) {
+                       std::uint32_t resolution, float toward_light, float radius_scale, math::vec3 lead) {
     // The slice's bounding sphere: on the view axis, through its far corners (and its near ones when it fits both).
     const float tan_x = 1.0f / view.projection[0][0];
     const float tan_y = 1.0f / view.projection[1][1];
@@ -139,7 +158,7 @@ CascadeFit fit_cascade(const RenderView& view, const math::dvec3& origin, math::
     radius *= radius_scale;
     const math::mat4 world_from_view = math::inverse(view.view);
     const math::vec3 forward = -math::normalize(math::vec3(world_from_view[2]));
-    const math::vec3 eye(world_from_view[3]);
+    const math::vec3 eye = math::vec3(world_from_view[3]) + lead;
     math::vec3 center = eye + forward * along;
 
     // The light's axes depend only on its direction: turning the camera never rotates the map.
@@ -188,6 +207,29 @@ CascadeFit fit_cascade(const RenderView& view, const math::dvec3& origin, math::
     return fit;
 }
 
+CascadeFit rebase_cascade(CascadeFit fit, const math::dvec3& from, const math::dvec3& to) {
+    // A point at p in the old render space is at p + d in the new one.
+    const auto d = math::vec3(from - to);
+    fit.center += d;
+    fit.clip_from_render = fit.clip_from_render * math::translate(math::mat4(1.0f), -d);
+    for (math::vec4& plane : fit.planes) {
+        plane.w -= math::dot(math::vec3(plane), d);
+    }
+    return fit;
+}
+
+float cascade_slack(const CascadeFit& held, const CascadeFit& need, math::vec3 l, float margin_texels) {
+    // The slice's sphere, and as far as its lookups reach, inside the held map (its square and its depth).
+    const math::vec3 d = need.center - held.center;
+    const float reach = need.radius + margin_texels * held.texel;
+    return std::min(held.radius - std::max(std::abs(math::dot(d, held.x)), std::abs(math::dot(d, held.y))) - reach,
+                    held.radius - need.radius + math::dot(d, l));
+}
+
+bool cascade_covers(const CascadeFit& held, const CascadeFit& need, math::vec3 l, float margin_texels) {
+    return cascade_slack(held, need, l, margin_texels) >= 0.0f;
+}
+
 std::array<math::vec4, 6> receiver_planes(const RenderView& view, float near, float far, float margin) {
     const math::mat4& m = view.view_projection;
     const auto row = [&](int i) {
@@ -222,6 +264,64 @@ std::vector<std::uint32_t> shadowed_lights(std::span<const RenderLight> lights, 
     found.resize(std::min<std::size_t>(found.size(), std::min(max, max_shadowed_lights)));
     return found;
 }
+
+namespace {
+
+/// `strips` edges (-1 to 1 across a map) that cut what `measured` strips (cut at `edges`) cost into equal shares, each
+/// measured strip's cost spread evenly over its width, plus strip_floor_share of the total spread over the map; even
+/// strips without a measure.
+std::array<float, max_strips + 1> balanced_edges(std::uint32_t strips, const std::array<float, max_strips + 1>* edges,
+                                                 const std::array<float, max_strips>* costs, std::uint32_t measured) {
+    std::array<float, max_strips + 1> out{};
+    for (std::uint32_t i = 0; i <= strips; ++i) {
+        out.at(i) = -1.0f + 2.0f * static_cast<float>(i) / static_cast<float>(strips);
+    }
+    if (edges == nullptr || costs == nullptr || measured == 0) {
+        return out;
+    }
+    // Strips whose cost never came back (negative) cost the others' mean.
+    std::array<float, max_strips> cost{};
+    float known = 0.0f;
+    std::uint32_t known_count = 0;
+    for (std::uint32_t i = 0; i < measured; ++i) {
+        if (costs->at(i) >= 0.0f) {
+            known += costs->at(i);
+            ++known_count;
+        }
+    }
+    const float mean = known_count > 0 ? known / static_cast<float>(known_count) : 0.0f;
+    float total = 0.0f;
+    for (std::uint32_t i = 0; i < measured; ++i) {
+        cost.at(i) = costs->at(i) >= 0.0f ? costs->at(i) : mean;
+        total += cost.at(i);
+    }
+    if (!(total > 0.0f)) {
+        return out;
+    }
+    std::array<float, max_strips> weight{};
+    float sum = 0.0f;
+    for (std::uint32_t i = 0; i < measured; ++i) {
+        const float width = edges->at(i + 1) - edges->at(i);
+        weight.at(i) = (1.0f - strip_floor_share) * cost.at(i) + strip_floor_share * total * width * 0.5f;
+        sum += weight.at(i);
+    }
+    std::uint32_t k = 0;
+    float before = 0.0f;  // the weight left of measured strip k
+    for (std::uint32_t j = 1; j < strips; ++j) {
+        const float target = sum * static_cast<float>(j) / static_cast<float>(strips);
+        while (k + 1 < measured && before + weight.at(k) < target) {
+            before += weight.at(k);
+            ++k;
+        }
+        const float t = weight.at(k) > 0.0f ? std::clamp((target - before) / weight.at(k), 0.0f, 1.0f) : 0.0f;
+        out.at(j) = std::max(edges->at(k) + t * (edges->at(k + 1) - edges->at(k)), out.at(j - 1));
+    }
+    out.at(0) = -1.0f;
+    out.at(strips) = 1.0f;
+    return out;
+}
+
+}  // namespace
 
 struct ShadowRenderer::Impl {
     rhi::Device* device = nullptr;
@@ -262,17 +362,68 @@ struct ShadowRenderer::Impl {
         math::dvec3 origin{0.0};
         bool valid = false;
     };
-    std::array<Previous, max_shadowed_lights * max_shadow_cascades> previous{};
-    /// A cached cascade (the far ones): the fit its map and occluder pyramid were last drawn whole with.
+    std::array<Previous, max_map_layers> previous{};  ///< by layer of the map
+    /// A cached cascade (the far ones): the fit its map and occluder pyramid were last drawn whole with, in this
+    /// frame's render space.
     struct Cached {
         CascadeFit fit;
         math::vec3 toward{0.0f};  ///< the light it was drawn for
         math::vec3 camera{0.0f};  ///< where the camera was (render space): batches pick LODs and windows by distance
-        std::uint32_t age = 0;    ///< frames it has been kept while the scene moved
-        bool stale = false;       ///< kept young over a change: never quiet again before it is redrawn
+        std::uint32_t map_layer = 0;  ///< the map's layer it is in
+        bool stale = false;           ///< something over it changed since it was drawn: its next map is due
         bool valid = false;
     };
     std::array<Cached, max_shadowed_lights * max_shadow_cascades> cached{};
+    /// A cached cascade's next map, drawn a strip a frame into its other layer on a fit held until it is whole.
+    struct Cycle {
+        CascadeFit fit;
+        math::vec3 toward{0.0f};
+        math::vec3 camera{0.0f};
+        std::uint32_t map_layer = 0;
+        std::uint32_t strip = 0;   ///< the next strip to draw
+        std::uint32_t strips = 1;  ///< how many make the map
+        std::uint64_t id = 0;
+        std::array<float, max_strips + 1> edges{};  ///< the strips' edges across the map's x, in its radius, -1 to 1
+        bool dirty = false;  ///< something changed after it began: the map it makes is stale at once
+        bool active = false;
+    };
+    std::array<Cycle, max_shadowed_lights * max_shadow_cascades> cycles{};
+    /// What each strip of a cascade's last two cycles drew, filled by readbacks frames later (shared with their
+    /// callbacks, which may run after a cycle ended).
+    struct StripSlot {
+        std::uint64_t id = 0;  ///< the cycle (0: none)
+        std::uint32_t strips = 0;
+        std::uint32_t received = 0;
+        bool timed = false;                         ///< costs are GPU ms (else meshlets)
+        std::array<float, max_strips + 1> edges{};  ///< in units of the map's radius from its center, -1 to 1
+        std::array<float, max_strips> costs{};
+    };
+    /// Three a cascade: cycles follow each other faster than their last strips' costs come back, so a new one takes
+    /// the oldest slot that is not the one it was cut from.
+    using StripCosts = std::array<std::array<StripSlot, 3>, max_shadowed_lights * max_shadow_cascades>;
+    /// Strips drawn in frames whose GPU times have not come back yet (device frame index).
+    struct DrawnStrip {
+        std::uint64_t frame = 0;
+        std::uint32_t layer = 0;
+        std::uint64_t cycle = 0;
+        std::uint32_t strip = 0;
+        std::uint32_t count = 1;
+    };
+    std::vector<DrawnStrip> drawn_strips;
+    bool timed = false;  ///< the device times passes: strips are balanced by GPU time
+    std::shared_ptr<StripCosts> strip_costs = std::make_shared<StripCosts>();
+    std::uint64_t next_cycle = 1;
+    std::uint64_t recorded = 0;  ///< frames recorded: whose turn it is when two cycles run
+    /// How fast each cached cascade's slice moves (the camera moving and turning): its sphere's center last frame
+    /// (render space plus its origin) and its motion a frame, smoothed. A cycle's map is fitted where the slice will
+    /// be, in fewer strips when it moves fast, and draws more strips a frame when the kept map is about to stop
+    /// covering it.
+    struct Motion {
+        math::dvec3 center{0.0};
+        math::vec3 velocity{0.0f};
+        bool valid = false;
+    };
+    std::array<Motion, max_shadowed_lights * max_shadow_cascades> motion{};
     /// What the frame before rendered with: a cached cascade holds only while none of it changed.
     struct Last {
         std::uint64_t space_frame = 0;
@@ -491,6 +642,34 @@ ShadowRenderer::Output ShadowRenderer::record(RenderGraph& graph, const FrameCon
     Impl& s = *impl_;
     const std::uint32_t slot = s.device->current_frame().slot % static_cast<std::uint32_t>(s.frames.size());
     Output out{.frame = s.frames.at(slot)};
+    ++s.recorded;
+    {
+        // The strips' GPU times, once their frame has completed (VCH-214).
+        const rhi::FrameTimings timings = s.device->last_frame_timings();
+        s.timed = !timings.passes.empty();
+        std::erase_if(s.drawn_strips, [&](const Impl::DrawnStrip& d) {
+            if (d.frame > timings.frame && d.frame + 16 > s.device->current_frame().index) {
+                return false;
+            }
+            if (d.frame == timings.frame && s.timed) {
+                const std::string casters = std::format("shadow {}: casters", d.layer);
+                float ms = 0.0f;
+                for (const rhi::PassTiming& pass : timings.passes) {
+                    if (pass.name.starts_with(casters)) {
+                        ms += static_cast<float>(pass.gpu_ms);
+                    }
+                }
+                for (Impl::StripSlot& slot : s.strip_costs->at(d.layer)) {
+                    for (std::uint32_t k = d.strip;
+                         slot.id == d.cycle && slot.timed && k < d.strip + d.count && k < slot.strips; ++k) {
+                        slot.costs.at(k) = ms / static_cast<float>(d.count);
+                        ++slot.received;
+                    }
+                }
+            }
+            return true;
+        });
+    }
 
     ShadowFrame shadow;
     shadow.map = s.device->null_descriptor(rhi::DescriptorKind::texture_2d_array);
@@ -502,6 +681,10 @@ ShadowRenderer::Output ShadowRenderer::record(RenderGraph& graph, const FrameCon
     const std::uint32_t cascade_count = std::clamp(settings.cascades, 1u, max_shadow_cascades);
     const std::uint32_t resolution = std::clamp(settings.resolution, 256u, 4096u);
     const auto layers = static_cast<std::uint32_t>(lights.size()) * cascade_count;
+    // The last two of three or four cascades are cached, each with a second layer of the map (VCH-214).
+    const std::uint32_t first_cached = cascade_count >= 3 ? cascade_count - 2 : cascade_count;
+    const std::uint32_t cached_per_light = cascade_count - first_cached;
+    const std::uint32_t map_layers = layers + static_cast<std::uint32_t>(lights.size()) * cached_per_light;
     const auto write_frame = [&] {
         if (void* mapped = s.device->map(out.frame); mapped != nullptr) {
             std::memcpy(mapped, &shadow, sizeof(shadow));
@@ -515,12 +698,15 @@ ShadowRenderer::Output ShadowRenderer::record(RenderGraph& graph, const FrameCon
         for (Impl::Cached& c : s.cached) {
             c.valid = false;
         }
+        for (Impl::Cycle& c : s.cycles) {
+            c.active = false;
+        }
         s.last.valid = false;
         write_frame();
         return out;
     }
     Impl::Map& maps = s.map;
-    if (auto ready = s.ensure_map(resolution, layers); !ready) {
+    if (auto ready = s.ensure_map(resolution, map_layers); !ready) {
         log::error("render", ready.error());
         write_frame();
         return out;
@@ -573,7 +759,8 @@ ShadowRenderer::Output ShadowRenderer::record(RenderGraph& graph, const FrameCon
         }
     }
     if (masked || occlusion) {
-        if (auto ready = s.ensure(s.pyramids, 2ull * layers * layer_stride * u32, rw, u32, "shadow culling pyramids");
+        if (auto ready = s.ensure(s.pyramids, (std::uint64_t{layers} + map_layers) * layer_stride * u32, rw, u32,
+                                  "shadow culling pyramids");
             !ready) {
             log::error("render", ready.error());
             write_frame();
@@ -581,13 +768,16 @@ ShadowRenderer::Output ShadowRenderer::record(RenderGraph& graph, const FrameCon
         }
     }
     // Last frame's occluder pyramids serve phase 1 only if they were built for these layers in this buffer.
-    const bool pyramids_kept = s.pyramids.written && s.pyramid_layers == layers && s.pyramid_size == pyramid_size;
+    const bool pyramids_kept = s.pyramids.written && s.pyramid_layers == map_layers && s.pyramid_size == pyramid_size;
     if (!pyramids_kept || !maps.written) {
         for (Impl::Cached& c : s.cached) {
             c.valid = false;  // a cached map or pyramid is gone
         }
+        for (Impl::Cycle& c : s.cycles) {
+            c.active = false;
+        }
     }
-    s.pyramid_layers = layers;
+    s.pyramid_layers = map_layers;
     s.pyramid_size = pyramid_size;
 
     const GraphResource map = graph.import(
@@ -620,9 +810,14 @@ ShadowRenderer::Output ShadowRenderer::record(RenderGraph& graph, const FrameCon
     // Every cascade's culling runs in the same compute passes (a dispatch per cascade, on buffers of its own): twenty
     // small dependent passes cost more in pipeline drains than their work.
     struct Cascade {
-        std::uint32_t layer = 0;
+        std::uint32_t layer = 0;      ///< the cascade (light slot x cascade_count + cascade): its buffers and stats
+        std::uint32_t map_layer = 0;  ///< the map's layer it draws into
         CascadeFit fit;
-        bool masked = false;  ///< culled by this frame's receivers (not drawn whole for the cache)
+        bool masked = false;      ///< culled by this frame's receivers (not drawn whole for the cache)
+        bool clear = true;        ///< its layer starts empty (not the next strip of one being drawn)
+        std::uint64_t cycle = 0;  ///< a strip of this cycle's map (0: not a strip)
+        std::uint32_t strip = 0;
+        std::uint32_t strip_count = 1;  ///< strips drawn together
         GraphResource view;
         GraphResource counters;
         GraphResource draw_args;
@@ -641,14 +836,17 @@ ShadowRenderer::Output ShadowRenderer::record(RenderGraph& graph, const FrameCon
     for (std::uint32_t light = 0; light < lights.size(); ++light) {
         towards.at(light) = -frame.world.lights.at(lights[light]).direction;
     }
-    // While the scene moves (swaying trees, the craft) or the sun turns a little, a far cascade is still kept for a
-    // few frames (VCH-170): its casters are far away, and redrawing the last cascade every frame cost about 1 ms at
-    // 1440p in the slice. The view (render frame and origin, lights, resolution) must be the same.
+    // While anything over a cached cascade changes (streaming, the craft, the camera moving, the sun turning), it is
+    // kept and its next map is drawn a strip a frame into its second layer, then swapped in when whole (VCH-214):
+    // redrawing it whole cost 5 to 15 ms of GPU on the frames it was due. The view (render frame, lights, resolution)
+    // must be the same; render space moving to another cell carries the cached fits along (rebase_cascade).
     static const bool no_cache = env_is_one("VEACH_SHADOW_NO_CACHE");
+    static const bool log_cache = env_is_one("VEACH_SHADOW_LOG");
     const bool same_view = !no_cache && s.last.valid && s.last.space_frame == frame.world.space.frame &&
-                           s.last.origin == origin && s.last.lights == lights && s.last.resolution == resolution &&
+                           s.last.lights == lights && s.last.resolution == resolution &&
                            s.last.cascade_count == cascade_count && s.last.distance == settings.distance;
     const bool stable = same_view && scene.still && s.last.towards == towards;
+    const math::dvec3 last_origin = s.last.origin;
     s.last = {.space_frame = frame.world.space.frame,
               .origin = origin,
               .lights = lights,
@@ -657,12 +855,10 @@ ShadowRenderer::Output ShadowRenderer::record(RenderGraph& graph, const FrameCon
               .cascade_count = cascade_count,
               .distance = settings.distance,
               .valid = true};
-    const std::uint32_t first_cached = cascade_count >= 3 ? cascade_count - 2 : cascade_count;
     stats.shadow_meshlets_drawn.resize(layers);
     for (std::uint32_t light = 0; light < lights.size(); ++light) {
         shadow.lights.at(light) = lights[light];
         const math::vec3 toward = towards.at(light);
-        bool cached_redrawn = false;  ///< a cacheable cascade of this light is redrawn this frame
         for (std::uint32_t c = 0; c < cascade_count; ++c) {
             const std::uint32_t layer = light * cascade_count + c;
             // Receivers: the slice of view depths this cascade serves, from where the previous one starts blending
@@ -672,81 +868,253 @@ ShadowRenderer::Output ShadowRenderer::record(RenderGraph& graph, const FrameCon
             const bool cacheable = c >= first_cached;
             const CascadeFit fit = fit_cascade(view, origin, toward, near, splits.at(c), resolution, settings.distance,
                                                cacheable ? cache_radius_scale : 1.0f);
-            Impl::Cached& cache = s.cached.at(layer);
-            bool reuse = false;
-            // Kept: indefinitely while everything is still; up to a few frames while the scene moves, for as long as
-            // the light turned less than a twentieth of a degree since the map was drawn.
-            // A cached cascade due on a frame another one is redrawn waits one more (VCH-170 round 2): their redraws
-            // take turns, so no frame pays for both (in the forest the last one alone costs 13 ms of GPU).
-            const std::uint32_t max_age = (c + 1 == cascade_count ? 3u : 1u) + (cached_redrawn ? 1u : 0u);
-            const bool turned = math::dot(toward, cache.toward) <= 0.9999996f;
-            const bool young = same_view && cache.age < max_age && !turned;
-            // Quiet (VCH-170 round 2): a cascade drawn without the wind (its texels too coarse for the sway) holds,
-            // whatever the swaying foliage does, while the batches are the same, the camera has not moved far, and
-            // nothing the CPU draws changed where it could cast into the map (along the light through its sphere).
-            // A camera standing in a forest kept redrawing both far cascades: 6 ms of GPU a frame at 3024 x 1834.
-            bool quiet = cacheable && cache.valid && !cache.stale && same_view && !turned && scene.batches_same &&
-                         !scene.changed_all && cache.fit.texel >= rigid_caster_texel_m &&
-                         math::length(view.position - cache.camera) <= quiet_move_share * splits.at(c);
-            math::vec4 blocker{0.0f};  // the first change that reached the map (VEACH_SHADOW_LOG)
-            for (const math::vec4& sphere : scene.changed) {
-                if (!quiet) {
-                    break;
+            // What this frame draws of the cascade: nothing (kept), the whole of it, or a strip of its next map.
+            struct Draw {
+                CascadeFit fit;
+                std::uint32_t map_layer = 0;
+                bool whole = false;  ///< every caster of the map, not only this frame's receivers'
+                bool clear = true;
+                std::uint32_t strip = 0;
+                std::uint32_t strips = 1;
+                float lo = -1.0f;  ///< the strip's edges across the map's x, in its radius
+                float hi = 1.0f;
+                std::uint64_t cycle = 0;
+                std::uint32_t count = 1;  ///< strips drawn together
+            };
+            std::optional<Draw> draw;
+            CascadeFit used = fit;
+            std::uint32_t used_layer = layer;
+            if (!cacheable) {
+                draw = Draw{.fit = fit, .map_layer = layer};
+            } else {
+                Impl::Cached& cache = s.cached.at(layer);
+                Impl::Cycle& cycle = s.cycles.at(layer);
+                // The cascade's two layers: its own and one past every cascade's.
+                const std::uint32_t second = layers + light * cached_per_light + (c - first_cached);
+                if (cache.map_layer != layer && cache.map_layer != second) {
+                    cache.map_layer = layer;
                 }
-                const math::vec3 d = math::vec3(sphere) - cache.fit.center;
-                const float along = math::dot(d, toward);
-                const float reach = 1.415f * cache.fit.radius + sphere.w;  // the square map's corners
-                quiet = math::length(d - along * toward) > reach || along < -reach;
-                blocker = quiet ? blocker : sphere;
-            }
-            static const bool log_cache = env_is_one("VEACH_SHADOW_LOG");
-            if (log_cache && cacheable && cache.valid && !quiet) {
-                // Why a far cascade could not stay quiet (it may still be young).
-                log::info(
-                    "render",
-                    "shadow {}: not quiet: view {} turned {} batches {} all {} stale {} changed {} moved {:.2f} m; "
-                    "a change {:.0f} m from the camera, {:.1f} m across",
-                    layer, same_view, turned, scene.batches_same, scene.changed_all, cache.stale, scene.changed.size(),
-                    math::length(view.position - cache.camera), math::length(math::vec3(blocker) - view.position),
-                    2.0f * blocker.w);
-            }
-            if (cacheable && (stable || young || quiet) && cache.valid) {
-                // The slice's own sphere, and as far as its lookups reach, inside the cached map.
+                if (!same_view) {
+                    cache.valid = false;
+                    cycle.active = false;
+                } else if (last_origin != origin) {
+                    const auto moved = math::vec3(last_origin - origin);
+                    cache.fit = rebase_cascade(cache.fit, last_origin, origin);
+                    cache.camera += moved;
+                    cycle.fit = rebase_cascade(cycle.fit, last_origin, origin);
+                    cycle.camera += moved;
+                }
                 const CascadeFit need =
                     fit_cascade(view, origin, toward, near, splits.at(c), resolution, settings.distance);
-                const math::vec3 d = need.center - cache.fit.center;
-                const float reach = need.radius + (receiver_margin_texels + 1.0f) * cache.fit.texel;
-                reuse = std::max(std::abs(math::dot(d, cache.fit.x)), std::abs(math::dot(d, cache.fit.y))) + reach <=
-                            cache.fit.radius &&
-                        need.radius - math::dot(d, toward) <= cache.fit.radius;
+                Impl::Motion& motion = s.motion.at(layer);
+                const math::dvec3 center = origin + math::dvec3(need.center);
+                motion.velocity = same_view && motion.valid
+                                      ? 0.5f * motion.velocity + 0.5f * math::vec3(center - motion.center)
+                                      : math::vec3(0.0f);
+                motion.center = center;
+                motion.valid = true;
+                const float speed = math::length(motion.velocity);
+                const bool turned = math::dot(toward, cache.toward) <= 0.9999996f;
+                // Quiet (VCH-170 round 2): a cascade drawn without the wind (its texels too coarse for the sway) holds,
+                // whatever the swaying foliage does, while the batches are the same, the camera has not moved far, and
+                // nothing the CPU draws changed where it could cast into the map (along the light through its sphere),
+                // left of `x_end` across it (meters from its center).
+                math::vec4 blocker{0.0f};  // the first change that reached the map (VEACH_SHADOW_LOG)
+                const auto quiet_over = [&](const CascadeFit& held, math::vec3 held_toward, math::vec3 camera,
+                                            float x_end) {
+                    if (!same_view || math::dot(toward, held_toward) <= 0.9999996f || !scene.batches_same ||
+                        scene.changed_all || held.texel < rigid_caster_texel_m ||
+                        math::length(view.position - camera) > quiet_move_share * splits.at(c)) {
+                        return false;
+                    }
+                    for (const math::vec4& sphere : scene.changed) {
+                        const math::vec3 d = math::vec3(sphere) - held.center;
+                        const float along = math::dot(d, toward);
+                        const float reach = 1.415f * held.radius + sphere.w;  // the square map's corners
+                        if (math::length(d - along * toward) <= reach && along >= -reach &&
+                            math::dot(d, held.x) - sphere.w <= x_end) {
+                            blocker = sphere;
+                            return false;
+                        }
+                    }
+                    return true;
+                };
+                const bool quiet =
+                    cache.valid && quiet_over(cache.fit, cache.toward, cache.camera, 2.0f * cache.fit.radius);
+                // Nothing the cached map holds changed this frame.
+                const bool fresh = (stable && !turned) || quiet;
+                if (log_cache && cache.valid && !fresh) {
+                    log::info(
+                        "render",
+                        "shadow {}: changed: view {} turned {} batches {} all {} changed {} moved {:.2f} m; a change "
+                        "{:.0f} m from the camera, {:.1f} m across; strip {} of {}",
+                        layer, same_view, turned, scene.batches_same, scene.changed_all, scene.changed.size(),
+                        math::length(view.position - cache.camera), math::length(math::vec3(blocker) - view.position),
+                        2.0f * blocker.w, cycle.active ? cycle.strip : 0, cycle.active ? cycle.strips : 0);
+                }
+                // A change after a cycle started over a strip it already drew: the map it makes is stale.
+                if (cycle.active && cycle.strip > 0 && !(stable && !turned) && !cycle.dirty) {
+                    cycle.dirty = !quiet_over(cycle.fit, cycle.toward, cycle.camera,
+                                              cycle.edges.at(cycle.strip) * cycle.fit.radius);
+                }
+                if (!(cache.valid && cascade_covers(cache.fit, need, toward, receiver_margin_texels + 1.0f))) {
+                    // Nothing kept covers the slice (the first frames, the camera turned or moved past the margin):
+                    // drawn whole now, by this frame's receivers on a frame the view changed.
+                    if (log_cache) {
+                        log::info("render", "shadow {}: drawn whole: view {} kept {} (a cycle at strip {} of {})",
+                                  layer, same_view, cache.valid, cycle.active ? cycle.strip : 0,
+                                  cycle.active ? cycle.strips : 0);
+                    }
+                    cycle.active = false;
+                    draw = Draw{.fit = fit, .map_layer = cache.map_layer, .whole = same_view};
+                    cache = {.fit = fit,
+                             .toward = toward,
+                             .camera = view.position,
+                             .map_layer = cache.map_layer,
+                             .valid = same_view};
+                    used_layer = cache.map_layer;
+                } else {
+                    used = cache.fit;
+                    used_layer = cache.map_layer;
+                    cache.stale = cache.stale || !fresh;
+                    if (!cycle.active && cache.stale) {
+                        // The next map: fitted where the camera will be halfway through its use (from the cycle's end
+                        // to the next one's), in fewer strips when the camera is too fast for the margin to cover that.
+                        const float margin =
+                            (cache_radius_scale - 1.0f) * need.radius - (receiver_margin_texels + 1.0f) * fit.texel;
+                        const std::uint32_t most = c + 1 == cascade_count ? far_strips_last : far_strips;
+                        std::uint32_t strips = most;
+                        if (speed > 0.0f && margin > 0.0f) {
+                            strips = static_cast<std::uint32_t>(std::clamp(
+                                1.6f * margin / speed, static_cast<float>(min_strips), static_cast<float>(most)));
+                        }
+                        math::vec3 lead = motion.velocity * (1.5f * static_cast<float>(strips));
+                        if (const float l = math::length(lead); l > 0.9f * margin) {
+                            lead *= std::max(0.9f * margin, 0.0f) / l;
+                        }
+                        // Cut from the last cycle whose strips' costs came back.
+                        auto& slots = s.strip_costs->at(layer);
+                        const Impl::StripSlot* measured = nullptr;
+                        for (const Impl::StripSlot& candidate : slots) {
+                            // Most strips' costs back (a frame's GPU times are sometimes missed): the rest are
+                            // taken as their mean.
+                            if (candidate.id != 0 && candidate.received * 4 >= candidate.strips * 3 &&
+                                (measured == nullptr || candidate.id > measured->id)) {
+                                measured = &candidate;
+                            }
+                        }
+                        const std::uint64_t id = s.next_cycle++;
+                        cycle = {.fit = fit_cascade(view, origin, toward, near, splits.at(c), resolution,
+                                                    settings.distance, cache_radius_scale, lead),
+                                 .toward = toward,
+                                 .camera = view.position,
+                                 .map_layer = cache.map_layer == layer ? second : layer,
+                                 .strips = strips,
+                                 .id = id,
+                                 .edges = balanced_edges(strips, measured != nullptr ? &measured->edges : nullptr,
+                                                         measured != nullptr ? &measured->costs : nullptr,
+                                                         measured != nullptr ? measured->strips : 0),
+                                 .active = true};
+                        // Its measures go to the oldest slot but the one just used.
+                        Impl::StripSlot* next = nullptr;
+                        for (Impl::StripSlot& candidate : slots) {
+                            if (&candidate != measured && (next == nullptr || candidate.id < next->id)) {
+                                next = &candidate;
+                            }
+                        }
+                        *next = {.id = id, .strips = strips, .timed = s.timed, .edges = cycle.edges};
+                        next->costs.fill(-1.0f);
+                        if (log_cache) {
+                            log::info("render", "shadow {}: a map in {} strips, cut from {}", layer, strips,
+                                      measured != nullptr
+                                          ? std::format("cycle {} ({} of {} strips measured, {})", measured->id,
+                                                        measured->received, measured->strips,
+                                                        measured->timed ? "GPU ms" : "meshlets")
+                                          : std::string("nothing (even)"));
+                        }
+                    }
+                    if (cycle.active) {
+                        // Strips this frame: one, or as many as it takes to finish before the kept map stops
+                        // covering the slice, at the speed it moves.
+                        std::uint32_t count = 1;
+                        bool short_of_time = false;
+                        const std::uint32_t left = cycle.strips - cycle.strip;
+                        if (speed > 0.0f) {
+                            const float slack = cascade_slack(cache.fit, need, toward, receiver_margin_texels + 1.0f);
+                            const float frames = std::max(std::floor(slack / speed), 1.0f);
+                            short_of_time = frames < 2.0f * static_cast<float>(left);
+                            if (frames < static_cast<float>(left) && left > 1) {
+                                count = std::min(
+                                    left, static_cast<std::uint32_t>(std::ceil(static_cast<float>(left) / frames)));
+                            }
+                        }
+                        // A light's two cached cascades both drawing take turns, a frame each (a frame pays for one
+                        // strip), unless one is short of time.
+                        const std::uint32_t other =
+                            cached_per_light == 2 ? (c == first_cached ? layer + 1 : layer - 1) : layer;
+                        const bool waits =
+                            other != layer && s.cycles.at(other).active && !short_of_time && (s.recorded + c) % 2 != 0;
+                        if (!waits) {
+                            draw = Draw{.fit = cycle.fit,
+                                        .map_layer = cycle.map_layer,
+                                        .whole = true,
+                                        .clear = cycle.strip == 0,
+                                        .strip = cycle.strip,
+                                        .strips = cycle.strips,
+                                        .lo = cycle.edges.at(cycle.strip),
+                                        .hi = cycle.edges.at(cycle.strip + count),
+                                        .cycle = cycle.id,
+                                        .count = count};
+                            if (log_cache && count > 1) {
+                                log::info(
+                                    "render",
+                                    "shadow {}: strips {} to {} of {} on one frame (the kept map covers {:.0f} m more)",
+                                    layer, cycle.strip, cycle.strip + count - 1, cycle.strips,
+                                    cascade_slack(cache.fit, need, toward, receiver_margin_texels + 1.0f));
+                            }
+                            cycle.strip += count - 1;
+                            if (++cycle.strip == cycle.strips) {
+                                cycle.active = false;
+                                if (cascade_covers(cycle.fit, need, toward, receiver_margin_texels + 1.0f)) {
+                                    // Whole: swapped in this frame. Changes it missed make it stale at once.
+                                    cache = {.fit = cycle.fit,
+                                             .toward = cycle.toward,
+                                             .camera = cycle.camera,
+                                             .map_layer = cycle.map_layer,
+                                             .stale = cycle.dirty,
+                                             .valid = true};
+                                    used = cache.fit;
+                                    used_layer = cache.map_layer;
+                                }
+                                cycle.dirty = false;
+                            }
+                        }
+                    }
+                }
             }
-            const CascadeFit& used = reuse ? cache.fit : fit;
-            shadow.cascades.at(layer) = {.clip_from_render = used.clip_from_render,
-                                         .scale = math::vec4(used.texel, used.depth_range, used.radius, 0.0f)};
-            if (reuse) {
+            shadow.cascades.at(layer) = {
+                .clip_from_render = used.clip_from_render,
+                .scale = math::vec4(used.texel, used.depth_range, used.radius, static_cast<float>(used_layer))};
+            if (!draw) {
                 stats.shadow_meshlets_drawn.at(layer) = 0;  // its map and occluder pyramid stay as they are
-                cache.age = stable || quiet ? cache.age : cache.age + 1;
-                cache.stale = cache.stale || !(stable || quiet);
                 continue;
             }
-            // Drawn whole (without the receivers) when it will be kept.
-            const bool whole = cacheable && same_view;
-            cached_redrawn = cached_redrawn || cacheable;
-            cache = {.fit = fit, .toward = toward, .camera = view.position, .age = 0, .valid = whole};
-            // Phase 1's occluders: last frame's map of this layer, its view moved into this frame's render space.
-            Impl::Previous& previous = s.previous.at(layer);
+            // Phase 1's occluders: the last map drawn into this layer, its view moved into this frame's render space
+            // (for a map's first strip, the one before it there: phase 2 tests what it hid against this frame's own).
+            Impl::Previous& previous = s.previous.at(draw->map_layer);
             const bool occlude = occlusion && pyramids_kept && previous.valid;
             const math::mat4 occlusion_view_projection =
                 occlude ? previous.clip_from_render *
                               math::translate(math::mat4(1.0f), math::vec3(origin - previous.origin))
-                        : fit.clip_from_render;
-            previous = {.clip_from_render = fit.clip_from_render, .origin = origin, .valid = occlusion};
-            const bool receivers = masked && !whole;
+                        : draw->fit.clip_from_render;
+            previous = {.clip_from_render = draw->fit.clip_from_render, .origin = origin, .valid = occlusion};
+            const bool receivers = masked && !draw->whole;
+            const CascadeFit& f = draw->fit;
             CullView cull{
-                .view_projection = fit.clip_from_render,
+                .view_projection = f.clip_from_render,
                 .occlusion_view_projection = occlusion_view_projection,
-                .planes = fit.planes,
-                .camera = math::vec4(fit.center, 0.0f),
+                .planes = f.planes,
+                .camera = math::vec4(f.center, 0.0f),
                 .screen = {resolution, resolution},
                 .flags = cull_shadow_view | (receivers ? cull_receivers : 0u) | (occlude ? cull_previous_hiz : 0u),
                 .instance_count = scene.instance_count,
@@ -756,23 +1124,43 @@ ShadowRenderer::Output ShadowRenderer::record(RenderGraph& graph, const FrameCon
                 .pyramid_size = pyramid_size,
                 .pyramid_levels = pyramid_levels,
                 .receiver_planes = receiver_planes(view, near, splits.at(c),
-                                                   (max_penumbra_texels + normal_offset_texels + 2.0f) * fit.texel),
-                .sweep = math::vec4(-toward, small_caster_texels * fit.texel),
-                .occluder_base = (layers + layer) * layer_stride,
-                .instance_radius = small_instance_texels * fit.texel};
-            if (whole) {
+                                                   (max_penumbra_texels + normal_offset_texels + 2.0f) * f.texel),
+                .sweep = math::vec4(-toward, small_caster_texels * f.texel),
+                .occluder_base = (layers + draw->map_layer) * layer_stride,
+                .instance_radius = small_instance_texels * f.texel};
+            if (draw->whole) {
                 // Every receiver the slice may hold later: the slice planes widened to the whole cached sphere.
-                cull.receiver_planes = receiver_planes(view, near, splits.at(c), 2.0f * fit.radius);
+                cull.receiver_planes = receiver_planes(view, near, splits.at(c), 2.0f * f.radius);
+            }
+            if (draw->strips > 1) {
+                // A strip of the map across its x axis: its two x planes moved in to the strip's edges.
+                const float lo = draw->lo * f.radius;
+                const float hi = draw->hi * f.radius;
+                const float at = math::dot(f.center, f.x);
+                cull.planes.at(0) = math::vec4(f.x, -lo - at);
+                cull.planes.at(1) = math::vec4(-f.x, hi + at);
             }
             std::copy(list_offsets.begin(), list_offsets.end(), cull.list_offsets.begin());
             const rhi::BufferHandle view_buffer = s.views.at(slot).at(layer);
             if (void* mapped = s.device->map(view_buffer); mapped != nullptr) {
                 std::memcpy(mapped, &cull, sizeof(cull));
             }
+            if (draw->cycle != 0 && s.timed) {
+                s.drawn_strips.push_back({.frame = s.device->current_frame().index,
+                                          .layer = layer,
+                                          .cycle = draw->cycle,
+                                          .strip = draw->strip,
+                                          .count = draw->count});
+            }
             Impl::CascadeBuffers& b = s.cascades.at(layer);
             cascades.push_back({.layer = layer,
-                                .fit = fit,
+                                .map_layer = draw->map_layer,
+                                .fit = draw->fit,
                                 .masked = receivers,
+                                .clear = draw->clear,
+                                .cycle = draw->cycle,
+                                .strip = draw->strip,
+                                .strip_count = draw->count,
                                 .view = graph.import(view_buffer, "shadow cull view", rhi::ResourceState::shader_read),
                                 .counters = s.import(graph, b.counters, "shadow cull counters"),
                                 .draw_args = s.import(graph, b.draw_args, "shadow draw args"),
@@ -783,9 +1171,12 @@ ShadowRenderer::Output ShadowRenderer::record(RenderGraph& graph, const FrameCon
                                 .visible = s.import(graph, b.visible, "shadow draw lists")});
         }
     }
-    for (std::uint32_t k = layers; k < s.previous.size(); ++k) {
+    for (std::uint32_t k = map_layers; k < s.previous.size(); ++k) {
         s.previous.at(k).valid = false;
+    }
+    for (std::uint32_t k = layers; k < s.cached.size(); ++k) {
         s.cached.at(k).valid = false;
+        s.cycles.at(k).active = false;
     }
 
     std::optional<GraphResource> pyramids;
@@ -834,11 +1225,13 @@ ShadowRenderer::Output ShadowRenderer::record(RenderGraph& graph, const FrameCon
         .map_size = resolution};
     const auto bind_pyramids = [pyramid_params, pyramids, depth, frame_data, masked, map](
                                    PassContext& ctx, std::uint32_t level, std::uint32_t first_layer,
-                                   std::uint32_t map_layer = 0, bool receivers = false) {
+                                   std::uint32_t map_layer = 0, bool receivers = false,
+                                   std::uint32_t receiver_layer = 0) {
         PyramidParams p = pyramid_params;
         p.level = level;
         p.first_layer = first_layer;
         p.map_layer = map_layer;
+        p.receiver_layer = receiver_layer;
         p.receivers = receivers ? 1u : 0u;
         p.depth = masked ? ctx.device.descriptor(ctx.texture(depth))
                          : ctx.device.null_descriptor(rhi::DescriptorKind::texture);
@@ -847,8 +1240,8 @@ ShadowRenderer::Output ShadowRenderer::record(RenderGraph& graph, const FrameCon
         p.map = ctx.device.descriptor(ctx.texture(map));
         ctx.cmd.set_parameters(p);
     };
-    // A pyramid's levels above 0, four per pass (pyramid_reduce), for layers [first, first + layers).
-    const auto reduce = [&](const char* name, std::uint32_t first_layer) {
+    // A pyramid's levels above 0, four per pass (pyramid_reduce), for pyramids [first, first + count).
+    const auto reduce = [&](const char* name, std::uint32_t first_layer, std::uint32_t count) {
         for (std::uint32_t level = 0; level + 1 < pyramid_levels; level += 4) {
             graph.add_compute_pass(
                 std::format("{} {}", name, level + 1), [&](PassBuilder& pb) { pb.write(*pyramids); },
@@ -856,7 +1249,7 @@ ShadowRenderer::Output ShadowRenderer::record(RenderGraph& graph, const FrameCon
                     ctx.cmd.set_pipeline(pipeline);
                     bind_pyramids(ctx, level, first_layer);
                     const std::uint32_t groups = std::max(1u, ((pyramid_size >> (level + 1)) + 7) / 8);
-                    ctx.cmd.dispatch(groups, groups, layers);
+                    ctx.cmd.dispatch(groups, groups, count);
                 });
         }
     };
@@ -947,8 +1340,8 @@ ShadowRenderer::Output ShadowRenderer::record(RenderGraph& graph, const FrameCon
             graph.add_graphics_pass(
                 std::format("shadow {}: casters{}", c.layer, phase == 0 ? "" : " (late)"),
                 [&](PassBuilder& pb) {
-                    pb.depth_target(map, phase == 0 ? rhi::LoadOp::clear : rhi::LoadOp::load, 0.0f,
-                                    {.mip = 0, .layer = c.layer});  // reverse-Z
+                    pb.depth_target(map, phase == 0 && c.clear ? rhi::LoadOp::clear : rhi::LoadOp::load, 0.0f,
+                                    {.mip = 0, .layer = c.map_layer});  // reverse-Z
                     scene.read_geometry(pb);
                     pb.read(c.visible);
                     pb.read(c.draw_args, rhi::ResourceState::indirect_argument);
@@ -993,7 +1386,7 @@ ShadowRenderer::Output ShadowRenderer::record(RenderGraph& graph, const FrameCon
                 bind_pyramids(ctx, 0, 0);
                 ctx.cmd.dispatch((pyramid_params.size[0] + 15) / 16, (pyramid_params.size[1] + 15) / 16);
             });
-        reduce("shadow: receivers", 0);
+        reduce("shadow: receivers", 0, layers);
     }
     cull_pass(Step::instances, 0, "shadow: cull instances");
     cull_pass(Step::args, 0, "shadow: cull args");
@@ -1012,11 +1405,11 @@ ShadowRenderer::Output ShadowRenderer::record(RenderGraph& graph, const FrameCon
                 // A cascade at a time: a cached one keeps its pyramid, one drawn whole for the cache ignores the
                 // receivers (later frames have others). Disjoint pyramids: no barrier between the dispatches.
                 for (const Cascade& c : cascades) {
-                    bind_pyramids(ctx, 0, layers + c.layer, c.layer, c.masked);
+                    bind_pyramids(ctx, 0, layers + c.map_layer, c.map_layer, c.masked, c.layer);
                     ctx.cmd.dispatch(pyramid_size, pyramid_size, 1);
                 }
             });
-        reduce("shadow: occluders", layers);
+        reduce("shadow: occluders", layers, map_layers);
         cull_pass(Step::args, 1, "shadow: cull args (late)");
         cull_pass(Step::instances, 1, "shadow: cull instances (late)");
         cull_pass(Step::args, 1, "shadow: cull args (late meshlets)");
@@ -1029,7 +1422,8 @@ ShadowRenderer::Output ShadowRenderer::record(RenderGraph& graph, const FrameCon
         for (const Cascade& c : cascades) {
             frame.readbacks->read(
                 graph, c.draw_args, 2 * draw_list_count * sizeof(rhi::DrawIndirectArgs),
-                [&stats, layer = c.layer, layers](Result<ReadbackData> data) {
+                [&stats, layer = c.layer, layers, costs = s.strip_costs, cycle = c.cycle, strip = c.strip,
+                 count = c.strip_count](Result<ReadbackData> data) {
                     if (!data || data->bytes.size() < 2 * draw_list_count * sizeof(rhi::DrawIndirectArgs)) {
                         return;
                     }
@@ -1039,6 +1433,16 @@ ShadowRenderer::Output ShadowRenderer::record(RenderGraph& graph, const FrameCon
                     stats.shadow_meshlets_drawn.at(layer) = 0;
                     for (const rhi::DrawIndirectArgs& r : records) {
                         stats.shadow_meshlets_drawn.at(layer) += r.instance_count;
+                    }
+                    for (Impl::StripSlot& slot : costs->at(layer)) {
+                        // Strips drawn together share what they drew evenly.
+                        for (std::uint32_t k = strip;
+                             cycle != 0 && slot.id == cycle && !slot.timed && k < strip + count && k < slot.strips;
+                             ++k) {
+                            slot.costs.at(k) =
+                                static_cast<float>(stats.shadow_meshlets_drawn.at(layer)) / static_cast<float>(count);
+                            ++slot.received;
+                        }
                     }
                 },
                 "shadow draw args readback");

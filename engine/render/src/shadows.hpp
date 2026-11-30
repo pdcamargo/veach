@@ -4,7 +4,8 @@
 // shadow maps for the brightest directional lights, each cascade culled by the GPU-driven culling (gpu_cull.slang,
 // without normal cones; by this frame's receivers and by occlusion from the light, shadow_pyramids.slang) into
 // compacted draw lists of its own and drawn depth-only, alpha-tested casters with their coverage test; the far
-// cascades are kept while the scene is still. The shading function looks them up through ShadowFrame
+// cascades are kept while nothing over them changes, and redrawn a strip a frame into a second layer of the map,
+// swapped in when whole (VCH-214). The shading function looks them up through ShadowFrame
 // (shaders/veach/shadows.slang).
 
 #include <veach/core/error.hpp>
@@ -30,7 +31,7 @@ namespace veach::render {
 /// Mirrors ShadowCascade in shaders/veach/shadows.slang.
 struct ShadowCascade {
     math::mat4 clip_from_render{1.0f};  ///< orthographic, reverse-Z: depth 1 toward the light
-    math::vec4 scale{0.0f};             ///< x: texel size (m); y: meters per unit of depth; z: radius (m)
+    math::vec4 scale{0.0f};             ///< x: texel size (m); y: meters per unit of depth; z: radius (m); w: map layer
 };
 static_assert(sizeof(ShadowCascade) == 80);
 

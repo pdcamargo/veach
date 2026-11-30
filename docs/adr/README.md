@@ -153,3 +153,4 @@ An ADR records one decision: the context, what we chose, what it costs, and what
 | 0140 | [Grass is geometric blades on world tiles, built on the GPU from blade data in every pass](0140-grass-is-geometric-blades-on-world-tiles.md) | Accepted |
 | 0141 | [Scatter items stand on the distance field, sink by their slope and follow the drawn ground; rocks collide as their mesh](0141-scatter-footing-and-rock-colliders.md) | Accepted |
 | 0142 | [Canyon walls break into joint blocks in the canonical field; talus blocks are scattered](0142-canyon-walls-break-into-joint-blocks.md) | Accepted |
+| 0145 | [Far shadow cascades are redrawn a strip a frame into a second layer and swapped in when whole](0145-far-shadow-cascades-drawn-a-strip-a-frame.md) | Accepted |

@@ -1,6 +1,7 @@
 // Sun shadows in the real-time renderer (docs/specs/sun-shadows/spec.md, ADR 0062, ADR 0095): cascaded shadow maps for
 // the brightest directional lights, drawn by shadows.cpp through the GPU-driven culling, looked up here by the shading
-// function. Each shadowed light has up to four cascades in one depth32 2D array (layer = slot x cascade_count + cascade),
+// function. Each shadowed light has up to four cascades in one depth32 2D array (cascade slot x cascade_count + cascade
+// is looked up in the layer its scale.w names),
 // each an orthographic, reverse-Z view (depth 1 toward the light) fitted around a slice of the camera's frustum and
 // snapped to its texels; a pixel uses the cascade of its view depth, the last tenth of each blending into the next. Filtering: a blocker search sizes a comparison-sampler PCF kernel by the light's angular radius
 // (soft shadows that harden at contact), at least a texel wide. Layout matches render::ShadowFrame (shadows.hpp).
@@ -13,8 +14,14 @@ static const uint max_shadow_cascades = 4;
 /// Mirrors render::ShadowCascade.
 struct ShadowCascade {
     float4x4 clip_from_render;  ///< render space to the cascade's clip space (orthographic, reverse-Z)
-    float4 scale;               ///< x: texel size (m); y: meters per unit of depth; z: radius (m); w: unused
+    float4 scale;               ///< x: texel size (m); y: meters per unit of depth; z: radius (m); w: its map layer
 };
+
+/// The layer of the map (and of the occluder pyramids) cascade `c` is looked up in: a far cascade alternates between
+/// two, drawing the next a strip a frame while the other is read (VCH-214).
+uint shadow_map_layer(ShadowCascade c) {
+    return uint(c.scale.w + 0.5);
+}
 
 /// Mirrors render::ShadowFrame: this frame's shadowed lights and their cascades.
 struct ShadowFrame {
@@ -52,9 +59,10 @@ static const float2 shadow_disk[16] = {
 
 /// The lit fraction of one cascade at p: a blocker search over max_penumbra texels, then PCF over the penumbra the
 /// light's angular radius gives the average blocker's distance (at least one texel).
-float cascade_shadow(ShadowFrame f, uint layer, ShadowCascade c, float3 p, float3 n, float3 l, float cos_l,
+float cascade_shadow(ShadowFrame f, ShadowCascade c, float3 p, float3 n, float3 l, float cos_l,
                      float light_radius) {
     const float texel = c.scale.x;
+    const uint layer = shadow_map_layer(c);
     const float sin_l = sqrt(saturate(1.0 - cos_l * cos_l));
     // Normal offset (more at grazing light, where acne lives) and a constant bias toward the light, both in texels.
     const float3 q = p + n * (f.normal_offset * texel * sin_l) + l * (f.depth_bias * texel);
@@ -139,12 +147,12 @@ float light_shadow(ShadowFrame f, uint light, float3 p, float3 n, float3 l, floa
         return 1.0;
     }
     const uint layer = slot * f.cascade_count + c;
-    float shadow = cascade_shadow(f, layer, f.cascades[layer], p, n, l, cos_l, light_radius);
+    float shadow = cascade_shadow(f, f.cascades[layer], p, n, l, cos_l, light_radius);
     // The last share of a cascade blends into the next, so the change of resolution has no seam.
     const float band = f.splits[c] * f.blend;
     const float t = saturate((depth - (f.splits[c] - band)) / max(band, 1e-6));
     if (t > 0.0 && c + 1 < f.cascade_count) {
-        shadow = lerp(shadow, cascade_shadow(f, layer + 1, f.cascades[layer + 1], p, n, l, cos_l, light_radius), t);
+        shadow = lerp(shadow, cascade_shadow(f, f.cascades[layer + 1], p, n, l, cos_l, light_radius), t);
     }
     const float fade = saturate((distance - f.fade_start) / max(f.fade_end - f.fade_start, 1e-3));
     return lerp(shadow, 1.0, fade);

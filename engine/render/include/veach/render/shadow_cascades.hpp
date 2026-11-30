@@ -39,10 +39,22 @@ struct CascadeFit {
 /// in the render frame (`origin` is render space's origin there), so static shadows do not shimmer as the camera
 /// moves or as render space moves to another cell. Its depth reaches twice the radius toward the light, or
 /// `toward_light` meters if that is farther (casters beyond are flattened onto its near plane). `radius_scale` widens
-/// the sphere, so that a cached cascade still covers the slice after the camera moved.
+/// the sphere, so that a cached cascade still covers the slice after the camera moved; `lead` moves the camera by
+/// that much first (render space), for a cascade that will be used a few frames from now.
 [[nodiscard]] CascadeFit fit_cascade(const RenderView& view, const math::dvec3& origin, math::vec3 l, float near,
                                      float far, std::uint32_t resolution, float toward_light = 0.0f,
-                                     float radius_scale = 1.0f);
+                                     float radius_scale = 1.0f, math::vec3 lead = math::vec3(0.0f));
+
+/// `fit` (in a render space whose origin was `from`) in the render space whose origin is `to`: the same texels in the
+/// world. A cached cascade survives render space moving to another cell.
+[[nodiscard]] CascadeFit rebase_cascade(CascadeFit fit, const math::dvec3& from, const math::dvec3& to);
+
+/// True if a cascade fitted as `held` still covers the slice `need` fits (fit_cascade without a radius scale) for a
+/// light toward `l`, with `margin_texels` of `held`'s texels to spare around it.
+[[nodiscard]] bool cascade_covers(const CascadeFit& held, const CascadeFit& need, math::vec3 l, float margin_texels);
+
+/// How far (meters) the slice `need` may still move inside `held` before cascade_covers fails; negative once it has.
+[[nodiscard]] float cascade_slack(const CascadeFit& held, const CascadeFit& need, math::vec3 l, float margin_texels);
 
 /// The planes (inside where dot(xyz, p) + w >= 0) of the slice of `view`'s frustum between view depths `near` and
 /// `far`, each moved out by `margin` meters: what a cascade's shadows must fall in to be seen.

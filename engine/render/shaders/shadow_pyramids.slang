@@ -12,7 +12,8 @@
 //   two-phase occlusion: the second phase tests the first phase's rejects against this frame's pyramid, the next
 //   frame's first phase against this one).
 //
-// One buffer holds every pyramid: layer k of `layers` at k * layer_stride, receivers first, then occluders.
+// One buffer holds every pyramid: layer k at k * layer_stride, receivers first (a cascade each), then occluders (a
+// layer of the map each: a far cascade has two, the one looked up and the one being drawn a strip a frame).
 // Layout matches render::PyramidParams (shadows.cpp).
 
 import veach.bindless;
@@ -34,9 +35,9 @@ struct PyramidParams {
     float depth_margin;   ///< shadow-map texels the receiver's lookup point may lie farther from the light
     uint first_layer;     ///< pyramid_reduce, occluders_build: the first pyramid (z = 0) they write
     uint map_size;        ///< occluders_build: the map's texels per side
-    uint receivers;       ///< occluders_build: 1 if pyramid map_layer holds this frame's receivers for it
+    uint receivers;       ///< occluders_build: 1 if pyramid receiver_layer holds this frame's receivers for it
     uint map_layer;       ///< occluders_build: the map's layer (z = 0) it reads
-    uint pad0;
+    uint receiver_layer;  ///< occluders_build: the cascade's receiver pyramid (z = 0)
     uint pad1;
     uint pad2;
 };
@@ -285,7 +286,7 @@ groupshared uint build_wave[1];
 
 /// Level 0 of the occluder pyramid of map layer map_layer + z (pyramid first_layer + z): each group the smallest depth
 /// of one grid texel's map texels, [g * map_size / mask_size, (g + 1) * map_size / mask_size) per axis. Where this
-/// frame's receivers (pyramid map_layer + z, when `receivers` is set) mark nothing, no lookup reads the map and
+/// frame's receivers (pyramid receiver_layer + z, when `receivers` is set) mark nothing, no lookup reads the map and
 /// anything there may be dropped: the texel is FLT_MAX, and the map is not read.
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -293,7 +294,8 @@ void occluders_build(uint3 group: SV_GroupID, uint3 thread: SV_GroupThreadID, ui
     const uint cell = group.y * params.mask_size + group.x;
     const uint layer = params.map_layer + group.z;
     const uint target = (params.first_layer + group.z) * params.layer_stride + cell;
-    if (params.receivers != 0 && params.pyramids[layer * params.layer_stride + cell] == empty) {
+    const uint receivers = params.receiver_layer + group.z;
+    if (params.receivers != 0 && params.pyramids[receivers * params.layer_stride + cell] == empty) {
         if (index == 0) {
             params.pyramids[target] = empty;
         }

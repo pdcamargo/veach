@@ -54,6 +54,9 @@ struct Slice {
     std::string ship_type = "space:shuttle";
     std::string ship_style = "space:style.industrial@1";
     std::string ship_seed = "1";
+    /// The body the slice starts on or over (ADR 0143): "" (home), "moon" (home's largest moon with terrain) or a
+    /// body's name ("b9"). Its site is chosen the same way; on a moon also with the planet up in its sky.
+    std::string body;
 };
 
 /// The logged readout, published every fixed step on the "slice" entity (Scriptable): what the player would see on
@@ -107,6 +110,10 @@ struct SliceReadout {
     double px = 0.0, py = 0.0, pz = 0.0;          ///< the subject's position, body-fixed, from the center, m
     std::int64_t hash_hi = 0, hash_lo = 0;        ///< the canonical state hash, split for JSON and Luau
     std::int64_t landing_hi = 0, landing_lo = 0;  ///< the hash 2 s after touchdown (0 before)
+    std::string body;                             ///< the body flown over or walked on ("b1", "b9")
+    std::string target;                           ///< where travel goes from here ("" when nowhere)
+    double target_distance = 0.0;                 ///< m from the subject to the target's site (0 without a target)
+    double gravity = 0.0;                         ///< m/s² at the subject, from the body flown over
 };
 
 /// Controls in 1/65536 fixed point, as the input path delivers them. On foot (space::walk): forward and right walk
@@ -127,6 +134,7 @@ struct Controls {
     bool warp_up = false;      ///< time warp one rung up (edge)
     bool warp_down = false;    ///< one rung down (edge)
     bool jump = false;         ///< on foot: jump (edge)
+    bool travel = false;       ///< travel to the TravelTarget (held): out of the air, across, over its site
     bool operator==(const Controls&) const = default;
 };
 
@@ -157,6 +165,7 @@ inline constexpr ButtonAction warp_down_action{"slice_warp_down", veach::Key::ga
 inline constexpr ButtonAction jump_action{"slice_jump", veach::Key::gamepad_east, veach::Key::space};
 inline constexpr ButtonAction pitch_up_action{"slice_pitch_up", veach::Key::gamepad_dpad_right, veach::Key::t};
 inline constexpr ButtonAction pitch_down_action{"slice_pitch_down", veach::Key::gamepad_dpad_left, veach::Key::g};
+inline constexpr ButtonAction travel_action{"slice_travel", veach::Key::gamepad_right_shoulder, veach::Key::n};
 /// Display only (never simulated): the full controls list, and the readout on or off.
 inline constexpr ButtonAction help_action{"slice_help", veach::Key::gamepad_back, veach::Key::f1};
 inline constexpr ButtonAction hud_action{"slice_hud", veach::Key::unknown, veach::Key::f2};
@@ -178,16 +187,38 @@ inline constexpr ButtonAction view_action{"slice_view", veach::Key::gamepad_left
 
 /// A stand-in for the player (canonical: + − × ÷ √ only): descend from orbit over the landing site, hover 5 s at
 /// 50 m, land, wait 2 s, get out, walk 8 m, dig three times and step into the hole. Reads the readout only.
+/// Route::moon goes to the moon first (ADR 0143): travel out of home's orbit into the moon's sphere of influence,
+/// fly a circular orbit around the moon for 5 s and coast in it for 2 s, then down to its site the same way.
 class Autopilot {
 public:
-    enum class Phase : std::uint8_t { coast, descend, hover, land, landed, exit, walk, dig, step_in, done };
+    enum class Route : std::uint8_t { home, moon };
+    enum class Phase : std::uint8_t {
+        coast,
+        travel,
+        moon_orbit,
+        moon_coast,
+        align,
+        descend,
+        hover,
+        land,
+        landed,
+        exit,
+        walk,
+        dig,
+        step_in,
+        done
+    };
+    explicit Autopilot(Route route = Route::home) : route_(route) {}
     [[nodiscard]] Controls next(const SliceReadout& r);
     [[nodiscard]] Phase phase() const { return phase_; }
     [[nodiscard]] static std::string_view name(Phase p);
     double hover_min = 1e300, hover_max = -1e300, touchdown_speed = 0.0, landing_offset = 0.0;
     double walked_at_dig = 0.0;
+    std::string destination;  ///< Route::moon: the body travel went to (the readout's target when it began)
+    double moon_periapsis = 0.0, moon_apoapsis = 0.0;  ///< coasting around the moon: its orbit over its radius, m
 
 private:
+    Route route_;
     Phase phase_ = Phase::coast;
     int timer_ = 0;
 };

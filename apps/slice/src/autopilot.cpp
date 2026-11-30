@@ -27,6 +27,10 @@ std::int32_t quantize(double x, double lo, double hi) {
 std::string_view Autopilot::name(Phase p) {
     switch (p) {
         case Phase::coast: return "orbit";
+        case Phase::travel: return "travel";
+        case Phase::moon_orbit: return "moon_orbit";
+        case Phase::moon_coast: return "moon_coast";
+        case Phase::align: return "align";
         case Phase::descend: return "descend";
         case Phase::hover: return "hover";
         case Phase::land: return "land";
@@ -56,10 +60,53 @@ Controls Autopilot::next(const SliceReadout& r) {
             c.engine = 0;
             tr = tf = 0.0;
             if (timer_ >= 180) {
+                phase_ = route_ == Route::moon ? Phase::travel : Phase::descend;
+                timer_ = 0;
+            }
+            break;
+        case Phase::travel:
+            // Out of home's orbit to the moon: until its sphere of influence holds the craft, two bands up.
+            tr = tf = 0.0;
+            c.travel = true;
+            if (destination.empty()) {
+                destination = r.target;
+            }
+            if (!destination.empty() && r.body == destination && r.altitude < 2.0 * r.top) {
+                phase_ = Phase::moon_orbit;
+                timer_ = 0;
+            }
+            break;
+        case Phase::moon_orbit:
+            // The orbit drive: a circular orbit around the moon along the heading.
+            tr = tf = 0.0;
+            c.orbit = true;
+            if (timer_ >= 300) {
+                phase_ = Phase::moon_coast;
+                timer_ = 0;
+            }
+            break;
+        case Phase::moon_coast:
+            c.engine = 0;
+            tr = tf = 0.0;
+            if (timer_ >= 120) {
+                moon_periapsis = r.periapsis;
+                moon_apoapsis = r.apoapsis;
+                phase_ = Phase::align;
+                timer_ = 0;
+            }
+            break;
+        case Phase::align: {
+            // Over the site before going down: the orbit carried the craft away from it. Holding the altitude, toward
+            // it within the cap (an exponential approach, 7 s), until it is within 2 km.
+            const double off = std::sqrt(r.to_right * r.to_right + r.to_forward * r.to_forward);
+            tr = std::clamp(r.to_right / cruise_tau, -0.7 * cap, 0.7 * cap);
+            tf = std::clamp(r.to_forward / cruise_tau, -0.7 * cap, 0.7 * cap);
+            if (off < 2000.0) {
                 phase_ = Phase::descend;
                 timer_ = 0;
             }
             break;
+        }
         case Phase::descend: {
             if (r.altitude > r.top) {
                 tu = -cap;  // the cruise drive's limit falls to the entry speed at the top by itself

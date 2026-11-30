@@ -137,6 +137,20 @@ or, without one, the toolbox's procedural stand-ins.
 | Assist | target = sticks × cap in the heading frame; `a = (target − v) / 0.5 s − g`, at most 40 m/s² |
 | Heading | up follows −ĝ (0.15 s), forward transported by projection, never from north |
 | Drag | `½ ρ ‖v − w‖² C_d A` against the canonical wind `w` (C_d A 8 m²), a force beside the assist's: the [weather](weather.md) |
+| Bodies | the body whose sphere of influence holds the craft (`sphere_of_influence_body`; out past 1.05 × a moon's sphere), among the bodies with terrain; changed only in inertial free flight |
+| Travel | `travel_velocity` toward the target's site 2 km up: `min(cap, d / 2.5 s)` under `travel_limit` (the cruise limit's law with `tau_travel`), around a body in the way, under the braking curve inside the target's band |
+
+## Between bodies: the moons
+
+Home's moons are places to land ([ADR 0143](../adr/0143-moons-are-reached-by-patched-conics-and-a-travel-drive.md),
+[spec](../specs/moons/spec.md)). The game asks `space::sphere_of_influence_body` each step which body holds its craft;
+when that changes, it moves the craft into the new body's inertial frame through the two bodies' poses on the rails at
+that tick (`orbits.evaluate(node, tick)`, system axes) and from then on reads that body's frames, terrain, bands, sea,
+gravity and local time. `TravelTarget` on the craft (Scriptable) names where a travel drive goes (`"b9"`, `"moon"`,
+or empty: a planet's largest moon, a moon's planet); `space::travel_velocity` and `space::travel_limit` are the drive.
+The slice does all of it (`Slice.body = "moon"` starts on the moon, N travels); an airless moon needs nothing of the
+renderer: the sky picks the nearest atmosphere (home's, seen from outside), so the moon's sky is black with stars and
+home in it.
 
 ## Tests
 

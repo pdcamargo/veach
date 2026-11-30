@@ -249,6 +249,7 @@ export type FlightAssist = {
 	tau_cruise: number,
 	v_floor: number,
 	orbit_thrust: number,
+	tau_travel: number,
 }
 export type dquat = {
 	x: number,
@@ -595,6 +596,7 @@ export type Slice = {
 	ship_type: string,
 	ship_style: string,
 	ship_seed: string,
+	body: string,
 }
 export type SliceReadout = {
 	tick: number,
@@ -654,6 +656,10 @@ export type SliceReadout = {
 	hash_lo: number,
 	landing_hi: number,
 	landing_lo: number,
+	body: string,
+	target: string,
+	target_distance: number,
+	gravity: number,
 }
 export type SpaceBackdrop = {
 	seed: number,
@@ -705,6 +711,9 @@ export type Transform = {
 	translation: Position,
 	rotation: quat,
 	scale: vector,
+}
+export type TravelTarget = {
+	body: string,
 }
 export type Universe = {
 	seed: string,
@@ -881,6 +890,7 @@ export type Veach = {
 		read Sway: Component<Sway>,
 		read TimeWarp: Component<TimeWarp>,
 		read Transform: Component<Transform>,
+		read TravelTarget: Component<TravelTarget>,
 		read Universe: Component<Universe>,
 		read UniverseClock: Component<UniverseClock>,
 		read WeatherOverride: Component<WeatherOverride>,

@@ -44,6 +44,7 @@
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -79,6 +80,7 @@ constexpr std::int32_t dig_radius_mm = 1600;
 constexpr std::uint32_t dig_count = 3;
 constexpr std::int64_t warp_top = 10'000;  ///< the time warp ladder's top: 1, 10, 100, 1000, 10000
 constexpr double hole_reach = 3.0;         ///< m: a dig this far from the last hole starts a new one
+constexpr double travel_arrival = 2000.0;  ///< m: travel stops this high over the target's site (half its band at most)
 
 double fixed(std::int32_t v) {
     return static_cast<double>(v) / veach::axis_one;
@@ -226,21 +228,33 @@ public:
         universe_ = &u;
         home_ = &u.home();
         weather_ = &veach::services(world).get<vs::Weather>();
-        density_ = u.density(home_->index);
-        terrain_ = u.terrain(home_->index);
-        if (density_ == nullptr || terrain_ == nullptr) {
-            veach::log::error("slice", "home {} has no terrain: the slice needs a solid planet", home_->name);
+        for (const vs::RealizedBody& b : u.system().bodies) {
+            if (b.index != 0 && u.density(b.index) != nullptr && u.terrain(b.index) != nullptr) {
+                reachable_.push_back(b.index);  // the bodies with terrain: home and its moons (UniverseModule)
+            }
+        }
+        body_ = start_body(options.body);
+        if (body_ == nullptr) {
+            veach::log::error(
+                "slice", veach::Error{veach::ErrorCode::universe_settings_invalid,
+                                      std::format("Slice.body '{}' names no body with terrain", options.body),
+                                      "Leave it empty for home, 'moon' for home's largest moon, or name one of home's "
+                                      "solid moons (b9...)"});
             started_ = false;
             return;
         }
-        inertial_ = u.orbit_frame(home_->index);
-        fixed_ = u.fixed_frame(home_->index);
-        omega_ = u.spin_rate(home_->index);
-        bands_ = vs::HandoffBands::of(*home_, u.system().scale.s_a);
-        top_ = bands_.body_fixed_below;
+        if (!bind_body()) {
+            veach::log::error("slice", "{} has no terrain: the slice needs a solid planet", body_->name);
+            started_ = false;
+            return;
+        }
         up_alpha_ = vs::filter_alpha(dt, up_tau);
         level_alpha_ = vs::filter_alpha(dt, level_tau);
         autopilot_ = options.autopilot || veach::env_is_one("VEACH_SLICE_AUTOPILOT");
+        if (veach::env("VEACH_SLICE_AUTOPILOT") == "moon") {
+            autopilot_ = true;  // the demo to the moon: out of home orbit, around the moon, down on it
+            pilot_ = Autopilot(Autopilot::Route::moon);
+        }
         if (const auto route = veach::env("VEACH_SLICE_BENCH");
             route && (*route == "flight" || *route == "low" || *route == "warp")) {
             bench_ = BenchPilot(*route == "low"    ? BenchPilot::Route::low
@@ -267,12 +281,15 @@ public:
         if (universe_entity_.is_valid() && !universe_entity_.has<vs::TimeWarp>()) {
             universe_entity_.set(vs::TimeWarp{});
         }
-        if (const auto planet = u.planet(home_->index)) {
-            sea_radius_ = vs::sea_level_radius(*home_, *planet);
-        }
-        ocean_ = u.ocean(home_->index);
         choose_site();
         place_site(world, options);
+        sites_[body_->index] = Site{.up = site_up_, .east = site_east_, .point = site_};
+        for (const std::uint32_t b : reachable_) {
+            if (!sites_.contains(b)) {
+                double slope = 0.0;  // where travel goes on each other body: its site at the start
+                sites_[b] = pick_site(universe_->system().bodies.at(b), slope);
+            }
+        }
         // The surface scene: in the body-fixed frame, on the LOD0 lattice point at the site (ADR 0077 decision 6).
         const std::array<std::int64_t, 3> lattice{
             static_cast<std::int64_t>(std::floor(site_.x / vx::lod0_cell_meters)),
@@ -297,7 +314,7 @@ public:
         // The craft, in a circular orbit over the site, in the planet's inertial frame; or landed at the site, in the
         // surface scene (the bookmarks' start).
         const bool on_ground = options.start == "ground";
-        const double altitude = on_ground ? 0.0 : options.orbit_altitude > 0.0 ? options.orbit_altitude : home_->radius;
+        const double altitude = on_ground ? 0.0 : options.orbit_altitude > 0.0 ? options.orbit_altitude : body_->radius;
         const vs::Orientation o = orientation();
         heading_ = {.up = site_up_, .forward = site_east_};
         make_ship(world, options);
@@ -320,9 +337,9 @@ public:
             craft_frame_ = vs::FlightFrame::body_fixed;
             craft_scene_ = vs::FlightScene::surface;
         } else {
-            const dvec3 r_b = site_up_ * (home_->radius + altitude);
+            const dvec3 r_b = site_up_ * (body_->radius + altitude);
             const dvec3 r_i = o.to_system(r_b);
-            v_i = o.to_system(site_east_) * std::sqrt(home_->gm / length(r_b));
+            v_i = o.to_system(site_east_) * std::sqrt(body_->gm / length(r_b));
             physics_->set_frame(flight_, scene_frame(vs::FlightFrame::inertial));
             physics_->set_origin(flight_, r_i, v_i);
             craft_ = *physics_->add_body(flight_, craft);
@@ -397,19 +414,31 @@ public:
         // the spot meanwhile. Headless runs stream synchronously and never show it (their hashes are unchanged).
         const veach::Platform* platform = veach::services(world).find<veach::Platform>();
         if (platform != nullptr && platform->backend() != veach::PlatformBackend::headless) {
-            const vs::UniverseWorld::LocalSun here = u.local_sun(home_->index, site_, u.tick());
-            veach::begin_loading(world, std::format("VEACH  -  the first slice\n\n{} {:.1f}°{} {:.1f}°{}",
+            const vs::UniverseWorld::LocalSun here = u.local_sun(body_->index, site_, u.tick());
+            veach::begin_loading(world, std::format("VEACH  -  the first slice\n\n{}{} {:.1f}°{} {:.1f}°{}",
                                                     on_ground ? "Landing at" : "Into orbit over",
+                                                    body_ == home_ ? "" : std::format(" the moon {},", body_->name),
                                                     std::abs(here.latitude / deg), here.latitude >= 0.0 ? "N" : "S",
                                                     std::abs(here.longitude / deg), here.longitude >= 0.0 ? "E" : "W"));
         }
-        const vs::UniverseWorld::LocalSun sun = u.local_sun(home_->index, site_, u.tick());
+        if (body_->parent != 0 && body_ != home_) {
+            // Where its planet stands in a moon's sky over the site (display: the log says where to look).
+            const vs::StarSystem& sys = u.system();
+            const dvec3 d = sys.orbits.evaluate(sys.bodies.at(body_->parent).node, u.tick()).position -
+                            sys.orbits.evaluate(body_->node, u.tick()).position;
+            const dvec3 p = orientation().to_body(unit(d));
+            const vs::LocalFrame f = frame_at(site_up_);
+            veach::log::info("slice", "{} stands {:.1f}° up at azimuth {:.1f}° over the site",
+                             sys.bodies.at(body_->parent).name,
+                             dmath::asin(std::clamp(math::dot(p, f.up), -1.0, 1.0)) / deg, compass(site_, p));
+        }
+        const vs::UniverseWorld::LocalSun sun = u.local_sun(body_->index, site_, u.tick());
         veach::log::info("slice",
                          "landing site on {} at {:.3f}°{} {:.3f}°{}, ground {:.1f} m above the radius, local solar "
                          "time {}, sun {:.1f}° up; craft {} {:.0f} m up at {:.1f} m/s (inertial); bands: "
                          "body-fixed below {:.0f} m, inertial above {:.0f} m, surface scene {:.0f}/{:.0f} m",
-                         home_->name, std::abs(sun.latitude / deg), sun.latitude >= 0.0 ? "N" : "S",
-                         std::abs(sun.longitude / deg), sun.longitude >= 0.0 ? "E" : "W", length(site_) - home_->radius,
+                         body_->name, std::abs(sun.latitude / deg), sun.latitude >= 0.0 ? "N" : "S",
+                         std::abs(sun.longitude / deg), sun.longitude >= 0.0 ? "E" : "W", length(site_) - body_->radius,
                          clock_text(sun.local_solar_time), sun.elevation / deg, on_ground ? "landed" : "in orbit",
                          altitude, length(v_i), bands_.body_fixed_below, bands_.inertial_above, bands_.surface_below,
                          bands_.surface_above);
@@ -424,11 +453,18 @@ public:
         last_exit_ = c.exit;
         last_dig_ = c.dig;
         last_jump_ = c.jump;
+        if (c.travel && !last_travel_) {
+            travel_target_ = travel_target();  // latched while travel is held: arriving changes no destination
+        } else if (!c.travel) {
+            travel_target_ = nullptr;
+        }
+        last_travel_ = c.travel;
         controls_ = c;
 
         // The ground under the craft at the start of the step: one bisection, shared by the handoffs, the colliders
-        // and the flight model (a transfer keeps the position).
-        craft_ground_ = ground_radius(craft_body().r);
+        // and the flight model (a transfer keeps the position). First the body: a sphere of influence crossed.
+        sphere_of_influence(world);
+        craft_ground_ = flight_ground(craft_body().r);
         boundary();
         if (exit_edge && on_foot_ && within_reach()) {
             get_in();
@@ -532,6 +568,243 @@ public:
     }
 
 private:
+    // ---- Bodies: home and its moons (ADR 0143) ---------------------------------------------------------------
+
+    /// A landing site: its up, the way a craft there faces (east; on a moon, toward its planet) and its ground point,
+    /// body-fixed.
+    struct Site {
+        dvec3 up{0.0, 1.0, 0.0}, east{1.0, 0.0, 0.0}, point{0.0};
+    };
+
+    [[nodiscard]] bool reaches(std::uint32_t body) const {
+        return std::ranges::find(reachable_, body) != reachable_.end();
+    }
+
+    /// The largest of `planet`'s moons with terrain, or null.
+    [[nodiscard]] const vs::RealizedBody* largest_moon(const vs::RealizedBody& planet) const {
+        const vs::RealizedBody* best = nullptr;
+        for (const std::uint32_t i : reachable_) {
+            const vs::RealizedBody& b = universe_->system().bodies.at(i);
+            if (b.index != planet.index && b.parent == planet.index && (best == nullptr || b.radius > best->radius)) {
+                best = &b;
+            }
+        }
+        return best;
+    }
+
+    /// A body named the way Slice::body and TravelTarget::body name one: "" or "home", "moon" (home's largest moon
+    /// with terrain) or a body's name. Null if that body has no terrain.
+    [[nodiscard]] const vs::RealizedBody* named_body(const std::string& name) const {
+        const vs::RealizedBody* b = name.empty() || name == "home" ? home_
+                                    : name == "moon"               ? largest_moon(*home_)
+                                                                   : universe_->system().find(name);
+        return b != nullptr && reaches(b->index) ? b : nullptr;
+    }
+    [[nodiscard]] const vs::RealizedBody* start_body(const std::string& name) const { return named_body(name); }
+
+    /// Where the travel drive goes (TravelTarget on the craft): a body it names, else from a planet its largest moon
+    /// and from a moon its planet. Null: nowhere to go.
+    [[nodiscard]] const vs::RealizedBody* travel_target() const {
+        const vs::TravelTarget* t = craft_entity_.is_valid() ? craft_entity_.try_get<vs::TravelTarget>() : nullptr;
+        if (t != nullptr && !t->body.empty()) {
+            const vs::RealizedBody* b = named_body(t->body);
+            return b != body_ ? b : nullptr;
+        }
+        if (body_->parent != 0 && reaches(body_->parent)) {
+            return &universe_->system().bodies.at(body_->parent);
+        }
+        return largest_moon(*body_);
+    }
+
+    /// The body's terrain, frames, spin, bands and sea become the ones the craft flies over (body_).
+    bool bind_body() {
+        density_ = universe_->density(body_->index);
+        terrain_ = universe_->terrain(body_->index);
+        if (density_ == nullptr || terrain_ == nullptr) {
+            return false;
+        }
+        inertial_ = universe_->orbit_frame(body_->index);
+        fixed_ = universe_->fixed_frame(body_->index);
+        omega_ = universe_->spin_rate(body_->index);
+        bands_ = vs::HandoffBands::of(*body_, universe_->system().scale.s_a);
+        top_ = bands_.body_fixed_below;
+        sea_radius_.reset();
+        if (const auto planet = universe_->planet(body_->index)) {
+            sea_radius_ = vs::sea_level_radius(*body_, *planet);
+        }
+        ocean_ = universe_->ocean(body_->index);
+        return true;
+    }
+
+    /// The landing site on `b`: chosen at the start for every body with terrain (start()), else pick_site's now.
+    [[nodiscard]] Site site_on(const vs::RealizedBody& b) const {
+        if (const auto it = sites_.find(b.index); it != sites_.end()) {
+            return it->second;
+        }
+        double slope = 0.0;
+        return pick_site(b, slope);
+    }
+
+    /// The readout's body, gravity and travel target (where travel would go now, and how far its site is).
+    void travel_readout(SliceReadout& r, const Kin& k) const {
+        r.body = body_->name;
+        r.gravity = length(vs::gravity(*body_, k.r));
+        if (const vs::RealizedBody* t = travel_target_ != nullptr ? travel_target_ : travel_target()) {
+            r.target = t->name;
+            r.target_distance = length(travel_aim(*t, 0.0) - k.r);
+        }
+    }
+
+    /// The LOD0 lattice point at `r` (body-fixed).
+    [[nodiscard]] static ph::LatticePoint lattice_at(const dvec3& r) {
+        return {static_cast<std::int64_t>(std::floor(r.x / vx::lod0_cell_meters)),
+                static_cast<std::int64_t>(std::floor(r.y / vx::lod0_cell_meters)),
+                static_cast<std::int64_t>(std::floor(r.z / vx::lod0_cell_meters))};
+    }
+
+    /// Re-anchors the surface scene on the lattice point at `r` when it holds nothing (no body, character or collider)
+    /// and is more than 4 km from it (or `always`): a landing far from where it was anchored keeps Jolt's coordinates
+    /// small. Nothing changes for a landing near the anchor.
+    void anchor_surface(const dvec3& r, bool always) {
+        const ph::SceneInfo s = physics_->scene_info(surface_);
+        if (s.bodies > 0 || s.characters > 0 || s.colliders > 0 || s.pending_colliders > 0) {
+            return;
+        }
+        if (!always && length(r - physics_->origin_at(surface_)) < 4000.0) {
+            return;
+        }
+        physics_->set_origin(surface_, lattice_at(r));
+        ++anchors_;
+    }
+
+    /// Patched conics (ADR 0143): coasting or cruising in an inertial frame, the craft belongs to the body whose
+    /// sphere of influence holds it. Crossing one, it changes body once the surface scene is empty (the colliders
+    /// leave two ticks after the last probe).
+    void sphere_of_influence(veach::World world) {
+        if (on_foot_ || reachable_.size() < 2 || craft_scene_ != vs::FlightScene::free_flight ||
+            craft_frame_ != vs::FlightFrame::inertial) {
+            return;
+        }
+        const std::uint32_t next = vs::sphere_of_influence_body(universe_->system(), body_->index, craft_kin().r,
+                                                                universe_->tick(), reachable_);
+        if (next == body_->index) {
+            return;
+        }
+        const ph::SceneInfo s = physics_->scene_info(surface_);
+        if (s.bodies > 0 || s.characters > 0 || s.colliders > 0 || s.pending_colliders > 0 ||
+            !terrain_->installed_colliders().empty()) {
+            return;
+        }
+        switch_body(world, universe_->system().bodies.at(next));
+    }
+
+    /// Moves the craft into `to`'s inertial frame at this tick boundary (its state converted in double through the two
+    /// bodies' poses on the rails), and makes `to` the body flown over: its frames, terrain and colliders, bands, sea,
+    /// site, the surface scene's frame and anchor, the scatter's colliders and the effects' frame.
+    void switch_body(veach::World world, const vs::RealizedBody& to) {
+        const vs::StarSystem& sys = universe_->system();
+        const std::int64_t tick = universe_->tick();
+        const vs::Pose from_pose = sys.orbits.evaluate(body_->node, tick);
+        const vs::Pose to_pose = sys.orbits.evaluate(to.node, tick);
+        const vs::Orientation o_from = orientation();
+        const dvec3 up_s = o_from.to_system(heading_.up);
+        const dvec3 forward_s = o_from.to_system(heading_.forward);
+        const Kin before = craft_kin();
+        const vs::RealizedBody& from = *body_;
+        terrain_->set_collider_sink(nullptr);
+        body_ = &to;
+        bind_body();
+        terrain_->set_collider_sink(colliders_.get());
+        const vs::Orientation o = orientation();
+        heading_ = vs::transport({.up = unit(o.to_body(up_s)), .forward = unit(o.to_body(forward_s))},
+                                 unit(o.to_body(up_s)), 0.0, 0.0);
+        const Kin after{before.r + (from_pose.position - to_pose.position),
+                        before.v + (from_pose.velocity - to_pose.velocity)};
+        if (auto moved = physics_->transfer(
+                craft_, flight_, {.position = after.r, .velocity = after.v, .rotation = quat_of(o) * craft_rotation()},
+                {.frame = scene_frame(vs::FlightFrame::inertial), .recenter = true});
+            !moved) {
+            veach::log::error("slice", moved.error());
+        }
+        const Site site = site_on(to);
+        site_up_ = site.up;
+        site_east_ = site.east;
+        site_ = site.point;
+        physics_->set_frame(surface_, scene_frame(vs::FlightFrame::body_fixed));
+        anchor_surface(site_, true);
+        if (!fixed_.has<veach::ScatterCollision>()) {
+            fixed_.set(veach::ScatterCollision{.enabled = veach::env("VEACH_SLICE_SCATTER_COLLISION") != "0"});
+        }
+        for (veach::Entity e : {touchdown_, dig_dust_, dig_debris_, dig_sparks_}) {
+            if (e.is_valid()) {
+                e.child_of(fixed_);
+            }
+        }
+        conditions_.forecast_tick = -1;
+        arm_valid_ = false;
+        touched_down_ = false;  // the next landing throws its dust here
+        ++body_changes_;
+        const Kin kb = craft_body();
+        veach::log::info("slice",
+                         "sphere of influence: {} -> {} at {} from its center ({:.0f} km over its ground), {} "
+                         "inertial; g {:.3g} m/s²",
+                         from.name, to.name, distance_text(length(after.r)), (length(after.r) - to.radius) * 1e-3,
+                         speed_text(length(after.v)), length(vs::gravity(to, kb.r)));
+        static_cast<void>(world);
+    }
+
+    /// The travel target's site, `height` over its ground, in the body-fixed frame of the body flown over now.
+    [[nodiscard]] dvec3 travel_aim(const vs::RealizedBody& target, double height) const {
+        const Site s = site_on(target);
+        const dvec3 at = s.up * (length(s.point) + height);
+        if (&target == body_) {
+            return at;
+        }
+        const vs::StarSystem& sys = universe_->system();
+        const std::int64_t tick = universe_->tick();
+        const dvec3 offset = sys.orbits.evaluate(target.node, tick).position -
+                             sys.orbits.evaluate(body_->node, tick).position +
+                             universe_->orientation(target.index, tick).to_system(at);
+        return orientation().to_body(offset);
+    }
+    /// Travel (held): to the target's site through the cruise drive, around a body in the way, arriving `arrival`
+    /// meters over the site (through the target's sphere of influence on the way); below the air it climbs out at the
+    /// cap first. Within the target's band the sticks become the travel's velocity, so it settles over the site.
+    void travel(const vs::FlightState& state, const vs::FlightControls& fc) {
+        const vs::RealizedBody* target = travel_target_;  // latched when travel was pressed
+        if (target == nullptr) {
+            return;
+        }
+        const double arrival = std::min(travel_arrival, 0.5 * top_);
+        const dvec3 aim = travel_aim(*target, arrival);
+        const double clear = std::max(2.0 * top_, 4.0 * body_->relief);  // well above the air
+        if (command_.cruise) {
+            command_.engine = true;
+            command_.orbit = false;
+            command_.thrust = false;
+            command_.cap = vs::travel_limit(governor_, params_, state.altitude, state.height, top_);
+            command_.velocity =
+                vs::travel_velocity(state.position, aim, command_.cap, governor_.tau_travel, body_->radius, clear);
+            return;
+        }
+        // Under the band: climb out toward another body; over the target, fly to the aim within the cap.
+        vs::FlightControls c = fc;
+        c.engine = 1.0;
+        if (target != body_) {
+            c.lift = 1.0;
+            c.right = c.forward = 0.0;
+        } else {
+            const double cap = std::max(governor_.cap(state.height), 1.0);
+            const dvec3 v = vs::travel_velocity(state.position, aim, cap, governor_.tau_near, body_->radius, clear,
+                                                params_.entry_braking, params_.assist_tau);
+            const vs::Heading& h = state.heading;
+            c.lift = std::clamp(math::dot(v, h.up) / cap, -1.0, 1.0);
+            c.right = std::clamp(math::dot(v, h.right()) / cap, -1.0, 1.0);
+            c.forward = std::clamp(math::dot(v, h.forward) / cap, -1.0, 1.0);
+        }
+        command_ = vs::fly(governor_, params_, c, state, top_);
+    }
+
     // ---- Frames ----------------------------------------------------------------------------------------------
 
     [[nodiscard]] ph::SceneFrame scene_frame(vs::FlightFrame f) const {
@@ -543,7 +816,7 @@ private:
         return f == vs::FlightFrame::body_fixed ? fixed_ : inertial_;
     }
     [[nodiscard]] vs::Orientation orientation() const {
-        return universe_->orientation(home_->index, universe_->tick());
+        return universe_->orientation(body_->index, universe_->tick());
     }
     [[nodiscard]] dvec3 omega_b() const { return {0.0, omega_, 0.0}; }
     [[nodiscard]] Kin to_body(vs::FlightFrame f, const Kin& k, const vs::Orientation& o) const {
@@ -565,53 +838,87 @@ private:
     }
     [[nodiscard]] Kin craft_body() const { return to_body(craft_frame_, craft_kin(), orientation()); }
     [[nodiscard]] double ground_radius(const dvec3& r) const { return vs::surface_radius(*density_, unit(r)); }
+    /// The ground under a craft, for its height: the field's (ground_radius) up to 1.5 radii over the radius; farther
+    /// out (between bodies: home's own slice runs never go there) the radius plus the relief, which changes a height by
+    /// less than the relief and saves a 40-step search of the field a step.
+    [[nodiscard]] double flight_ground(const dvec3& r) const {
+        return length(r) > 2.5 * body_->radius ? body_->radius + body_->relief : ground_radius(r);
+    }
 
     // ---- The landing site ------------------------------------------------------------------------------------
 
-    /// The flattest of 60 candidate points at 20° to 40° north (the field's slope over ±30 m), on land.
+    /// The landing site on the body flown over: pick_site's.
     void choose_site() {
+        const Site s = pick_site(*body_, site_slope_);
+        site_up_ = s.up;
+        site_east_ = s.east;
+        site_ = s.point;
+    }
+
+    /// The flattest of 60 candidate points at 20° to 40° north on `b` (the field's slope over ±30 m), on land.
+    Site pick_site(const vs::RealizedBody& b, double& slope_out) const {
         // On land (the ground at least 10 m over the sea's still level, ADR 0115), in daylight (the sun at least 20
-        // degrees up at the start) if any candidate is; the flattest of those.
-        const auto planet = universe_->planet(home_->index);
-        const std::optional<double> sea = planet ? vs::sea_level_radius(*home_, *planet) : std::nullopt;
+        // degrees up at the start) if any candidate is; the flattest of those. On a moon, with its planet at least
+        // 20 degrees up too, if any candidate has both (ADR 0143: the planet in the moon's sky).
+        const auto density = universe_->density(b.index);
+        const auto ground = [&](const dvec3& p) {
+            return vs::surface_radius(*density, unit(p));
+        };
+        const auto planet = universe_->planet(b.index);
+        const std::optional<double> sea = planet ? vs::sea_level_radius(b, *planet) : std::nullopt;
+        const std::int64_t tick = universe_->tick();
+        std::optional<dvec3> parent_up;  // the planet's direction in the moon's body-fixed axes
+        if (b.parent != 0 && b.index != home_->index) {
+            const vs::StarSystem& sys = universe_->system();
+            const dvec3 d = sys.orbits.evaluate(sys.bodies.at(b.parent).node, tick).position -
+                            sys.orbits.evaluate(b.node, tick).position;
+            parent_up = universe_->orientation(b.index, tick).to_body(unit(d));
+        }
+        Site out;
         double best = 1e300;
-        bool lit_found = false;
+        int best_tier = -1;
         int dry = 0;
         for (int i = 0; i < 5; ++i) {
             const double lat = (20.0 + 5.0 * i) * deg;
             for (int j = 0; j < 12; ++j) {
                 const double lon = 30.0 * j * deg;
                 const vs::LocalFrame f = vs::local_frame(lat, lon);
-                const double h0 = ground_radius(f.up);
+                const double h0 = ground(f.up);
                 if (sea && h0 < *sea + 10.0) {
                     continue;
                 }
                 ++dry;
-                const bool lit = universe_->local_sun(home_->index, f.up, universe_->tick()).elevation > 20.0 * deg;
-                if (lit_found && !lit) {
+                const bool lit = universe_->local_sun(b.index, f.up, tick).elevation > 20.0 * deg;
+                const bool planet_up = parent_up && math::dot(*parent_up, f.up) > dmath::sin(20.0 * deg);
+                const int tier = (lit ? 2 : 0) + (planet_up ? 1 : 0);
+                if (tier < best_tier) {
                     continue;
                 }
                 double slope = 0.0;
                 for (const dvec3& d : {f.east, -f.east, f.north, -f.north}) {
                     const dvec3 p = f.up * h0 + d * 30.0;
-                    slope = std::max(slope, std::abs(ground_radius(p) - h0) / 30.0);
+                    slope = std::max(slope, std::abs(ground(p) - h0) / 30.0);
                 }
-                if (lit && !lit_found) {
-                    lit_found = true;
+                if (tier > best_tier) {
+                    best_tier = tier;
                     best = 1e300;
                 }
                 if (slope < best) {
                     best = slope;
-                    site_up_ = f.up;
-                    site_east_ = f.east;
-                    site_ = f.up * h0;
+                    out = {.up = f.up, .east = f.east, .point = f.up * h0};
+                    if (parent_up) {
+                        // On a moon the craft faces its planet: home ahead and up in the view.
+                        const dvec3 toward = *parent_up - f.up * math::dot(*parent_up, f.up);
+                        out.east = length(toward) > 1e-6 ? unit(toward) : f.east;
+                    }
                 }
             }
         }
-        site_slope_ = best;
+        slope_out = best;
         if (dry == 0) {
-            veach::log::error("slice", "{}: every landing candidate at 20° to 40° north is under the sea", home_->name);
+            veach::log::error("slice", "{}: every landing candidate at 20° to 40° north is under the sea", b.name);
         }
+        return out;
     }
 
     // ---- The bookmarks' sites (Slice::site) -------------------------------------------------------------------
@@ -655,7 +962,7 @@ private:
         dvec3 out = unit(center);
         for (int j = -4; j <= 4; ++j) {
             for (int i = -4; i <= 4; ++i) {
-                const dvec3 up = unit(f.up * home_->radius + f.east * (i * step) + f.north * (j * step));
+                const dvec3 up = unit(f.up * body_->radius + f.east * (i * step) + f.north * (j * step));
                 if (!dry(up)) {
                     continue;
                 }
@@ -678,7 +985,7 @@ private:
         std::pair<dvec3, dvec3> out{unit(center), unit(center) + f.east * 1e-3};
         for (int j = -7; j <= 7; ++j) {
             for (int i = -7; i <= 7; ++i) {
-                const dvec3 up = unit(f.up * home_->radius + f.east * (i * step) + f.north * (j * step));
+                const dvec3 up = unit(f.up * body_->radius + f.east * (i * step) + f.north * (j * step));
                 if (!dry(up)) {
                     continue;
                 }
@@ -730,7 +1037,7 @@ private:
                     const double mid = 0.5 * (lo + hi);
                     (dry(at(mid)) == start_dry ? lo : hi) = mid;
                 }
-                const double inland = 50.0 / home_->radius;
+                const double inland = 50.0 / body_->radius;
                 const double shore = 0.5 * (lo + hi);
                 const dvec3 land = at(start_dry ? shore - inland : shore + inland);
                 const dvec3 sea = at(start_dry ? shore + inland : shore - inland);
@@ -750,7 +1057,7 @@ private:
         for (int i = -21; i <= 21; ++i) {
             for (int j = 0; j < 72; ++j) {
                 const dvec3 up = vs::local_frame(4.0 * i * deg, 5.0 * j * deg).up;
-                const vs::WeatherSample w = weather_->sample(home_->index, up * home_->radius, 2.0, tick);
+                const vs::WeatherSample w = weather_->sample(body_->index, up * body_->radius, 2.0, tick);
                 const bool snow =
                     w.precipitation_kind == vs::Precipitation::snow || w.precipitation_kind == vs::Precipitation::sleet;
                 const bool rain = w.precipitation_kind == vs::Precipitation::rain ||
@@ -761,11 +1068,11 @@ private:
                 }
                 const dvec3 ground = up * ground_radius(up);
                 const vs::WeatherSample drawn =
-                    vs::weather_under_clouds(world, *weather_, home_->index, ground, 2.0, tick, s_a);
+                    vs::weather_under_clouds(world, *weather_, body_->index, ground, 2.0, tick, s_a);
                 if (drawn.precipitation < least) {
                     continue;
                 }
-                const bool lit = universe_->local_sun(home_->index, up, tick).elevation > 5.0 * deg;
+                const bool lit = universe_->local_sun(body_->index, up, tick).elevation > 5.0 * deg;
                 if (lit_only && !lit) {
                     continue;
                 }
@@ -788,7 +1095,7 @@ private:
         for (int i = 0; i < 720; ++i) {
             const double lon = 0.5 * i * deg;
             const vs::UniverseWorld::LocalSun sun =
-                universe_->local_sun(home_->index, vs::local_frame(lat, lon).up, tick);
+                universe_->local_sun(body_->index, vs::local_frame(lat, lon).up, tick);
             const bool side = evening ? sun.local_solar_time > 12.0 : sun.local_solar_time > 18.0;
             const double miss = std::abs(sun.elevation - elevation) + (side ? 0.0 : 1.0);
             if (miss < best) {
@@ -808,8 +1115,8 @@ private:
         }
         const std::int64_t tick = universe_->tick();
         constexpr std::int64_t hour = 3600 * vs::ticks_per_second;
-        const double now = universe_->local_sun(home_->index, up, tick).local_solar_time;
-        double rate = universe_->local_sun(home_->index, up, tick + hour).local_solar_time - now;
+        const double now = universe_->local_sun(body_->index, up, tick).local_solar_time;
+        double rate = universe_->local_sun(body_->index, up, tick + hour).local_solar_time - now;
         rate = rate <= 0.0 ? rate + 24.0 : rate;  // local hours per hour
         double ahead = hours - now;
         ahead = ahead < 0.0 ? ahead + 24.0 : ahead;
@@ -834,10 +1141,10 @@ private:
             lat = dmath::asin(std::clamp(site_up_.y, -1.0, 1.0));
             lon = dmath::atan2(-site_up_.z, site_up_.x);
         } else if (what == "canyon") {
-            const auto planet = universe_->planet(home_->index);
+            const auto planet = universe_->planet(body_->index);
             const auto regions = planet ? planet->erosion_regions() : std::span<const vs::ErosionRegionInfo>{};
             if (regions.empty()) {
-                veach::log::warn("slice", "site 'canyon': {} has no eroded region; the default site", home_->name);
+                veach::log::warn("slice", "site 'canyon': {} has no eroded region; the default site", body_->name);
                 return;
             }
             const auto canyon = std::ranges::find_if(
@@ -851,8 +1158,8 @@ private:
             lat = 70.0 * deg;
             const auto midnight = [&](double latitude) {
                 const double l0 =
-                    universe_->local_sun(home_->index, vs::local_frame(latitude, 0.0).up, tick).local_solar_time;
-                return universe_->local_sun(home_->index, vs::local_frame(latitude, -l0 * 15.0 * deg).up, tick)
+                    universe_->local_sun(body_->index, vs::local_frame(latitude, 0.0).up, tick).local_solar_time;
+                return universe_->local_sun(body_->index, vs::local_frame(latitude, -l0 * 15.0 * deg).up, tick)
                     .elevation;
             };
             if (midnight(-lat) < midnight(lat)) {
@@ -866,7 +1173,7 @@ private:
         } else if (o.sun_elevation >= -90.0 && o.sun_elevation <= 90.0) {
             lon = longitude_for_sun(lat, o.sun_elevation * deg, o.sun_elevation >= -6.0);
         } else if (local_time >= 0.0) {
-            const double now = universe_->local_sun(home_->index, vs::local_frame(lat, lon).up, tick).local_solar_time;
+            const double now = universe_->local_sun(body_->index, vs::local_frame(lat, lon).up, tick).local_solar_time;
             lon += (local_time - now) * 15.0 * deg;
         }
         dvec3 up = vs::local_frame(lat, lon).up;
@@ -911,7 +1218,7 @@ private:
             facing = shore->second;
         }
         if (!facing) {
-            up = flattest_near(up * home_->radius, what == "canyon" ? 60.0 : 40.0);
+            up = flattest_near(up * body_->radius, what == "canyon" ? 60.0 : 40.0);
         }
         if (!dry(up)) {
             // At sea: the nearest land instead, 50 m inland.
@@ -930,7 +1237,7 @@ private:
         }
         site_ = up * ground_radius(up);
         site_slope_ = slope_at(f);
-        const vs::UniverseWorld::LocalSun sun = universe_->local_sun(home_->index, up, tick);
+        const vs::UniverseWorld::LocalSun sun = universe_->local_sun(body_->index, up, tick);
         veach::log::info("slice", "site '{}': {:.3f}° {:.3f}°, local solar time {}, sun {:.1f}° up", what,
                          sun.latitude / deg, sun.longitude / deg, clock_text(sun.local_solar_time),
                          sun.elevation / deg);
@@ -957,7 +1264,7 @@ private:
         if (down) {
             warp.requested = vs::warp_step(warp.requested, -1, warp_top);
         }
-        const bool thrusting = !on_foot_ && (c.lift != 0 || c.right != 0 || c.forward != 0);
+        const bool thrusting = !on_foot_ && (c.lift != 0 || c.right != 0 || c.forward != 0 || c.travel);
         const bool coasting = !on_foot_ && craft_scene_ == vs::FlightScene::free_flight &&
                               craft_frame_ == vs::FlightFrame::inertial && fixed(c.engine) <= 0.5 && !c.orbit &&
                               !thrusting;
@@ -970,11 +1277,11 @@ private:
             // At rest: the pilot walks in real time while the world runs fast (a gusty wind may rock the craft).
         } else if (coasting) {
             const Kin k = craft_kin();
-            const vs::Conic orbit = vs::conic_of({.position = k.r, .velocity = k.v}, home_->gm);
+            const vs::Conic orbit = vs::conic_of({.position = k.r, .velocity = k.v}, body_->gm);
             if (!orbit.bound()) {
                 limit = 1;
                 why = "escaping";
-            } else if (orbit.periapsis - home_->radius < bands_.inertial_above) {
+            } else if (orbit.periapsis - body_->radius < bands_.inertial_above) {
                 limit = 1;
                 why = "orbit dips into the air";
             }
@@ -997,7 +1304,7 @@ private:
     /// 1/60 s).
     void rails(double seconds) {
         const ph::BodyMotion m = physics_->motion(craft_);
-        const auto next = vs::propagate_two_body({.position = m.position, .velocity = m.velocity}, home_->gm, seconds);
+        const auto next = vs::propagate_two_body({.position = m.position, .velocity = m.velocity}, body_->gm, seconds);
         if (!next) {
             return;
         }
@@ -1017,7 +1324,7 @@ private:
         }
         const vs::Orientation o = orientation();
         const Kin kb = craft_body();
-        const double altitude = length(kb.r) - home_->radius;
+        const double altitude = length(kb.r) - body_->radius;
         const double height = length(kb.r) - craft_ground_ - craft_half_.y;
         switch (vs::decide_handoff(bands_, craft_frame_, craft_scene_, altitude, height)) {
             case vs::Handoff::to_body_fixed:
@@ -1067,6 +1374,9 @@ private:
             options.frame = scene_frame(frame);
             options.recenter = true;
         }
+        if (scene == vs::FlightScene::surface) {
+            anchor_surface(target.r, false);  // landing far from the anchor (a moon, a long flight): re-anchored
+        }
         const ph::SceneId dest = scene == vs::FlightScene::surface ? surface_ : flight_;
         if (auto moved = physics_->transfer(
                 craft_, dest, {.position = target.r, .velocity = target.v, .rotation = rotation}, options);
@@ -1080,7 +1390,7 @@ private:
         veach::log::info("slice",
                          "handoff {} at {:.1f} m altitude, {:.2f} m/s surface-relative: |dv| {:.3g} m/s, |dx| "
                          "{:.3g} m",
-                         what, length(kb.r) - home_->radius, speed, length(after.v - kb.v), length(after.r - kb.r));
+                         what, length(kb.r) - body_->radius, speed, length(after.v - kb.v), length(after.r - kb.r));
         ++handoffs_;
     }
 
@@ -1217,7 +1527,7 @@ private:
         }
         const vs::Orientation o = orientation();
         const Kin kb = craft_body();
-        const double altitude = length(kb.r) - home_->radius;
+        const double altitude = length(kb.r) - body_->radius;
         const double height = length(kb.r) - craft_ground_ - craft_half_.y;
         const double yaw = on_foot_ ? 0.0 : fixed(controls_.yaw) * params_.yaw_rate * dt;
         heading_ = vs::transport(heading_, unit(kb.r), up_alpha_, yaw);
@@ -1242,13 +1552,16 @@ private:
                                     .heading = heading_,
                                     .altitude = altitude,
                                     .height = height,
-                                    .gravity = vs::gravity(*home_, kb.r),
+                                    .gravity = vs::gravity(*body_, kb.r),
                                     .spin = omega_b(),
                                     .pitch = pitch_};
         command_ = vs::fly(governor_, params_, fc, state, top_);
+        if (!on_foot_ && controls_.travel) {
+            travel(state, fc);
+        }
         // The air's drag against the canonical wind (ADR 0059; VCH-154): a force on the craft, not part of the
         // assist's command, so gusts buffet it and a steady wind drifts it by what the assist leaves.
-        air_ = weather_->air(home_->index, kb.r, height, universe_->tick());
+        air_ = weather_->air(body_->index, kb.r, height, universe_->tick());
         const dvec3 drag = vs::drag_force(params_, air_.density, kb.v, air_.wind);
         if (command_.engine && command_.cruise && craft_scene_ == vs::FlightScene::free_flight) {
             // The cruise drive is kinematic: the scene moves with the commanded velocity, the craft rests in it.
@@ -1372,13 +1685,14 @@ private:
                 .orbit = veach::action_down(world, orbit_action.name),
                 .warp_up = veach::action_down(world, warp_up_action.name),
                 .warp_down = veach::action_down(world, warp_down_action.name),
-                .jump = veach::action_down(world, jump_action.name)};
+                .jump = veach::action_down(world, jump_action.name),
+                .travel = veach::action_down(world, travel_action.name)};
     }
 
     // ---- Output ----------------------------------------------------------------------------------------------
 
     void write_entities(veach::World world) {
-        const vs::Orientation o = universe_->orientation(home_->index, universe_->tick());
+        const vs::Orientation o = universe_->orientation(body_->index, universe_->tick());
         const veach::Entity frame = frame_entity(craft_frame_);
         if (craft_entity_.parent() != frame) {
             craft_entity_.child_of(frame);
@@ -1407,7 +1721,7 @@ private:
             dvec3 side = math::cross(y, star);
             side = length(side) > 1e-6 ? unit(side) : dvec3(1.0, 0.0, 0.0);
             const dvec3 d = unit(side * dmath::cos(35.0 * deg) + star * dmath::sin(35.0 * deg) + y * 0.35);
-            eye = d * (home_->radius * 3.4);
+            eye = d * (body_->radius * 3.4);
             look = dvec3(0.0);
             up_hint = y;
         } else {
@@ -1446,8 +1760,8 @@ private:
                 orbit_around(subject.r, 35.0, std::clamp(0.95 - look_pitch_, -1.45, 1.45));
                 look = subject.r;
             } else {
-                const double altitude = std::max(length(subject.r) - home_->radius, 1.0);
-                const double r = home_->radius;
+                const double altitude = std::max(length(subject.r) - body_->radius, 1.0);
+                const double r = body_->radius;
                 const double dip = dmath::acos(std::clamp(r / (r + altitude), 0.0, 1.0));
                 const double pitch = dip + 0.3 * (0.5 * pi - dip);
                 look = subject.r + (h.forward * dmath::cos(pitch) - up * dmath::sin(pitch)) * 100.0;
@@ -1464,8 +1778,8 @@ private:
             // spring arm), then lifts it to 1.5 m over the ground if it is still under it.
             // The same arm as the step before (at rest) gives the same eye: nine density searches saved a step.
             const dvec3 from = subject.r + up * 1.5;
-            if (coast_view) {
-                // In orbit: nothing to hit.
+            if (coast_view || (!on_foot_ && length(subject.r) - craft_ground_ > 300.0)) {
+                // In orbit or high up: nothing to hit (nine density searches a frame saved; the craft is 300 m up).
             } else if (arm_valid_ && from == arm_from_ && eye == arm_to_ && digs_ == arm_digs_) {
                 eye = arm_eye_;
             } else {
@@ -1611,8 +1925,14 @@ private:
     /// frame time.
     [[nodiscard]] std::string hud_text(const SliceReadout& r) const {
         std::string t;
-        t += std::format("ALT   {} above sea   {} above ground\n", distance_text(r.sea_altitude),
-                         distance_text(std::max(r.height, 0.0)));
+        t += std::format("BODY  {}   gravity {:.2f} m/s2{}\n", body_text(*body_), r.gravity,
+                         r.target.empty()
+                             ? std::string()
+                             : std::format("   N travels to {} ({})", r.target, distance_text(r.target_distance)));
+        t += sea_radius_ ? std::format("ALT   {} above sea   {} above ground\n", distance_text(r.sea_altitude),
+                                       distance_text(std::max(r.height, 0.0)))
+                         : std::format("ALT   {} above the radius   {} above ground\n", distance_text(r.altitude),
+                                       distance_text(std::max(r.height, 0.0)));
         const bool high = r.altitude > 0.5 * r.top || r.frame == "inertial";
         t += high ? std::format("SPEED {} over the ground   {} orbital (circular {})\n", speed_text(r.speed),
                                 speed_text(r.orbital_speed), speed_text(r.circular_speed))
@@ -1648,6 +1968,15 @@ private:
         t += std::format("SCALE s = {}   {:.0f} fps   {:.1f} ms (gpu {:.1f} ms, render {:.0f}%)", r.scale,
                          frame_ms_ > 0.0 ? 1000.0 / frame_ms_ : 0.0, frame_ms_, gpu_ms_, 100.0f * render_scale_);
         return t;
+    }
+
+    /// "b1, home" or "b9, moon of b1".
+    [[nodiscard]] std::string body_text(const vs::RealizedBody& b) const {
+        if (&b == home_) {
+            return b.name + ", home";
+        }
+        return b.parent != 0 ? std::format("{}, moon of {}", b.name, universe_->system().bodies.at(b.parent).name)
+                             : b.name;
     }
 
     [[nodiscard]] static std::string warp_text(const SliceReadout& r) {
@@ -1704,11 +2033,12 @@ private:
             case ControlMode::orbit:
                 return "F1 all controls   W/S prograde/retro   R/F radial   A/D sideways   Q/E turn   T/G pitch   "
                        "Shift boost\n"
-                       "Space+F descend   O circular orbit   Up/Down time   mouse look   V planet view   Esc quit";
+                       "Space+F descend   O circular orbit   N travel   Up/Down time   mouse look   V planet view   "
+                       "Esc quit";
             case ControlMode::craft: break;
         }
         return "F1 all controls   Space engine   R/F up/down   W/S/A/D move   Q/E turn   Shift boost\n"
-               "O orbit   Up/Down time   X out/in   mouse or I/J/K/L look   Esc quit";
+               "O orbit   N travel (moon, home)   Up/Down time   X out/in   mouse or I/J/K/L look   Esc quit";
     }
 
     [[nodiscard]] static const char* controls_list(ControlMode m) {
@@ -1737,6 +2067,7 @@ private:
                        "Pitch nose up / down           T / G           d-pad right / left\n"
                        "Boost the burn (hold)          Left Shift      left shoulder\n"
                        "Circular orbit drive (hold)    O               north button (Y / triangle)\n"
+                       "Travel to the moon / home      N (hold)        right shoulder\n"
                        "Engine: stop, then descend     Space + F       right trigger + right stick down\n"
                        "Time faster / slower           Up / Down       d-pad up / down\n"
                        "Look around (C: reset)         mouse, I/J/K/L  right stick click resets\n"
@@ -1755,6 +2086,7 @@ private:
                "Turn left / right              Q / E           right stick left / right\n"
                "Boost (hold)                   Left Shift      left shoulder\n"
                "Orbit drive (hold, above air)  O               north button (Y / triangle)\n"
+               "Travel to the moon / home      N (hold)        right shoulder\n"
                "Get out / back in              X               south button (A / cross)\n"
                "Time faster / slower           Up / Down       d-pad up / down\n"
                "Look around (C: reset)         mouse, I/J/K/L  right stick click resets\n"
@@ -1801,6 +2133,28 @@ private:
     // The exhaust follows the thrust, the streaks of speed grow with the dynamic pressure, the weather falls around
     // the camera, the touchdown blows dust, every dig throws debris, dust and sparks. Visual only: never hashed.
 
+    /// Dust that hangs in the air and swirls where there is air; in vacuum (an airless moon) it flies on ballistic arcs
+    /// and falls back at the body's gravity.
+    [[nodiscard]] veach::ParticleForces dust_forces(const veach::ParticleForces& in_air) const {
+        if (body_->atmosphere_top > 0.0) {
+            return in_air;
+        }
+        return {.gravity = 1.0f, .drag = 0.0f, .turbulence = 0.0f};
+    }
+    /// In vacuum the dust is grains, not a cloud: small, opaque and hard-edged.
+    [[nodiscard]] veach::ParticleLook grain_look(veach::ParticleLook in_air) const {
+        if (body_->atmosphere_top > 0.0) {
+            return in_air;
+        }
+        in_air.size_start = 0.06f;
+        in_air.size_mid = 0.08f;
+        in_air.size_end = 0.08f;
+        in_air.alpha_start = 0.9f;
+        in_air.alpha_mid = 0.9f;
+        in_air.softness = 0.1f;
+        return in_air;
+    }
+
     void effects(veach::World world) {
         if (!exhaust_) {
             make_effects(world);
@@ -1815,7 +2169,7 @@ private:
             if (craft_frame_ == vs::FlightFrame::inertial) {
                 away = o.to_system(away);
             }
-            const double g = length(vs::gravity(*home_, craft_body().r));
+            const double g = length(vs::gravity(*body_, craft_body().r));
             exhaust.velocity = math::vec3(away * 45.0);
             exhaust.rate =
                 static_cast<float>(600.0 + 1400.0 * std::min(length(command_.acceleration) / std::max(g, 1.0), 2.0));
@@ -1841,6 +2195,8 @@ private:
             touched_down_ = true;
             const dvec3 n = unit(kb.r);
             touchdown_.set(veach::Transform{.translation = n * craft_ground_});
+            touchdown_.set(dust_forces({.gravity = 0.1f, .drag = 0.8f, .turbulence = 0.6f, .turbulence_scale = 4.0f}));
+            touchdown_.set(grain_look(touchdown_look_));
             touchdown_.set(veach::ParticleBurst{.count = 900});
         }
         // The dig: each new brush op throws debris, dust and sparks from the hole.
@@ -1851,6 +2207,8 @@ private:
                 e.set(veach::Transform{.translation = at});
             }
             dig_debris_.set(veach::ParticleBurst{.count = 260});
+            dig_dust_.set(dust_forces({.gravity = 0.1f, .drag = 1.0f, .turbulence = 0.5f, .turbulence_scale = 3.0f}));
+            dig_dust_.set(grain_look(dig_dust_look_));
             dig_dust_.set(veach::ParticleBurst{.count = 160});
             dig_sparks_.set(veach::ParticleBurst{.count = 90});
         }
@@ -1974,6 +2332,7 @@ private:
         auto touchdown_look = dust_look;
         touchdown_look.alpha_mid = 0.5f;
         touchdown_.set(touchdown_look);
+        touchdown_look_ = touchdown_look;
         dig_dust_ = world.entity("dig_dust").child_of(fixed_);
         dig_dust_.set(veach::Transform{});
         dig_dust_.set(veach::ParticleEmitter{.enabled = false,
@@ -1994,6 +2353,7 @@ private:
         dig_dust_look.size_mid = 0.8f;
         dig_dust_look.size_end = 1.4f;
         dig_dust_.set(dig_dust_look);
+        dig_dust_look_ = dig_dust_look;
         dig_debris_ = world.entity("dig_debris").child_of(fixed_);
         dig_debris_.set(veach::Transform{});
         dig_debris_.set(veach::ParticleEmitter{.enabled = false,
@@ -2060,11 +2420,12 @@ private:
 
     veach::Entity exhaust_, streaks_, weather_effect_, touchdown_, dig_dust_, dig_debris_, dig_sparks_;
     bool touched_down_ = false;
+    veach::ParticleLook touchdown_look_, dig_dust_look_;  ///< the dusts' looks in air (grain_look)
     std::uint32_t effect_digs_ = 0;
 
     // ---- The demo's extra views, after the landing and the dig (VEACH_SLICE_SHOTS only) ------------------------
 
-    static constexpr std::uint32_t tour_views = 12;
+    static constexpr std::uint32_t tour_views = 13;
 
     static const char* tour_name(std::uint32_t view) {
         switch (view) {
@@ -2079,7 +2440,8 @@ private:
             case 9: return "cliff_close_up";
             case 10: return "moonlight";
             case 11: return "planetshine_from_orbit";
-            default: return "planetshine_on_the_moon";
+            case 12: return "planetshine_on_the_moon";
+            default: return "home_from_the_moon";
         }
     }
 
@@ -2229,7 +2591,7 @@ private:
             dmath::acos(std::clamp(math::dot(unit(star - moon_at), unit(planet - moon_at)), -1.0, 1.0));
         if (tour_frames_ == 0) {
             veach::log::info("slice", "{}: the moon's phase angle {:.1f} degrees ({:.0f} % lit) seen from {}",
-                             tour_name(tour_), phase / deg, 50.0 * (1.0 + dmath::cos(phase)), home_->name);
+                             tour_name(tour_), phase / deg, 50.0 * (1.0 + dmath::cos(phase)), body_->name);
         }
         if (tour_ == 10) {
             // On the night side, the moon up 40 degrees (less when it is near the sun, so the sun stays 25 degrees
@@ -2261,6 +2623,15 @@ private:
             up_hint = unit(math::cross(from, math::cross(dvec3(0.0, 1.0, 0.0), from)) + dvec3(0.0, 1e-3, 0.0));
             return;
         }
+        if (tour_ == 13) {
+            // At the moon's landing site (daylight, the planet up: ADR 0143), 2 m over the ground, looking at the
+            // planet: home in the moon's black sky.
+            const Site s = site_on(moon);
+            eye = s.up * (length(s.point) + 2.0);
+            look = eye + p * 1000.0;
+            up_hint = s.up;
+            return;
+        }
         // On the moon's night side, the planet up 25 degrees (less near the sun) behind the camera, 3 m over the
         // ground, looking away from it 5 degrees down: the ground lit by the planet alone, exposed for it.
         const double between = dmath::acos(std::clamp(math::dot(p, sun), -1.0, 1.0));
@@ -2277,7 +2648,7 @@ private:
     [[nodiscard]] dvec3 sun_direction_inertial() const {
         const vs::StarSystem& s = universe_->system();
         const vs::Pose star = s.orbits.evaluate(s.bodies.front().node, universe_->tick());
-        const vs::Pose planet = s.orbits.evaluate(home_->node, universe_->tick());
+        const vs::Pose planet = s.orbits.evaluate(body_->node, universe_->tick());
         return unit(star.position - planet.position);
     }
 
@@ -2328,10 +2699,10 @@ private:
 
     void sample_weather(veach::World world) {
         const Kin k = on_foot_ ? walker_body() : craft_body();
-        const double height = std::max(length(k.r) - ground_radius(k.r), 0.0);
+        const double height = std::max(length(k.r) - flight_ground(k.r), 0.0);
         const std::int64_t tick = universe_->tick();
         const vs::WeatherSample w =
-            vs::weather_effective(world, *weather_, home_->index, k.r, std::max(height, 2.0), tick);
+            vs::weather_effective(world, *weather_, body_->index, k.r, std::max(height, 2.0), tick);
         conditions_.weather = w.atmosphere ? std::string(vs::condition(w)) : "vacuum";
         conditions_.forced = forced_condition(world);
         conditions_.temperature = w.temperature_c;
@@ -2339,7 +2710,7 @@ private:
         // The next nine hours, every 3 h of the clock: refreshed each 10 minutes of it, and as forced weather fades
         // in or out (it holds in the forecast).
         constexpr std::int64_t hour = std::int64_t{3600} * 60;
-        const std::vector<vs::ActiveWeatherOverride> overrides = vs::weather_overrides(world, *universe_, home_->index);
+        const std::vector<vs::ActiveWeatherOverride> overrides = vs::weather_overrides(world, *universe_, body_->index);
         std::string key;
         for (const vs::ActiveWeatherOverride& o : overrides) {
             key += std::format("{:.1f}/{:.1f}/{:.1f};", o.weight, o.weather.cover, o.weather.precipitation);
@@ -2348,12 +2719,12 @@ private:
                              tick < conditions_.forecast_tick || key != conditions_.forecast_key)) {
             conditions_.forecast_tick = tick;
             conditions_.forecast_key = key;
-            const auto model = weather_->model(home_->index);
+            const auto model = weather_->model(body_->index);
             const dvec3 ground = unit(k.r) * ground_radius(k.r);
             std::string text;
             for (int i = 1; i <= 3; ++i) {
                 vs::WeatherSample f = model->sample(model->at(tick + 3 * i * hour), ground, 2.0);
-                vs::apply_weather_overrides(overrides, ground, home_->radius, universe_->system().scale.s_a, f);
+                vs::apply_weather_overrides(overrides, ground, body_->radius, universe_->system().scale.s_a, f);
                 std::string c(vs::condition(f));
                 std::ranges::replace(c, '_', ' ');
                 text += std::format("{}{} h {}", i > 1 ? "   " : "", 3 * i, c);
@@ -2405,8 +2776,8 @@ private:
         const double lift = on_foot_ ? 0.0 : craft_half_.y;
         r.frame = on_foot_ || craft_frame_ == vs::FlightFrame::body_fixed ? "body_fixed" : "inertial";
         r.scene = on_foot_ || craft_scene_ == vs::FlightScene::surface ? "surface" : "free_flight";
-        r.altitude = length(k.r) - home_->radius - lift;
-        const double ground = ground_radius(k.r);
+        r.altitude = length(k.r) - body_->radius - lift;
+        const double ground = on_foot_ ? ground_radius(k.r) : flight_ground(k.r);
         r.height = length(k.r) - ground - lift;
         r.speed = length(k.v);
         r.cap = command_.cruise ? vs::cruise_limit(governor_, params_, r.altitude, r.height, top_)
@@ -2419,21 +2790,21 @@ private:
         const dvec3 flat = to_site - up * math::dot(to_site, up);
         r.to_right = math::dot(flat, h.right());
         r.to_forward = math::dot(flat, h.forward);
-        const vs::UniverseWorld::LocalSun sun = universe_->local_sun(home_->index, k.r, universe_->tick());
+        const vs::UniverseWorld::LocalSun sun = universe_->local_sun(body_->index, k.r, universe_->tick());
         r.latitude = sun.latitude / deg;
         r.longitude = sun.longitude / deg;
         r.local_solar_time = sun.local_solar_time;
         r.sun_elevation = sun.elevation / deg;
         r.wind = length(air_.wind);
         r.air_density = air_.density;
-        r.sea_altitude = length(k.r) - (sea_radius_ ? *sea_radius_ : home_->radius) - lift;
+        r.sea_altitude = length(k.r) - (sea_radius_ ? *sea_radius_ : body_->radius) - lift;
         // The orbit: inertial velocity in the body's axes (the planet's non-rotating frame at this tick).
         const dvec3 v_inertial = k.v + math::cross(omega_b(), k.r);
         r.orbital_speed = length(v_inertial);
-        r.circular_speed = std::sqrt(home_->gm / length(k.r));
-        const vs::Conic orbit = vs::conic_of({.position = k.r, .velocity = v_inertial}, home_->gm);
-        r.periapsis = orbit.periapsis - home_->radius;
-        r.apoapsis = orbit.bound() ? orbit.apoapsis - home_->radius : -1.0;
+        r.circular_speed = std::sqrt(body_->gm / length(k.r));
+        const vs::Conic orbit = vs::conic_of({.position = k.r, .velocity = v_inertial}, body_->gm);
+        r.periapsis = orbit.periapsis - body_->radius;
+        r.apoapsis = orbit.bound() ? orbit.apoapsis - body_->radius : -1.0;
         r.boost = command_.boost;
         if (const vs::TimeWarp* w = universe_entity_.is_valid() ? universe_entity_.try_get<vs::TimeWarp>() : nullptr) {
             r.warp = w->rate;
@@ -2457,6 +2828,7 @@ private:
         r.pz = k.r.z;
         r.heading = compass(k.r, h.forward);
         r.view_heading = compass(k.r, on_foot_ ? view_heading_.forward : h.forward);
+        travel_readout(r, k);
         return r;
     }
 
@@ -2556,7 +2928,7 @@ private:
             double altitude;
             const char* name;
         };
-        const std::array<Mark, 6> marks{{{home_->radius * 0.5, "high"},
+        const std::array<Mark, 6> marks{{{body_->radius * 0.5, "high"},
                                          {top_ * 1.05, "atmosphere_top"},
                                          {top_ * 0.3, "in_atmosphere"},
                                          {10000.0, "10km"},
@@ -2627,6 +2999,12 @@ private:
     bool started_ = false;
     vs::UniverseWorld* universe_ = nullptr;
     const vs::RealizedBody* home_ = nullptr;
+    const vs::RealizedBody* body_ = nullptr;           ///< the body flown over: home, or a moon (ADR 0143)
+    std::vector<std::uint32_t> reachable_;             ///< the bodies with terrain
+    std::map<std::uint32_t, Site> sites_;              ///< the landing site chosen on each body
+    const vs::RealizedBody* travel_target_ = nullptr;  ///< where travel went last (the readout's)
+    std::uint32_t anchors_ = 0, body_changes_ = 0;
+    bool last_travel_ = false;
     vs::Weather* weather_ = nullptr;
     std::shared_ptr<const vx::ProgramDensity> density_;
     vx::TerrainBody* terrain_ = nullptr;
@@ -2782,6 +3160,7 @@ SliceModule::SliceModule(veach::World& world) {
         .member(&Slice::ship_type, "ship_type")
         .member(&Slice::ship_style, "ship_style")
         .member(&Slice::ship_seed, "ship_seed")
+        .member(&Slice::body, "body")
         .add<veach::Scriptable>();
     world.component<SliceReadout>()
         .member(&SliceReadout::tick, "tick")
@@ -2841,15 +3220,20 @@ SliceModule::SliceModule(veach::World& world) {
         .member(&SliceReadout::hash_lo, "hash_lo")
         .member(&SliceReadout::landing_hi, "landing_hi")
         .member(&SliceReadout::landing_lo, "landing_lo")
+        .member(&SliceReadout::body, "body")
+        .member(&SliceReadout::target, "target")
+        .member(&SliceReadout::target_distance, "target_distance")
+        .member(&SliceReadout::gravity, "gravity")
         .add<veach::Scriptable>();
     for (const AxisAction& a : axis_actions) {
         veach::bind_axis(world, a.name,
                          {.source = a.axis, .negative = a.negative, .positive = a.positive, .dead_zone = a.dead_zone});
     }
     for (const ButtonAction& b :
-         {exit_action, dig_action, boost_action, orbit_action, warp_up_action, warp_down_action, jump_action,
-          pitch_up_action, pitch_down_action, help_action, hud_action, quit_action, look_left_action, look_right_action,
-          look_up_action, look_down_action, look_reset_action, view_action, weather_action}) {
+         {exit_action,      dig_action,       boost_action,      orbit_action,      warp_up_action,
+          warp_down_action, jump_action,      pitch_up_action,   pitch_down_action, travel_action,
+          help_action,      hud_action,       quit_action,       look_left_action,  look_right_action,
+          look_up_action,   look_down_action, look_reset_action, view_action,       weather_action}) {
         veach::bind_action(world, b.name, b.key, b.pad);
     }
     // The mouse turns the camera too (radians per window point; up looks up).

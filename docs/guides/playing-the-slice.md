@@ -47,6 +47,7 @@ the window the cursor is captured for mouse look; Esc quits.
 | Turn left / right | Q / E | right stick left / right |
 | Boost (hold, with the engine) | Left Shift | left shoulder |
 | Orbit drive (hold, above the air) | O | north button (Y / triangle) |
+| Travel to the moon, or home from it (hold) | N | right shoulder |
 | Get out (landed) | X | south button (A / cross) |
 | Time faster / slower | Up / Down arrows | d-pad up / down |
 | Look around | mouse, or I / J / K / L | |
@@ -63,6 +64,7 @@ the window the cursor is captured for mouse look; Esc quits.
 | Pitch the nose up / down | T / G | d-pad right / left |
 | Boost the burn (hold, 4x) | Left Shift | left shoulder |
 | Circular orbit drive (hold) | O | north button (Y / triangle) |
+| Travel to the moon, or home from it (hold) | N | right shoulder |
 | Stop and go down | Space + F | right trigger + right stick down |
 | Look around the craft | mouse, or I / J / K / L | |
 | Wide view of the planet | V | left stick click |
@@ -118,6 +120,16 @@ example "time x1 (x1000 held: flying)"; it picks the warp up again once you land
 
 ![In orbit at s = 0.1](../research/spikes/slice-playtest/orbit_hud.jpg)
 
+## To the moon and back
+
+Hold N (the right shoulder on a pad), from the ground or from orbit: the craft climbs out of the air, the travel
+drive takes it across (around the planet if it is in the way), into the moon's sphere of influence, and down to 2 km
+over a landing site in daylight with home in the sky, where it stops. Release N and land as at home (Space and F).
+The readout's BODY line says which body you are on, its gravity, and where N goes from here: on the moon, N flies
+home the same way. From home's orbit to over the moon's site takes about 40 s at s = 0.1. On the moon there is no air
+(no weather, no drag, dust falls straight back), gravity is about an eighth of home's (you jump higher), and the clock
+on the TIME line is the moon's local time ([ADR 0143](../adr/0143-moons-are-reached-by-patched-conics-and-a-travel-drive.md), [spec](../specs/moons/spec.md)).
+
 ## Bookmarks
 
 Each is a startup script in `apps/slice/scripts/`; run it with `--window --script scripts/<name>`. The place is
@@ -137,6 +149,7 @@ picked when it starts, from the planet and the weather at that moment, so it is 
 | `slice_aurora.luau` | 70° on the dark pole at midnight, looking up | the aurora's green and red curtains, the stars |
 | `slice_night.luau` | 40°S with the sun 25° down, looking up | the night sky, the moons when they are up |
 | `slice_dusk.luau` | 40°N where the sun is setting, 3° up | low sunlight and long shadows; speed up time to see dusk |
+| `slice_moon.luau` | Landed on home's largest moon, in daylight with home in the sky | no air: a black sky, a hard sun, stars by day, grey regolith; walk and dig at an eighth of home's gravity; hold N to fly home |
 
 `foliage_meadow.luau`, `foliage_forest.luau`, `foliage_backlit.luau` and `foliage_turn.luau` are the meadow without the
 HUD (facing the oaks, the forest, the sun, and turning 1.5 degrees a second) for measurements
@@ -167,7 +180,7 @@ starts around the craft) and `camera_turn` (degrees a second it keeps turning), 
 - The craft is a plain box and the pilot a small orange box.
 - Only trunks collide, up to 0.7 of a tree's height: a craft flying through a forest's crowns meets the trunks only.
 - Time warp never applies while flying under power (ADR 0125): there is no physics warp yet.
-- Only home and its moons have terrain; other planets are points of light. Landing on the moon is not in yet.
+- Only home and its moons have terrain; other planets are points of light.
 - Frame rates (performance passes VCH-170 and VCH-195, [findings](../research/spikes/perf/README.md)): frames blend
   between the 60 Hz simulation steps and follow the display, so orbit runs at 120 fps on a 120 Hz MacBook; on the
   ground in the Retina window, an even 60 in the forest, at the canyon and the coast, and in the meadow once the ground

@@ -102,11 +102,12 @@ struct SliceRun {
         button(c.jump, jump_down, slice::jump_action.pad);
         button(c.pitch > 0, pitch_up_down, slice::pitch_up_action.key);
         button(c.pitch < 0, pitch_down_down, slice::pitch_down_action.key);
+        button(c.travel, travel_down, slice::travel_action.pad);
     }
     test::LogCapture logs;
     std::unique_ptr<Engine> engine;
     bool exit_down = false, dig_down = false, boost_down = false, orbit_down = false, warp_up_down = false,
-         warp_down_down = false, jump_down = false, pitch_up_down = false, pitch_down_down = false;
+         warp_down_down = false, jump_down = false, pitch_up_down = false, pitch_down_down = false, travel_down = false;
 };
 
 void fly_record_replay(const Expected& e) {
@@ -204,6 +205,143 @@ TEST_CASE("[slice.AC5] [slice.AC6] the slice at s = 0.01: orbit to a dug hole, r
 
 TEST_CASE("[slice.AC5] [slice.AC6] the slice at s = 1: orbit to a dug hole, recorded and replayed") {
     fly_record_replay(expected[1]);
+}
+
+namespace {
+
+// [moons.AC3] [moons.AC4] Regenerate only on purpose, as `expected` above; the INFO lines of a failing run print them.
+constexpr Expected moon_expected[] = {
+    {0.1, "scripts/slice_orbit.luau", 0x0837ec895043b2e0ULL, 0x326f798b049a5b5fULL},
+    {1.0, "scripts/slice_s1.luau", 0x69b6dc6439775e71ULL, 0x3c062665d388c739ULL},
+};
+
+/// From home's orbit to the moon's (the travel drive through its sphere of influence, the orbit drive, a coast), down
+/// to its site, out of the craft and into a dug hole, recorded and replayed (docs/specs/moons/spec.md).
+void moon_record_replay(const Expected& e) {
+    INFO("s = " << e.scale);
+    const test::TempProject out("slice-moon-replay");
+    const std::string recording = (out.path() / "moon.vreplay").string();
+    std::uint64_t landing = 0, dig = 0;
+    std::int64_t frames = 0;
+    slice::Autopilot pilot(slice::Autopilot::Route::moon);
+    {
+        SliceRun run(e.script, {"--record", recording, "--frames", "60000"});
+        const auto& u = run.engine->services().get<veach::space::UniverseWorld>();
+        const veach::space::RealizedBody& home = u.home();
+        slice::Controls c;
+        bool travelled = false, moon_orbit = false;
+        double landed_gravity = 0.0;
+        while (pilot.phase() != slice::Autopilot::Phase::done) {
+            run.inject(c);
+            REQUIRE_MESSAGE(run.engine->frame(), "stopped in " << slice::Autopilot::name(pilot.phase()) << " over "
+                                                               << (run.readout() ? run.readout()->body : "") << " at "
+                                                               << (run.readout() ? run.readout()->altitude : 0.0));
+            const slice::SliceReadout* r = run.readout();
+            REQUIRE(r != nullptr);
+            travelled = travelled || (r->body == home.name && r->mode == "cruise" && r->altitude > 5.0 * r->top);
+            moon_orbit = moon_orbit || (r->body != home.name && r->mode == "orbit");
+            if (r->landed && landed_gravity == 0.0) {
+                landed_gravity = r->gravity;
+            }
+            c = pilot.next(*r);
+            ++frames;
+        }
+        const slice::SliceReadout& r = *run.readout();
+        landing = join(r.landing_hi, r.landing_lo);
+        dig = join(r.hash_hi, r.hash_lo);
+        // Out of home's orbit on the travel drive, into the moon's sphere of influence and around it in a bound
+        // orbit over its ground, coasting.
+        CHECK(travelled);
+        CHECK(moon_orbit);
+        REQUIRE_FALSE(pilot.destination.empty());
+        const veach::space::RealizedBody* moon = u.system().find(pilot.destination);
+        REQUIRE(moon != nullptr);
+        CHECK(moon->parent == home.index);
+        CHECK(pilot.moon_periapsis > 0.0);
+        CHECK(pilot.moon_apoapsis >= pilot.moon_periapsis);
+        // Down on the moon near its site, softly; gravity, the clock and the readout are the moon's.
+        CHECK(r.body == moon->name);
+        CHECK(pilot.touchdown_speed < 1.5);
+        CHECK(pilot.landing_offset < 10.0);
+        CHECK(landed_gravity == doctest::Approx(moon->surface_gravity).epsilon(0.02));
+        CHECK(r.gravity == doctest::Approx(moon->surface_gravity).epsilon(0.02));
+        CHECK(r.target == home.name);  // travel from here goes home
+        const veach::math::dvec3 at{r.px, r.py, r.pz};
+        const auto sun = u.local_sun(moon->index, at, u.tick());
+        CHECK(r.local_solar_time == doctest::Approx(sun.local_solar_time).epsilon(1e-6));
+        CHECK(r.weather == "vacuum");
+        CHECK(r.air_density == 0.0);
+        // Out, three digs, standing in the hole.
+        CHECK(r.mode == "on_foot");
+        CHECK(r.digs == 3);
+        CHECK(r.depth > 2.0);
+        CHECK(r.step == frames);
+        run.engine->shutdown();
+        CHECK_MESSAGE(run.logs.errors().empty(), run.logs.errors());
+    }
+    {
+        SliceRun replay(e.script, {"--replay", recording});
+        for (std::int64_t i = 0; i < frames; ++i) {
+            static_cast<void>(replay.engine->frame());
+        }
+        const slice::SliceReadout* r = replay.readout();
+        REQUIRE(r != nullptr);
+        CHECK(join(r->landing_hi, r->landing_lo) == landing);
+        CHECK(join(r->hash_hi, r->hash_lo) == dig);
+        replay.engine->shutdown();
+        CHECK_FALSE(replay.logs.contains("replay.diverged"));
+        CHECK_MESSAGE(replay.logs.errors().empty(), replay.logs.errors());
+    }
+    INFO("moon landing hash " << hex(landing) << ", dig hash " << hex(dig) << " after " << frames << " frames");
+    CHECK(landing == e.landing);
+    CHECK(dig == e.dig);
+}
+
+}  // namespace
+
+TEST_CASE("[moons.AC5] the moon bookmark starts landed on the largest moon, in daylight with home in its sky") {
+    SliceRun run("scripts/slice_moon.luau", {"--frames", "2000"});
+    const auto& u = run.engine->services().get<veach::space::UniverseWorld>();
+    const veach::space::StarSystem& sys = u.system();
+    const veach::space::RealizedBody& home = u.home();
+    const veach::space::RealizedBody* moon = nullptr;
+    for (const veach::space::RealizedBody& b : sys.bodies) {
+        if (b.parent == home.index && b.index != home.index && u.terrain(b.index) != nullptr &&
+            (moon == nullptr || b.radius > moon->radius)) {
+            moon = &b;
+        }
+    }
+    REQUIRE(moon != nullptr);
+    const slice::SliceReadout* r = nullptr;
+    for (int i = 0; i < 400 && (r == nullptr || !r->landed); ++i) {
+        REQUIRE(run.engine->frame());
+        r = run.readout();
+    }
+    REQUIRE(r != nullptr);
+    CHECK(r->landed);
+    CHECK(r->body == moon->name);
+    CHECK(r->gravity == doctest::Approx(moon->surface_gravity).epsilon(0.02));
+    CHECK(r->sun_elevation > 10.0);
+    CHECK(r->weather == "vacuum");
+    CHECK(r->target == home.name);
+    // Home is up in the moon's sky over the site.
+    const veach::math::dvec3 at{r->px, r->py, r->pz};
+    const veach::math::dvec3 to_home =
+        sys.orbits.evaluate(home.node, u.tick()).position - sys.orbits.evaluate(moon->node, u.tick()).position;
+    const veach::math::dvec3 up = at / std::sqrt(veach::math::dot(at, at));
+    const veach::math::dvec3 home_dir =
+        u.orientation(moon->index, u.tick()).to_body(to_home / std::sqrt(veach::math::dot(to_home, to_home)));
+    CHECK(veach::math::dot(up, home_dir) > std::sin(15.0 * 3.141592653589793 / 180.0));
+    run.engine->shutdown();
+    CHECK_MESSAGE(run.logs.errors().empty(), run.logs.errors());
+}
+
+TEST_CASE("[moons.AC3] the slice at s = 0.1: home orbit to the moon's, landed and dug, recorded and replayed") {
+    moon_record_replay(moon_expected[0]);
+}
+
+TEST_CASE("[moons.AC4] the slice at s = 1: home orbit to the moon's, landed and dug, recorded and replayed") {
+    moon_record_replay(moon_expected[1]);
 }
 
 namespace {

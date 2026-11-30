@@ -127,6 +127,7 @@ struct ScatterBodies::Body {
     std::unordered_set<std::uint64_t> removed;
     std::vector<ScatterEdit> journal;
     std::unordered_map<std::uint64_t, ScatterModel> models;
+    bool prefetched = false;  ///< every item's models asked of NatureModels::prefetch (VCH-196)
     std::unordered_map<std::uint64_t, Entity> promoted;  ///< instance id -> its collider entity
     /// The probes' static colliders (update_colliders), by instance id.
     struct Collider {
@@ -189,6 +190,7 @@ struct ScatterBodies::Body {
         }
         cells.clear();
         models.clear();
+        prefetched = false;
     }
 
     /// The cell's instances without the removed ones.
@@ -372,7 +374,30 @@ void ScatterBodies::place_now(Entity frame, const math::dvec3& point, double rad
 
 namespace {
 
-/// The model of an item's variant, generated on first use (main thread: NatureModels uploads to the MeshStore).
+/// What an item's variant asks NatureModels for.
+ProceduralModel model_request(const ScatterItemSpec& spec, std::uint32_t variant) {
+    return ProceduralModel{.preset = spec.preset,
+                           .generator = spec.generator,
+                           .params = spec.params,
+                           .seed = std::to_string(spec.seed + variant)};
+}
+
+/// Every model the body's items can draw, started on jobs (VCH-196): by the time the first cells are placed they are
+/// made, and model_of() only uploads them.
+void prefetch_models(ScatterBodies::Body& b, NatureModels& natures) {
+    b.prefetched = true;
+    for (std::size_t l = 0; l < b.layers.size() && l < b.source->layers().size(); ++l) {
+        const auto& items = b.source->layers()[l].items;
+        for (std::size_t i = 0; i < items.size() && i < b.layers[l].items.size(); ++i) {
+            for (std::uint32_t v = 0; v < std::max(b.layers[l].items[i].variants, 1u); ++v) {
+                natures.prefetch(model_request(items[i], v));
+            }
+        }
+    }
+}
+
+/// The model of an item's variant, uploaded on first use (main thread: NatureModels uploads to the MeshStore); made
+/// on a job since prefetch_models, or here.
 ScatterModel& model_of(ScatterBodies::Body& b, NatureModels& natures, std::uint32_t layer, std::uint32_t item,
                        std::uint32_t variant) {
     ScatterModel& m = b.models[model_key(layer, item, variant)];
@@ -380,10 +405,7 @@ ScatterModel& model_of(ScatterBodies::Body& b, NatureModels& natures, std::uint3
         return m;
     }
     const ScatterItemSpec& spec = b.source->layers()[layer].items[item];
-    auto entry = natures.get(ProceduralModel{.preset = spec.preset,
-                                             .generator = spec.generator,
-                                             .params = spec.params,
-                                             .seed = std::to_string(spec.seed + variant)});
+    auto entry = natures.get(model_request(spec, variant));
     if (!entry) {
         m.failed = true;
         b.readout.error =
@@ -923,6 +945,9 @@ ScatterModule::ScatterModule(World& world) {
             }
             if (!settings.enabled || !b.source) {
                 continue;
+            }
+            if (!b.prefetched) {
+                prefetch_models(b, *natures);
             }
             // The viewers in the body's frame.
             std::vector<math::dvec3> at;

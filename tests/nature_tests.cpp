@@ -171,3 +171,56 @@ TEST_CASE("[nature.AC5] a ProceduralModel draws one shared mesh per key and repo
     CHECK(bad.get<ProceduralModelInfo>().error.find("facets") != std::string::npos);
     CHECK(services(world).get<NatureModels>().size() == 2);
 }
+
+TEST_CASE(
+    "[nature.AC8] a model made on a job is the model get() makes, "
+    "uploaded the same") {
+    // Two worlds on the null RHI: one asks for the models on jobs first
+    // (NatureModels::prefetch), one does not.
+    const std::vector<ProceduralModel> requests{{.preset = "veach:boulder", .seed = "5"},
+                                                {.preset = "veach:oak", .seed = "3"},
+                                                {.preset = "veach:meadow", .seed = "1"}};
+    std::vector<std::vector<std::shared_ptr<const render::RuntimeMesh>>> meshes[2];
+    std::vector<std::uint64_t> hashes[2];
+    for (int run = 0; run < 2; ++run) {
+        test::TempProject project(run == 0 ? "nature-prefetch" : "nature-direct");
+        project.write("veach.project.json", R"({"name": "nature"})");
+        Engine engine(test::headless_config(project.path(), {}, 0));
+        engine.import<NatureModule>();
+        REQUIRE(engine.init().has_value());
+        NatureModels& models = services(engine.world()).get<NatureModels>();
+        if (run == 0) {
+            for (const ProceduralModel& r : requests) {
+                models.prefetch(r);
+                models.prefetch(r);  // a second ask joins the first
+            }
+        }
+        const render::MeshStore& store = services(engine.world()).get<render::MeshStore>();
+        for (const ProceduralModel& r : requests) {
+            auto entry = models.get(r);
+            REQUIRE(entry.has_value());
+            hashes[run].push_back(nature::model_hash(*(*entry)->model));
+            auto& lods = meshes[run].emplace_back();
+            for (const AssetId& id : (*entry)->meshes) {
+                lods.push_back(store.find(id));
+                REQUIRE(lods.back() != nullptr);
+                CHECK(lods.back()->materials == (*entry)->materials);
+            }
+        }
+        CHECK(models.size() == requests.size());
+    }
+    CHECK(hashes[0] == hashes[1]);
+    for (std::size_t m = 0; m < requests.size(); ++m) {
+        REQUIRE(meshes[0][m].size() == meshes[1][m].size());
+        for (std::size_t l = 0; l < meshes[0][m].size(); ++l) {
+            const MeshAsset& a = meshes[0][m][l]->mesh;
+            const MeshAsset& b = meshes[1][m][l]->mesh;
+            CHECK(a.indices == b.indices);
+            CHECK(a.triangle_slots == b.triangle_slots);
+            CHECK(a.meshlet_vertices == b.meshlet_vertices);
+            CHECK(a.vertices.size() == b.vertices.size());
+            CHECK(std::memcmp(a.vertices.data(), b.vertices.data(), a.vertices.size() * sizeof(MeshVertex)) == 0);
+            CHECK(meshes[0][m][l]->deform.size() == meshes[1][m][l]->deform.size());
+        }
+    }
+}

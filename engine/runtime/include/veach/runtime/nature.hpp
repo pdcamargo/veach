@@ -16,6 +16,7 @@
 // veach_add_nature_materials(<target>) (cmake/VeachShaders.cmake). A material naming a scan (a folder under the local
 // assets, VEACH_LOCAL_ASSETS) draws its textures, cooked once to BC7 and cached; without it, the procedural look.
 
+#include <veach/asset/texture.hpp>
 #include <veach/core/error.hpp>
 #include <veach/core/ids.hpp>
 #include <veach/ecs/flecs.hpp>
@@ -86,6 +87,11 @@ public:
     /// The entry for a model, generated and uploaded on first use. Errors: nature.unknown_generator,
     /// nature.invalid_params, data.parse_failed (params that are not JSON).
     [[nodiscard]] Result<std::shared_ptr<const NatureEntry>> get(const ProceduralModel& request);
+    /// Starts making a model on a job (VCH-196): its geometry, its LODs' meshes built for the MeshStore and its scans'
+    /// cached textures read, so get() only uploads them. get() on a model still in flight waits for it; the model is
+    /// the same either way (a generator is a function of its key). Without a JobSystem, or for a request get() would
+    /// refuse, nothing happens (get() reports it).
+    void prefetch(const ProceduralModel& request);
     /// Forgets every model (their meshes and materials leave the MeshStore); entities regenerate when set again.
     void clear();
     [[nodiscard]] std::size_t size() const;
@@ -99,12 +105,18 @@ public:
     [[nodiscard]] ScanTextures scan(const std::string& name, bool cutout);
 
 private:
+    /// A scan's color and normal read from the cache on a prefetch's job (moved from; empty: read them here).
+    using ReadScan = std::pair<std::optional<TextureAsset>, std::optional<TextureAsset>>;
+    ScanTextures scan(const std::string& name, bool cutout, ReadScan* read);
+
     render::MeshStore* store_ = nullptr;
     JobSystem* jobs_ = nullptr;
     nature::Generators generators_ = nature::builtin_generators();
     std::filesystem::path local_assets_;
     mutable std::mutex mutex_;
     std::map<std::uint64_t, std::shared_ptr<const NatureEntry>> entries_;
+    struct Pending;  ///< a model being made on a job (nature.cpp)
+    std::map<std::uint64_t, std::shared_ptr<Pending>> pending_;
     std::map<std::string, ScanTextures> scans_;
 };
 

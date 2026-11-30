@@ -204,9 +204,174 @@ std::optional<std::uint64_t> parse_seed(const std::string& text) {
     return v;
 }
 
+/// Where a scan's cooked textures are cached (local-assets/cache/nature/<key>-color.ktx2, -normal.ktx2), keyed by
+/// the source files: empty when the scan has no folder.
+struct ScanCache {
+    ScanFiles files;
+    stdfs::path base;
+};
+std::optional<ScanCache> scan_cache(const stdfs::path& local_assets, const std::string& name, bool cutout) {
+    const stdfs::path folder = local_assets / name;
+    std::error_code ec;
+    if (name.empty() || !stdfs::is_directory(folder, ec)) {
+        return std::nullopt;
+    }
+    ScanCache c;
+    c.files = find_scan(folder);
+    const std::uint64_t key = hash(scan_cook_version, hash_id(name), scan_size, cutout ? 1u : 0u,
+                                   file_word(c.files.color), file_word(c.files.opacity), file_word(c.files.normal));
+    c.base = local_assets / "cache" / "nature" / std::format("{:016x}", key);
+    return c;
+}
+
+/// A cooked texture from the cache, if it is there.
+std::optional<TextureAsset> read_cached(const stdfs::path& path) {
+    if (const auto bytes = read_file(path)) {
+        if (auto t = read_ktx2(*bytes, path.generic_string())) {
+            return std::move(*t);
+        }
+    }
+    return std::nullopt;
+}
+
+/// A request's generator, parameters (the preset's, then the request's over them), seed and cache key.
+struct Resolved {
+    std::string generator;
+    nlohmann::json params;
+    std::uint64_t seed = 0;
+    std::uint64_t key = 0;
+};
+Result<Resolved> resolve(const nature::Generators& generators, const ProceduralModel& request) {
+    Resolved r;
+    r.generator = request.generator;
+    r.params = nlohmann::json::object();
+    if (!request.preset.empty()) {
+        const nature::Preset* preset = nature::find_preset(request.preset);
+        if (preset == nullptr) {
+            std::vector<std::string> ids;
+            for (const nature::Preset& p : nature::presets()) {
+                ids.push_back(p.id);
+            }
+            return make_error(ErrorCode::nature_unknown_generator, std::format("No preset '{}'", request.preset),
+                              did_you_mean(request.preset, ids));
+        }
+        if (r.generator.empty()) {
+            r.generator = preset->generator;
+        }
+        r.params = nlohmann::json::parse(preset->params);
+    }
+    if (!request.params.empty()) {
+        const nlohmann::json overrides = nlohmann::json::parse(request.params, nullptr, false);
+        if (overrides.is_discarded() || !overrides.is_object()) {
+            return make_error(ErrorCode::data_parse_failed,
+                              std::format("ProceduralModel.params is not a JSON object: {}", request.params),
+                              R"(Write a JSON object, e.g. {"height_m": 6, "leaves": {"color": [0.3, 0.1, 0.4]}}.)");
+        }
+        r.params = nature::merge_params(r.params, overrides);
+    }
+    if (r.generator.empty()) {
+        return make_error(ErrorCode::nature_unknown_generator, "ProceduralModel names neither a preset nor a generator",
+                          "Set preset (\"veach:oak\") or generator (\"veach:plant@1\").");
+    }
+    const std::optional<std::uint64_t> seed = parse_seed(request.seed);
+    if (!seed) {
+        return make_error(ErrorCode::nature_invalid_params,
+                          std::format("ProceduralModel.seed '{}' is not a decimal number", request.seed),
+                          "Write the seed in decimal digits: \"42\".");
+    }
+    r.seed = *seed;
+    auto key = generators.key(r.generator, r.params, r.seed);
+    if (!key) {
+        return std::unexpected(key.error());
+    }
+    r.key = *key;
+    return r;
+}
+
+/// A LOD's mesh data for the MeshStore, `materials` its material slots.
+render::MeshData lod_data(const nature::Model& model, const nature::Lod& lod, std::vector<AssetId> materials) {
+    render::MeshData data;
+    data.vertices.resize(lod.vertices.size());
+    static_assert(sizeof(MeshVertex) == sizeof(nature::Vertex));
+    std::memcpy(data.vertices.data(), lod.vertices.data(), lod.vertices.size() * sizeof(MeshVertex));
+    data.indices = lod.indices;
+    data.triangle_slots = lod.triangle_slots;
+    data.materials = std::move(materials);
+    data.deform = wind_data(model, lod);
+    data.grass_reach = model.blade_reach;
+    return data;
+}
+
 }  // namespace
 
+/// A model made on a job: everything but the uploads (prefetch()).
+struct NatureModels::Pending {
+    std::unique_ptr<TaskGroup> group;
+    std::string generator;
+    std::uint64_t seed = 0;
+    std::uint64_t key = 0;
+    Result<nature::Model> model = make_error(ErrorCode::nature_invalid_params, "not generated yet", "");
+    double generate_ms = 0.0;
+    /// Each LOD built (render::build_runtime_mesh) with placeholder materials; empty when one failed.
+    std::vector<render::RuntimeMesh> meshes;
+    /// Per material: its scan's cached color and normal, when the cache has them.
+    std::vector<std::pair<std::optional<TextureAsset>, std::optional<TextureAsset>>> scans;
+};
+
+void NatureModels::prefetch(const ProceduralModel& request) {
+    if (jobs_ == nullptr) {
+        return;
+    }
+    auto resolved = resolve(generators_, request);
+    if (!resolved) {
+        return;
+    }
+    const std::scoped_lock lock(mutex_);
+    if (entries_.contains(resolved->key) || pending_.contains(resolved->key)) {
+        return;
+    }
+    auto p = std::make_shared<Pending>();
+    p->generator = resolved->generator;
+    p->seed = resolved->seed;
+    p->key = resolved->key;
+    // `soon`: a frame may wait on it (get()), so above the streaming jobs it would otherwise queue behind (ADR 0126).
+    p->group = std::make_unique<TaskGroup>(*jobs_, JobPriority::soon);
+    const bool upload = store_ != nullptr;
+    // The job holds the Pending by pointer: pending_ owns it (and its group, whose destructor waits for the job).
+    Pending* raw = p.get();
+    p->group->run("nature: generate", [this, p = raw, r = std::move(*resolved), upload] {
+        VEACH_ZONE("nature: generate");
+        const auto start = std::chrono::steady_clock::now();
+        p->model = generators_.generate(r.generator, r.params, r.seed);
+        p->generate_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        if (!p->model || !upload) {
+            return;
+        }
+        for (const nature::Material& m : p->model->materials) {
+            auto& [color, normal] = p->scans.emplace_back();
+            if (const std::optional<ScanCache> c = scan_cache(local_assets_, m.scan, m.masked)) {
+                color = read_cached(c->base.string() + "-color.ktx2");
+                normal = read_cached(c->base.string() + "-normal.ktx2");
+            }
+        }
+        for (const nature::Lod& lod : p->model->lods) {
+            Result<render::RuntimeMesh> built =
+                render::build_runtime_mesh(lod_data(*p->model, lod, std::vector<AssetId>(p->model->materials.size())));
+            if (!built) {
+                p->meshes.clear();
+                return;  // get() makes them the usual way and reports the error
+            }
+            p->meshes.push_back(std::move(*built));
+        }
+    });
+    pending_[p->key] = p;
+}
+
 NatureModels::ScanTextures NatureModels::scan(const std::string& name, bool cutout) {
+    return scan(name, cutout, nullptr);
+}
+
+NatureModels::ScanTextures NatureModels::scan(const std::string& name, bool cutout, ReadScan* read) {
     if (name.empty()) {
         return {};
     }
@@ -214,25 +379,26 @@ NatureModels::ScanTextures NatureModels::scan(const std::string& name, bool cuto
         return it->second;
     }
     ScanTextures out;
-    const stdfs::path folder = local_assets_ / name;
-    std::error_code ec;
-    if (!stdfs::is_directory(folder, ec)) {
+    const std::optional<ScanCache> cache = scan_cache(local_assets_, name, cutout);
+    if (!cache) {
         log::info("nature", "scan '{}' not found under {}: its procedural look", name, local_assets_.generic_string());
         scans_[name] = out;
         return out;
     }
     VEACH_ZONE("nature: cook scan");
-    const ScanFiles files = find_scan(folder);
-    const std::uint64_t key = hash(scan_cook_version, hash_id(name), scan_size, cutout ? 1u : 0u,
-                                   file_word(files.color), file_word(files.opacity), file_word(files.normal));
-    const stdfs::path base = local_assets_ / "cache" / "nature" / std::format("{:016x}", key);
+    const ScanFiles& files = cache->files;
+    const stdfs::path& base = cache->base;
     const auto load = [&](const char* suffix, bool srgb, auto make) -> std::optional<AssetId> {
         const stdfs::path path = base.string() + suffix;
+        // Read on a job already (prefetch), else here.
         std::optional<TextureAsset> texture;
-        if (const auto bytes = read_file(path)) {
-            if (auto t = read_ktx2(*bytes, path.generic_string())) {
-                texture = std::move(*t);
-            }
+        if (read != nullptr) {
+            auto& ready = srgb ? read->first : read->second;
+            texture = std::move(ready);
+            ready.reset();
+        }
+        if (!texture) {
+            texture = read_cached(path);
         }
         if (!texture) {
             std::optional<ImageRgba8> image = make();
@@ -273,62 +439,46 @@ NatureModels::ScanTextures NatureModels::scan(const std::string& name, bool cuto
 }
 
 Result<std::shared_ptr<const NatureEntry>> NatureModels::get(const ProceduralModel& request) {
-    std::string generator = request.generator;
-    nlohmann::json params = nlohmann::json::object();
-    if (!request.preset.empty()) {
-        const nature::Preset* preset = nature::find_preset(request.preset);
-        if (preset == nullptr) {
-            std::vector<std::string> ids;
-            for (const nature::Preset& p : nature::presets()) {
-                ids.push_back(p.id);
-            }
-            return make_error(ErrorCode::nature_unknown_generator, std::format("No preset '{}'", request.preset),
-                              did_you_mean(request.preset, ids));
+    auto resolved = resolve(generators_, request);
+    if (!resolved) {
+        return std::unexpected(resolved.error());
+    }
+    const std::string& generator = resolved->generator;
+    const std::uint64_t seed = resolved->seed;
+    std::shared_ptr<Pending> pending;
+    {
+        const std::scoped_lock lock(mutex_);
+        if (const auto it = entries_.find(resolved->key); it != entries_.end()) {
+            return it->second;
         }
-        if (generator.empty()) {
-            generator = preset->generator;
+        if (const auto it = pending_.find(resolved->key); it != pending_.end()) {
+            pending = it->second;
+            pending_.erase(it);
         }
-        params = nlohmann::json::parse(preset->params);
     }
-    if (!request.params.empty()) {
-        const nlohmann::json overrides = nlohmann::json::parse(request.params, nullptr, false);
-        if (overrides.is_discarded() || !overrides.is_object()) {
-            return make_error(ErrorCode::data_parse_failed,
-                              std::format("ProceduralModel.params is not a JSON object: {}", request.params),
-                              R"(Write a JSON object, e.g. {"height_m": 6, "leaves": {"color": [0.3, 0.1, 0.4]}}.)");
-        }
-        params = nature::merge_params(params, overrides);
-    }
-    if (generator.empty()) {
-        return make_error(ErrorCode::nature_unknown_generator, "ProceduralModel names neither a preset nor a generator",
-                          "Set preset (\"veach:oak\") or generator (\"veach:plant@1\").");
-    }
-    const std::optional<std::uint64_t> seed = parse_seed(request.seed);
-    if (!seed) {
-        return make_error(ErrorCode::nature_invalid_params,
-                          std::format("ProceduralModel.seed '{}' is not a decimal number", request.seed),
-                          "Write the seed in decimal digits: \"42\".");
-    }
-    auto key = generators_.key(generator, params, *seed);
-    if (!key) {
-        return std::unexpected(key.error());
+    if (pending) {
+        VEACH_ZONE("nature: wait for a prefetch");
+        pending->group->wait();  // made on a job (prefetch): usually done long before
     }
     const std::scoped_lock lock(mutex_);
-    if (const auto it = entries_.find(*key); it != entries_.end()) {
+    if (const auto it = entries_.find(resolved->key); it != entries_.end()) {
         return it->second;
     }
     VEACH_ZONE("nature: generate");
     const auto start = std::chrono::steady_clock::now();
-    auto model = generators_.generate(generator, params, *seed);
+    auto model = pending ? std::move(pending->model) : generators_.generate(generator, resolved->params, seed);
     if (!model) {
         return std::unexpected(model.error());
     }
     auto entry = std::make_shared<NatureEntry>();
-    entry->key = *key;
-    entry->generate_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    entry->key = resolved->key;
+    entry->generate_ms =
+        pending ? pending->generate_ms
+                : std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
     entry->model = std::make_shared<const nature::Model>(std::move(*model));
     if (store_ != nullptr) {
-        for (const nature::Material& m : entry->model->materials) {
+        for (std::size_t i = 0; i < entry->model->materials.size(); ++i) {
+            const nature::Material& m = entry->model->materials[i];
             MaterialAsset asset;
             asset.name = m.name;
             asset.kind = m.kind;
@@ -340,37 +490,46 @@ Result<std::shared_ptr<const NatureEntry>> NatureModels::get(const ProceduralMod
             asset.alpha_mode = m.masked ? AlphaMode::mask : AlphaMode::opaque;
             asset.alpha_cutoff = 0.5f;
             asset.double_sided = m.double_sided;
-            const ScanTextures textures = scan(m.scan, m.masked);
+            auto* read = pending && i < pending->scans.size() ? &pending->scans[i] : nullptr;
+            const ScanTextures textures = scan(m.scan, m.masked, read);
             asset.base_color_texture = textures.color;
             asset.normal_texture = textures.normal;
             asset.max_anisotropy = textures.color ? 8 : 1;
             entry->materials.push_back(store_->add_material(std::move(asset)));
         }
-        for (const nature::Lod& lod : entry->model->lods) {
-            render::MeshData data;
-            data.vertices.resize(lod.vertices.size());
-            static_assert(sizeof(MeshVertex) == sizeof(nature::Vertex));
-            std::memcpy(data.vertices.data(), lod.vertices.data(), lod.vertices.size() * sizeof(MeshVertex));
-            data.indices = lod.indices;
-            data.triangle_slots = lod.triangle_slots;
-            data.materials = entry->materials;
-            data.deform = wind_data(*entry->model, lod);
-            data.grass_reach = entry->model->blade_reach;
-            auto id = store_->add(std::move(data));
+        const bool built = pending && pending->meshes.size() == entry->model->lods.size();
+        for (std::size_t k = 0; k < entry->model->lods.size(); ++k) {
+            if (built) {
+                // Built on the job with placeholder slots: the materials are this thread's.
+                pending->meshes[k].materials = entry->materials;
+                entry->meshes.push_back(
+                    store_->add(std::make_shared<const render::RuntimeMesh>(std::move(pending->meshes[k]))));
+                continue;
+            }
+            auto id = store_->add(lod_data(*entry->model, entry->model->lods[k], entry->materials));
             if (!id) {
                 return std::unexpected(id.error());
             }
             entry->meshes.push_back(*id);
         }
     }
-    log::info("nature", "{} seed {}: {} LODs, {} triangles at LOD 0, generated in {:.1f} ms", generator, *seed,
+    log::info("nature", "{} seed {}: {} LODs, {} triangles at LOD 0, generated in {:.1f} ms{}", generator, seed,
               entry->model->lods.size(), entry->model->lods.empty() ? 0 : entry->model->lods[0].triangle_count(),
-              entry->generate_ms);
-    entries_[*key] = entry;
+              entry->generate_ms, pending ? " on a job" : "");
+    entries_[resolved->key] = entry;
     return std::shared_ptr<const NatureEntry>(entry);
 }
 
 void NatureModels::clear() {
+    // Models in flight finish first (their jobs read this object), then go with the rest.
+    std::map<std::uint64_t, std::shared_ptr<Pending>> pending;
+    {
+        const std::scoped_lock lock(mutex_);
+        pending.swap(pending_);
+    }
+    for (auto& [key, p] : pending) {
+        p->group->wait();
+    }
     const std::scoped_lock lock(mutex_);
     if (store_ != nullptr) {
         for (const auto& [key, entry] : entries_) {

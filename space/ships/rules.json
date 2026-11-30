@@ -29,6 +29,14 @@
         { "count": 2, "effects": [{ "stat": "lift_area", "mul": 1.05 }] },
         { "count": 4, "effects": [{ "stat": "thrust", "mul": 1.1 }] }
       ]
+    },
+    "space:set.ornithopter": {
+      "name": "Ornithopter",
+      "generators": ["space:hull.dart@1", "space:cockpit.canopy@1", "space:wing.dragonfly@1", "space:blade.dragonfly@1", "space:engine.nozzle@1"],
+      "bonuses": [
+        { "count": 2, "effects": [{ "stat": "lift_area", "mul": 1.1 }] },
+        { "count": 6, "effects": [{ "stat": "thrust", "mul": 1.05 }] }
+      ]
     }
   }
 }

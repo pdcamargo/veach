@@ -4,6 +4,7 @@
 
 #include <veach/space/ships.hpp>
 
+#include <veach/core/dmath.hpp>
 #include <veach/core/hash.hpp>
 #include <veach/core/suggest.hpp>
 
@@ -415,6 +416,12 @@ Result<ShipType> ship_type(std::string_view id) {
     t.hover_min = j.value("hover_min", t.hover_min);
     t.lift = pair_of(j, "lift", t.lift);
     t.rcs = pair_of(j, "rcs", t.rcs);
+    t.wings = j.value("wings", t.wings);
+    if (j.contains("blade_pairs")) {
+        t.blade_pairs = {j["blade_pairs"][0].get<std::uint32_t>(), j["blade_pairs"][1].get<std::uint32_t>()};
+    }
+    t.blade_length = pair_of(j, "blade_length", t.blade_length);
+    t.set = j.value("set", t.set);
     return t;
 }
 
@@ -820,6 +827,124 @@ void size_lift(Candidate& c, parts::PartCache& cache) {
     }
 }
 
+/// An ornithopter's wings (VCH-211): a dragonfly hub high on each flank with `pairs` jointed blades, the record's
+/// parts tagged with the type's set. Draws its own stream, after the candidate's.
+void add_dragonfly(Candidate& c, const ShipType& t, std::uint64_t seed, std::uint32_t index) {
+    if (t.wings != "space:wing.dragonfly@1") {
+        return;
+    }
+    Draws d{hash(seed, index), hash_id("space:ship@1/dragonfly")};
+    ShipRecord& r = c.record;
+    const double L = r.hull.params["length_m"].get<double>();
+    const double H = r.hull.params["height_m"].get<double>();
+    r.hull.params["wing_y"] = 0.5;
+    const std::uint32_t size = r.hull.params.value("wing_size", 2u);
+    const std::uint32_t pairs = d.whole(t.blade_pairs);
+    const double blade = L * d.in(t.blade_length);
+    nlohmann::json hp = nlohmann::json::object();
+    hp["size"] = size;
+    hp["pairs"] = pairs;
+    hp["hub_radius_m"] = std::max(0.12, 0.09 * H);
+    hp["spacing_m"] = 0.09 * L;
+    hp["hub_length_m"] = 0.09 * L * (pairs + 0.6);
+    hp["blade_size"] = 2;
+    hp["exponent"] = r.hull.params["exponent"];
+    hp["chamfer"] = r.hull.params["chamfer"];
+    hp["top_scale"] = 1.0;
+    hp["greebles"] = r.hull.params["greebles"];
+    nlohmann::json bp = nlohmann::json::object();
+    bp["size"] = 2;
+    bp["length_m"] = blade;
+    bp["chord_m"] = blade * d.in({0.11, 0.14});
+    bp["taper"] = d.in({0.35, 0.55});
+    bp["sweep_deg"] = d.in({2.0, 9.0});
+    bp["veins"] = 4;
+    bp["exponent"] = 1.6;
+    bp["chamfer"] = 0.0;
+    bp["top_scale"] = 1.0;
+    bp["greebles"] = 0.0;
+    const auto part_seed = [&](std::string_view slot) {
+        return hash(seed, index, hash_id(slot)) % 1000000007ULL;
+    };
+    r.slots.push_back(ShipPart{.slot = "wing.l",
+                               .generator = "space:wing.dragonfly@1",
+                               .seed = part_seed("wing.l"),
+                               .params = hp,
+                               .tier = r.hull.tier,
+                               .set = t.set});
+    r.slots.push_back(ShipPart{.slot = "wing.r", .mirror = "wing.l"});
+    for (std::uint32_t k = 0; k < pairs; ++k) {
+        const std::string slot = std::format("wing.l/blade.{}", k);
+        // The aft blades a little shorter, as a dragonfly's hind wings are broader and its fore wings longer.
+        nlohmann::json bk = bp;
+        bk["length_m"] = blade * (1.0 - 0.06 * k);
+        r.slots.push_back(ShipPart{.slot = slot,
+                                   .generator = "space:blade.dragonfly@1",
+                                   .seed = part_seed(slot),
+                                   .params = bk,
+                                   .tier = r.hull.tier,
+                                   .set = t.set});
+        r.slots.push_back(ShipPart{.slot = std::format("wing.r/blade.{}", k), .mirror = slot});
+    }
+    if (!t.set.empty()) {
+        r.hull.set = t.set;
+        for (ShipPart& p : r.slots) {
+            if (p.mirror.empty() && (p.slot == "cockpit" || p.generator == "space:engine.nozzle@1")) {
+                p.set = t.set;
+            }
+        }
+    }
+}
+
+/// Lengthens a candidate's landing gear until, on ground tilted 5° from its own floor in any direction, only its feet
+/// touch: every other part's hull points stay 5 cm or more over it. A landed ship settles parallel to the slope it
+/// stands on (the slice tilts it), so the gear covers bumps and what the settling leaves, not the slope itself.
+void size_gear(Candidate& c, parts::PartCache& cache) {
+    constexpr double slope = 0.08748866352592401;  // tan 5°
+    const ShipCheck check = check_ship(c.record, ship_part_generators(), cache);
+    if (!check.assembled) {
+        return;
+    }
+    std::vector<dvec3> feet, hull;
+    for (const parts::PlacedPart& p : check.assembled->parts) {
+        const bool gear = p.slot.starts_with("gear");
+        for (const dvec3& f : p.part->part.physical.contacts) {
+            feet.push_back(p.to_root(f));
+        }
+        if (!gear) {
+            for (const auto& h : p.part->hulls) {
+                for (const dvec3& q : h) {
+                    hull.push_back(p.to_root(q));
+                }
+            }
+        }
+    }
+    if (feet.empty()) {
+        return;
+    }
+    double extra = 0.0;
+    for (int k = 0; k < 16; ++k) {
+        const double angle = 2.0 * 3.14159265358979323846 * k / 16.0;
+        const double dx = dmath::cos(angle), dz = dmath::sin(angle);
+        // The ground: y = slope (x dx + z dz) + top, through the foot that sits highest over it.
+        double top = -1e300;
+        for (const dvec3& f : feet) {
+            top = std::max(top, f.y - slope * (f.x * dx + f.z * dz));
+        }
+        for (const dvec3& q : hull) {
+            extra = std::max(extra, 0.05 - (q.y - slope * (q.x * dx + q.z * dz) - top));
+        }
+    }
+    if (extra <= 0.0) {
+        return;
+    }
+    for (ShipPart& p : c.record.slots) {
+        if (p.mirror.empty() && p.generator == "space:gear.strut@1") {
+            p.params["length_m"] = p.params.value("length_m", 0.9) + extra;
+        }
+    }
+}
+
 }  // namespace
 
 Result<ShipRecord> generate_ship(std::string_view type, std::string_view style, std::uint64_t seed) {
@@ -834,12 +959,14 @@ Result<ShipRecord> generate_ship(std::string_view type, std::string_view style, 
     std::vector<Candidate> candidates;
     for (std::uint32_t i = 0; i < ship_candidates; ++i) {
         candidates.push_back(make_candidate(*t, *s, seed, i));
+        add_dragonfly(candidates.back(), *t, seed, i);
     }
     std::ranges::stable_sort(candidates, [](const Candidate& a, const Candidate& b) { return a.score > b.score; });
     // The best candidate that assembles cleanly (fits, nothing missing, no overlaps) once its thruster pods are sized.
     parts::PartCache scratch;
     for (Candidate& c : candidates) {
         size_lift(c, scratch);
+        size_gear(c, scratch);
         const ShipCheck check = check_ship(c.record, ship_part_generators(), scratch);
         if (check.valid()) {
             return c.record;

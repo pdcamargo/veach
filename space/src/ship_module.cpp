@@ -3,8 +3,11 @@
 
 #include <veach/space/ship_module.hpp>
 
+#include <veach/core/dmath.hpp>
 #include <veach/core/log.hpp>
+#include <veach/core/time.hpp>
 #include <veach/ecs/components.hpp>
+#include <veach/ecs/phases.hpp>
 #include <veach/ecs/reflection.hpp>
 #include <veach/ecs/services.hpp>
 #include <veach/runtime/assembly.hpp>
@@ -224,6 +227,44 @@ ShipModule::ShipModule(World& world) {
         .member(&ShipStats::drag_area, "drag_area")
         .member(&ShipStats::effects, "effects")
         .add<Scriptable>();
+
+    world.component<ShipArticulation>()
+        .member(&ShipArticulation::mode, "mode")
+        .member(&ShipArticulation::beat_hz, "beat_hz")
+        .member(&ShipArticulation::beat_deg, "beat_deg")
+        .member(&ShipArticulation::fold_rate, "fold_rate")
+        .add<Scriptable>();
+    // The flap joints of a ship's parts follow its articulation mode, from the simulation's clock (a replay draws the
+    // same wings; nothing reads them back).
+    world.system<const ShipArticulation>("ShipArticulate")
+        .kind(phase_entity(world, PhaseId::simulation))
+        .each([](Entity e, const ShipArticulation& a) {
+            const double t = e.world().get<Time>().elapsed;
+            const float dt = static_cast<float>(fixed_delta_seconds);
+            int index = 0;
+            e.children([&](Entity c) {
+                AssemblyJoint* j = c.try_get_mut<AssemblyJoint>();
+                if (j == nullptr || j->role != "flap") {
+                    return;
+                }
+                const float fold = a.mode == "landed" ? j->max2_deg : j->min2_deg;
+                const float step = a.fold_rate * dt;
+                j->angle2_deg += std::clamp(fold - j->angle2_deg, -step, step);
+                float flap = 0.0f;
+                if (a.mode == "hover") {
+                    // Fore and aft pairs beat in counter phase, as a dragonfly's do; a little lift bias down.
+                    const double phase = 2.0 * 3.14159265358979 * (a.beat_hz * t + 0.5 * (index % 2));
+                    flap = a.beat_deg * static_cast<float>(dmath::sin(phase)) - 4.0f;
+                } else if (a.mode == "flight") {
+                    flap = -6.0f + 3.0f * static_cast<float>(dmath::sin(2.0 * 3.14159265358979 * 1.5 * t + index));
+                } else {
+                    flap = 12.0f;  // folded blades droop onto the hull
+                }
+                const float settle = std::abs(j->angle2_deg - fold) > 1.0f && a.mode != "landed" ? 0.3f : 1.0f;
+                j->angle_deg += (flap - j->angle_deg) * settle;
+                ++index;
+            });
+        });
 
     Services& registry = services(world);
     Assemblies& assemblies = registry.get<Assemblies>();

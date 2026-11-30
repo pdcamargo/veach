@@ -65,5 +65,25 @@
     "hover_min": 1.2,
     "lift": [2.3, 2.8],
     "rcs": [0.45, 0.55]
+  },
+  "space:ornithopter": {
+    "name": "Ornithopter",
+    "hulls": ["space:hull.dart@1"],
+    "length_m": [11.0, 14.0],
+    "width": [0.2, 0.26],
+    "height": [0.15, 0.19],
+    "engines": [1, 2],
+    "engine_radius": [0.26, 0.34],
+    "wing_span": [0.0, 0.0],
+    "wing_chord": [0.0, 0.0],
+    "cockpit_length": [0.24, 0.3],
+    "fins": "tail",
+    "hover_min": 1.4,
+    "lift": [2.6, 3.0],
+    "rcs": [0.6, 0.8],
+    "wings": "space:wing.dragonfly@1",
+    "blade_pairs": [2, 2],
+    "blade_length": [0.62, 0.75],
+    "set": "space:set.ornithopter"
   }
 }

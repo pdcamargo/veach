@@ -119,6 +119,12 @@ struct ShipType {
     /// nozzle's area over a pod's lift area.
     std::array<double, 2> lift{2.2, 2.8};
     std::array<double, 2> rcs{0.45, 0.6};
+    /// The wing generator: "space:wing.swept@1" (wings and tip fins), or "space:wing.dragonfly@1" (a hub per side with
+    /// `blade_pairs` jointed dragonfly blades `blade_length` of the ship's length; the ornithopter set).
+    std::string wings = "space:wing.swept@1";
+    std::array<std::uint32_t, 2> blade_pairs{2, 2};
+    std::array<double, 2> blade_length{0.6, 0.75};
+    std::string set;  ///< the set every generated part belongs to (rules data), "" none
 };
 
 [[nodiscard]] std::vector<std::string> ship_types();

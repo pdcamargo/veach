@@ -11,6 +11,8 @@
 #include <veach/runtime/replay.hpp>
 #include <veach/runtime/scatter.hpp>
 #include <veach/space/flight.hpp>
+#include <veach/space/realization.hpp>
+#include <veach/space/ship_module.hpp>
 #include <veach/space/sun.hpp>
 #include <veach/space/universe.hpp>
 
@@ -208,13 +210,21 @@ TEST_CASE("[slice.AC5] [slice.AC6] the slice at s = 1: orbit to a dug hole, reco
 
 namespace {
 
+/// What a route measured (VCH-207): each axis's acceleration against the ship's stats, the climb and the landing.
+struct Route {
+    std::array<double, 6> measured{};  ///< right, left, up, down, forward, back (m/s²), the assist saturated
+    std::array<double, 6> stats{};     ///< ShipStats' thrust over mass on the same axes
+    double climb_s = 0.0;              ///< from a hover at 30 m to 2.5 times the atmosphere top
+    double touchdown = 0.0;            ///< m/s down at the ground
+};
+
 /// A player at the keyboard (whole-key controls only): from the ground to orbit and back, then out of the craft and
-/// back in, and up again (docs/guides/playing-the-slice.md).
-void ground_orbit_ground(const char* script) {
+/// back in, and up again (docs/guides/playing-the-slice.md). With a ship, the hover first pushes along each axis.
+Route ground_orbit_ground(const char* script, slice::Slice options = {}) {
     SliceRun run(script, {"--frames", "400000"});
-    slice::Slice options;
     options.start = "ground";
     run.engine->world().entity("slice").set(options);
+    Route route;
     constexpr std::int32_t one = veach::axis_one;
     std::int64_t frames = 0;
     slice::SliceReadout r;
@@ -295,6 +305,61 @@ void ground_orbit_ground(const char* script) {
     }
     CHECK(r.warp_requested == 1);
 
+    // [ships.AC11] Up to a hover at 30 m, then full stick along each axis in turn: once the assist saturates, the
+    // craft accelerates at its thrusters' thrust over its mass on that axis (gravity added back on the vertical).
+    World& world = run.engine->world();
+    Entity craft, ship;
+    world.each([&](Entity e, const veach::space::FlightAssist&) { craft = e; });
+    world.each([&](Entity e, const veach::space::ShipStats&) { ship = e; });
+    REQUIRE(craft.is_valid());
+    if (ship.is_valid()) {
+        const veach::space::ShipStats& st = ship.get<veach::space::ShipStats>();
+        route.stats = {st.accel_right, st.accel_left, st.accel_up, st.accel_down, st.accel_forward, st.accel_back};
+        const veach::space::FlightAssist& fa = craft.get<veach::space::FlightAssist>();
+        CHECK(fa.accel_up == st.accel_up);  // FlightAssist's authority is the stats'
+        CHECK(fa.max_acceleration == st.max_acceleration);
+        slice::Controls rise = hover;
+        rise.lift = one;
+        until(rise, [](const slice::SliceReadout& s) { return s.height > 30.0; }, 60 * 30, "the rise to 30 m");
+        const auto settle = [&] {
+            until(hover, [](const slice::SliceReadout& s) { return s.speed < 0.2; }, 60 * 40, "a still hover");
+        };
+        const auto& home = run.engine->services().get<veach::space::UniverseWorld>().home();
+        const auto g_up = [&] {
+            const math::dvec3 p{r.px, r.py, r.pz};
+            return -math::dot(veach::space::gravity(home, p), math::normalize(p));
+        };
+        const auto push = [&](std::size_t axis, double slice::SliceReadout::* along, double sign,
+                              std::int32_t slice::Controls::* stick) {
+            settle();
+            slice::Controls c = hover;
+            c.*stick = static_cast<std::int32_t>(sign) * one;
+            for (int i = 0; i < 4; ++i) {
+                step(c);
+            }
+            const double v0 = r.*along;
+            for (int i = 0; i < 30; ++i) {
+                step(c);
+            }
+            double a = sign * (r.*along - v0) / 0.5;
+            if (along == &slice::SliceReadout::v_up) {
+                a += sign * g_up();  // gravity pulls down: the thrust up is that much more, down that much less
+            }
+            route.measured[axis] = a;
+            MESSAGE("axis " << axis << ": " << a << " m/s2 measured, " << route.stats[axis] << " in ShipStats");
+            CHECK(std::abs(a - route.stats[axis]) < 0.01 * route.stats[axis]);
+            settle();
+        };
+        push(0, &slice::SliceReadout::v_right, 1.0, &slice::Controls::right);
+        push(1, &slice::SliceReadout::v_right, -1.0, &slice::Controls::right);
+        push(2, &slice::SliceReadout::v_up, 1.0, &slice::Controls::lift);
+        push(3, &slice::SliceReadout::v_up, -1.0, &slice::Controls::lift);
+        push(4, &slice::SliceReadout::v_forward, 1.0, &slice::Controls::forward);
+        push(5, &slice::SliceReadout::v_forward, -1.0, &slice::Controls::forward);
+        until(rise, [](const slice::SliceReadout& s) { return s.height > 30.0; }, 60 * 30, "back to 30 m");
+        settle();
+    }
+
     // [slice.AC8] Up with the boost, out of the atmosphere, into a circular orbit.
     slice::Controls climb;
     climb.engine = one;
@@ -309,8 +374,9 @@ void ground_orbit_ground(const char* script) {
             return s.altitude > 2.5 * top;
         },
         60 * 600, "the climb out of the atmosphere");
-    MESSAGE("s = " << r.scale << ": the atmosphere top (" << top << " m) and 2.5 times it in "
-                   << static_cast<double>(frames - climb_start) / 60.0 << " s");
+    route.climb_s = static_cast<double>(frames - climb_start) / 60.0;
+    MESSAGE("s = " << r.scale << ": the atmosphere top (" << top << " m) and 2.5 times it in " << route.climb_s
+                   << " s");
     CHECK(cruise);
     CHECK(r.frame == "inertial");
     slice::Controls orbit;
@@ -360,6 +426,7 @@ void ground_orbit_ground(const char* script) {
     MESSAGE("s = " << r.scale << ": down from orbit in " << static_cast<double>(frames - descent_start) / 60.0
                    << " s, at most " << fastest_low << " m/s down in the last 5 m, " << touchdown
                    << " m/s at the ground");
+    route.touchdown = touchdown;
     CHECK(fastest_low < 10.0);
     CHECK(touchdown < 6.0);
     until(idle, [](const slice::SliceReadout& s) { return s.landed; }, 600, "landed again");
@@ -396,14 +463,22 @@ void ground_orbit_ground(const char* script) {
     CHECK(r.mode == "assisted");
     run.engine->shutdown();
     CHECK_MESSAGE(run.logs.errors().empty(), run.logs.errors());
+    return route;
 }
 
 }  // namespace
 
 TEST_CASE(
-    "[slice.AC8] [slice.AC9] [slice.AC10] [slice.AC11] the slice at s = 0.1 at the keyboard: ground to orbit and "
-    "back") {
-    ground_orbit_ground("scripts/slice.luau");
+    "[slice.AC8] [slice.AC9] [slice.AC10] [slice.AC11] [ships.AC11] the slice at s = 0.1 at the keyboard: ground to "
+    "orbit and back in the default shuttle and in a hauler") {
+    const Route shuttle = ground_orbit_ground("scripts/slice.luau");
+    slice::Slice hauler;
+    hauler.ship_type = "space:hauler";
+    const Route heavy = ground_orbit_ground("scripts/slice.luau", hauler);
+    MESSAGE("to orbit: shuttle " << shuttle.climb_s << " s, hauler " << heavy.climb_s << " s; touchdown "
+                                 << shuttle.touchdown << " and " << heavy.touchdown << " m/s");
+    CHECK(heavy.climb_s > 1.15 * shuttle.climb_s);  // measurably slower to orbit
+    CHECK(heavy.stats[2] < shuttle.stats[2]);
 }
 
 TEST_CASE(
@@ -570,21 +645,28 @@ TEST_CASE("[slice.AC13] coasting in orbit, every flight control works and the ca
     CHECK(p.text("hud_help").find("IN ORBIT") != std::string::npos);
     p.key(slice::help_action.key);
 
-    // The camera is around the craft, 35 m from it; V swaps in the wide view of the planet and back.
+    // The camera is around the craft, 35 m from it (further for a craft longer than 10 m: 2.6 lengths and 8 m); V
+    // swaps in the wide view of the planet and back.
     World& world = p.run.engine->world();
+    const double frame = std::max(35.0, 2.6 * std::max(p.r.craft_length, p.r.craft_width) + 8.0);
+    veach::space::FlightAssist assist;
+    world.each([&](Entity, const veach::space::FlightAssist& a) { assist = a; });
     const auto camera_to_craft = [&] {
         math::dvec3 eye{0.0}, craft{0.0};
         world.each([&](Entity, const Camera&, const Transform& t) { eye = t.translation; });
         world.each([&](Entity, const veach::space::FlightAssist&, const Transform& t) { craft = t.translation; });
         return math::length(eye - craft);
     };
-    CHECK(std::abs(camera_to_craft() - 35.0) < 1.0);
+    CHECK(std::abs(camera_to_craft() - frame) < 1.0);
     p.key(slice::view_action.key);
     CHECK(camera_to_craft() > 100'000.0);
     p.key(slice::view_action.key);
-    CHECK(std::abs(camera_to_craft() - 35.0) < 1.0);
+    CHECK(std::abs(camera_to_craft() - frame) < 1.0);
 
-    // W: a prograde burn at 10 m/s² (the warp held at 1 while it burns), S retrograde, with Shift four times it.
+    // W: a prograde burn at the craft's orbit thrust (the warp held at 1 while it burns), S retrograde, with Shift
+    // boost_acceleration / max_acceleration times it (the ship's thrusters: its maneuvering nozzles along the nose).
+    const double burn = assist.orbit_thrust;
+    const double boost = assist.boost_acceleration / assist.max_acceleration;
     const double v0 = p.r.orbital_speed;
     const double apoapsis = p.r.apoapsis;
     slice::Controls prograde;
@@ -592,18 +674,18 @@ TEST_CASE("[slice.AC13] coasting in orbit, every flight control works and the ca
     p.hold(prograde, 60);
     CHECK(p.r.mode == "thrust");
     MESSAGE("W for 1 s: +" << p.r.orbital_speed - v0 << " m/s, apoapsis +" << p.r.apoapsis - apoapsis << " m");
-    CHECK(std::abs(p.r.orbital_speed - v0 - 10.0) < 1.5);
+    CHECK(std::abs(p.r.orbital_speed - v0 - burn) < 0.15 * burn);
     CHECK(p.r.apoapsis > apoapsis + 1000.0);
     slice::Controls retrograde;
     retrograde.forward = -one;
     p.hold(retrograde, 60);
-    CHECK(std::abs(p.r.orbital_speed - v0) < 1.5);
+    CHECK(std::abs(p.r.orbital_speed - v0) < 0.15 * burn);
     const double v1 = p.r.orbital_speed;
     slice::Controls boosted = prograde;
     boosted.boost = true;
     p.hold(boosted, 30);
     CHECK(p.r.boost);
-    CHECK(std::abs(p.r.orbital_speed - v1 - 20.0) < 3.0);
+    CHECK(std::abs(p.r.orbital_speed - v1 - 0.5 * burn * boost) < 0.15 * burn * boost);
     p.hold(retrograde, 120);
 
     // R: a radial burn out; Q turns the craft left; T pitches the nose up, and W then burns along it.
@@ -611,20 +693,20 @@ TEST_CASE("[slice.AC13] coasting in orbit, every flight control works and the ca
     slice::Controls radial;
     radial.lift = one;
     p.hold(radial, 60);
-    CHECK(p.r.v_up - up0 > 8.0);
+    CHECK(p.r.v_up - up0 > 0.8 * burn);
     const double heading = p.r.heading;
     slice::Controls yaw_left;
     yaw_left.yaw = one;
     p.hold(yaw_left, 60);
-    CHECK(std::abs(turn(heading, p.r.heading) + 0.6 / degree) < 3.0);
+    CHECK(std::abs(turn(heading, p.r.heading) + assist.yaw_rate / degree) < 3.0);
     slice::Controls nose_up;
     nose_up.pitch = one;
     p.hold(nose_up, 60);
     MESSAGE("T for 1 s: pitch " << p.r.pitch << " deg");
-    CHECK(std::abs(p.r.pitch - 0.6 / degree) < 2.0);
+    CHECK(std::abs(p.r.pitch - (assist.pitch_rate > 0.0 ? assist.pitch_rate : assist.yaw_rate) / degree) < 2.0);
     const double up1 = p.r.v_up;
     p.hold(prograde, 60);
-    CHECK(p.r.v_up - up1 > 4.0);
+    CHECK(p.r.v_up - up1 > 0.4 * burn);
 
     // Space and F: the engine stops the craft and takes it down; the assist levels the nose.
     slice::Controls descend;
@@ -762,8 +844,10 @@ TEST_CASE("[slice.AC14] [scatter.AC8] the pilot and the craft collide with trees
     CHECK(fastest > 60.0);
     CHECK(promoted_at > 60.0);  // a second ahead of it at speed, more than the 30 m around it
     CHECK(impact > 5.0);
-    CHECK(nearest > 1.8);
-    CHECK(nearest < 4.0);
+    // Its collider met the bark: the center stayed out by more than a third of its width (the box: 4 m wide).
+    MESSAGE("the craft is " << p.r.craft_length << " m long and " << p.r.craft_width << " m wide");
+    CHECK(nearest > 0.45 * std::min(p.r.craft_width, p.r.craft_length));
+    CHECK(nearest < 0.5 * std::max(p.r.craft_length, p.r.craft_width) + 2.0);
     p.run.engine->shutdown();
     CHECK_MESSAGE(p.run.logs.errors().empty(), p.run.logs.errors());
 }
@@ -823,4 +907,85 @@ TEST_CASE(
     CHECK(through < 0.3);
     p.run.engine->shutdown();
     CHECK_MESSAGE(p.run.logs.errors().empty(), p.run.logs.errors());
+}
+
+TEST_CASE("[ships.AC14] an engine swapped while landed changes the stats on the next step and replays exactly") {
+    const test::TempProject out("slice-swap");
+    const std::string recording = (out.path() / "swap.vreplay").string();
+    std::vector<std::uint64_t> hashes;
+    double forward_before = 0.0, forward_after = 0.0;
+    {
+        SliceRun run("scripts/slice_ship.luau", {"--record", recording, "--frames", "400000"});
+        World& world = run.engine->world();
+        Entity craft, ship;
+        const auto step = [&](const slice::Controls& c) {
+            run.inject(c);
+            REQUIRE(run.engine->frame());
+            const slice::SliceReadout* r = run.readout();
+            REQUIRE(r != nullptr);
+            hashes.push_back(join(r->hash_hi, r->hash_lo));
+            return *r;
+        };
+        slice::SliceReadout r;
+        for (int i = 0; i < 600 && !r.landed; ++i) {
+            r = step({});
+        }
+        REQUIRE(r.landed);
+        world.each([&](Entity e, const veach::space::FlightAssist&) { craft = e; });
+        world.each([&](Entity e, const veach::space::ShipStats&) { ship = e; });
+        REQUIRE(ship.is_valid());
+        const veach::space::ShipStats before = ship.get<veach::space::ShipStats>();
+        forward_before = craft.get<veach::space::FlightAssist>().accel_forward;
+        CHECK(forward_before == before.accel_forward);
+        Platform& platform = run.engine->services().get<Platform>();
+        platform.inject({.type = PlatformEvent::Type::key_down, .key = slice::swap_action.key});
+        r = step({});
+        platform.inject({.type = PlatformEvent::Type::key_up, .key = slice::swap_action.key});
+        // The next step flies on the new engines: the stats, the assist's authority and the mass changed.
+        CHECK(r.engine_swaps == 1);
+        const veach::space::ShipStats after = ship.get<veach::space::ShipStats>();
+        forward_after = craft.get<veach::space::FlightAssist>().accel_forward;
+        MESSAGE("forward " << forward_before << " -> " << forward_after << " m/s2, mass " << before.mass_kg << " -> "
+                           << after.mass_kg << " kg");
+        CHECK(after.thrust_n != before.thrust_n);
+        CHECK(after.mass_kg != before.mass_kg);
+        CHECK(forward_after == after.accel_forward);
+        CHECK(forward_after != forward_before);
+        // Up and forward on them.
+        slice::Controls go;
+        go.engine = veach::axis_one;
+        go.lift = veach::axis_one;
+        for (int i = 0; i < 90; ++i) {
+            r = step(go);
+        }
+        go.lift = 0;
+        go.forward = veach::axis_one;
+        for (int i = 0; i < 90; ++i) {
+            r = step(go);
+        }
+        CHECK(r.height > 10.0);
+        run.engine->shutdown();
+        CHECK_MESSAGE(run.logs.errors().empty(), run.logs.errors());
+    }
+    {
+        SliceRun replay("scripts/slice_ship.luau", {"--replay", recording});
+        std::size_t diverged = hashes.size();
+        for (std::size_t i = 0; i < hashes.size(); ++i) {
+            const bool more = replay.engine->frame();
+            const slice::SliceReadout* r = replay.readout();
+            REQUIRE(r != nullptr);
+            if (join(r->hash_hi, r->hash_lo) != hashes[i] && diverged == hashes.size()) {
+                diverged = i;
+            }
+            if (!more) {
+                break;  // the last recorded frame, or the engine's own divergence check stopped it
+            }
+        }
+        CHECK_MESSAGE(diverged == hashes.size(),
+                      "the replay left the recording at frame " << diverged << ": " << replay.logs.errors());
+        CHECK(replay.readout()->engine_swaps == 1);
+        replay.engine->shutdown();
+        CHECK_FALSE(replay.logs.contains("replay.diverged"));
+        CHECK_MESSAGE(replay.logs.errors().empty(), replay.logs.errors());
+    }
 }

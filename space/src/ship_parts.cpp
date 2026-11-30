@@ -1020,6 +1020,148 @@ Result<Part> generate_strut(const nlohmann::json& j, std::uint64_t) {
     return part;
 }
 
+// ---- Dragonfly wings (VCH-211) ------------------------------------------------------------------------------------
+
+std::vector<ParamSpec> dragonfly_params() {
+    std::vector<ParamSpec> p{
+        whole("size", 1, 8, 2, "socket size class"),
+        whole("pairs", 1, 3, 2, "blades on the hub (each side's; the mirrored wing makes the pairs)"),
+        num("hub_length_m", 0.4, 8.0, 1.8, "the root hub along the ship"),
+        num("hub_radius_m", 0.1, 2.0, 0.32, "the hub's radius"),
+        num("spacing_m", 0.2, 4.0, 0.8, "between the blades' roots along the hub"),
+        whole("blade_size", 1, 8, 2, "the blade sockets' size class"),
+        num("flap_up_deg", 0.0, 70.0, 40.0, "how far a blade beats up"),
+        num("flap_down_deg", 0.0, 70.0, 30.0, "how far it beats down"),
+        num("fold_deg", 0.0, 90.0, 78.0, "how far it sweeps back to fold along the hull"),
+    };
+    shape_params(p, 2.4, 0.0, 1.0);
+    return p;
+}
+
+/// A dragonfly wing's root hub: a pod along the ship on a short stub out of the hull, with blade sockets along it,
+/// each a joint (role "flap"): the blade beats about the ship's fore-aft axis and folds back about the hub's up.
+Result<Part> generate_dragonfly(const nlohmann::json& j, std::uint64_t) {
+    const Read r{j};
+    const Shape shape = shape_of(r);
+    const double hl = r.n("hub_length_m"), hr = r.n("hub_radius_m"), spacing = r.n("spacing_m");
+    const auto pairs = static_cast<int>(r.i("pairs"));
+    Part part;
+    // The stub out of the hull, then the hub along part X (the ship's fore-aft) at its end.
+    part.sections.push_back(
+        section("stub",
+                {at_z(-0.25, prof(0.55 * hr, 0.6 * hr, shape)), at_z(hr, prof(0.5 * hr, 0.55 * hr, shape)),
+                 at_z(1.5 * hr, prof(0.4 * hr, 0.45 * hr, shape), true)},
+                Region::trim, 400.0));
+    const double zc = 1.6 * hr;
+    const auto along = [&](double x, double radius, bool crease = false) {
+        return at(dvec3(x, 0.0, zc), prof(radius, radius, shape), crease, dvec3(0.0, 0.0, -1.0), dvec3(0.0, 1.0, 0.0));
+    };
+    part.sections.push_back(section("hub",
+                                    {along(-0.5 * hl, 0.25 * hr), along(-0.35 * hl, 0.85 * hr), along(0.0, hr),
+                                     along(0.35 * hl, 0.85 * hr), along(0.5 * hl, 0.3 * hr)},
+                                    Region::hull, 500.0));
+    // An accent ring at each blade root.
+    const double first = -0.5 * spacing * (pairs - 1);
+    for (int k = 0; k < pairs; ++k) {
+        const double x = first + spacing * k;
+        Section ring_k =
+            section(std::format("collar.{}", k), {along(x - 0.06, 1.04 * hr, true), along(x + 0.06, 1.04 * hr, true)},
+                    Region::accent, 0.0);
+        ring_k.collide = false;
+        part.sections.push_back(std::move(ring_k));
+        Socket sk = socket(std::format("blade.{}", k), "blade", static_cast<std::uint32_t>(r.i("blade_size")),
+                           dvec3(x, 0.0, zc + 0.8 * hr), dvec3(0.0, 0.0, 1.0), dvec3(0.0, 1.0, 0.0),
+                           parts::Envelope{dvec3(-6.0, -1.0, -0.3), dvec3(6.0, 1.0, 30.0)});
+        // +X here is the ship's aft on the left wing: a turn about it beats the tip down (positive) or up; a turn
+        // about +Y sweeps the tip aft (the fold).
+        sk.joint = parts::Joint{.role = "flap",
+                                .axis = dvec3(1.0, 0.0, 0.0),
+                                .min_deg = -r.n("flap_up_deg"),
+                                .max_deg = r.n("flap_down_deg"),
+                                .axis2 = dvec3(0.0, 1.0, 0.0),
+                                .min2_deg = 0.0,
+                                .max2_deg = r.n("fold_deg")};
+        part.sockets.push_back(std::move(sk));
+    }
+    finish_physics(part);
+    return part;
+}
+
+std::vector<ParamSpec> blade_params() {
+    std::vector<ParamSpec> p{
+        whole("size", 1, 8, 2, "socket size class"),
+        num("length_m", 0.5, 30.0, 6.0, "root to tip"),
+        num("chord_m", 0.1, 6.0, 0.9, "widest chord"),
+        num("taper", 0.1, 1.0, 0.45, "tip chord over the widest"),
+        num("sweep_deg", -20.0, 40.0, 6.0, "the leading edge's sweep"),
+        whole("veins", 0, 8, 4, "cross veins"),
+    };
+    shape_params(p, 1.6, 0.0, 1.0);
+    return p;
+}
+
+/// A long, narrow dragonfly blade along +Z: a tinted membrane (glass) behind a leading-edge spar, cross veins, and a
+/// pterostigma (an accent cell near the tip). Visual: it does not collide (it beats and folds, the collider would not).
+Result<Part> generate_blade(const nlohmann::json& j, std::uint64_t) {
+    const Read r{j};
+    const double L = r.n("length_m"), c = r.n("chord_m"), taper = r.n("taper");
+    const double tan_sweep = dmath::tan(r.n("sweep_deg") * (pi / 180.0));
+    const Shape lens{std::max(r.n("exponent"), 1.2), 0.0, 1.0};
+    // Chord along the span: narrow at the root, widest at a third, tapering to a rounded tip.
+    const auto chord = [&](double t) {
+        if (t < 0.3) {
+            return c * (0.45 + 0.55 * dmath::sin(0.5 * pi * t / 0.3));
+        }
+        const double u = (t - 0.3) / 0.7;
+        return c * (1.0 - (1.0 - taper) * u * u) * (t > 0.92 ? std::max(0.2, 1.0 - (t - 0.92) / 0.08 * 0.8) : 1.0);
+    };
+    const auto leading = [&](double z) {
+        return tan_sweep * z;
+    };  // x of the leading edge (part X: aft is +X)
+    Part part;
+    std::vector<Station> membrane, spar;
+    const int n = 9;
+    for (int k = 0; k <= n; ++k) {
+        const double t = static_cast<double>(k) / n;
+        const double z = -0.04 + (L + 0.04) * t;
+        const double ch = chord(t);
+        membrane.push_back(at(dvec3(leading(z) + 0.5 * ch, 0.0, z), prof(0.5 * ch, 0.006 + 0.004 * c, lens)));
+        spar.push_back(
+            at(dvec3(leading(z) + 0.02 * c, 0.0, z), prof(0.025 * c + 0.01, 0.025 * c + 0.01, Shape{2.0, 0.0, 1.0})));
+    }
+    Section m = section("membrane", membrane, Region::glass, 30.0);
+    m.collide = false;
+    part.sections.push_back(std::move(m));
+    Section sp = section("spar", spar, Region::trim, 600.0);
+    sp.collide = false;
+    part.sections.push_back(std::move(sp));
+    const auto veins = static_cast<int>(r.i("veins"));
+    for (int k = 1; k <= veins; ++k) {
+        const double t = static_cast<double>(k) / (veins + 1);
+        const double z = L * t;
+        const double ch = chord(t);
+        Section v = section(
+            std::format("vein.{}", k),
+            {at(dvec3(leading(z), 0.0, z), prof(0.012 * c + 0.006, 0.012 * c + 0.006, Shape{2.0, 0.0, 1.0}), true,
+                dvec3(0.0, 0.0, -1.0), dvec3(0.0, 1.0, 0.0)),
+             at(dvec3(leading(z) + 0.97 * ch, 0.0, z), prof(0.008 * c + 0.004, 0.008 * c + 0.004, Shape{2.0, 0.0, 1.0}),
+                true, dvec3(0.0, 0.0, -1.0), dvec3(0.0, 1.0, 0.0))},
+            Region::dark, 0.0);
+        v.collide = false;
+        v.max_lod = 1;
+        part.sections.push_back(std::move(v));
+    }
+    // The pterostigma: a small accent cell on the leading edge near the tip.
+    const double zs = 0.86 * L;
+    Section stigma = box("stigma", dvec3(leading(zs) + 0.12 * c, 0.0, zs), 0.1 * c, 0.008 + 0.006 * c, 0.07 * L,
+                         Region::accent, Shape{4.0, 0.2, 1.0}, 2);
+    part.sections.push_back(std::move(stigma));
+    finish_physics(part);
+    part.physical.span_m = L;
+    part.physical.planform_area_m2 = 0.75 * c * L;
+    return part;
+}
+
 void add_all(parts::PartGenerators& g) {
     g.add({.id = "space:hull.dart@1",
            .summary = "A pointed fuselage: fighters, explorers, light shuttles",
@@ -1061,6 +1203,16 @@ void add_all(parts::PartGenerators& g) {
            .fits = {{"thruster", 1, 8}},
            .params = thruster_params(),
            .generate = generate_thruster});
+    g.add({.id = "space:wing.dragonfly@1",
+           .summary = "A dragonfly wing's root hub with jointed blade sockets (the ornithopter set)",
+           .fits = {{"wing", 1, 8}},
+           .params = dragonfly_params(),
+           .generate = generate_dragonfly});
+    g.add({.id = "space:blade.dragonfly@1",
+           .summary = "A long, narrow dragonfly blade: membrane, spar, veins and a pterostigma",
+           .fits = {{"blade", 1, 8}},
+           .params = blade_params(),
+           .generate = generate_blade});
 }
 
 }  // namespace

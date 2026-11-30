@@ -6,6 +6,7 @@
 #include <veach/core/log.hpp>
 #include <veach/core/profile.hpp>
 #include <veach/ecs/components.hpp>
+#include <veach/ecs/phases.hpp>
 #include <veach/ecs/reflection.hpp>
 #include <veach/ecs/services.hpp>
 #include <veach/ecs/transform.hpp>
@@ -232,11 +233,42 @@ AssemblyModule::AssemblyModule(World& world) {
         .member(&AssemblyPart::key, "key")
         .member(&AssemblyPart::mirrored, "mirrored")
         .add<Scriptable>();
+    world.component<AssemblyJoint>()
+        .member(&AssemblyJoint::role, "role")
+        .member(&AssemblyJoint::angle_deg, "angle_deg")
+        .member(&AssemblyJoint::angle2_deg, "angle2_deg")
+        .member(&AssemblyJoint::min_deg, "min_deg")
+        .member(&AssemblyJoint::max_deg, "max_deg")
+        .member(&AssemblyJoint::min2_deg, "min2_deg")
+        .member(&AssemblyJoint::max2_deg, "max2_deg")
+        .member(&AssemblyJoint::axis, "axis")
+        .member(&AssemblyJoint::axis2, "axis2")
+        .member(&AssemblyJoint::rest, "rest")
+        .add<Scriptable>();
 
     auto assemblies = std::make_shared<Assemblies>();
     Services& registry = services(world);
     registry.provide<Assemblies>(*assemblies);
     assemblies->bind(registry.find<render::MeshStore>());
+
+    // Joints: the part's rotation is its rest times the turns about the joint's axes (the second first), each angle
+    // within its limits. The pivot is the part's origin (its socket's), so only the rotation changes.
+    world.system<const AssemblyJoint, Transform>("AssemblyJoints")
+        .kind(phase_entity(world, PhaseId::post_simulation))
+        .each([](const AssemblyJoint& j, Transform& t) {
+            constexpr float rad = 3.14159265358979f / 180.0f;
+            math::quat r = j.rest;
+            const auto turn = [&](const math::vec3& axis, float deg, float lo, float hi) {
+                const float len = math::length(axis);
+                if (len < 1e-6f) {
+                    return math::quat(1.0f, 0.0f, 0.0f, 0.0f);
+                }
+                return math::angleAxis(std::clamp(deg, std::min(lo, hi), std::max(lo, hi)) * rad, axis / len);
+            };
+            r = r * turn(j.axis, j.angle_deg, j.min_deg, j.max_deg) *
+                turn(j.axis2, j.angle2_deg, j.min2_deg, j.max2_deg);
+            t.rotation = r;
+        });
 
     world.observer<const Assembly>("BuildAssembly").event(OnSet).each([assemblies](Entity e, const Assembly& request) {
         VEACH_ZONE("assembly: build");
@@ -304,6 +336,22 @@ AssemblyModule::AssemblyModule(World& world) {
                                    .generator = p.part->generator,
                                    .key = std::format("{:016x}", p.part->key),
                                    .mirrored = p.mirrored});
+            if (p.joint) {
+                // A mirrored part's mesh is reflected in its own frame: its joint turns about the reflected axis the
+                // other way (M R(a, t) M = R(M a, -t)), which joint_rotation does from the flipped axis.
+                const auto local = [&](const parts::dvec3& a) {
+                    return math::vec3(p.mirrored ? parts::dvec3(-a.x, a.y, a.z) : a);
+                };
+                const auto sign = p.mirrored ? -1.0f : 1.0f;
+                child.set(AssemblyJoint{.role = p.joint->role,
+                                        .min_deg = static_cast<float>(p.joint->min_deg),
+                                        .max_deg = static_cast<float>(p.joint->max_deg),
+                                        .min2_deg = static_cast<float>(p.joint->min2_deg),
+                                        .max2_deg = static_cast<float>(p.joint->max2_deg),
+                                        .axis = local(p.joint->axis) * sign,
+                                        .axis2 = local(p.joint->axis2) * sign,
+                                        .rest = to_quat(p.basis)});
+            }
             if (services(w).find<render::MeshStore>() != nullptr) {
                 auto mesh = assemblies->mesh(*p.part, p.mirrored, request.lod, *paint);
                 if (!mesh) {
@@ -327,6 +375,48 @@ AssemblyModule::AssemblyModule(World& world) {
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
         e.set(info);
     });
+}
+
+Result<AssemblyCollider> assembly_collider(const parts::Assembled& assembly) {
+    AssemblyCollider out;
+    math::dvec3 lo(1e300), hi(-1e300);
+    for (const parts::PlacedPart& p : assembly.parts) {
+        for (const auto& hull : p.part->hulls) {
+            for (const math::dvec3& q : hull) {
+                lo = math::min(lo, p.to_root(q));
+                hi = math::max(hi, p.to_root(q));
+            }
+        }
+    }
+    if (lo.x > hi.x) {
+        return make_error(ErrorCode::physics_shape_invalid, "the assembly has no convex hulls",
+                          "Give the parts colliding sections (Section::collide) and keep Assembly::colliders on.");
+    }
+    out.center = 0.5 * (hi + lo);
+    out.half = 0.5 * (hi - lo);
+    std::vector<physics::ShapeChild> children;
+    for (std::size_t i = 0; i < assembly.parts.size(); ++i) {
+        const parts::PlacedPart& p = assembly.parts[i];
+        for (const auto& hull : p.part->hulls) {
+            std::vector<math::vec3> points;
+            points.reserve(hull.size());
+            for (const math::dvec3& q : hull) {
+                points.emplace_back(p.to_root(q) - out.center);
+            }
+            auto piece = physics::Shape::convex_hull(points);
+            if (!piece) {
+                continue;
+            }
+            out.part_of_child.push_back(static_cast<std::uint32_t>(i));
+            children.push_back({.shape = *piece});
+        }
+    }
+    auto shape = physics::Shape::compound(children);
+    if (!shape) {
+        return std::unexpected(shape.error());
+    }
+    out.shape = *shape;
+    return out;
 }
 
 }  // namespace veach

@@ -1,0 +1,14 @@
+{
+  "$comment": "The ornithopter set (VCH-211): dragonfly-winged ships from space:ship@1, hovering with their blades beating (front row) and landed with them folded (back row), industrial then sleek.",
+  "gap_m": 6,
+  "row_gap_m": 10,
+  "ground": { "color": [0.15, 0.145, 0.14] },
+  "rows": [
+    { "items": [
+      { "type": "space:ornithopter", "style": "space:style.industrial@1", "seed": 1, "pose": "hover", "hover_m": 5 },
+      { "type": "space:ornithopter", "style": "space:style.sleek@1", "seed": 1, "pose": "hover", "hover_m": 5 } ] },
+    { "items": [
+      { "type": "space:ornithopter", "style": "space:style.industrial@1", "seed": 1, "pose": "landed" },
+      { "type": "space:ornithopter", "style": "space:style.sleek@1", "seed": 1, "pose": "landed" } ] }
+  ]
+}

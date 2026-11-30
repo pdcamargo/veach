@@ -319,6 +319,7 @@ Result<Assembled> assemble(const PartGenerators& generators, PartCache& cache, c
         // sockets_of() already reflected the socket into a mirrored parent's space, where its frame is a rotation.
         p.origin = parent.origin + parent.basis * socket.origin;
         p.basis = parent.basis * socket_basis(socket);
+        p.joint = socket.joint;
         // Envelope: the part's bounds in socket space.
         const nature::Model& m = p.part->model;
         dvec3 lo(m.bounds_min[0], m.bounds_min[1], m.bounds_min[2]);
@@ -452,6 +453,11 @@ std::uint64_t part_hash(const GeneratedPart& part) {
         h = mix(mix(mix(h, s.origin), s.out), s.up);
         h = mix(mix(h, s.envelope.min), s.envelope.max);
         h = hash(h, bits(s.collar_radius));
+        if (s.joint) {
+            h = mix(mix(hash(h, hash_id(s.joint->role)), s.joint->axis), s.joint->axis2);
+            h = hash(h, bits(s.joint->min_deg), bits(s.joint->max_deg), bits(s.joint->min2_deg),
+                     bits(s.joint->max2_deg));
+        }
     }
     for (const auto& hull : part.hulls) {
         h = hash(h, hull.size());

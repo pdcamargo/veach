@@ -97,6 +97,19 @@ struct Envelope {
     dvec3 max{1.0};
 };
 
+/// A joint at a socket: the fitted part turns through the socket's origin about up to two axes of the socket's frame
+/// (the second applied first), within limits. Visual only: angles live on the drawn entity (AssemblyJoint), never in
+/// a record, so a part's shape, key and the assembly's checks ignore them.
+struct Joint {
+    std::string role;  ///< what drives it: "flap" (wing blades), "gear", "canopy"...
+    dvec3 axis{1.0, 0.0, 0.0};
+    double min_deg = 0.0;
+    double max_deg = 0.0;
+    dvec3 axis2{0.0};  ///< zero: one axis
+    double min2_deg = 0.0;
+    double max2_deg = 0.0;
+};
+
 /// Where a child part attaches. Its frame is the child's part space: +Z out of the socket, +Y `up`, +X their cross
 /// (Y x Z). A collar (a flange the parent draws around the opening) hides the seam: the child's root overlaps it.
 struct Socket {
@@ -111,6 +124,7 @@ struct Socket {
     bool asymmetric_allowed = false;  ///< the twin may hold a different part
     Envelope envelope;
     double collar_radius = 0.0;  ///< m; 0: no collar
+    std::optional<Joint> joint;  ///< the fitted part may turn here (articulated parts, VCH-211)
 };
 
 /// A socket kind and size range a generator's parts fit.
@@ -308,8 +322,9 @@ struct PlacedPart {
     std::string parent;  ///< the parent's slot ("" for children of the root); empty for the root too
     std::shared_ptr<const GeneratedPart> part;
     bool mirrored = false;
-    dvec3 origin{0.0};  ///< root space
-    dmat3 basis{1.0};   ///< columns: the part's axes in root space (a rotation)
+    dvec3 origin{0.0};           ///< root space
+    dmat3 basis{1.0};            ///< columns: the part's axes in root space (a rotation)
+    std::optional<Joint> joint;  ///< its socket's joint, in its own frame (a mirrored part turns the mirrored way)
     [[nodiscard]] dvec3 to_root(const dvec3& p) const;
 };
 

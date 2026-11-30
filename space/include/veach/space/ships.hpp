@@ -83,6 +83,8 @@ struct ShapeLanguage {
     std::string canopy = "bubble";  ///< bubble, faceted
     std::string tips = "raked";     ///< wing tips: raked, cut
     bool chines = true;             ///< side strakes along the hull
+    /// Hull generators the style builds with, in preference: a type's hulls are narrowed to these (empty: any).
+    std::vector<std::string> hulls;
 };
 
 struct Style {

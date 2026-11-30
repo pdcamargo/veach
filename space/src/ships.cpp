@@ -349,6 +349,7 @@ Result<Style> resolve_style(std::string_view family, std::uint64_t seed) {
     sh.canopy = choose("canopy", "bubble");
     sh.tips = choose("tips", "raked");
     sh.chines = sj.value("chines", true);
+    sh.hulls = sj.value("hulls", std::vector<std::string>{});
     parts::Paint& p = s.paint;
     p.base = color_of(pj["base"][d.index(pj["base"].size())]);
     // The secondary contrasts with the base: skip a pick within 0.25 of its lightness.
@@ -520,8 +521,11 @@ double stray(double x, const std::array<double, 2>& r) {
     return std::max(0.0, std::abs(x - mid) / half - 0.6);
 }
 
-Candidate make_candidate(const ShipType& t, const Style& style, std::uint64_t seed, std::uint32_t index) {
+Candidate make_candidate(const ShipType& t, const Style& base_style, std::uint64_t seed, std::uint32_t index) {
     Draws d{hash(seed, index), hash_id("space:ship@1")};
+    // The style's seed mixed with the type, so ships of one seed and different types don't share a paint.
+    const Style style =
+        resolve_style(base_style.family, hash(base_style.seed, hash_id(t.id)) % 100000ULL).value_or(base_style);
     const ShapeLanguage& sh = style.shape;
     Candidate c;
     ShipRecord& r = c.record;
@@ -537,13 +541,35 @@ Candidate make_candidate(const ShipType& t, const Style& style, std::uint64_t se
         p["top_scale"] = top;
         p["greebles"] = sh.greebles;
     };
-    const std::string hull_gen = t.hulls[d.index(t.hulls.size())];
+    // The hull family: the type's, narrowed to the style's (a sleek hauler is a lifting body, never a box).
+    std::vector<std::string> hulls;
+    for (const std::string& h : t.hulls) {
+        if (sh.hulls.empty() || std::ranges::find(sh.hulls, h) != sh.hulls.end()) {
+            hulls.push_back(h);
+        }
+    }
+    if (hulls.empty()) {
+        hulls = t.hulls;
+    }
+    const std::string hull_gen = hulls[d.index(hulls.size())];
     const bool brick = hull_gen == "space:hull.brick@1";
+    const bool wedge = hull_gen == "space:hull.wedge@1";
+    const bool industrial = sh.chamfer > 0.1;
     const double L = d.in(t.length_m);
-    const double W = L * d.in(t.width);
-    const double H = L * d.in(t.height);
-    const std::uint32_t engines = brick ? (t.engines[1] >= 4 && d.unit() < 0.5 ? 4u : 2u) : d.whole(t.engines);
-    const double er = H * d.in(t.engine_radius) * (engines >= 2 ? 0.8 : 1.0);
+    // A lifting body is wider in plan (its nose is narrow) and lower in body (its cabin rides on top).
+    const double W = L * d.in(t.width) * (wedge ? (t.pods[1] >= 2 ? 1.6 : 1.45) : 1.0);
+    const double H = L * d.in(t.height) * (wedge ? 0.62 : 1.0);
+    const std::uint32_t engines =
+        brick   ? (t.engines[1] >= 4 && d.unit() < 0.5 ? 4u
+                   : d.unit() < 0.4                    ? 3u
+                                                       : 2u)
+        : wedge ? static_cast<std::uint32_t>(range(hash(seed, index, 77u), 2, t.engines[1] >= 4 ? 4 : 3))
+                : d.whole(t.engines);
+    const double er = H * d.in(t.engine_radius) *
+                      (engines >= 3   ? 0.72
+                       : engines == 2 ? 0.8
+                                      : 1.0) *
+                      (wedge ? 1.1 : 1.0);
     const double cockpit_m = L * d.in(t.cockpit_length);
     const double span = L * d.in(t.wing_span);
     const double chord = L * d.in(t.wing_chord);
@@ -576,13 +602,33 @@ Candidate make_candidate(const ShipType& t, const Style& style, std::uint64_t se
     hp["fins"] = fins == "tips" ? std::string("none") : fins;
     hp["fin_size"] = fin_size;
     shape(hp, sh.exponent, sh.chamfer, sh.top_scale);
+    const bool hauler = t.pods[1] >= 2;
+    const bool explorer = t.id == "space:explorer";
     if (brick) {
         hp["cab"] = d.in({0.2, 0.3});
         hp["slope"] = d.in({0.35, 0.75});
         hp["pods"] = d.whole(t.pods);
         hp["ribs"] = static_cast<std::uint32_t>(std::floor(sh.greebles * 4.0 + 0.5));
+        hp["cab_scale"] = d.unit() < 0.5 ? d.in({1.08, 1.2}) : d.in({0.9, 1.0});
+        hp["bridge"] = d.unit() < 0.55 ? d.in({0.5, 1.0}) : 0.0;
+        hp["radiators"] = d.unit() < 0.5 ? d.whole({1, 3}) : 0u;
+    } else if (wedge) {
+        hp["nose_width"] = d.in(hauler ? std::array<double, 2>{0.3, 0.5} : std::array<double, 2>{0.14, 0.32});
+        hp["flare"] = d.in({0.45, 0.85});
+        hp["deck"] = d.in(hauler ? std::array<double, 2>{0.45, 0.75} : std::array<double, 2>{0.5, 0.8});
+        hp["deck_width"] = d.in({0.32, 0.5});
+        hp["deck_length"] = d.in(hauler ? std::array<double, 2>{0.22, 0.34} : std::array<double, 2>{0.45, 0.68});
+        const double u = d.unit();
+        // Sleek haulers carry their containers on the back behind the bridge (never a row along the flanks, which
+        // reads as a train); industrial ones either way.
+        hp["cargo"] = !hauler                     ? std::string("none")
+                      : (!industrial || u < 0.55) ? std::string("top")
+                                                  : std::string("side");
+        hp["pods"] = hauler ? d.whole(t.pods) : 0u;
+        hp["intakes"] = d.unit() < 0.5;
+        hp["keel"] = d.unit() < 0.35 ? d.in({0.4, 0.9}) : 0.0;
     } else {
-        hp["nose"] = d.in({0.32, 0.45});
+        hp["nose"] = d.in(explorer ? std::array<double, 2>{0.26, 0.36} : std::array<double, 2>{0.32, 0.45});
         hp["tail"] = d.in({0.6, 0.8});
         hp["droop"] = d.in({0.05, 0.2});
         hp["wing_z"] = d.in({0.52, 0.64});
@@ -590,14 +636,24 @@ Candidate make_candidate(const ShipType& t, const Style& style, std::uint64_t se
         hp["cockpit_z"] = d.in({0.1, 0.17});
         hp["spine"] = d.in({0.2, 0.7});
         hp["chines"] = sh.chines;
+        // Structure within the style: the nose, intakes, a keel, a stepped deck, engines on outboard nacelles.
+        const double u = d.unit();
+        hp["nose_shape"] = explorer     ? (u < 0.5 ? std::string("blunt") : std::string("point"))
+                           : industrial ? (u < 0.55 ? std::string("chisel") : std::string("point"))
+                                        : (u < 0.3 ? std::string("chisel") : std::string("point"));
+        hp["intakes"] = d.unit() < (explorer ? 0.3 : 0.6);
+        hp["keel"] = d.unit() < 0.4 ? d.in({0.4, 1.0}) : 0.0;
+        hp["deck"] = d.unit() < (explorer ? 0.55 : 0.2) ? d.in({0.5, 1.0}) : 0.0;
+        hp["nacelles"] = engines >= 2 && d.unit() < (explorer ? 0.6 : 0.3);
     }
     r.hull = ShipPart{.generator = hull_gen, .seed = part_seed("hull"), .params = hp, .tier = pick_tier(d)};
     // The cockpit.
     nlohmann::json cp = nlohmann::json::object();
     cp["size"] = cockpit_size;
     cp["length_m"] = cockpit_m;
-    cp["width_m"] = std::min(W * (brick ? 0.6 : 0.5), 3.0 + W * 0.2);
-    cp["height_m"] = H * (brick ? 0.34 : 0.44);
+    cp["width_m"] = wedge ? std::min(W * hp["deck_width"].get<double>() * 0.85, 3.0 + W * 0.15)
+                          : std::min(W * (brick ? 0.6 : 0.5), 3.0 + W * 0.2);
+    cp["height_m"] = H * (brick ? 0.34 : wedge ? 0.5 : 0.44);
     cp["canopy"] = sh.canopy;
     cp["glass"] = d.in({0.6, 0.78});
     cp["droop"] = brick ? 0.35 : d.in({0.4, 0.7});
@@ -688,13 +744,14 @@ Candidate make_candidate(const ShipType& t, const Style& style, std::uint64_t se
     ep["nozzle"] = sh.nozzle;
     shape(ep, sh.exponent, sh.chamfer, 1.0);
     const std::string engine_tier = pick_tier(d);
-    if (engines == 1) {
+    if (engines == 1 || engines == 3) {
         r.slots.push_back(ShipPart{.slot = "engine.main",
                                    .generator = "space:engine.nozzle@1",
                                    .seed = part_seed("engine"),
                                    .params = ep,
                                    .tier = engine_tier});
-    } else {
+    }
+    if (engines >= 2) {
         r.slots.push_back(ShipPart{.slot = "engine.l",
                                    .generator = "space:engine.nozzle@1",
                                    .seed = part_seed("engine"),
@@ -756,7 +813,7 @@ Candidate make_candidate(const ShipType& t, const Style& style, std::uint64_t se
     const double rcs_share = c.rcs;
     nlohmann::json tp = nlohmann::json::object();
     tp["size"] = thruster_size;
-    tp["length_m"] = L * (brick ? 0.06 : 0.085);
+    tp["length_m"] = L * (brick ? 0.07 : 0.13);
     tp["height_m"] = H * (brick ? 0.22 : 0.34);
     tp["depth_m"] = std::max(H * (brick ? 0.12 : 0.16), 0.25);
     tp["lift_jets"] = brick || sh.nozzle == "block" ? 2 : 1;
@@ -773,10 +830,18 @@ Candidate make_candidate(const ShipType& t, const Style& style, std::uint64_t se
         r.slots.push_back(
             ShipPart{.slot = std::format("thruster.{}r", side[0]), .mirror = std::format("thruster.{}", side)});
     }
+    if (wedge) {
+        r.hull.params["thruster_size"] = 1u;
+        for (ShipPart& p : r.slots) {
+            if (p.generator == "space:thruster.rcs@1") {
+                p.params["size"] = 1u;
+            }
+        }
+    }
     // The score: proportions inside the type's comfortable middle, engines in proportion to the hull, wings in
     // proportion to the length, the cockpit narrower than the hull.
     double score = 0.0;
-    score -= stray(W / L, t.width) + stray(H / L, t.height);
+    score -= wedge ? 0.0 : stray(W / L, t.width) + stray(H / L, t.height);
     if (wings) {
         score -= stray(span / L, t.wing_span) + stray(chord / L, t.wing_chord);
         score -= std::max(0.0, chord / span - 1.1);  // stubby wide wings read as a mistake

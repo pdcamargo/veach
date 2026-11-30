@@ -285,6 +285,34 @@ void hull_greebles(Part& part, const Body& body, double z_from, double z_to, dou
     }
 }
 
+/// An air intake: a short box along +Z from `front`, its mouth (the front cap) dark, framed in trim.
+Section intake(std::string name, const dvec3& front, double hw, double hh, double length, const Shape& shape) {
+    Section s = section(std::move(name),
+                        {at(front, prof(hw, hh, shape), true),
+                         at(front + dvec3(0.0, 0.0, 0.3 * length), prof(hw * 1.04, hh * 1.04, shape), true),
+                         at(front + dvec3(0.0, 0.0, length), prof(hw * 0.75, hh * 0.6, shape), true)},
+                        Region::trim, 0.0, Region::dark);
+    s.collide = false;
+    s.max_lod = 2;
+    return s;
+}
+
+/// A thin blade under (`down`) or over a body between za and zb, deepest toward zb: a keel or a dorsal fin.
+Section blade(std::string name, const Body& body, double za, double zb, double depth, double thickness, bool down) {
+    std::vector<Station> st;
+    const Shape knife{2.4, 0.0, 1.0};
+    for (int k = 0; k <= 3; ++k) {
+        const double z = lerp(za, zb, k / 3.0);
+        const double f = k == 0 ? 0.15 : k == 1 ? 0.6 : k == 2 ? 1.0 : 0.8;
+        const double h = 0.5 * depth * f + 0.02;
+        const double y = down ? body.bottom(z) + 0.15 * body.hh(z) - h : body.top(z) - 0.15 * body.hh(z) + h;
+        st.push_back(at_z(z, prof(thickness, h, knife, y), k == 3));
+    }
+    Section s = section(std::move(name), st, Region::trim, 0.0);
+    s.collide = false;
+    return s;
+}
+
 std::vector<ParamSpec> dart_params() {
     std::vector<ParamSpec> p{
         whole("size", 1, 8, 5, "the hull's size class"),
@@ -294,7 +322,12 @@ std::vector<ParamSpec> dart_params() {
         num("nose", 0.15, 0.7, 0.38, "the nose's share of the length"),
         num("tail", 0.35, 1.1, 0.72, "the tail's width over the widest"),
         num("droop", -0.3, 0.4, 0.12, "how far the nose tip sits below the center line, of the height"),
-        whole("engines", 1, 2, 1, "main engines: one on the center line or a mirrored pair"),
+        whole("engines", 1, 3, 1, "main engines: one on the center line, a mirrored pair, or both"),
+        flag("nacelles", false, "the engine pair on outboard nacelles, high on pylons"),
+        pick("nose_shape", {"point", "chisel", "blunt"}, "point", "a needle point, a flat wide chisel, or round"),
+        flag("intakes", false, "dorsal air intakes behind the cockpit"),
+        num("keel", 0.0, 1.0, 0.0, "a ventral blade under the tail"),
+        num("deck", 0.0, 1.0, 0.0, "a raised deck along the back (replaces the spine when set)"),
         num("engine_radius_m", 0.15, 4.0, 0.5, "the engine sockets' collar radius"),
         whole("engine_size", 1, 8, 3, "engine socket size class"),
         num("wing_z", 0.25, 0.85, 0.58, "wing roots along the length (0 nose, 1 tail)"),
@@ -319,12 +352,22 @@ Result<Part> generate_dart(const nlohmann::json& j, std::uint64_t seed) {
     const double L = r.n("length_m"), W = r.n("width_m"), H = r.n("height_m");
     const double hw = 0.5 * W, hh = 0.5 * H, N = r.n("nose") * L, tail = r.n("tail"), droop = r.n("droop") * H;
     const double z0 = -0.5 * L, z1 = 0.5 * L;
+    // The nose: a needle, a flat chisel (wide and thin, a shovel), or a round blunt bow.
+    const std::string nose = r.s("nose_shape");
+    const std::array<double, 4> nw = nose == "chisel"  ? std::array<double, 4>{0.24, 0.52, 0.78, 0.93}
+                                     : nose == "blunt" ? std::array<double, 4>{0.28, 0.62, 0.86, 0.96}
+                                                       : std::array<double, 4>{0.05, 0.34, 0.66, 0.88};
+    const std::array<double, 4> nh = nose == "chisel"  ? std::array<double, 4>{0.05, 0.2, 0.46, 0.78}
+                                     : nose == "blunt" ? std::array<double, 4>{0.26, 0.6, 0.84, 0.95}
+                                                       : std::array<double, 4>{0.05, 0.40, 0.68, 0.88};
+    const Shape nose_shape =
+        nose == "chisel" ? Shape{shape.exponent, shape.chamfer, std::max(shape.top_scale - 0.2, 0.3)} : shape;
     Body body;
     body.stations = {
-        at_z(z0, prof(hw * 0.05, hh * 0.05, shape, -droop)),
-        at_z(z0 + 0.22 * N, prof(hw * 0.34, hh * 0.40, shape, -droop * 0.75)),
-        at_z(z0 + 0.5 * N, prof(hw * 0.66, hh * 0.68, shape, -droop * 0.4)),
-        at_z(z0 + 0.78 * N, prof(hw * 0.88, hh * 0.88, shape, -droop * 0.12)),
+        at_z(z0, prof(hw * nw[0], hh * nh[0], nose_shape, -droop), nose == "chisel"),
+        at_z(z0 + 0.22 * N, prof(hw * nw[1], hh * nh[1], nose_shape, -droop * 0.75)),
+        at_z(z0 + 0.5 * N, prof(hw * nw[2], hh * nh[2], shape, -droop * 0.4)),
+        at_z(z0 + 0.78 * N, prof(hw * nw[3], hh * nh[3], shape, -droop * 0.12)),
         at_z(z0 + N, prof(hw * 0.97, hh * 0.97, shape, 0.0)),
         at_z(lerp(z0 + N, z1, 0.5), prof(hw, hh, shape, 0.0)),
         at_z(z1 - 0.12 * L, prof(hw * tail, hh * 0.9, shape, 0.03 * H)),
@@ -355,7 +398,23 @@ Result<Part> generate_dart(const nlohmann::json& j, std::uint64_t seed) {
     // The cockpit sits on the nose; the spine runs from behind it to the tail.
     const double zc_front = z0 + r.n("cockpit_z") * L;
     const double zc_back = std::min(zc_front + r.n("cockpit_m"), z1 - 0.2 * L);
-    if (r.n("spine") > 0.0) {
+    const double deck = r.n("deck");
+    if (deck > 0.05) {
+        // A stepped deck: a narrower, boxier block along the back from behind the cockpit, a hard step at its front.
+        const Shape boxy{std::max(shape.exponent * 1.5, 3.0), std::max(shape.chamfer, 0.1), 0.85};
+        const double dh = deck * 0.3 * H;
+        const double za = zc_back - 0.04 * L, zb = z1 - 0.06 * L;
+        std::vector<Station> st;
+        for (int k = 0; k <= 3; ++k) {
+            const double z = lerp(za, zb, k / 3.0);
+            const double f = k == 0 ? 0.55 : k == 3 ? 0.7 : 1.0;
+            st.push_back(at_z(z,
+                              prof(0.5 * body.hw(z), 0.5 * dh * f + 0.12 * body.hh(z), boxy,
+                                   body.top(z) + 0.5 * dh * f - 0.12 * body.hh(z)),
+                              k == 0 || k == 3));
+        }
+        part.sections.push_back(section("deck", st, Region::hull, 120.0));
+    } else if (r.n("spine") > 0.0) {
         const double sh = r.n("spine") * 0.22 * H;
         const Shape ridge{shape.exponent, shape.chamfer, std::min(shape.top_scale, 0.7)};
         const double za = zc_back - 0.1 * L, zb = z1 - 0.04 * L;
@@ -367,20 +426,65 @@ Result<Part> generate_dart(const nlohmann::json& j, std::uint64_t seed) {
         }
         part.sections.push_back(section("spine", st, Region::trim, 120.0));
     }
+    if (r.b("intakes")) {
+        // Dorsal intakes on the shoulders behind the cockpit, mouths forward.
+        const double z = zc_back - 0.02 * L;
+        const double ih = 0.2 * body.hh(z) + 0.04;
+        const Shape box{std::max(shape.exponent, 3.0), std::max(shape.chamfer, 0.15), 0.9};
+        for (const double sx : {-1.0, 1.0}) {
+            part.sections.push_back(intake("intake",
+                                           dvec3(sx * 0.5 * body.hw(z), body.top(z) - 0.25 * body.hh(z) + ih, z),
+                                           0.2 * body.hw(z) + 0.04, ih, 0.2 * L, box));
+        }
+    }
+    if (r.n("keel") > 0.0) {
+        part.sections.push_back(
+            blade("keel", body, z1 - 0.34 * L, z1 - 0.05 * L, r.n("keel") * 0.55 * H, 0.03 * hw + 0.015, true));
+    }
     // Sockets.
     const double ze = z1 - 0.02;
     const double er = r.n("engine_radius_m");
     const auto engine_env = parts::Envelope{dvec3(-er * 1.6, -er * 1.6, -0.45 * L), dvec3(er * 1.6, er * 1.6, 0.6 * L)};
     const Shape collar{std::max(shape.exponent, 2.0), shape.chamfer, 1.0};
-    if (r.i("engines") == 1) {
+    const auto engines = r.i("engines");
+    const bool nacelles = r.b("nacelles") && engines >= 2;
+    // Outboard nacelles: high on pylons from the upper flanks, the engine pair at their ends.
+    const double xn = hw * 1.02 + er * 1.35;
+    const double yn = body.oy(ze) + 0.55 * hh;
+    if (nacelles) {
+        const double rn = er * 1.3;
+        const double zn0 = z1 - 0.42 * L;
+        const Shape pod{std::max(shape.exponent, 2.0), shape.chamfer, 1.0};
+        const Shape plate{std::max(shape.exponent * 1.4, 3.0), std::max(shape.chamfer, 0.1), 1.0};
+        for (const double sx : {-1.0, 1.0}) {
+            part.sections.push_back(section("nacelle",
+                                            {at(dvec3(sx * xn, yn, zn0), prof(rn * 0.35, rn * 0.35, pod)),
+                                             at(dvec3(sx * xn, yn, zn0 + 0.1 * L), prof(rn * 0.92, rn * 0.92, pod)),
+                                             at(dvec3(sx * xn, yn, z1 - 0.06 * L), prof(rn, rn, pod), true),
+                                             at(dvec3(sx * xn, yn, ze), prof(rn * 0.96, rn * 0.96, pod), true)},
+                                            Region::hull, 120.0));
+            const double x_in = body.hw(z1 - 0.2 * L) * 0.6;
+            const double half = 0.5 * (xn - x_in);
+            part.sections.push_back(section(
+                "pylon",
+                {at(dvec3(sx * (x_in + half), yn - 0.2 * rn, zn0 + 0.12 * L), prof(half, 0.18 * rn + 0.02, plate),
+                    true),
+                 at(dvec3(sx * (x_in + half), yn - 0.2 * rn, z1 - 0.1 * L), prof(half, 0.18 * rn + 0.02, plate), true)},
+                Region::trim, 200.0));
+        }
+    }
+    if (engines == 1 || engines == 3) {
         const double y = body.oy(ze);
         part.sockets.push_back(socket("engine.main", "engine", static_cast<std::uint32_t>(r.i("engine_size")),
                                       dvec3(0.0, y, ze), dvec3(0.0, 0.0, 1.0), dvec3(0.0, 1.0, 0.0), engine_env, true));
         part.sections.push_back(
             ring("collar.engine", 0.0, y, ze - 0.12, ze + 0.06, er * 1.22, Region::trim, collar, Region::dark));
-    } else {
-        const double x = std::min(body.hw(ze) * 0.62, body.hw(ze) - er * 0.6);
-        const double y = body.oy(ze);
+    }
+    if (engines >= 2) {
+        const double x = nacelles       ? xn
+                         : engines == 3 ? std::min(body.hw(ze) * 0.72, body.hw(ze) - er * 0.45)
+                                        : std::min(body.hw(ze) * 0.62, body.hw(ze) - er * 0.6);
+        const double y = nacelles ? yn : body.oy(ze) + (engines == 3 ? 0.12 * hh : 0.0);
         pair(part,
              socket("engine.l", "engine", static_cast<std::uint32_t>(r.i("engine_size")), dvec3(-x, y, ze),
                     dvec3(0.0, 0.0, 1.0), dvec3(0.0, 1.0, 0.0), engine_env, true),
@@ -457,12 +561,13 @@ Result<Part> generate_dart(const nlohmann::json& j, std::uint64_t seed) {
              socket("thruster.fl", "thruster", size, dvec3(-body.hw(zf) * 0.88, body.oy(zf) - 0.4 * body.hh(zf), zf),
                     dvec3(-1.0, 0.0, 0.0), dvec3(0.0, 1.0, 0.0), env),
              "thruster.fr");
-        pair(part,
-             socket("thruster.bl", "thruster", size, dvec3(-body.hw(zr) * 0.9, body.oy(zr) + 0.2 * body.hh(zr), zr),
-                    dvec3(-1.0, 0.0, 0.0), dvec3(0.0, 1.0, 0.0), env),
+        const dvec3 aft = nacelles ? dvec3(-(xn + er * 1.2), yn, z1 - 0.2 * L)
+                                   : dvec3(-body.hw(zr) * 0.9, body.oy(zr) + 0.2 * body.hh(zr), zr);
+        pair(part, socket("thruster.bl", "thruster", size, aft, dvec3(-1.0, 0.0, 0.0), dvec3(0.0, 1.0, 0.0), env),
              "thruster.br");
     }
-    hull_greebles(part, body, zc_back + 0.3, z1 - 0.15 * L, r.n("greebles"), shape, seed, scale);
+    hull_greebles(part, body, zc_back + 0.3, z1 - 0.15 * L, r.n("greebles") * (deck > 0.05 ? 0.5 : 1.0), shape, seed,
+                  scale);
     finish_physics(part);
     part.physical.frontal_area_m2 = parts::profile_area(body.stations[5].profile);
     return part;
@@ -478,7 +583,10 @@ std::vector<ParamSpec> brick_params() {
         num("slope", 0.0, 1.0, 0.55, "how much the cab's nose slopes back"),
         whole("pods", 0, 4, 2, "cargo pods along each side"),
         whole("ribs", 0, 8, 3, "reinforcing hoops around the bay"),
-        whole("engines", 2, 4, 2, "main engines: a mirrored pair or two"),
+        whole("engines", 2, 4, 2, "main engines: a pair, a pair under a center one, or two stacked pairs"),
+        num("cab_scale", 0.8, 1.25, 1.0, "the cab's size over the bay's (above 1 a raised hammerhead cab)"),
+        num("bridge", 0.0, 1.0, 0.0, "a raised bridge block behind the cab"),
+        whole("radiators", 0, 4, 0, "radiator fin pairs along the top of the bay"),
         num("engine_radius_m", 0.2, 5.0, 0.8, "the engine sockets' collar radius"),
         whole("engine_size", 1, 8, 4, "engine socket size class"),
         whole("wing_size", 1, 8, 2, "stub wing socket size class"),
@@ -502,11 +610,15 @@ Result<Part> generate_brick(const nlohmann::json& j, std::uint64_t seed) {
     const double hw = 0.5 * W, hh = 0.5 * H, cab = r.n("cab") * L, slope = r.n("slope");
     const double z0 = -0.5 * L, z1 = 0.5 * L;
     const double zb = z0 + cab;
+    // The cab: scaled over the bay with its floor kept level, so a larger cab rises above it in a step.
+    const double cs = r.n("cab_scale");
+    const double cw = hw * cs, ch = hh * cs, lift = hh * (cs - 1.0);
     Body body;
     body.stations = {
-        at_z(z0, prof(hw * 0.82, hh * lerp(0.6, 0.3, slope), shape, -hh * lerp(0.35, 0.62, slope)), true),
-        at_z(z0 + 0.3 * cab, prof(hw * 0.93, hh * lerp(0.8, 0.62, slope), shape, -hh * lerp(0.18, 0.36, slope))),
-        at_z(z0 + 0.7 * cab, prof(hw * 0.99, hh * 0.92, shape, -hh * 0.06)),
+        at_z(z0, prof(cw * 0.82, ch * lerp(0.6, 0.3, slope), shape, lift - ch * lerp(0.35, 0.62, slope)), true),
+        at_z(z0 + 0.3 * cab, prof(cw * 0.93, ch * lerp(0.8, 0.62, slope), shape, lift - ch * lerp(0.18, 0.36, slope))),
+        at_z(z0 + 0.7 * cab, prof(cw * 0.99, ch * 0.92, shape, lift - ch * 0.06)),
+        at_z(zb - 0.02 * L, prof(cw, ch, shape, lift), true),
         at_z(zb, prof(hw, hh, shape, 0.0), true),
         at_z(lerp(zb, z1, 0.5), prof(hw, hh, shape, 0.0)),
         at_z(z1 - 0.05 * L, prof(hw, hh, shape, 0.0)),
@@ -553,28 +665,71 @@ Result<Part> generate_brick(const nlohmann::json& j, std::uint64_t seed) {
             }
         }
     }
+    // A raised bridge behind the cab: a block with a raked front, windows along its face (dark band).
+    if (r.n("bridge") > 0.05) {
+        const double bh = r.n("bridge") * 0.32 * H;
+        const double za = zb - 0.01 * L, zb2 = zb + 0.2 * L;
+        const double base = body.top(zb + 0.05 * L) - 0.1 * hh;
+        const Shape block{shape.exponent, shape.chamfer, std::min(shape.top_scale, 0.85)};
+        part.sections.push_back(section("bridge",
+                                        {at_z(za, prof(0.5 * hw, 0.3 * bh, block, base + 0.3 * bh), true),
+                                         at_z(za + 0.05 * L, prof(0.56 * hw, 0.5 * bh, block, base + 0.5 * bh), true),
+                                         at_z(zb2, prof(0.56 * hw, 0.5 * bh, block, base + 0.5 * bh), true)},
+                                        Region::hull, 120.0));
+        Section band = section("bridge.windows",
+                               {at_z(za + 0.045 * L, prof(0.565 * hw, 0.12 * bh, block, base + 0.7 * bh), true),
+                                at_z(za + 0.1 * L, prof(0.565 * hw, 0.12 * bh, block, base + 0.7 * bh), true)},
+                               Region::glass, 0.0);
+        band.collide = false;
+        band.max_lod = 2;
+        part.sections.push_back(std::move(band));
+    }
+    {
+        const auto fins = r.i("radiators");
+        const Shape plate{8.0, 0.1, 1.0};
+        for (std::int64_t k = 0; k < fins; ++k) {
+            const double z = lerp(zb + 0.25 * L, z1 - 0.22 * L,
+                                  fins == 1 ? 0.5 : static_cast<double>(k) / static_cast<double>(fins - 1));
+            // A bank of thin fins (a heat sink) each side of the spine.
+            const double fh = 0.2 * hh;
+            for (const double sx : {-1.0, 1.0}) {
+                for (const double dx : {0.0, 0.07, 0.14}) {
+                    part.sections.push_back(box("radiator",
+                                                dvec3(sx * (0.22 + dx) * hw, body.top(z) + 0.5 * fh - 0.05, z),
+                                                0.008 * hw + 0.01, 0.5 * fh, 0.13 * L, Region::trim, plate, 2));
+                }
+            }
+        }
+    }
     // Sockets.
     const double ze = z1 - 0.02;
     const double er = r.n("engine_radius_m");
     const auto engine_env = parts::Envelope{dvec3(-er * 1.6, -er * 1.6, -0.3 * L), dvec3(er * 1.6, er * 1.6, 0.5 * L)};
     const Shape collar{std::max(style.exponent, 2.0), style.chamfer, 1.0};
+    const auto engines = r.i("engines");
     const double ex = std::min(hw * 0.52, hw * 0.9 - er);
-    const double ey = r.i("engines") == 4 ? hh * 0.42 : 0.0;
+    const double ey = engines == 4 ? hh * 0.42 : engines == 3 ? -hh * 0.3 : 0.0;
     pair(part,
          socket("engine.l", "engine", static_cast<std::uint32_t>(r.i("engine_size")), dvec3(-ex, ey, ze),
                 dvec3(0.0, 0.0, 1.0), dvec3(0.0, 1.0, 0.0), engine_env, true),
          "engine.r");
-    if (r.i("engines") == 4) {
+    std::vector<dvec3> rings{dvec3(-ex, ey, ze), dvec3(ex, ey, ze)};
+    if (engines == 4) {
         pair(part,
              socket("engine.l2", "engine", static_cast<std::uint32_t>(r.i("engine_size")), dvec3(-ex, -ey, ze),
                     dvec3(0.0, 0.0, 1.0), dvec3(0.0, 1.0, 0.0), engine_env, true),
              "engine.r2");
+        rings.push_back(dvec3(-ex, -ey, ze));
+        rings.push_back(dvec3(ex, -ey, ze));
+    } else if (engines == 3) {
+        part.sockets.push_back(socket("engine.main", "engine", static_cast<std::uint32_t>(r.i("engine_size")),
+                                      dvec3(0.0, hh * 0.38, ze), dvec3(0.0, 0.0, 1.0), dvec3(0.0, 1.0, 0.0), engine_env,
+                                      true));
+        rings.push_back(dvec3(0.0, hh * 0.38, ze));
     }
-    for (const double sx : {-1.0, 1.0}) {
-        for (const double sy : r.i("engines") == 4 ? std::vector<double>{-1.0, 1.0} : std::vector<double>{0.0}) {
-            part.sections.push_back(ring("collar.engine", sx * ex, sy * ey, ze - 0.15, ze + 0.08, er * 1.2,
-                                         Region::trim, collar, Region::dark));
-        }
+    for (const dvec3& c : rings) {
+        part.sections.push_back(
+            ring("collar.engine", c.x, c.y, ze - 0.15, ze + 0.08, er * 1.2, Region::trim, collar, Region::dark));
     }
     {
         const double zs = z0 + 0.92 * cab;
@@ -612,7 +767,7 @@ Result<Part> generate_brick(const nlohmann::json& j, std::uint64_t seed) {
         const auto env = parts::Envelope{dvec3(-0.8, -0.8, -0.2), dvec3(0.8, 0.8, H + 1.5)};
         const double zf = lerp(z0, z1, 0.2), zr = lerp(z0, z1, 0.82);
         pair(part,
-             socket("gear.fl", "gear", 2, dvec3(-hw * 0.6, -hh + 0.06, zf), dvec3(0.0, -1.0, 0.0),
+             socket("gear.fl", "gear", 2, dvec3(-hw * 0.6, body.bottom(zf) + 0.06, zf), dvec3(0.0, -1.0, 0.0),
                     dvec3(0.0, 0.0, -1.0), env),
              "gear.fr");
         pair(part,
@@ -638,6 +793,261 @@ Result<Part> generate_brick(const nlohmann::json& j, std::uint64_t seed) {
     finish_physics(part);
     part.physical.hold_volume_m3 = hold;
     part.physical.frontal_area_m2 = parts::profile_area(body.stations[4].profile);
+    return part;
+}
+
+std::vector<ParamSpec> wedge_params() {
+    std::vector<ParamSpec> p{
+        whole("size", 1, 8, 5, "the hull's size class"),
+        num("length_m", 5.0, 80.0, 14.0, "nose to tail"),
+        num("width_m", 2.0, 30.0, 7.0, "widest (at the tail)"),
+        num("height_m", 0.8, 16.0, 2.6, "the body's tallest, without the deck"),
+        num("nose_width", 0.08, 0.6, 0.22, "the nose's width over the widest"),
+        num("flare", 0.3, 0.95, 0.65, "where along the length the plan reaches its full width"),
+        num("deck", 0.0, 1.2, 0.6, "a raised cabin along the back, of the body's height (0: none)"),
+        num("deck_width", 0.25, 0.75, 0.45, "the cabin's width over the widest"),
+        num("deck_length", 0.2, 0.85, 0.6, "the cabin's share of the length"),
+        pick("cargo", {"none", "top", "side"}, "none",
+             "cargo containers on the back behind the cabin, or slung "
+             "along the flanks"),
+        whole("pods", 0, 4, 0, "cargo containers along each side (top: in pairs)"),
+        flag("intakes", false, "intake scoops on the shoulders beside the cabin"),
+        num("keel", 0.0, 1.0, 0.0, "a ventral blade under the tail"),
+        whole("engines", 2, 4, 2, "main engines in a row across the tail: 2, 3 or 4"),
+        num("engine_radius_m", 0.15, 4.0, 0.6, "the engine sockets' collar radius"),
+        whole("engine_size", 1, 8, 3, "engine socket size class"),
+        whole("wing_size", 1, 8, 2, "wing socket size class"),
+        num("cockpit_m", 0.8, 12.0, 3.0, "the cockpit's expected length (its socket sits at its back)"),
+        whole("cockpit_size", 1, 8, 2, "cockpit socket size class"),
+        pick("fins", {"none", "tail", "twin"}, "twin", "tail fin sockets (twin: canted out at the tail's corners)"),
+        whole("fin_size", 1, 8, 2, "fin socket size class"),
+        whole("thruster_size", 1, 8, 1, "maneuvering thruster socket size class"),
+    };
+    shape_params(p, 2.6, 0.0, 0.6);
+    return p;
+}
+
+/// A lifting body: a flat wedge in plan, narrow at the nose and widest at the tail, with a raised cabin (its deck)
+/// along the back, engines in a row across the tail and canted fins at the tail's corners. Shuttles, haulers.
+Result<Part> generate_wedge(const nlohmann::json& j, std::uint64_t seed) {
+    const Read r{j};
+    const Shape style = shape_of(r);
+    const Shape shape{style.exponent, style.chamfer, std::clamp(style.top_scale * 0.9, 0.3, 1.0)};
+    const double L = r.n("length_m"), W = r.n("width_m"), H = r.n("height_m");
+    const double hw = 0.5 * W, hh = 0.5 * H;
+    const double z0 = -0.5 * L, z1 = 0.5 * L;
+    const double nose = r.n("nose_width"), flare = r.n("flare");
+    // Width eases out from the nose to full at `flare`; height rises to full by mid-length and eases at the tail.
+    const auto width = [&](double t) {
+        const double u = std::min(t / flare, 1.0);
+        return nose + (1.0 - nose) * u * (2.0 - u);
+    };
+    const auto height = [&](double t) {
+        const double u = std::min(t / 0.55, 1.0);
+        return t > 0.9 ? lerp(1.0, 0.86, (t - 0.9) / 0.1) : 0.22 + 0.78 * u * (2.0 - u);
+    };
+    Body body;
+    for (const double t : {0.0, 0.05, 0.14, 0.28, 0.45, 0.62, 0.8, 0.93, 1.0}) {
+        // The nose sits low: the deck line climbs from it, the belly stays nearly flat.
+        const double h = hh * height(t);
+        const double oy = -hh * (1.0 - height(t)) * 0.8;
+        body.stations.push_back(at_z(lerp(z0, z1, t), prof(hw * width(t), h, shape, oy), t == 0.0 || t == 1.0));
+    }
+    Part part;
+    part.sections.push_back(section("body", body.stations, Region::hull, 130.0));
+    const double scale = std::clamp(L / 14.0, 0.6, 3.0);
+    // The cabin: a raised, narrower deck along the back from behind the nose, with a raked front and back.
+    const double deck = r.n("deck");
+    const double dw = r.n("deck_width") * hw;
+    const double dl = r.n("deck_length") * L;
+    const double zd0 = lerp(z0, z1, 0.1), zd1 = std::min(zd0 + dl, z1 - 0.05 * L);
+    const double dh = deck * H;
+    const auto deck_base = [&](double z) {
+        return body.top(z) - 0.15 * body.hh(z);
+    };
+    if (deck > 0.02) {
+        const Shape cabin{shape.exponent, shape.chamfer, std::clamp(shape.top_scale * 0.95, 0.3, 1.0)};
+        std::vector<Station> st;
+        // Faired into the body: a long ramp up at the front, a taper down at the back.
+        constexpr std::array<double, 7> ts{0.0, 0.12, 0.28, 0.5, 0.72, 0.9, 1.0};
+        constexpr std::array<double, 7> fs{0.08, 0.5, 0.88, 1.0, 0.95, 0.62, 0.3};
+        constexpr std::array<double, 7> ws{0.45, 0.8, 0.97, 1.0, 1.0, 0.9, 0.7};
+        for (std::size_t k = 0; k < ts.size(); ++k) {
+            const double z = lerp(zd0, zd1, ts[k]);
+            st.push_back(at_z(z, prof(dw * ws[k], 0.5 * dh * fs[k] + 0.1 * hh, cabin, deck_base(z) + 0.5 * dh * fs[k]),
+                              k + 1 == ts.size()));
+        }
+        part.sections.push_back(section("deck", st, Region::hull, 110.0));
+        // A window band along the cabin's flanks (dark glass, the crew deck).
+        Section band =
+            section("deck.windows",
+                    {at_z(lerp(zd0, zd1, 0.3),
+                          prof(dw * 1.01, 0.09 * dh + 0.03, cabin, deck_base(lerp(zd0, zd1, 0.3)) + 0.62 * dh)),
+                     at_z(lerp(zd0, zd1, 0.62),
+                          prof(dw * 1.01, 0.09 * dh + 0.03, cabin, deck_base(lerp(zd0, zd1, 0.62)) + 0.62 * dh))},
+                    Region::glass, 0.0);
+        band.collide = false;
+        band.max_lod = 2;
+        part.sections.push_back(std::move(band));
+    }
+    // Cargo: containers on the back behind the cabin, in pairs, or slung along the flanks.
+    const std::string cargo = r.s("cargo");
+    const auto pods = r.i("pods");
+    double hold = 0.5 * L * W * H * 0.5;
+    if (cargo != "none" && pods > 0) {
+        const Shape crate{std::max(shape.exponent * 1.6, 4.0), std::max(shape.chamfer, 0.08), 1.0};
+        const double za = cargo == "top" ? zd1 + 0.02 * L : lerp(z0, z1, 0.32);
+        const double zz = z1 - (cargo == "top" ? 0.1 : 0.14) * L;
+        const double gap = 0.03 * L;
+        const double pl = (zz - za - gap * static_cast<double>(pods - 1)) / static_cast<double>(pods);
+        for (std::int64_t k = 0; k < pods; ++k) {
+            const double a = za + static_cast<double>(k) * (pl + gap);
+            const double zm = a + 0.5 * pl;
+            for (const double sx : {-1.0, 1.0}) {
+                dvec3 c{0.0};
+                double pw = 0.0, ph = 0.0;
+                if (cargo == "top") {
+                    pw = 0.22 * hw;
+                    ph = 0.32 * hh;
+                    c = dvec3(sx * 0.27 * hw, deck_base(zm) + ph * 0.9, 0.0);
+                } else {
+                    pw = 0.16 * hw;
+                    ph = 0.42 * hh;
+                    c = dvec3(sx * (body.hw(zm) + 0.6 * pw), body.oy(zm) - 0.1 * hh, 0.0);
+                }
+                Section front = section("pod",
+                                        {at(dvec3(c.x, c.y, a), prof(pw, ph, crate), true),
+                                         at(dvec3(c.x, c.y, a + 0.14 * pl), prof(pw, ph, crate), true)},
+                                        Region::accent, 60.0);
+                front.cap_end = false;
+                part.sections.push_back(std::move(front));
+                Section rest = section("pod",
+                                       {at(dvec3(c.x, c.y, a + 0.14 * pl), prof(pw, ph, crate), true),
+                                        at(dvec3(c.x, c.y, a + pl), prof(pw, ph, crate), true)},
+                                       Region::trim, 60.0);
+                rest.cap_start = false;
+                part.sections.push_back(std::move(rest));
+                hold += 4.0 * pw * ph * pl * 0.8;
+            }
+        }
+    }
+    if (r.b("intakes")) {
+        const double z = lerp(zd0, zd1, 0.22);
+        const double ih = 0.22 * hh + 0.04;
+        const Shape box{std::max(shape.exponent, 3.0), std::max(shape.chamfer, 0.12), 0.85};
+        for (const double sx : {-1.0, 1.0}) {
+            part.sections.push_back(intake("intake", dvec3(sx * (dw + 0.18 * hw + 0.05), body.top(z) + 0.4 * ih, z),
+                                           0.14 * hw + 0.04, ih, 0.22 * L, box));
+        }
+    }
+    if (r.n("keel") > 0.0) {
+        part.sections.push_back(
+            blade("keel", body, z1 - 0.4 * L, z1 - 0.06 * L, r.n("keel") * 0.5 * H, 0.025 * hw + 0.015, true));
+    }
+    // Engines in a row across the tail.
+    const double ze = z1 - 0.02;
+    const double er = r.n("engine_radius_m");
+    const auto engine_env = parts::Envelope{dvec3(-er * 1.6, -er * 1.6, -0.35 * L), dvec3(er * 1.6, er * 1.6, 0.5 * L)};
+    const Shape collar{std::max(style.exponent, 2.0), style.chamfer, 1.0};
+    const auto engines = r.i("engines");
+    const double tail_hw = body.hw(ze);
+    const double y = body.oy(ze) + 0.1 * body.hh(ze);
+    std::vector<dvec3> rings;
+    const auto size = static_cast<std::uint32_t>(r.i("engine_size"));
+    if (engines == 3) {
+        part.sockets.push_back(socket("engine.main", "engine", size, dvec3(0.0, y, ze), dvec3(0.0, 0.0, 1.0),
+                                      dvec3(0.0, 1.0, 0.0), engine_env, true));
+        rings.push_back(dvec3(0.0, y, ze));
+    }
+    const double x1 = engines == 2   ? std::min(0.36 * tail_hw, tail_hw - 1.3 * er)
+                      : engines == 3 ? std::min(0.62 * tail_hw, tail_hw - 1.3 * er)
+                                     : std::min(0.24 * tail_hw, tail_hw - 1.3 * er);
+    pair(part,
+         socket("engine.l", "engine", size, dvec3(-x1, y, ze), dvec3(0.0, 0.0, 1.0), dvec3(0.0, 1.0, 0.0), engine_env,
+                true),
+         "engine.r");
+    rings.push_back(dvec3(-x1, y, ze));
+    rings.push_back(dvec3(x1, y, ze));
+    if (engines == 4) {
+        const double x2 = std::min(0.68 * tail_hw, tail_hw - 1.25 * er);
+        pair(part,
+             socket("engine.l2", "engine", size, dvec3(-x2, y, ze), dvec3(0.0, 0.0, 1.0), dvec3(0.0, 1.0, 0.0),
+                    engine_env, true),
+             "engine.r2");
+        rings.push_back(dvec3(-x2, y, ze));
+        rings.push_back(dvec3(x2, y, ze));
+    }
+    for (const dvec3& c : rings) {
+        part.sections.push_back(
+            ring("collar.engine", c.x, c.y, ze - 0.12, ze + 0.06, er * 1.22, Region::trim, collar, Region::dark));
+    }
+    // The cockpit at the cabin's front (or the body's, without a cabin), its pod draped forward.
+    {
+        const double cm = r.n("cockpit_m");
+        const double zs = deck > 0.02 ? zd0 + 0.9 * cm : lerp(z0, z1, 0.08) + cm;
+        const double ys = deck > 0.02 ? deck_base(zs) + 0.7 * dh : body.top(zs) - 0.15 * body.hh(zs);
+        part.sockets.push_back(
+            socket("cockpit", "cockpit", static_cast<std::uint32_t>(r.i("cockpit_size")), dvec3(0.0, ys, zs),
+                   dvec3(0.0, 0.0, -1.0), dvec3(0.0, 1.0, 0.0),
+                   parts::Envelope{dvec3(-hw * 1.2, -hh * 2.5, -0.6), dvec3(hw * 1.2, hh * 2.0, cm + 1.0)}, true));
+    }
+    // Stub wings low at the trailing flanks.
+    {
+        const double zw = lerp(z0, z1, 0.68);
+        pair(part,
+             socket("wing.l", "wing", static_cast<std::uint32_t>(r.i("wing_size")),
+                    dvec3(-body.hw(zw) * 0.95, body.oy(zw) - 0.35 * body.hh(zw), zw), dvec3(-1.0, 0.0, 0.0),
+                    dvec3(0.0, 1.0, 0.0), parts::Envelope{dvec3(-0.4 * L, -0.3 * L, -hw), dvec3(0.4 * L, 0.3 * L, L)}),
+             "wing.r");
+    }
+    {
+        const std::string fins = r.s("fins");
+        const auto fs = static_cast<std::uint32_t>(r.i("fin_size"));
+        const double zf = z1 - 0.12 * L;
+        const auto env = parts::Envelope{dvec3(-0.4 * L, -0.5, -0.3), dvec3(0.4 * L, 0.5, 0.6 * L)};
+        if (fins == "tail") {
+            const double yt = deck > 0.02 && zf < zd1 ? deck_base(zf) + dh : body.top(zf) - 0.05 * H;
+            part.sockets.push_back(
+                socket("fin", "fin", fs, dvec3(0.0, yt, zf), dvec3(0.0, 1.0, 0.0), dvec3(1.0, 0.0, 0.0), env));
+        } else if (fins == "twin") {
+            const double cant = 0.42;
+            const double x = body.hw(zf) * 0.8;
+            const dvec3 out = math::normalize(dvec3(-dmath::sin(cant), dmath::cos(cant), 0.0));
+            const dvec3 up(dmath::cos(cant), dmath::sin(cant), 0.0);
+            const double yf = body.oy(zf) + body.hh(zf) * 0.55;
+            pair(part, socket("fin.l", "fin", fs, dvec3(-x, yf, zf), out, up, env), "fin.r");
+        }
+    }
+    {
+        const auto env = parts::Envelope{dvec3(-0.5, -0.5, -0.2), dvec3(0.5, 0.5, 2.0 * H + 1.0)};
+        const double zf = lerp(z0, z1, 0.2);
+        part.sockets.push_back(socket("gear.front", "gear", 1, dvec3(0.0, body.bottom(zf) + 0.05, zf),
+                                      dvec3(0.0, -1.0, 0.0), dvec3(0.0, 0.0, -1.0), env));
+        const double zr = lerp(z0, z1, 0.76);
+        const double xg = body.hw(zr) * (cargo == "side" ? 0.45 : 0.55);
+        pair(part,
+             socket("gear.l", "gear", 1, dvec3(-xg, body.bottom(zr) + 0.08, zr), dvec3(0.0, -1.0, 0.0),
+                    dvec3(0.0, 0.0, -1.0), env),
+             "gear.r");
+    }
+    {
+        // Maneuvering thruster pods on the flanks, fore and aft (ahead of and behind slung cargo).
+        const auto ts = static_cast<std::uint32_t>(r.i("thruster_size"));
+        const auto env = parts::Envelope{dvec3(-0.25 * L, -hh, -0.3), dvec3(0.25 * L, hh, 0.4 * W)};
+        const double zf = lerp(z0, z1, 0.22), zr = lerp(z0, z1, 0.92);
+        pair(part,
+             socket("thruster.fl", "thruster", ts, dvec3(-body.hw(zf) * 0.9, body.oy(zf), zf), dvec3(-1.0, 0.0, 0.0),
+                    dvec3(0.0, 1.0, 0.0), env),
+             "thruster.fr");
+        pair(part,
+             socket("thruster.bl", "thruster", ts, dvec3(-body.hw(zr) * 0.92, body.oy(zr) + 0.1 * body.hh(zr), zr),
+                    dvec3(-1.0, 0.0, 0.0), dvec3(0.0, 1.0, 0.0), env),
+             "thruster.br");
+    }
+    hull_greebles(part, body, lerp(z0, z1, 0.3), z1 - 0.12 * L, r.n("greebles") * 0.7, style, seed, scale);
+    finish_physics(part);
+    part.physical.hold_volume_m3 = hold;
+    part.physical.frontal_area_m2 = parts::profile_area(body.stations[6].profile);
     return part;
 }
 
@@ -699,11 +1109,28 @@ Result<Part> generate_canopy(const nlohmann::json& j, std::uint64_t) {
         s.max_lod = 2;
         part.sections.push_back(std::move(s));
     };
+    const double frame = std::max(0.025 * L, 0.04);
     if (faceted) {
-        bow(0.4, 0.04);
-        bow(0.75, 0.04);
+        bow(0.03, frame);
+        bow(0.4, frame);
+        bow(0.75, frame);
     } else {
-        bow(0.12, 0.035);
+        bow(0.08, frame);
+        bow(0.55, frame * 0.7);
+    }
+    // A rail along the glass's crown from the front bow back: the frame reads against the sky and the panes.
+    {
+        std::vector<Station> rail;
+        const double rw = std::max(0.035 * hw, 0.025);
+        for (std::size_t i = 0; i < glass.size(); ++i) {
+            const Profile& pane_profile = glass[i].profile;
+            rail.push_back(at_z(glass[i].origin.z, prof(rw, rw * 0.8, Shape{2.0, 0.0, 1.0},
+                                                        pane_profile.offset_y + pane_profile.half_height)));
+        }
+        Section s = section("rail", rail, Region::trim, 0.0);
+        s.collide = false;
+        s.max_lod = 2;
+        part.sections.push_back(std::move(s));
     }
     finish_physics(part);
     part.physical.seat = dvec3(0.0, 0.2 * hh, 0.45 * L);
@@ -908,15 +1335,17 @@ std::vector<ParamSpec> thruster_params() {
 }
 
 /// A nozzle: a short collar `length` long along `dir` (the exhaust's way) from `at`, radius r, its exit a dark cap.
-Section jet(std::string name, const dvec3& from, const dvec3& dir, double r, double length, const Shape& shape) {
+Section jet(std::string name, const dvec3& from, const dvec3& dir, double r, double length, const Shape& shape,
+            double r_up = 0.0) {
+    const double ry = r_up > 0.0 ? r_up : r;
     // A frame whose right x up is `dir` (the mesher's loft direction for at_z-style stations).
     dvec3 up = std::abs(dir.y) > 0.5 ? dvec3(0.0, 0.0, dir.y > 0.0 ? -1.0 : 1.0) : dvec3(0.0, 1.0, 0.0);
     const dvec3 right = math::cross(up, dir);
     up = math::cross(dir, right);
     Section s = section(std::move(name),
-                        {at(from, prof(r * 1.12, r * 1.12, shape), true, right, up),
-                         at(from + dir * (0.6 * length), prof(r * 1.12, r * 1.12, shape), true, right, up),
-                         at(from + dir * length, prof(r, r, shape), true, right, up)},
+                        {at(from, prof(r * 1.12, ry * 1.12, shape), true, right, up),
+                         at(from + dir * (0.6 * length), prof(r * 1.12, ry * 1.12, shape), true, right, up),
+                         at(from + dir * length, prof(r, ry, shape), true, right, up)},
                         Region::nozzle, 0.0, Region::dark);
     s.collide = false;
     s.max_lod = 2;
@@ -928,14 +1357,15 @@ Result<Part> generate_thruster(const nlohmann::json& j, std::uint64_t) {
     const Shape shape = shape_of(r);
     const double len = r.n("length_m"), h = r.n("height_m"), depth = r.n("depth_m");
     const auto jets = static_cast<int>(r.i("lift_jets"));
-    // The pod: sunk a little into the hull at the socket, out along +Z, its outer face a touch smaller.
+    // The pod: sunk a little into the hull at the socket, out along +Z, in the hull's paint, its outer face
+    // chamfered smaller so it reads as a faired blister, not a box stuck on.
     Part part;
     const double sink = std::min(0.25 * depth, 0.2);
-    part.sections.push_back(
-        section("pod",
-                {at_z(-sink, prof(0.5 * len, 0.5 * h, shape)), at_z(0.7 * depth, prof(0.5 * len, 0.5 * h, shape)),
-                 at_z(depth, prof(0.44 * len, 0.42 * h, shape), true)},
-                Region::trim, 320.0));
+    part.sections.push_back(section(
+        "pod",
+        {at_z(-sink, prof(0.5 * len, 0.5 * h, shape)), at_z(0.55 * depth, prof(0.5 * len, 0.5 * h, shape), true),
+         at_z(depth, prof(0.4 * len, 0.38 * h, shape), true)},
+        Region::hull, 320.0));
     // An accent band around the pod's outer end, as on wing tips and engine rings.
     const double band = std::min(0.12 * depth, 0.1);
     Section stripe = section("band",
@@ -951,7 +1381,7 @@ Result<Part> generate_thruster(const nlohmann::json& j, std::uint64_t) {
     const double lift_r =
         std::min(std::sqrt(r.n("lift_m2") / (pi * jets)), std::min(0.42 * len / jets, 0.4 * (depth + sink)));
     const double rcs_r = std::min(std::sqrt(r.n("rcs_m2") / pi), 0.38 * std::min({len, h, depth + sink}));
-    const double stand = std::max(0.08 * h, 0.03);
+    const double stand = std::max(0.05 * h, 0.025);
     for (int k = 0; k < jets; ++k) {
         const double x = jets == 1 ? 0.0 : (k == 0 ? -0.25 : 0.25) * len;
         const dvec3 exit(x, -0.5 * h - stand, zc);
@@ -966,10 +1396,25 @@ Result<Part> generate_thruster(const nlohmann::json& j, std::uint64_t) {
             {.origin = from + dir * (stand + 0.02), .push = -dir, .area_m2 = pi * radius * radius, .main = false});
     };
     rcs("jet.top", dvec3(0.0, 0.42 * h - 0.02, 0.8 * depth - rcs_r), dvec3(0.0, 1.0, 0.0), rcs_r);
-    // Two side by side on the outer face: a ship's pods push sideways only from one flank at a time.
-    const double out_r = std::min(rcs_r, 0.2 * len);
-    for (const double sx : {-0.24, 0.24}) {
-        rcs("jet.out", dvec3(sx * len, 0.0, depth - 0.02), dvec3(0.0, 0.0, 1.0), out_r);
+    // The outer face: one wide oval nozzle of twice a nozzle's area (a ship's pods push sideways only from one flank
+    // at a time) in a dark recessed plate.
+    {
+        const double wide = std::min(2.0 * rcs_r, 0.42 * len);
+        const double tall = std::min(2.0 * rcs_r * rcs_r / wide, 0.38 * h);
+        const Shape plate{6.0, 0.2, 1.0};
+        Section back = section("jet.plate",
+                               {at_z(depth - 0.03, prof(wide * 1.3, tall * 1.45, plate), true),
+                                at_z(depth + 0.01, prof(wide * 1.3, tall * 1.45, plate), true)},
+                               Region::dark, 0.0);
+        back.collide = false;
+        back.max_lod = 2;
+        part.sections.push_back(std::move(back));
+        const dvec3 from(0.0, 0.0, depth - 0.02);
+        part.sections.push_back(jet("jet.out", from, dvec3(0.0, 0.0, 1.0), wide, stand + 0.02, round, tall));
+        part.physical.nozzles.push_back({.origin = from + dvec3(0.0, 0.0, stand + 0.02),
+                                         .push = dvec3(0.0, 0.0, -1.0),
+                                         .area_m2 = pi * wide * tall,
+                                         .main = false});
     }
     rcs("jet.fore", dvec3(-0.44 * len + 0.02, 0.0, zc), dvec3(-1.0, 0.0, 0.0), rcs_r);
     rcs("jet.aft", dvec3(0.44 * len - 0.02, 0.0, zc), dvec3(1.0, 0.0, 0.0), rcs_r);
@@ -1031,6 +1476,11 @@ void add_all(parts::PartGenerators& g) {
            .fits = {{"hull", 1, 8}},
            .params = brick_params(),
            .generate = generate_brick});
+    g.add({.id = "space:hull.wedge@1",
+           .summary = "A lifting body: a flat wedge with a raised cabin, engines across the tail: shuttles, haulers",
+           .fits = {{"hull", 1, 8}},
+           .params = wedge_params(),
+           .generate = generate_wedge});
     g.add({.id = "space:cockpit.canopy@1",
            .summary = "A pod with a glass canopy, bubble or faceted",
            .fits = {{"cockpit", 1, 8}},

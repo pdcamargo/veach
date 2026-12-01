@@ -94,13 +94,35 @@ strafes at 5.5 m/s².
 | File | What |
 |---|---|
 | `types.json` | `space:shuttle`, `space:fighter`, `space:hauler`, `space:explorer`: hull generators, proportions of the length, engines, wing span and chord, cockpit length, cargo pods, fins, the least lift to weight (`hover_min`), the lift the thruster pods are sized for (`lift`) and their maneuvering nozzles' share of it (`rcs`) |
-| `styles.json` | `space:style.industrial@1` (boxy chamfered profiles, slab wings, block nozzles, faceted canopies, dense greebles, worn muted paint with safety accents, patchwork panels) and `space:style.sleek@1` (rounded wedges, thin lens wings swept far back, chines, bell nozzles, bubble canopies, clean glossy paint, a two-tone belly) |
+| `styles.json` | `space:style.industrial@1` (boxy chamfered profiles, slab wings, block nozzles, faceted canopies, dense greebles, bold satin paint (oranges, reds, olives, mints, gunmetal) with cream and dark color blocks, chipped and grimy, numbers and hazard bars) and `space:style.sleek@1` (rounded wedges, thin lens wings swept far back, chines, bell nozzles, bubble canopies, glossy metallic paint, a two-tone belly) |
 | `rules.json` | thrust and mass per tier, thrust per m² of nozzle, the flight laws (`flight`: `boost`, `turn_k`, `turn_min`, `turn_max`, `drag_coefficient`, `reference_gravity`), unique parts (`space:unique.ember_drive`: thrust x1.15 and a colored trail), sets (`space:set.kestrel`: 2 parts lift +5 %, 4 parts thrust +10 %) |
 
 A style's **shape language** (exponent, chamfer, top scale, wing profile, sweep and taper ranges, greebles, nozzle,
 canopy and tip shapes) is written into each part's parameters when a ship is generated, so a part keeps its shape on
 any ship; its **paint** is always the host's. Effects are `{"stat": "thrust", "mul": 1.1}` or a named hook
 (`{"hook": "trail", "args": {...}}`; C++ hooks in `veach::space::effect_hooks()`).
+
+### Paint and the hull material
+
+A paint (`parts::Paint`, the record's `style.paint` overrides, a style's `paint` ranges and lists) is visual only:
+it never changes a mesh key or a record hash. Colors are linear [r, g, b] (a linear 0.2 already reads as a light
+grey in daylight: bold paint is dark and saturated in linear terms).
+
+| Key | What |
+|---|---|
+| `base`, `secondary`, `accent` | the hull, its color blocks and trims, the accent parts, stripes and decals |
+| `emissive`, `emissive_nits` | glowing parts, and small lit strips in a few grilles |
+| `glass` | the canopy's tint; near black reads as glossy dark glass (smooth, read by its reflections) |
+| `metallic`, `roughness` | the paint's finish; each panel varies its roughness a little |
+| `wear`, `dirt` | 0 to 1: chips to primer and bare metal along seams and corners, scratches, a few bare brushed panels on worn hulls; grime under the hull and in seams |
+| `panel_m` | panel size, 0.1 to 8 m |
+| `pattern` | the secondary over the base: 0 none, 1 the belly, 2 scattered panels, 3 blocks of panels |
+| `decals` | 0 to 3: how many panels carry a two-digit stencil number, a double chevron, a triangle insignia or a hazard bar (upright on flanks, read from behind on flat tops, the same way round on mirrored parts) |
+| `stripes` | 0 to 3: how many panel rows carry an accent pinstripe pair |
+| `livery` | 0 to 15: which panels the decals and stripes land on |
+
+`ShipHull` (engine/parts/shaders/ship_hull.slang) draws all of this from the mesher's UVs (meters along and around
+each section) and the part's own space; `parts::paint_materials` packs it into each region's material.
 
 ## Part generators
 

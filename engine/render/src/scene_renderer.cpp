@@ -480,6 +480,7 @@ struct SceneRenderer::Impl {
         if (gpu.runtime && gpu.runtime->grass_reach > 0.0f) {
             gpu.base.flags |= instance_grass;
             gpu.base.grass_reach = gpu.runtime->grass_reach;
+            gpu.base.grass_patches = gpu.runtime->grass_patches;
         }
         if (gpu.runtime && !gpu.runtime->deform.empty()) {
             auto deform = device->create_buffer({.size = gpu.runtime->deform.size() * sizeof(math::vec4),

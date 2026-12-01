@@ -383,11 +383,25 @@ struct NatureGrass : IMaterial {
 
 // ---- blades (veach:blades@1, docs/specs/grass/spec.md) ---------------------------------------------------------------
 
-/// Six-bit values packed four to a float by the renderer's grass vertices (veach/grass.slang's grass_pack): how far a
-/// blade is into its hand-over to the terrain, its drift, its hash and its tile's density.
-float4 blade_unpack(float packed) {
+/// A blade's values as the renderer's grass vertices pack them (veach/grass.slang's grass_pack).
+struct BladeValues {
+    float far;      ///< how far into its hand-over to the terrain
+    float tone;     ///< its patch's: 0 lush, 0.5 plain, 1 dry
+    float value;    ///< its patch's brightness drift (a flower's species)
+    float hash;
+    float density;  ///< its tile's
+    bool flower;
+};
+BladeValues blade_unpack(float packed) {
     const uint v = uint(round(max(packed, 0.0)));
-    return float4(float((v >> 18) & 63u), float((v >> 12) & 63u), float((v >> 6) & 63u), float(v & 63u)) / 63.0;
+    BladeValues b;
+    b.far = float((v >> 18) & 63u) / 63.0;
+    b.tone = float((v >> 12) & 63u) / 63.0;
+    b.value = float((v >> 9) & 7u) / 7.0;
+    b.hash = float((v >> 4) & 31u) / 31.0;
+    b.density = float((v >> 1) & 7u) / 7.0;
+    b.flower = (v & 1u) != 0u;
+    return b;
 }
 
 /// A geometric grass blade (the renderer builds it from blade data, veach/grass.slang): uv = (across, root to tip);
@@ -398,23 +412,38 @@ float4 blade_unpack(float packed) {
 struct NatureBlade : IMaterial {
     float3 blade_color(MaterialContext c, out float far) {
         const float v = saturate(c.surface.uv.y);
-        const float4 packed = blade_unpack(c.surface.object_tangent.w);
-        far = packed.x;
-        const float drift = packed.y;
-        const float hash = packed.z;
-        const float density = packed.w;
+        const BladeValues packed = blade_unpack(c.surface.object_tangent.w);
+        far = packed.far;
+        const float hash = packed.hash;
+        const float density = packed.density;
         const float3 tip = nature_unpack3(c.record.custom0.x);
         const float3 dry = nature_unpack3(c.record.custom0.y);
         const float3 p = nature_unpack3(c.record.custom0.z);  // variation, root darkening, ground share
         const float3 q = nature_unpack3(c.record.custom0.w);  // roundness, drift dryness
         const float3 ground = c.surface.object_tangent.xyz;
         const bool has_ground = ground.x >= 0.0;
-        // Drifts: some patches go dry at the tips; each blade varies a little in brightness and hue.
-        const float dryness = q.y * smoothstep(0.5, 0.85, drift + 0.3 * (hash - 0.5));
+        // Patches (veach/grass.slang's grass_patch): dry ones go straw-colored from the tips down, lush ones turn a
+        // fresher, deeper green; each patch drifts in brightness, each blade a little in brightness and hue.
+        const float tone = packed.tone + 0.3 * (hash - 0.5);
+        const float dryness = q.y * smoothstep(0.5, 0.85, tone);
+        const float lush = smoothstep(0.45, 0.1, tone);
         const float3 tip_color = lerp(tip, dry, dryness);
-        float3 color = lerp(c.record.base_color.rgb, tip_color, pow(v, 1.2));
+        float3 root_color = lerp(c.record.base_color.rgb, dry * 0.5, dryness * 0.45);
+        float3 color = lerp(root_color, tip_color, pow(v, lerp(1.2, 0.8, dryness)));
+        color = lerp(color, color * float3(0.75, 1.08, 0.7), lush * 0.7);
+        color *= 0.8 + 0.4 * packed.value;
         color *= 1.0 + p.x * (hash - 0.5) * 1.4;
         color = lerp(color, color.gbr * 0.5 + color * 0.5, p.x * 0.25 * (frac(hash * 7.31) - 0.5));
+        // A flower: its stalk the tips' green, its head one of three colors by its patch (the item's, the item's
+        // turned in hue, a cream white), lighter toward the top.
+        if (packed.flower) {
+            const float3 bloom = nature_unpack3(c.record.base_color.a);
+            const float species = packed.value * 2.999;
+            const float3 head = species < 1.0 ? bloom
+                                              : (species < 2.0 ? bloom.gbr * 0.8 + 0.1 : float3(0.82, 0.78, 0.62));
+            const float in_head = smoothstep(0.52, 0.66, v);
+            color = lerp(tip * (0.9 + 0.2 * hash), head * (0.75 + 0.35 * v), in_head);
+        }
         // The root takes the ground's color, so a carpet and its soil read as one surface.
         if (has_ground) {
             color = lerp(color, ground, p.z * (1.0 - v) * (1.0 - v));
@@ -441,14 +470,14 @@ struct NatureBlade : IMaterial {
     override float3 evalNormal(MaterialContext c) { return c.surface.normal; }
     override float2 evalMetallicRoughness(MaterialContext c) {
         // Rougher with distance: far blades are sub-pixel, their sheen would alias.
-        const float far = blade_unpack(c.surface.object_tangent.w).x;
+        const float far = blade_unpack(c.surface.object_tangent.w).far;
         return float2(0.0, lerp(c.record.roughness, 0.9, saturate(far * 1.5)));
     }
     override SurfaceSample evalSurface(MaterialContext c) {
         SurfaceSample s = evaluateChannels(this, c);
         s.metallic = 0.0;
         const float3 m = nature_unpack3(c.record.emission_metallic.w);  // translucency, tip shape
-        const float far = blade_unpack(c.surface.object_tangent.w).x;
+        const float far = blade_unpack(c.surface.object_tangent.w).far;
         s.transmission = nature_transmission(s.base_color, m.x * (1.0 - far));
         return s;
     }

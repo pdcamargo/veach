@@ -92,6 +92,9 @@ struct Model {
     /// A tile of grass blades (veach:blades@1): its vertices carry blade data in the renderer's grass layout, not
     /// positions, and this is how far a blade reaches from its root (m, model space). 0: an ordinary model.
     float blade_reach = 0.0f;
+    /// A blade tile's patch fields (veach:blades@1's `bare`, `wild` and `flowers`, 0..1, eight bits each, packed as
+    /// the renderer reads them: shaders/veach/grass.slang's grass_patches). 0: one even carpet.
+    float blade_patches = 0.0f;
 };
 
 /// Integer-only hash of a model (every float's bits, every index, slot, branch and material field). Canonical: the

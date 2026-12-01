@@ -115,6 +115,7 @@ Result<RuntimeMesh> build_runtime_mesh(MeshData data) {
         // A blade tile's vertices are its roots: its blades stand up to grass_reach above them.
         mesh.bounds_max.y += data.grass_reach;
         out.grass_reach = data.grass_reach;
+        out.grass_patches = data.grass_patches;
     }
     out.materials = std::move(data.materials);
     out.deform = std::move(data.deform);

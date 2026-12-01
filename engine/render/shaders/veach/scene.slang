@@ -50,7 +50,7 @@ struct InstanceRecord {
     float grass_end_m;    ///< where they have shrunk to nothing
     float grass_reach;    ///< object space: how far a vertex may move from its root (culling)
     float grass_wind;     ///< the wind's response
-    float grass_pad;
+    float grass_patches;  ///< bare, wild and flowering patches, 8 bits each (MeshData::grass_patches)
 };
 
 /// MeshDraw::material_wraps as floats (whole periods, small integers: exact).
@@ -229,6 +229,7 @@ GrassTile grass_tile_of(InstanceRecord inst) {
     tile.thin_m = inst.grass_thin_m;
     tile.end_m = inst.grass_end_m;
     tile.wind = inst.grass_wind;
+    tile.patches = inst.grass_patches;
     return tile;
 }
 

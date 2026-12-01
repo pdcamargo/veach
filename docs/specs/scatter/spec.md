@@ -56,7 +56,7 @@ agrees across machines. VCH-159, VCH-184, VCH-181, VCH-177, VCH-178, VCH-180 (fa
 engine.import<veach::NatureModule>();
 engine.import<veach::ScatterModule>();
 veach::services(world).get<veach::ScatterBodies>().add(frame, source);  // a ScatterSource (space::PlanetScatter)
-frame.set(veach::Scatter{.near_m = 150, .mid_m = 1500, .far_m = 5000, .cover_m = 110});
+frame.set(veach::Scatter{.near_m = 150, .mid_m = 1500, .far_m = 5000, .cover_m = 150});
 promoted_tree.add<veach::ScatterHarvest>();                              // chopped: a canonical edit
 rock.set(veach::MeshBlend{.width_m = 0.3f});
 camera.set(veach::ContactShadows{.length_m = 0.6f});

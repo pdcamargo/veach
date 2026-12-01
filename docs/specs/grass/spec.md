@@ -43,6 +43,10 @@ between them and alias where their blades are thinner than a pixel. VCH-215.
 - `GrassInteractor` bodies MUST flatten blades around them into a trample map that follows the camera on a world grid
   and recovers over a few seconds; a craft's downwash flattens a wide ring while it fires low.
 - Blades MUST cast shadows near the camera only (they fade out of the casters by 30 m).
+- A tile's patch fields (`bare`, `wild`, `flowers`) MUST shape the field by world-anchored noise per blade: bare
+  openings, short and wild patches, lush and dry tones, flowering patches whose flowers face the camera; edge-on
+  thickening MUST follow the blade's width along the view in 3D and a pushed blade's width MUST stay across its bend,
+  so no camera angle turns, twists or hides blades (VCH-225).
 - Placement stays deterministic (visual tier, ADR 0043); the blades are GPU output nothing in gameplay reads.
 
 ## API sketch
@@ -77,6 +81,8 @@ rover:set(c.GrassInteractor, { radius_m = 1.5, strength = 1, reach_m = 1.5 })
   horizon, and its coverage holds within 3 % as the camera moves by eighths of a pixel (no sparkle).
 - **grass.AC4** — A body lays the blades around it down: from the side, the tile covers less and lower.
 - **grass.AC5** — `Grass` and `GrassInteractor` are components the engine registers (reflected and Scriptable: in the generated Luau types).
+- **grass.AC6** — A tile's patch fields ride to the renderer packed with the mesh (`InstanceRecord::grass_patches`),
+  the flowers' color in its material, and its culling reach grows with its wild grass.
 
 ## Out of scope
 

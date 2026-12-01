@@ -112,6 +112,7 @@ std::uint64_t model_hash(const Model& model) {
     k.text(model.generator);
     if (model.blade_reach > 0.0f) {
         k.f(model.blade_reach);
+        k.f(model.blade_patches);
     }
     for (const Material& m : model.materials) {
         k.text(m.name);

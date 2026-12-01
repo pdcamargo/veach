@@ -57,6 +57,11 @@ Result<nlohmann::json> resolve_blades(const nlohmann::json& params) {
     p.number("roughness", 0.7, 0.05, 1.0);
     p.number("translucency", 0.35, 0.0, 1.0);
     p.number("glow", 0.0, 0.0, 100.0);
+    // Patch fields (world-anchored, drawn by the renderer): bare ground, tall wild grass, flowering patches.
+    p.number("bare", 0.0, 0.0, 1.0);
+    p.number("wild", 0.0, 0.0, 1.0);
+    p.number("flowers", 0.0, 0.0, 1.0);
+    p.color("flower_color", {0.75, 0.62, 0.08});
     return p.finish();
 }
 
@@ -103,7 +108,10 @@ Result<Model> generate_blades(const nlohmann::json& j, std::uint64_t seed) {
     Model model;
     model.generator = "veach:blades@1";
     // Taller blades lean further and the wind adds a little: the farthest a blade reaches from its root.
-    model.blade_reach = static_cast<float>(tallest * 1.1);
+    // Patches of wild grass stand up to twice as tall (shaders/veach/grass.slang's grass_patch_height).
+    const double wild = get(j, "wild");
+    model.blade_reach = static_cast<float>(tallest * 1.1 * 1.3 * (1.0 + 1.1 * wild));
+    model.blade_patches = pack3(get(j, "bare"), wild, get(j, "flowers"));
     struct Settings {
         double keep;  // the ranks below this
         std::uint32_t segments;
@@ -158,7 +166,9 @@ Result<Model> generate_blades(const nlohmann::json& j, std::uint64_t seed) {
     m.name = "blades";
     m.kind = "NatureBlade";
     const dvec3 c = get_color(j, "color");
-    m.base_color = {static_cast<float>(c.x), static_cast<float>(c.y), static_cast<float>(c.z), 1.0f};
+    // Alpha carries the flowers' color (packed): blades are opaque and never read it as coverage.
+    m.base_color = {static_cast<float>(c.x), static_cast<float>(c.y), static_cast<float>(c.z),
+                    pack_rgb(get_color(j, "flower_color"))};
     m.roughness = static_cast<float>(get(j, "roughness"));
     m.metallic = pack3(get(j, "translucency"), tip, 0.0);
     m.custom = {pack_rgb(get_color(j, "color_tip")), pack_rgb(get_color(j, "color_dry")),

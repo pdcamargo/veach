@@ -65,7 +65,7 @@ struct InstanceRecord {
     float grass_end_m = 0.0f;     ///< where the blades have shrunk to nothing
     float grass_reach = 0.0f;     ///< object space: how far a vertex may move from its root (culling)
     float grass_wind = 0.0f;      ///< the wind's response (the scatter item's `wind` times Scatter::sway)
-    float grass_pad = 0.0f;
+    float grass_patches = 0.0f;   ///< MeshData::grass_patches: bare, wild and flowering patches (8 bits each)
 };
 static_assert(sizeof(InstanceRecord) == 336);
 static_assert(offsetof(InstanceRecord, grass) == 304);

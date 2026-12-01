@@ -31,7 +31,7 @@ struct ShadowFrame {
     uint light_count;                                  ///< 0: nothing casts
     uint cascade_count;
     uint2 lights;          ///< the LightRecord index of each shadowed light
-    float4 view_axis;      ///< the camera's forward; w: minus its dot with the camera's position
+    float4 view_axis;      ///< xyz: the eye; cascades are picked by the distance from it (shadow_depth)
     float4 splits;         ///< each cascade's far view depth (m)
     float fade_start;      ///< meters from the camera where the last cascade starts fading out...
     float fade_end;        ///< ...to unshadowed
@@ -56,6 +56,12 @@ static const float2 shadow_disk[16] = {
     float2(-0.24188840, 0.99706507),  float2(-0.81409955, 0.91437590),  float2(0.19984126, 0.78641367),
     float2(0.14383161, -0.14100790)
 };
+
+/// How far p is from the eye: what picks its cascade (each a sphere around the eye, so turning the camera changes
+/// nothing, VCH-223).
+float shadow_depth(ShadowFrame f, float3 p) {
+    return length(p - f.view_axis.xyz);
+}
 
 /// The lit fraction of one cascade at p: a blocker search over max_penumbra texels, then PCF over the penumbra the
 /// light's angular radius gives the average blocker's distance (at least one texel).
@@ -151,7 +157,7 @@ float light_shadow(ShadowFrame f, uint light, float3 p, float3 n, float3 l, floa
         return 1.0;
     }
     // The cascade by view depth: each one's culling kept the casters of its own slice (shadows.cpp).
-    const float depth = dot(f.view_axis.xyz, p) + f.view_axis.w;
+    const float depth = shadow_depth(f, p);
     uint c = 0;
     while (c < f.cascade_count && depth > f.splits[c]) {
         ++c;

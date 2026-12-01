@@ -184,7 +184,7 @@ float particle_shadow(ShadowFrame f, uint light, float3 p, float distance) {
     if (slot == max_shadowed_lights) {
         return 1.0;
     }
-    const float depth = dot(f.view_axis.xyz, p) + f.view_axis.w;
+    const float depth = length(p - f.view_axis.xyz);
     uint c = 0;
     while (c < f.cascade_count && depth > f.splits[c]) {
         ++c;

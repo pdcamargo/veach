@@ -202,9 +202,13 @@ float sky_sunlit(SkyOcclusionFrame f, uint slot, float3 q, float3 l) {
     if (slot >= params.shadows[0].light_count) {
         return sky_map_visible(f, q, l);
     }
+    // Cascades by the distance from the eye (veach/shadows.slang); behind the camera the receiver mask kept no casters.
     const float4 axis = params.shadows[0].view_axis;
-    const float depth = dot(axis.xyz, q) + axis.w;
-    if (depth < 0.0 || depth >= params.shadows[0].fade_end) {
+    const float4 near_h = mul(params.inverse_view_projection, float4(0.0, 0.0, 1.0, 1.0));
+    const float4 mid_h = mul(params.inverse_view_projection, float4(0.0, 0.0, 0.5, 1.0));
+    const float3 forward = mid_h.xyz / mid_h.w - near_h.xyz / near_h.w;
+    const float depth = length(q - axis.xyz);
+    if (dot(q - axis.xyz, forward) < 0.0 || depth >= params.shadows[0].fade_end) {
         return sky_map_visible(f, q, l);
     }
     const uint count = params.shadows[0].cascade_count;

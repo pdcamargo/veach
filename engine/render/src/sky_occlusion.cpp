@@ -172,7 +172,9 @@ struct SkyOcclusionRenderer::Impl {
     /// The per-pixel resolve's results, ping-ponged: this frame's is written while last frame's is read.
     std::array<Texture, 2> resolved;
     std::array<Texture, 2> resolved_distances;
-    std::array<std::uint32_t, 2> resolved_size{};
+    /// Each slot's size: a render-scale step (ADR 0130) remakes only the slot written this frame, so last frame's,
+    /// at the old size, is still read as history (the resolve reads it by UV) and the shade never starts over.
+    std::array<std::array<std::uint32_t, 2>, 2> resolved_size{};
     std::uint32_t resolved_current = 0;
     bool resolved_history = false;  ///< resolved[1 - current] holds last frame's
     math::dvec3 last_camera{0.0};   ///< absolute
@@ -269,13 +271,17 @@ struct SkyOcclusionRenderer::Impl {
     }
 
     Result<> ensure_resolved(std::uint32_t width, std::uint32_t height) {
-        if (resolved_size[0] == width && resolved_size[1] == height && resolved[0].handle.is_valid()) {
-            return {};
-        }
+        const std::array<std::uint32_t, 2> want{width, height};
         constexpr rhi::TextureUsage rw = rhi::TextureUsage::storage | rhi::TextureUsage::sampled;
-        resolved_size = {};
-        resolved_history = false;
+        const std::size_t other = 1u - resolved_current;
+        if (!resolved.at(other).handle.is_valid()) {
+            resolved_history = false;  // the first frame: both slots
+        }
         for (std::size_t i = 0; i < 2; ++i) {
+            const bool needed = i == resolved_current || !resolved.at(i).handle.is_valid();
+            if (!needed || (resolved.at(i).handle.is_valid() && resolved_size.at(i) == want)) {
+                continue;
+            }
             if (auto made = make(resolved.at(i), {.width = width,
                                                   .height = height,
                                                   .format = rhi::Format::rgba16_float,
@@ -292,8 +298,8 @@ struct SkyOcclusionRenderer::Impl {
                 !made) {
                 return made;
             }
+            resolved_size.at(i) = want;
         }
-        resolved_size = {width, height};
         return {};
     }
 

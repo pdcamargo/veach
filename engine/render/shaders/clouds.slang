@@ -1390,16 +1390,20 @@ void cloud_resolve(uint3 id: SV_DispatchThreadID) {
         for (int x = -1; x <= 1; ++x) {
             const int2 at = clamp(pixel + int2(x, y), int2(0, 0), size - 1);
             const float4 v = params.march[at];
-            sum += v;
-            squares += v * v;
+            // The neighborhood's statistics only over the texels whose march went as far: one stopped by a leaf in
+            // front holds almost no cloud, and let into the clip box it let the bright sky behind dark rain clouds
+            // through every gap in a canopy, blinking with the jitter (VCH-223).
             if (params.distance[at].z >= 0.5 * limit_here) {
+                sum += v;
+                squares += v * v;
                 alike += v;
                 alike_count += 1.0;
             }
         }
     }
-    const float4 mean = sum / 9.0;
-    const float4 deviation = sqrt(max(squares / 9.0 - mean * mean, float4(0.0, 0.0, 0.0, 0.0)));
+    const float4 mean = sum / max(alike_count, 1.0);
+    const float4 deviation =
+        sqrt(max(squares / max(alike_count, 1.0) - mean * mean, float4(0.0, 0.0, 0.0, 0.0)));
     const float4 centre = params.march[pixel];
     const float4 current = lerp(centre, mean, 0.1);
     const float4 met_now = params.distance[pixel];
@@ -1508,12 +1512,46 @@ void cloud_composite(uint3 id: SV_DispatchThreadID) {
             return;  // geometry in front: temporal AA blends its silhouette with the clouds beside it
         }
     }
+    float4 clouds_here = clouds;
+    {
+        // Each reduced-resolution texel marched to the farthest of the pixels it covers (cloud_march), so at
+        // a silhouette against the sky its haze and clouds reach far behind the leaf or the branch in front. Laid over
+        // the branch, that bright far haze drew a white outline that blinked with the jitter in rain and storms
+        // (VCH-223). The texels whose march stopped near this pixel's surface are taken first; a texel that marched
+        // farther counts only its share in front of the surface (as a uniform haze, Beer-Lambert).
+        const float2 g = uv * float2(c.size.xy) - 0.5;
+        const int2 b0 = int2(floor(g));
+        const float2 t = g - floor(g);
+        float4 matched = float4(0.0, 0.0, 0.0, 0.0);
+        float matched_weight = 0.0;
+        float4 partial = float4(0.0, 0.0, 0.0, 0.0);
+        float partial_weight = 0.0;
+        [unroll]
+        for (uint k = 0; k < 4; ++k) {
+            const int2 at = clamp(b0 + int2(int(k & 1u), int(k >> 1)), int2(0, 0), int2(c.size.xy) - 1);
+            const float bilinear = ((k & 1u) != 0 ? t.x : 1.0 - t.x) * ((k >> 1) != 0 ? t.y : 1.0 - t.y) + 1e-4;
+            const float stop = params.history_distance.Load(int3(at, 0)).z;
+            const float4 v = params.history.Load(int3(at, 0));
+            const float share = saturate(scene / max(stop, 1e-3));
+            const float a = 1.0 - pow(saturate(1.0 - v.a), share);
+            const float4 front = float4(v.rgb * (v.a > 1e-4 ? a / v.a : share), a);
+            // Matched: the texel's march stopped near this pixel's surface (or both see the sky). A texel stopped
+            // well short of it (a leaf in front of this gap's sky) holds too little cloud.
+            if (share > 0.8 && stop >= 0.5 * scene) {
+                matched += bilinear * front;
+                matched_weight += bilinear;
+            }
+            partial += bilinear * front;
+            partial_weight += bilinear;
+        }
+        clouds_here = matched_weight > 0.0 ? matched / matched_weight : partial / max(partial_weight, 1e-6);
+    }
     const float4 image = params.out_color[id.xy];
     // Alpha is 1 + the share of the pixel the space backdrop shows through (the shade pass's, ADR 0091): the clouds
     // cover their opacity of it, so the stars behind them dim as the sky in front of them does.
-    const float share = saturate(image.a - 1.0) * (1.0 - saturate(clouds.a));
-    params.out_color[id.xy] =
-        float4(min(clouds.rgb + (1.0 - clouds.a) * image.rgb, float3(65504.0, 65504.0, 65504.0)), 1.0 + share);
+    const float share = saturate(image.a - 1.0) * (1.0 - saturate(clouds_here.a));
+    params.out_color[id.xy] = float4(min(clouds_here.rgb + (1.0 - clouds_here.a) * image.rgb, float3(65504.0, 65504.0, 65504.0)),
+                                     1.0 + share);
     // Over the sky the clouds move as what they are, at their distance and with the wind (the sky's motion is a
     // direction's at infinity): temporal AA reprojects them by it instead of smearing them while the camera travels.
     // Measured as the sky's is (classify.slang): along the unjittered ray through the pixel's center.

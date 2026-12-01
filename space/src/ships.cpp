@@ -374,6 +374,13 @@ Result<Style> resolve_style(std::string_view family, std::uint64_t seed) {
     p.metallic = pj.value("metallic", 0.15);
     p.roughness = pj.value("roughness", 0.45);
     p.pattern = pj["pattern"][d.index(pj["pattern"].size())].get<double>();
+    // The livery (visual only, drawn after everything above so shapes and earlier picks never move).
+    if (pj.contains("glass")) {
+        p.glass = color_of(pj["glass"][d.index(pj["glass"].size())]);
+    }
+    p.decals = std::floor(d.in(pair_of(pj, "decals", {1.0, 1.0})) + 0.5);
+    p.stripes = std::floor(d.in(pair_of(pj, "stripes", {1.0, 1.0})) + 0.5);
+    p.livery = std::floor(d.in({0.0, 15.99}));
     return s;
 }
 

@@ -244,9 +244,9 @@ Result<Paint> read_paint(const nlohmann::json& j, const Paint& base) {
         return invalid(std::format("paint is {}, not an object", j.type_name()),
                        R"(Write a paint object: {"base": [0.8, 0.8, 0.78], "accent": [0.9, 0.4, 0.1]}.)");
     }
-    static const std::vector<std::string> colors{"base", "secondary", "accent", "emissive"};
-    static const std::vector<std::string> numbers{"emissive_nits", "metallic", "roughness", "wear",
-                                                  "dirt",          "panel_m",  "pattern"};
+    static const std::vector<std::string> colors{"base", "secondary", "accent", "emissive", "glass"};
+    static const std::vector<std::string> numbers{"emissive_nits", "metallic", "roughness", "wear",    "dirt",
+                                                  "panel_m",       "pattern",  "decals",    "stripes", "livery"};
     for (const auto& [key, value] : j.items()) {
         if (std::ranges::find(colors, key) != colors.end()) {
             bool ok = value.is_array() && value.size() == 3;
@@ -258,15 +258,21 @@ Result<Paint> read_paint(const nlohmann::json& j, const Paint& base) {
                                "Give linear [r, g, b], each from 0 to 1.");
             }
             const dvec3 c(value[0].get<double>(), value[1].get<double>(), value[2].get<double>());
-            (key == "base" ? p.base : key == "secondary" ? p.secondary : key == "accent" ? p.accent : p.emissive) = c;
+            (key == "base"        ? p.base
+             : key == "secondary" ? p.secondary
+             : key == "accent"    ? p.accent
+             : key == "glass"     ? p.glass
+                                  : p.emissive) = c;
         } else if (std::ranges::find(numbers, key) != numbers.end()) {
             if (!value.is_number()) {
                 return invalid(std::format("paint.{} is {}, not a number", key, value.dump()), "Give a number.");
             }
             const double v = value.get<double>();
+            const bool level = key == "pattern" || key == "decals" || key == "stripes";
             const double hi = key == "emissive_nits" ? 100000.0
-                              : key == "panel_m"     ? 20.0
-                              : key == "pattern"     ? 2.0
+                              : key == "panel_m"     ? 8.0
+                              : key == "livery"      ? 15.0
+                              : level                ? 3.0
                                                      : 1.0;
             const double lo = key == "panel_m" ? 0.1 : 0.0;
             if (!(v >= lo && v <= hi)) {
@@ -279,7 +285,10 @@ Result<Paint> read_paint(const nlohmann::json& j, const Paint& base) {
              : key == "wear"        ? p.wear
              : key == "dirt"        ? p.dirt
              : key == "panel_m"     ? p.panel_m
-                                    : p.pattern) = v;
+             : key == "pattern"     ? p.pattern
+             : key == "decals"      ? p.decals
+             : key == "stripes"     ? p.stripes
+                                    : p.livery) = v;
         } else {
             std::vector<std::string> all = colors;
             all.insert(all.end(), numbers.begin(), numbers.end());
@@ -303,7 +312,11 @@ nlohmann::json paint_json(const Paint& p) {
             {"wear", p.wear},
             {"dirt", p.dirt},
             {"panel_m", p.panel_m},
-            {"pattern", p.pattern}};
+            {"pattern", p.pattern},
+            {"glass", c(p.glass)},
+            {"decals", p.decals},
+            {"stripes", p.stripes},
+            {"livery", p.livery}};
 }
 
 std::uint64_t paint_key(const Paint& paint) {
@@ -321,6 +334,55 @@ float pack3(double a, double b, double c) {
 }
 
 }  // namespace
+
+std::vector<nature::Material> placeholder_materials() {
+    // SP-ship-1's default paint in SP-ship-1's packing, kept bit for bit (never change: part hashes include it).
+    const dvec3 base{0.55, 0.56, 0.58}, secondary{0.18, 0.19, 0.21}, accent{0.85, 0.42, 0.08}, emissive{0.4, 0.8, 1.0};
+    std::vector<nature::Material> out(region_count);
+    for (std::uint32_t r = 0; r < region_count; ++r) {
+        nature::Material& m = out[r];
+        const Region region = static_cast<Region>(r);
+        m.name = std::string(region_name(region));
+        m.kind = "ShipHull";
+        dvec3 color = base;
+        double metallic = 0.15, roughness = 0.45, wear = 0.3, dirt = 0.25;
+        switch (region) {
+            case Region::hull: break;
+            case Region::trim: color = secondary; break;
+            case Region::accent: color = accent; break;
+            case Region::dark:
+                color = dvec3(0.035, 0.037, 0.04);
+                metallic = 0.6;
+                roughness = 0.55;
+                break;
+            case Region::glass:
+                color = dvec3(0.16, 0.22, 0.25);
+                metallic = 0.55;
+                roughness = 0.05;
+                wear = 0.0;
+                dirt = 0.0;
+                break;
+            case Region::emissive:
+                color = emissive * 0.2;
+                m.emissive = {static_cast<float>(emissive.x * 40.0), static_cast<float>(emissive.y * 40.0),
+                              static_cast<float>(emissive.z * 40.0)};
+                wear = 0.0;
+                dirt = 0.0;
+                break;
+            case Region::nozzle:
+                color = dvec3(0.09, 0.085, 0.08);
+                metallic = 0.9;
+                roughness = 0.35;
+                break;
+        }
+        m.base_color = {static_cast<float>(color.x), static_cast<float>(color.y), static_cast<float>(color.z), 1.0f};
+        m.metallic = static_cast<float>(metallic);
+        m.roughness = static_cast<float>(roughness);
+        m.custom = {pack3(wear, dirt, 0.0), pack3(static_cast<double>(r) / 8.0, 0.0, 0.0),
+                    pack3(secondary.x, secondary.y, secondary.z), 1.2f};
+    }
+    return out;
+}
 
 std::vector<nature::Material> paint_materials(const Paint& paint) {
     std::vector<nature::Material> out(region_count);
@@ -342,12 +404,16 @@ std::vector<nature::Material> paint_materials(const Paint& paint) {
                 color = dvec3(0.035, 0.037, 0.04);
                 metallic = 0.6;
                 roughness = 0.55;
+                // The grilles' lit strips (ShipHull masks this to a few small ones).
+                m.emissive = {static_cast<float>(paint.emissive.x * paint.emissive_nits * 0.6),
+                              static_cast<float>(paint.emissive.y * paint.emissive_nits * 0.6),
+                              static_cast<float>(paint.emissive.z * paint.emissive_nits * 0.6)};
                 break;
             case Region::glass:
-                // Tinted and reflective (ShipHull adds the sky's sheen on the upper panes): reads as glass, not paint.
-                color = dvec3(0.16, 0.22, 0.25);
-                metallic = 0.55;
-                roughness = 0.05;
+                // Glossy dark glass: a near-black tint, smooth, read by its reflections (ShipHull lifts the crown).
+                color = paint.glass;
+                metallic = 0.0;
+                roughness = 0.035;
                 wear = 0.0;
                 dirt = 0.0;
                 break;
@@ -368,9 +434,17 @@ std::vector<nature::Material> paint_materials(const Paint& paint) {
         m.base_color = {static_cast<float>(color.x), static_cast<float>(color.y), static_cast<float>(color.z), 1.0f};
         m.metallic = static_cast<float>(metallic);
         m.roughness = static_cast<float>(roughness);
-        // custom: x wear, dirt, pattern / 2; y region / 8; z the secondary color (patterns); w the panel size, m.
-        m.custom = {pack3(wear, dirt, paint.pattern * 0.5), pack3(static_cast<double>(r) / 8.0, 0.0, 0.0),
-                    pack3(paint.secondary.x, paint.secondary.y, paint.secondary.z), static_cast<float>(paint.panel_m)};
+        // custom (ship_hull.slang): x wear, dirt, pattern / 4; y region / 8, the panel size / 8 m, the livery (decals
+        // in bits 0-1, stripes in 2-3, its seed in 4-7); z the secondary color; w the accent color.
+        const auto level = [](double v, double hi) {
+            return static_cast<std::uint32_t>(std::clamp(std::floor(v + 0.5), 0.0, hi));
+        };
+        const std::uint32_t livery =
+            level(paint.decals, 3.0) | (level(paint.stripes, 3.0) << 2) | (level(paint.livery, 15.0) << 4);
+        m.custom = {pack3(wear, dirt, paint.pattern * 0.25),
+                    pack3(static_cast<double>(r) / 8.0, paint.panel_m / 8.0, static_cast<double>(livery) / 255.0),
+                    pack3(paint.secondary.x, paint.secondary.y, paint.secondary.z),
+                    pack3(paint.accent.x, paint.accent.y, paint.accent.z)};
     }
     return out;
 }

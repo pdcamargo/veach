@@ -254,7 +254,10 @@ void test_meshlet(CullView v, uint phase, InstanceRecord inst, uint instance, ui
     // Dissolving instances (terrain LOD cross-fades) are dithered in the alpha-tested lists; a shadow view takes the
     // appearing one from 0.5 on and the disappearing one before (MeshDraw::dissolve).
     const bool masked = (material.flags & (material_alpha_mask | material_alpha_blend)) != 0 || inst.dissolve != 0.0;
-    if ((v.flags & cull_shadow_view) != 0 && !dissolve_casts(inst.dissolve)) {
+    // Grass blades cast into no shadow map (nor the sky map): a blade a centimeter wide in texels of two or more
+    // re-rasterized into new specks on its neighbors as the wind moved it, light and shadow popping on the blades
+    // (VCH-223). The shading darkens a blade toward its root instead (realtime_shade.slang, grass_self_shadow).
+    if ((v.flags & cull_shadow_view) != 0 && ((inst.flags & instance_grass) != 0 || !dissolve_casts(inst.dissolve))) {
         return;
     }
     if (!in_frustum(v, s) ||

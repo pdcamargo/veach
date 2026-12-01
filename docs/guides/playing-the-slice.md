@@ -23,7 +23,7 @@ is still loading (the planet, the ground, trees and rocks, the clouds, the landi
 craft is held on the spot until the ground around it is in, then the cover fades and the far ground keeps sharpening
 for a few seconds. The first start of a seed builds its planet and erodes its canyon regions, and the first start at a
 place works out where its ground is; both are cached under `apps/slice/.veach/cache` afterwards, so later starts are
-quicker ([times per bookmark](../research/spikes/loading/README.md)). The window keeps responding the whole time; Esc
+quicker ([times per bookmark](../research/spikes/loading/README.md)). The window keeps responding the whole time; Shift+Esc
 or closing the window quits. The rock, bark and leaf scans come from
 `local-assets/` next to the repository; without it the ground and trees use their procedural looks.
 
@@ -34,9 +34,34 @@ around. `slice_s1_ground.luau` is the real size (6,371 km, 99 km of air).
 
 The readout (top left) says where you are; the lines at the bottom show the keys for what you are doing now (flying,
 coasting in orbit, on foot) and, under them, what to do next. **F1** shows the full list for that mode on screen. In
-the window the cursor is captured for mouse look; Esc quits.
+the window the cursor is captured for mouse look; Esc frees it (a click in the window takes it back), Shift+Esc or Cmd+Q quits.
 
-**Flying** (on the ground, in the air, climbing out):
+**Flying** (steered, the default: the mouse aims and the ship's nose follows, any attitude):
+
+| What | Keyboard | Gamepad |
+|---|---|---|
+| Aim (the reticle; the nose turns toward it) | mouse | right stick |
+| Throttle up / down (a lever: it stays where you leave it) | W / S | left stick up / down |
+| Roll left / right | Q / E | left stick left / right |
+| Slide left / right | A / D | |
+| Up / down along the roof | R / F | right / left trigger |
+| Drift (hold): the ship turns, the course holds | Left Ctrl | east button (B / circle) |
+| Boost (hold) | Left Shift | left shoulder |
+| Engine on / off (R or W also start it; it stops by itself once landed) | Space | right stick click |
+| Orbit drive (hold, above the air) | O | north button (Y / triangle) |
+| Travel to the moon, or home from it (hold) | N | right shoulder |
+| Get out (landed) | X | south button (A / cross) |
+| Time faster / slower | Up / Down arrows | d-pad up / down |
+
+The reticle `( )` is where the nose is going, `+` where it points now, the green `-o-` where the ship is actually
+moving. Hold the mouse up and the ship loops; roll with Q/E; hold Ctrl and swing the nose round to dodge while the
+course holds, then release to burn the new way (the ship's side thrusters bend the course back to the nose, slowly on
+a heavy ship). Below about 50 m over the ground the assist levels the ship again (it hovers and lands as before): S
+brings the lever to zero and the ship stops in the air (held at zero, S backs up), F takes it down, and on the ground
+the engine stops. Landed, the mouse looks around. `Slice { flight = "assist" }` (or `FlightSteer.enabled = false` on
+the craft) flies the old way below.
+
+**Flying, heading assist** (`flight = "assist"`: always level, the autopilot's):
 
 | What | Keyboard | Gamepad |
 |---|---|---|
@@ -85,18 +110,18 @@ the window the cursor is captured for mouse look; Esc quits.
 | Time faster / slower | Up / Down arrows | d-pad up / down |
 
 Everywhere: F1 the controls list (view / back on the pad), F2 the readout on or off, F3 forces the weather (clear,
-partly cloudy, overcast, rain, thunderstorm, snow, then the natural weather again), Esc quits. Landed in a ship, F4
+partly cloudy, overcast, rain, thunderstorm, snow, then the natural weather again), Esc frees the mouse, Shift+Esc quits. Landed in a ship, F4
 swaps its main engines for the same nozzle a tier up (its numbers change at once: the HUD's speeds, the climb).
 
 The craft is a generated ship (an industrial shuttle; `ship_type`, `ship_style`, `ship_seed` on `Slice` pick
 another, `craft = "box"` the first slice's box): its thrusters push differently along each axis (strong forward on
 its main engines, weaker sideways and down), and it settles onto the slope it lands on.
 
-How the craft flies: with the engine on, the assist holds the craft still; the keys ask for a speed up, forward or
+How the heading assist flies: with the engine on, the assist holds the craft still; the keys ask for a speed up, forward or
 sideways, and it closes on it (it allows more speed the higher you are). Release Space and the craft falls, or
 coasts in space, where the same keys burn the thrusters directly (10 m/s², 40 with the boost): W speeds up along the
 orbit and raises its far side, S slows and lowers it. The pilot walks like a third-person character: W goes where
-the camera looks and the pilot turns to face the way it walks; the mouse swings the camera around. Trees, boulders
+the camera looks and the pilot turns to face the way it walks; the mouse swings the camera around a point over the right shoulder (looking up, it drops behind the shoulder and tilts to the sky; a slope behind pushes it over the shoulders, never into the pilot, `CharacterControl` sets the distances). Trees, boulders
 and big rocks are solid for the pilot and the craft; grass and small plants are not.
 
 ## Ground to orbit and back

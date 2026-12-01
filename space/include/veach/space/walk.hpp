@@ -23,6 +23,13 @@ struct CharacterControl {
     double jump_speed = 4.5;       ///< m/s straight up at take-off (0: no jump); about a meter high under 1 g
     double camera_distance = 5.0;  ///< m behind the character (display)
     double camera_height = 2.0;    ///< m over its feet (display)
+    /// Display (VCH-231): the camera turns around a pivot this high over the feet and this far right of the
+    /// character's middle (over the shoulder); slopes pull it in no closer than camera_min_distance (it climbs over
+    /// the shoulders instead), and closer than camera_fade_distance to the body the character is not drawn.
+    double camera_pivot = 1.7;
+    double camera_shoulder = 0.45;
+    double camera_min_distance = 1.6;
+    double camera_fade_distance = 0.9;
 };
 
 /// One step's input, already de-quantized: forward and right in [-1, 1] (a stick or W/S, A/D), turn in [-1, 1] (Q/E

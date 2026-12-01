@@ -83,6 +83,10 @@ struct FlightControls {
     /// [0, 1]: above 0.5 and above the atmosphere top, the cruise drive flies the craft at a circular orbit's speed
     /// along its heading, engine or not (release it and the engine to coast in that orbit).
     double orbit = 0.0;
+    /// Decoupled flight (VCH-229): the assist closes on `hold_velocity` instead of the stick's target, so the craft
+    /// keeps its course whichever way it points (dodges, flip-and-burn). The landing limit still applies.
+    bool hold = false;
+    math::dvec3 hold_velocity{0.0};
 };
 
 struct CraftParams {
@@ -148,6 +152,73 @@ struct FlightAssist {
     [[nodiscard]] Governor governor() const;
 };
 
+/// Mouse-steered flight (Scriptable; VCH-229, docs/guides/ships.md#flying-a-ship): the mouse (or the right stick) moves
+/// an aim reticle, a direction in the world; the nose turns toward it at the craft's pitch and yaw rates
+/// (FlightAssist, from its thrusters), with any attitude: loops, rolls, flying inverted. W/S move a throttle lever
+/// (the assist flies the nose's way at that fraction of the cap: coupled flight), Q/E roll, A/D strafe (or roll),
+/// R/F up and down along the roof; held, drift decouples the velocity from the nose. Near the ground the assist
+/// levels the craft again (hover and landing as without it). `enabled` false: the heading assist (Q/E yaw, the
+/// craft always level), which the autopilot flies.
+struct FlightSteer {
+    bool enabled = true;
+    double aim_limit = 0.6;       ///< rad: the reticle stays within this of the nose (about 34°)
+    double aim_rate = 2.5;        ///< rad/s the reticle moves at full right stick
+    double mouse_scale = 1.0;     ///< times the mouse's radians
+    double response = 2.5;        ///< 1/s: the turn rate asked per radian between the nose and the reticle
+    double turn_tau = 0.18;       ///< s: how fast the turn rate follows what is asked (the ship's rotational inertia)
+    double roll_rate = 0.0;       ///< rad/s at full roll (0: twice the yaw rate, at least 1.2)
+    double level_height = 15.0;   ///< m over the ground: below, the assist holds the craft level (hover, landing)
+    double level_band = 35.0;     ///< m above level_height over which the levelling fades out
+    double level_tau = 0.35;      ///< s: how fast it levels
+    double throttle_rate = 0.8;   ///< throttle per second with W/S held
+    double reverse = 0.25;        ///< with the lever at 0, S held backs up at this share of the cap
+    bool roll_on_strafe = false;  ///< A/D roll instead of strafing
+    bool invert_y = false;        ///< the mouse and stick pitch the reticle down when moved up
+};
+
+/// What FlightSteer flies with (canonical state, body-fixed).
+struct SteerState {
+    math::dquat attitude{1.0, 0.0, 0.0, 0.0};  ///< the craft's rotation: +Y its roof, −Z its nose
+    math::dvec3 rate{0.0};                     ///< angular velocity, rad/s
+    math::dvec3 aim{0.0, 0.0, -1.0};           ///< the reticle's direction
+    double throttle = 0.0;                     ///< the lever, [0, 1]
+    bool drift = false;
+    math::dvec3 drift_velocity{0.0};  ///< held while drifting
+};
+
+/// One step's steering input, de-quantized.
+struct SteerInput {
+    double aim_yaw = 0.0;    ///< rad this step, positive left (the mouse, the stick times aim_rate · dt)
+    double aim_pitch = 0.0;  ///< rad this step, positive up
+    double roll = 0.0;       ///< [-1, 1], positive rolls right
+    double throttle = 0.0;   ///< [-1, 1]: the lever's speed
+    bool turn = true;        ///< false: the reticle moves (the view) but the craft does not turn (landed)
+};
+
+/// The craft's turn rates, rad/s.
+struct SteerRates {
+    double yaw = 0.6;
+    double pitch = 0.6;
+    double roll = 1.2;
+};
+[[nodiscard]] SteerRates steer_rates(const FlightSteer& s, const FlightAssist& a);
+
+/// How much the assist levels a steered craft `height` over the ground: 1 under level_height, 0 above it plus the
+/// band, linear between.
+[[nodiscard]] double steer_level(const FlightSteer& s, double height);
+
+/// The axes the assist works in for an attitude: up its roof, forward its nose.
+[[nodiscard]] Heading attitude_axes(const math::dquat& attitude);
+
+/// The rotation by `angle` radians about the unit `axis` (canonical: dmath).
+[[nodiscard]] math::dquat axis_angle(const math::dvec3& axis, double angle);
+
+/// One step of FlightSteer: moves the reticle and the throttle, turns the craft toward the reticle within its rates,
+/// rolls it, and levels it toward `level_up` by `level` (steer_level; near the ground the nose follows only the
+/// reticle's bearing and the roof returns to level_up). Rotation eases toward what is asked over turn_tau.
+[[nodiscard]] SteerState steer(const FlightSteer& s, const SteerRates& rates, const SteerState& state,
+                               const SteerInput& in, const math::dvec3& level_up, double level, double dt);
+
 /// Where a craft's travel drive goes (Scriptable; ADR 0146, docs/specs/moons/spec.md): the body it flies to while the
 /// pilot holds travel. Empty: automatic, the largest moon with terrain from its planet, the planet from its moon.
 struct TravelTarget {
@@ -170,6 +241,9 @@ struct FlightState {
     math::dvec3 gravity{0.0};
     math::dvec3 spin{0.0};  ///< the body's angular velocity (body-fixed, rad/s): the orbit drive's frame correction
     double pitch = 0.0;     ///< rad, the nose above the heading's horizon: the direct thrust's axes
+    /// The local up the landing limit brakes along. Zero: the heading's up (a craft whose up follows gravity). A
+    /// steered craft (FlightSteer) flies any attitude, so its heading is its own axes and this is gravity's up.
+    math::dvec3 vertical{0.0};
 };
 
 struct FlightCommand {

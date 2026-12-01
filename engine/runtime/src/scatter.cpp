@@ -471,10 +471,11 @@ void build_cell(ScatterBodies::Body& b, NatureModels& natures, const nature::Sca
         data->min_scale = std::min(data->min_scale, inst.scale);
         data->max_scale = std::max(data->max_scale, inst.scale);
     };
+    // A promoted instance stays drawn by its batch (VCH-223): its entity is the collider only. Drawn by the entity, the
+    // swap left frames with neither (the model generated a few frames later, the batch rebuilt) and showed another
+    // LOD in another sway: the tree blinked as the player came near.
     for (const nature::ScatterInstance& s : cell.instances) {
-        if (!b.promoted.contains(s.id)) {  // a promoted one is drawn by its entity
-            add(s, 1.0f);
-        }
+        add(s, 1.0f);
     }
     for (const nature::ScatterInstance& s : cell.cover) {
         // Grass tiles reach the whole cover distance: their blades thin, never the tiles (ADR 0140).
@@ -610,13 +611,6 @@ void promote(World& w, Entity frame, ScatterBodies::Body& b, NatureModels& natur
         if (it->second.is_alive()) {
             it->second.destruct();
         }
-        for (auto& [c, cell] : b.cells) {
-            for (const nature::ScatterInstance& s : cell.instances) {
-                if (s.id == it->first) {
-                    cell.built = false;
-                }
-            }
-        }
         it = b.promoted.erase(it);
     }
     for (const auto& [s, c] : fresh) {
@@ -650,21 +644,7 @@ void promote(World& w, Entity frame, ScatterBodies::Body& b, NatureModels& natur
                                    .half_height = half_height,
                                    .friction = 0.6f});
         }
-        const math::vec3 down = math::inverse(rotation) * math::vec3(s->position - center);
-        Entity model =
-            w.entity().child_of(collider).set(Transform{.translation = math::dvec3(down), .scale = math::vec3(scale)});
-        model.set(ProceduralModel{.preset = spec.preset,
-                                  .generator = spec.generator,
-                                  .params = spec.params,
-                                  .seed = std::to_string(spec.seed + s->variant)});
-        if (spec.wind > 0.0f) {
-            model.set(Sway{.response = spec.wind});
-        }
-        if (spec.blend_m > 0.0f) {
-            model.set(MeshBlend{.width_m = spec.blend_m});
-        }
         b.promoted[s->id] = collider;
-        b.cells[c].built = false;
     }
 }
 

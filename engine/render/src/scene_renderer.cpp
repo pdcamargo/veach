@@ -1001,6 +1001,7 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
                     }
                 }
                 t.sway_height = mesh.sway_height;
+                t.flags |= instance_weathers;
                 templates.push_back(t);
                 for (std::uint32_t slot = 0; slot < mesh.source->slot_count; ++slot) {
                     const bool is_masked = (materials[t.material_base + slot].flags & (alpha_mask | alpha_blend)) != 0;

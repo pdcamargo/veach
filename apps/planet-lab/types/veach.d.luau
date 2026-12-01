@@ -163,6 +163,10 @@ export type CharacterControl = {
 	jump_speed: number,
 	camera_distance: number,
 	camera_height: number,
+	camera_pivot: number,
+	camera_shoulder: number,
+	camera_min_distance: number,
+	camera_fade_distance: number,
 }
 export type Clouds = {
 	enabled: boolean,
@@ -226,6 +230,22 @@ export type FlightAssist = {
 	accel_forward: number,
 	accel_back: number,
 	pitch_rate: number,
+}
+export type FlightSteer = {
+	enabled: boolean,
+	aim_limit: number,
+	aim_rate: number,
+	mouse_scale: number,
+	response: number,
+	turn_tau: number,
+	roll_rate: number,
+	level_height: number,
+	level_band: number,
+	level_tau: number,
+	throttle_rate: number,
+	reverse: number,
+	roll_on_strafe: boolean,
+	invert_y: boolean,
 }
 export type dquat = {
 	x: number,
@@ -780,6 +800,7 @@ export type Veach = {
 		read DarkAdaptation: Component<DarkAdaptation>,
 		read DirectionalLight: Component<DirectionalLight>,
 		read FlightAssist: Component<FlightAssist>,
+		read FlightSteer: Component<FlightSteer>,
 		read FrameSpin: Component<FrameSpin>,
 		read Grass: Component<Grass>,
 		read GrassInteractor: Component<GrassInteractor>,

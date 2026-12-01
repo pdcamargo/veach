@@ -1035,6 +1035,22 @@ UniverseModule::UniverseModule(World& world) {
         .member(&FlightAssist::accel_back, "accel_back")
         .member(&FlightAssist::pitch_rate, "pitch_rate")
         .add<Scriptable>();
+    world.component<FlightSteer>()
+        .member(&FlightSteer::enabled, "enabled")
+        .member(&FlightSteer::aim_limit, "aim_limit")
+        .member(&FlightSteer::aim_rate, "aim_rate")
+        .member(&FlightSteer::mouse_scale, "mouse_scale")
+        .member(&FlightSteer::response, "response")
+        .member(&FlightSteer::turn_tau, "turn_tau")
+        .member(&FlightSteer::roll_rate, "roll_rate")
+        .member(&FlightSteer::level_height, "level_height")
+        .member(&FlightSteer::level_band, "level_band")
+        .member(&FlightSteer::level_tau, "level_tau")
+        .member(&FlightSteer::throttle_rate, "throttle_rate")
+        .member(&FlightSteer::reverse, "reverse")
+        .member(&FlightSteer::roll_on_strafe, "roll_on_strafe")
+        .member(&FlightSteer::invert_y, "invert_y")
+        .add<Scriptable>();
     world.component<CharacterControl>()
         .member(&CharacterControl::walk_speed, "walk_speed")
         .member(&CharacterControl::run_speed, "run_speed")
@@ -1043,6 +1059,10 @@ UniverseModule::UniverseModule(World& world) {
         .member(&CharacterControl::jump_speed, "jump_speed")
         .member(&CharacterControl::camera_distance, "camera_distance")
         .member(&CharacterControl::camera_height, "camera_height")
+        .member(&CharacterControl::camera_pivot, "camera_pivot")
+        .member(&CharacterControl::camera_shoulder, "camera_shoulder")
+        .member(&CharacterControl::camera_min_distance, "camera_min_distance")
+        .member(&CharacterControl::camera_fade_distance, "camera_fade_distance")
         .add<Scriptable>();
     world.component<TravelTarget>().member(&TravelTarget::body, "body").add<Scriptable>();
     world.component<Boardable>()

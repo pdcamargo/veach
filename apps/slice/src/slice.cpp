@@ -154,6 +154,111 @@ struct Hasher {
 };
 
 /// The slice's state: one per world.
+/// A stand-in pilot for steered flight (VEACH_SLICE_DEMO=loop; FlightSteer, VCH-229): from the ground start it lifts
+/// off, opens the throttle, climbs, flies a loop with the reticle held up, levels off, rolls, swings the nose round in
+/// a drift and flies on coupled. With VEACH_SLICE_SHOTS it takes a screenshot at each phase and through the loop.
+/// Reads the readout only, like the autopilot.
+class SteerDemo {
+public:
+    enum class Phase : std::uint8_t { settle, lift, throttle, climb, loop, level, roll, drift, coupled, foot, done };
+    explicit SteerDemo(bool foot = false) : foot_(foot) {}
+    [[nodiscard]] Controls next(const SliceReadout& r) {
+        Controls c;
+        ++timer_;
+        shoot_ = false;
+        switch (phase_) {
+            case Phase::settle:
+                if ((r.landed || timer_ > 240) && foot_) {
+                    enter(Phase::foot);
+                } else if (r.landed || timer_ > 240) {
+                    enter(Phase::lift);
+                }
+                break;
+            case Phase::foot:
+                // Out of the craft, a few steps back toward the camera, then stand: the view as Slice::camera_pitch
+                // set it (the third-person camera looking up, VCH-231).
+                c.exit = r.mode != "on_foot" && timer_ % 20 < 10;
+                c.forward = r.mode == "on_foot" && timer_ > 150 && timer_ < 190 ? -veach::axis_one : 0;
+                if (timer_ > 260) {
+                    enter(Phase::done);
+                }
+                break;
+            case Phase::lift:
+                c.rise = veach::axis_one;
+                if (timer_ > 150) {
+                    enter(Phase::throttle);
+                }
+                break;
+            case Phase::throttle:
+                c.forward = veach::axis_one;
+                if (timer_ > 80) {
+                    enter(Phase::climb);
+                    c.aim_pitch = veach::quantize_axis(0.45);
+                }
+                break;
+            case Phase::climb:
+                if (r.height > 350.0 || timer_ > 3000) {
+                    enter(Phase::loop);
+                }
+                break;
+            case Phase::loop:
+                c.aim_pitch = veach::quantize_axis(0.12);
+                up_ = up_ || r.pitch > 75.0;
+                inverted_ = inverted_ || (up_ && std::abs(r.roll) > 150.0);
+                down_ = down_ || (inverted_ && r.pitch < -60.0);
+                shoot_ = timer_ % 40 == 0;
+                if ((down_ && r.pitch > 5.0) || timer_ > 1200) {
+                    enter(Phase::level);
+                    c.aim_pitch = veach::quantize_axis(-0.4);
+                }
+                break;
+            case Phase::level:
+                if (timer_ > 150) {
+                    enter(Phase::roll);
+                }
+                break;
+            case Phase::roll:
+                c.roll = veach::axis_one;
+                shoot_ = timer_ == 60;
+                if (timer_ > 110) {
+                    enter(Phase::drift);
+                }
+                break;
+            case Phase::drift:
+                c.drift = true;
+                c.aim_yaw = timer_ < 70 ? veach::quantize_axis(-0.1) : 0;
+                shoot_ = timer_ == 70;
+                if (timer_ > 150) {
+                    enter(Phase::coupled);
+                }
+                break;
+            case Phase::coupled:
+                if (timer_ > 240) {
+                    enter(Phase::done);
+                }
+                break;
+            case Phase::done: break;
+        }
+        return c;
+    }
+    [[nodiscard]] Phase phase() const { return phase_; }
+    [[nodiscard]] bool shoot() const { return shoot_; }
+    [[nodiscard]] static std::string_view name(Phase p) {
+        static constexpr std::array<std::string_view, 11> names{"settle", "lift",  "throttle", "climb", "loop", "level",
+                                                                "roll",   "drift", "coupled",  "foot",  "done"};
+        return names.at(static_cast<std::size_t>(p));
+    }
+
+private:
+    void enter(Phase p) {
+        phase_ = p;
+        timer_ = 0;
+    }
+    Phase phase_ = Phase::settle;
+    int timer_ = 0;
+    bool up_ = false, inverted_ = false, down_ = false, shoot_ = false, foot_ = false;
+};
+
 class Game {
 public:
     [[nodiscard]] bool started() const { return started_; }
@@ -325,6 +430,11 @@ public:
             autopilot_ = false;
             veach::log::info("slice", "benchmark flight '{}'", *route);
         }
+        if (const auto demo = veach::env("VEACH_SLICE_DEMO");
+            (demo == "loop" || demo == "foot") && !autopilot_ && !bench_) {
+            demo_.emplace(demo == "foot");
+            veach::log::info("slice", "steer demo: lift off, climb, loop, roll, drift");
+        }
         shots_ = veach::env("VEACH_SLICE_SHOTS").value_or("");
         read_measurement_options(world);
         // VEACH_SLICE_TOUR=n: straight to tour view n (2 or more: they need no landing), for the lighting views.
@@ -416,6 +526,10 @@ public:
         if (!craft_entity_.has<vs::FlightAssist>()) {
             craft_entity_.set(vs::FlightAssist{});
         }
+        if (!craft_entity_.has<vs::FlightSteer>()) {
+            // The player steers with the mouse (VCH-229); the autopilot and the benchmark fly the heading assist.
+            craft_entity_.set(vs::FlightSteer{.enabled = options.flight != "assist" && !autopilot_ && !bench_});
+        }
         exit_offset_ = std::max(exit_offset, craft_half_.x + 1.5);
         craft_entity_.set(
             vs::Boardable{.reach = std::max(vs::Boardable{}.reach, exit_offset_ + 3.0), .occupied = true});
@@ -505,7 +619,10 @@ public:
 
     /// One fixed step, Simulation phase: controls, handoffs at the tick boundary, colliders, forces.
     void simulate(veach::World world) {
-        Controls c = autopilot_ ? autopilot_controls_ : bench_ ? bench_controls_ : read_controls(world);
+        Controls c = autopilot_ ? autopilot_controls_
+                     : bench_   ? bench_controls_
+                     : demo_    ? demo_controls_
+                                : read_controls(world);
         const bool exit_edge = c.exit && !last_exit_;
         const bool dig_edge = c.dig && !last_dig_;
         jump_edge_ = c.jump && !last_jump_;
@@ -518,6 +635,8 @@ public:
             travel_target_ = nullptr;
         }
         last_travel_ = c.travel;
+        engine_toggle_edge_ = c.engine_toggle && !last_engine_toggle_;
+        last_engine_toggle_ = c.engine_toggle;
         controls_ = c;
 
         // The ground under the craft at the start of the step: one bisection, shared by the handoffs, the colliders
@@ -588,6 +707,23 @@ public:
                 last_bench_phase_ = bench_->phase();
             }
             if (bench_->phase() == BenchPilot::Phase::done) {
+                world.quit();
+            }
+        }
+        if (demo_) {
+            demo_controls_ = demo_->next(r);
+            if (demo_->phase() != last_demo_phase_) {
+                veach::log::info("slice",
+                                 "steer demo: {} at step {}: height {:.0f} m, {:.0f} m/s, pitch {:.0f}, roll "
+                                 "{:.0f}, throttle {:.2f}",
+                                 SteerDemo::name(demo_->phase()), steps_, r.height, r.speed, r.pitch, r.roll,
+                                 r.throttle);
+                last_demo_phase_ = demo_->phase();
+                shot(world, SteerDemo::name(last_demo_phase_));
+            } else if (demo_->shoot()) {
+                shot(world, std::format("{}_{}", SteerDemo::name(demo_->phase()), steps_));
+            }
+            if (demo_->phase() == SteerDemo::Phase::done && ++done_frames_ == 30) {
                 world.quit();
             }
         }
@@ -1594,8 +1730,8 @@ private:
             speed = bands_.surface_entry_speed;
         }
         const Kin target = from_body(frame, kb, o);
-        const dquat rotation =
-            frame == vs::FlightFrame::inertial ? quat_of(o) * heading_.rotation() : heading_.rotation();
+        const dquat local = steering_ ? steer_.attitude : heading_.rotation();
+        const dquat rotation = frame == vs::FlightFrame::inertial ? quat_of(o) * local : local;
         ph::TransferOptions options;
         if (scene == vs::FlightScene::free_flight) {
             options.frame = scene_frame(frame);
@@ -1653,6 +1789,7 @@ private:
         if (pilot_mesh_.is_valid()) {
             pilot_entity_.set(veach::RuntimeMeshInstance{pilot_mesh_});
         }
+        pilot_hidden_ = false;
         pilot_entity_.set(veach::GrassInteractor{.radius_m = 0.55f, .strength = 0.95f, .reach_m = 1.4f});
         veach::log::info("slice", "the pilot gets out {:.1f} m right of the craft", exit_offset_);
         static_cast<void>(world);
@@ -1768,31 +1905,38 @@ private:
                 target_up = unit(target_up * (1.0 - settle) + ground_normal(kb.r) * settle);
             }
         }
-        heading_ = vs::transport(heading_, target_up, up_alpha_, yaw);
-        // The nose: pitched by T/G coasting above the air (the direct thrust's axes), levelled by the assist anywhere
-        // else. Exactly 0 unless pitched, so the craft's rotation is the heading's.
-        const bool coast = !on_foot_ && altitude > top_ && fixed(controls_.engine) <= 0.5 && !controls_.orbit;
-        if (coast) {
-            pitch_ = std::clamp(pitch_ + fixed(controls_.pitch) * pitch_rate_ * dt, -0.5 * pi, 0.5 * pi);
-        } else if (pitch_ != 0.0) {
-            pitch_ -= pitch_ * level_alpha_;
-            pitch_ = std::abs(pitch_) < 1e-4 ? 0.0 : pitch_;
+        sync_steer();
+        vs::FlightControls fc;
+        vs::FlightState state;
+        if (steering_) {
+            steer_step(kb, altitude, height, target_up, fc, state);
+        } else {
+            heading_ = vs::transport(heading_, target_up, up_alpha_, yaw);
+            // The nose: pitched by T/G coasting above the air (the direct thrust's axes), levelled by the assist
+            // anywhere else. Exactly 0 unless pitched, so the craft's rotation is the heading's.
+            const bool coast = !on_foot_ && altitude > top_ && fixed(controls_.engine) <= 0.5 && !controls_.orbit;
+            if (coast) {
+                pitch_ = std::clamp(pitch_ + fixed(controls_.pitch) * pitch_rate_ * dt, -0.5 * pi, 0.5 * pi);
+            } else if (pitch_ != 0.0) {
+                pitch_ -= pitch_ * level_alpha_;
+                pitch_ = std::abs(pitch_) < 1e-4 ? 0.0 : pitch_;
+            }
+            fc = {.lift = on_foot_ ? 0.0 : fixed(controls_.lift),
+                  .right = on_foot_ ? 0.0 : fixed(controls_.right),
+                  .forward = on_foot_ ? 0.0 : fixed(controls_.forward),
+                  .yaw = 0.0,
+                  .engine = on_foot_ ? 0.0 : fixed(controls_.engine),
+                  .boost = !on_foot_ && controls_.boost ? 1.0 : 0.0,
+                  .orbit = !on_foot_ && controls_.orbit ? 1.0 : 0.0};
+            state = {.position = kb.r,
+                     .velocity = kb.v,
+                     .heading = heading_,
+                     .altitude = altitude,
+                     .height = height,
+                     .gravity = vs::gravity(*body_, kb.r),
+                     .spin = omega_b(),
+                     .pitch = pitch_};
         }
-        const vs::FlightControls fc{.lift = on_foot_ ? 0.0 : fixed(controls_.lift),
-                                    .right = on_foot_ ? 0.0 : fixed(controls_.right),
-                                    .forward = on_foot_ ? 0.0 : fixed(controls_.forward),
-                                    .yaw = 0.0,
-                                    .engine = on_foot_ ? 0.0 : fixed(controls_.engine),
-                                    .boost = !on_foot_ && controls_.boost ? 1.0 : 0.0,
-                                    .orbit = !on_foot_ && controls_.orbit ? 1.0 : 0.0};
-        const vs::FlightState state{.position = kb.r,
-                                    .velocity = kb.v,
-                                    .heading = heading_,
-                                    .altitude = altitude,
-                                    .height = height,
-                                    .gravity = vs::gravity(*body_, kb.r),
-                                    .spin = omega_b(),
-                                    .pitch = pitch_};
         command_ = vs::fly(governor_, params_, fc, state, top_);
         if (!on_foot_ && controls_.travel) {
             travel(state, fc);
@@ -1826,8 +1970,125 @@ private:
         }
     }
 
-    /// The craft's attitude: the heading's, pitched about its right by pitch_ (nose up).
+    /// FlightSteer on the craft turns steering on or off (Luau, MCP, Slice::flight): the attitude carries over.
+    void sync_steer() {
+        const vs::FlightSteer* fs = craft_entity_.is_valid() ? craft_entity_.try_get<vs::FlightSteer>() : nullptr;
+        const bool want = fs != nullptr && fs->enabled;
+        if (want && !steering_) {
+            steer_ = {};
+            steer_.attitude = craft_rotation();
+            steer_.aim = vs::attitude_axes(steer_.attitude).forward;
+            engine_on_ = command_.engine;
+            touch_steps_ = 0;
+            pitch_ = 0.0;
+        } else if (!want && steering_) {
+            pitch_ = 0.0;  // the heading assist levels the craft from here (heading_ followed the nose)
+        }
+        steering_ = want;
+    }
+
+    /// One step of steered flight (FlightSteer, VCH-229): the engine latch, the throttle lever and the reticle, the
+    /// attitude, and the assist's controls along the craft's own axes. Coupled flight: the assist flies the nose's
+    /// way at the throttle's share of the cap; drift holds the velocity instead, W/S/R/F/A/D burning on it.
+    void steer_step(const Kin& kb, double altitude, double height, const dvec3& target_up, vs::FlightControls& fc,
+                    vs::FlightState& state) {
+        const vs::FlightSteer fs = craft_entity_.get<vs::FlightSteer>();
+        const vs::FlightAssist assist =
+            craft_entity_.has<vs::FlightAssist>() ? craft_entity_.get<vs::FlightAssist>() : vs::FlightAssist{};
+        const bool above = altitude > top_;
+        const double throttle_in = on_foot_ ? 0.0 : fixed(controls_.forward);
+        double rise = on_foot_ ? 0.0 : fixed(controls_.rise);
+        const double strafe = on_foot_ ? 0.0 : fixed(controls_.strafe);
+        if (!on_foot_ && engine_toggle_edge_) {
+            engine_on_ = !engine_on_;
+        }
+        if (!on_foot_ && !engine_on_ && !above && (rise > 0.0 || throttle_in > 0.0)) {
+            engine_on_ = true;  // R or W starts it under the air (above, they burn: coasting's direct thrust)
+        }
+        if (on_foot_) {
+            engine_on_ = false;
+        }
+        // Touchdown: on the ground, slow, nothing asked for half a second: the engine stops and the craft lands.
+        const double speed = length(kb.v);
+        if (engine_on_ && craft_scene_ == vs::FlightScene::surface && height < 1.0 && speed < 0.5 && rise <= 0.0 &&
+            throttle_in <= 0.0 && steer_.throttle <= 0.02) {
+            if (++touch_steps_ >= 30) {
+                engine_on_ = false;
+                steer_.throttle = 0.0;
+            }
+        } else {
+            touch_steps_ = 0;
+        }
+        // Pushed forward on the ground, it lifts clear first.
+        if (engine_on_ && height < 3.0 && steer_.throttle > 0.05 && rise == 0.0) {
+            rise = 0.5;
+        }
+        const bool grounded = landed_ || (!engine_on_ && craft_scene_ == vs::FlightScene::surface && height < 2.0);
+        steer_level_ = grounded ? 1.0 : vs::steer_level(fs, height);
+        steer_turn_ = !grounded && !on_foot_;
+        const vs::Heading before = vs::attitude_axes(steer_.attitude);
+        // Drift: the velocity latched when it is pressed, then changed only by burns along the craft's axes.
+        const bool drift = !on_foot_ && engine_on_ && controls_.drift;
+        if (drift && !steer_.drift) {
+            steer_.drift_velocity = kb.v;
+        }
+        steer_.drift = drift;
+        if (drift) {
+            const auto& m = params_.axis_acceleration;
+            const bool axes = params_.per_axis();
+            const auto push = [&](double in, std::size_t plus, std::size_t minus) {
+                const double a = axes ? (in >= 0.0 ? m.at(plus) : m.at(minus)) : params_.max_acceleration;
+                return in * a * dt;
+            };
+            steer_.drift_velocity += before.forward * push(throttle_in, 4, 5) + before.up * push(rise, 2, 3) +
+                                     before.right() * push(fs.roll_on_strafe ? 0.0 : strafe, 0, 1);
+        }
+        vs::SteerInput in;
+        in.aim_yaw = fixed(controls_.aim_yaw) * fs.mouse_scale + fixed(controls_.stick_yaw) * fs.aim_rate * dt;
+        in.aim_pitch = fixed(controls_.aim_pitch) * fs.mouse_scale + fixed(controls_.stick_pitch) * fs.aim_rate * dt;
+        in.roll = std::clamp(fixed(controls_.roll) + (fs.roll_on_strafe ? strafe : 0.0), -1.0, 1.0);
+        in.throttle = drift || (above && !engine_on_) ? 0.0 : throttle_in;
+        in.turn = steer_turn_;
+        if (on_foot_) {
+            in = {.turn = false};
+        }
+        steer_ = vs::steer(fs, vs::steer_rates(fs, assist), steer_, in, target_up, steer_level_, dt);
+        const vs::Heading axes = vs::attitude_axes(steer_.attitude);
+        // The level heading follows the nose's bearing (the readout, the camera's hold, getting out).
+        heading_ = vs::transport(heading_, target_up, up_alpha_, 0.0);
+        const dvec3 flat = axes.forward - heading_.up * math::dot(axes.forward, heading_.up);
+        if (math::dot(flat, flat) > 1e-6) {
+            heading_.forward = unit(flat);
+        }
+        pitch_ = 0.0;
+        const bool coast = above && !engine_on_;
+        // The lever at its stop, S held backs up.
+        const double forward = steer_.throttle <= 0.0 && throttle_in < 0.0 ? throttle_in * fs.reverse : steer_.throttle;
+        fc = {.lift = rise,
+              .right = fs.roll_on_strafe ? 0.0 : strafe,
+              .forward = coast ? throttle_in : forward,
+              .yaw = 0.0,
+              .engine = engine_on_ ? 1.0 : 0.0,
+              .boost = !on_foot_ && controls_.boost ? 1.0 : 0.0,
+              .orbit = !on_foot_ && controls_.orbit ? 1.0 : 0.0,
+              .hold = drift,
+              .hold_velocity = steer_.drift_velocity};
+        state = {.position = kb.r,
+                 .velocity = kb.v,
+                 .heading = axes,
+                 .altitude = altitude,
+                 .height = height,
+                 .gravity = vs::gravity(*body_, kb.r),
+                 .spin = omega_b(),
+                 .pitch = 0.0,
+                 .vertical = unit(kb.r)};
+    }
+
+    /// The craft's attitude: the steered one, or the heading's pitched about its right by pitch_ (nose up).
     [[nodiscard]] dquat craft_rotation() const {
+        if (steering_) {
+            return steer_.attitude;
+        }
         if (pitch_ == 0.0) {
             return heading_.rotation();
         }
@@ -1907,6 +2168,9 @@ private:
         const auto down = [&](const ButtonAction& a) {
             return veach::action_down(world, a.name) ? 1.0 : 0.0;
         };
+        const auto steer = [&](std::size_t i) {
+            return static_cast<double>(veach::axis_value(world, steer_axes.at(i).name));
+        };
         // The mouse and J/L, as the view's turn on foot (radians; positive turns left).
         const double look = static_cast<double>(veach::axis_value(world, "slice_look_x")) +
                             (down(look_right_action) - down(look_left_action)) * 1.5 * dt;
@@ -1924,7 +2188,16 @@ private:
                 .warp_up = veach::action_down(world, warp_up_action.name),
                 .warp_down = veach::action_down(world, warp_down_action.name),
                 .jump = veach::action_down(world, jump_action.name),
-                .travel = veach::action_down(world, travel_action.name)};
+                .travel = veach::action_down(world, travel_action.name),
+                .aim_yaw = veach::quantize_axis(-static_cast<double>(veach::axis_value(world, "slice_look_x"))),
+                .aim_pitch = veach::quantize_axis(static_cast<double>(veach::axis_value(world, "slice_look_y"))),
+                .stick_yaw = veach::quantize_axis(-steer(4)),
+                .stick_pitch = veach::quantize_axis(steer(5)),
+                .roll = veach::quantize_axis(steer(0)),
+                .strafe = veach::quantize_axis(steer(1)),
+                .rise = veach::quantize_axis(std::clamp(steer(2) - steer(3), -1.0, 1.0)),
+                .drift = veach::action_down(world, drift_action.name),
+                .engine_toggle = veach::action_down(world, engine_toggle_action.name)};
     }
 
     // ---- Output ----------------------------------------------------------------------------------------------
@@ -1950,8 +2223,12 @@ private:
         // the hole once there is one).
         dvec3 eye{0.0}, look{0.0}, up_hint{0.0};
         veach::Entity camera_frame = fixed_;
+        // Steering, the chase camera stays behind the craft in orbit too (the mouse turns the craft); V still swaps
+        // in the wide view.
         const bool coast_view = !on_foot_ && !command_.engine && craft_scene_ == vs::FlightScene::free_flight &&
-                                craft_frame_ == vs::FlightFrame::inertial;
+                                craft_frame_ == vs::FlightFrame::inertial && (!steering_ || wide_view_ || autopilot_);
+        bool steer_view = false;
+        bool foot_view = false;  ///< third person on foot: the arm keeps its distance from the character
         if (coast_view && (wide_view_ || autopilot_)) {
             camera_frame = inertial_;
             const dvec3 star = sun_direction_inertial();
@@ -1990,11 +2267,34 @@ private:
                 eye = n * (dig_ground_ + 5.0) - h.forward * 6.0;
                 look = n * (dig_ground_ - 2.0);
             } else if (on_foot_) {
-                // Third person: behind the shoulders, the mouse raising and lowering the camera around them.
+                // Third person (VCH-231): around a pivot over the right shoulder, the mouse raising and lowering the
+                // camera. It never sinks under half a meter over the feet: looking further up tilts the view
+                // instead, so the sky comes into view from behind the character, never from inside it.
                 const vs::CharacterControl cc = character_control();
-                const double distance = std::max(cc.camera_distance, 1.0);
-                const double base = dmath::asin(std::clamp((cc.camera_height - 1.5) / distance, -0.9, 0.9));
-                orbit_around(subject.r + up * 1.5, distance, std::clamp(base - look_pitch_, -0.5, 1.3));
+                const double distance = std::max(cc.camera_distance, cc.camera_min_distance);
+                foot_pivot_ = subject.r + up * cc.camera_pivot + h.right() * cc.camera_shoulder;
+                const double base = dmath::asin(std::clamp((cc.camera_height - cc.camera_pivot) / distance, -0.9, 0.9));
+                const double want = base - look_pitch_;
+                // Looking up, the arm shortens (to the least distance) so the camera can drop under the shoulder
+                // and keep the head in the bottom of the view; past that, the view tilts.
+                const double drop = std::max(cc.camera_pivot - 0.9, 0.1);  // m down to the lowest eye (0.9 m up)
+                const double fit = want < 0.0 ? drop / std::max(dmath::sin(-want), 1e-3) : distance;
+                const double shortest = std::min(std::max(cc.camera_min_distance, 0.5 * distance), distance);
+                const double arm = std::clamp(fit, shortest, distance);
+                const double lowest = -dmath::asin(std::clamp(drop / arm, 0.0, 0.95));
+                const double elevation = std::clamp(want, lowest, 1.3);
+                orbit_around(foot_pivot_, arm, elevation);
+                if (const double tilt = elevation - want; tilt > 0.0) {
+                    const dvec3 v = look - eye;
+                    const dvec3 k = unit(math::cross(v, up));
+                    const double c = dmath::cos(tilt), sn = dmath::sin(tilt);
+                    look = eye + v * c + math::cross(k, v) * sn + k * (math::dot(k, v) * (1.0 - c));
+                }
+                foot_view = true;
+            } else if (steering_) {
+                steer_chase(subject, up, size, chase, eye, look);
+                steer_view = true;
+                pitched = true;
             } else if (coast_view) {
                 // Coasting in orbit: around the craft, behind and above it (the planet below), the mouse looking
                 // all around it.
@@ -2007,7 +2307,7 @@ private:
                 const double pitch = dip + 0.3 * (0.5 * pi - dip);
                 look = subject.r + (h.forward * dmath::cos(pitch) - up * dmath::sin(pitch)) * 100.0;
             }
-            up_hint = up;
+            up_hint = steer_view ? cam_up_ : up;
             if (look_pitch_ != 0.0 && !pitched) {
                 // Raise the view about the camera's right: a positive pitch looks up.
                 const dvec3 v = look - eye;
@@ -2018,7 +2318,8 @@ private:
             // Never inside the ground: a hill behind the subject pulls the camera in along its line to the subject (a
             // spring arm), then lifts it to 1.5 m over the ground if it is still under it.
             // The same arm as the step before (at rest) gives the same eye: nine density searches saved a step.
-            const dvec3 from = subject.r + up * 1.5;
+            const dvec3 from = foot_view ? foot_pivot_ : subject.r + up * 1.5;
+            const double clearance = foot_view ? 0.4 : 1.5;  // m over the ground
             if (coast_view || (!on_foot_ && length(subject.r) - craft_ground_ > 300.0)) {
                 // In orbit or high up: nothing to hit (nine density searches a frame saved; the craft is 300 m up).
             } else if (arm_valid_ && from == arm_from_ && eye == arm_to_ && digs_ == arm_digs_) {
@@ -2030,13 +2331,23 @@ private:
                 const dvec3 to = eye;
                 for (int i = 1; i <= 8; ++i) {
                     const dvec3 p = from + (to - from) * (i / 8.0);
-                    if (length(p) < ground_radius(p) + 1.5) {
+                    if (length(p) < ground_radius(p) + clearance) {
                         eye = from + (to - from) * ((i - 1) / 8.0);
                         break;
                     }
                 }
-                if (const double g = ground_radius(eye); length(eye) < g + 1.5) {
-                    eye = unit(eye) * (g + 1.5);
+                if (foot_view) {
+                    // A slope behind the character pulls the camera in, but never closer than the least distance:
+                    // there it climbs over the shoulders instead of entering them.
+                    const double least = character_control().camera_min_distance;
+                    const dvec3 d = eye - from;
+                    if (length(d) < least) {
+                        const dvec3 away = math::dot(d, d) > 1e-6 ? unit(d) : unit(to - from);
+                        eye = from + unit(away + up * 0.8) * least;
+                    }
+                }
+                if (const double g = ground_radius(eye); length(eye) < g + clearance) {
+                    eye = unit(eye) * (g + clearance);
                 }
                 arm_eye_ = eye;
                 arm_valid_ = true;
@@ -2067,6 +2378,26 @@ private:
             camera_frame = fixed_;
             tour_view(eye, look, up_hint, camera_frame);
         }
+        // VEACH_SLICE_PIVOT=1 (measurements): landed, the look keys turn the camera about its own eye instead of
+        // orbiting the craft, so frames differ by a pure rotation (what turning alone does to the image).
+        static const bool pivot = veach::env_is_one("VEACH_SLICE_PIVOT");
+        if (pivot && !on_foot_ && camera_frame == fixed_ && tour_ == 0) {
+            if (!pivot_set_) {
+                pivot_eye_ = eye;
+                pivot_dir_ = look - eye;
+                pivot_up_ = unit(up_hint);
+                pivot_yaw_ = look_yaw_;
+                pivot_set_ = true;
+            }
+            const double a = -(look_yaw_ - pivot_yaw_);
+            const dvec3 k = pivot_up_;
+            const dvec3 v = pivot_dir_;
+            const dvec3 turned =
+                v * std::cos(a) + math::cross(k, v) * std::sin(a) + k * (math::dot(k, v) * (1.0 - std::cos(a)));
+            eye = pivot_eye_;
+            look = eye + turned;
+            up_hint = pivot_up_;
+        }
         if (camera_.parent() != camera_frame) {
             camera_.child_of(camera_frame);
         }
@@ -2076,7 +2407,88 @@ private:
         const dvec3 y = math::cross(z, x);
         camera_.set(veach::Transform{.translation = eye,
                                      .rotation = math::quat(math::normalize(math::quat_cast(math::dmat3(x, y, z))))});
+        markers(world, x, y, z, camera_frame == inertial_, o, subject);
+        if (on_foot_ && pilot_mesh_.is_valid()) {
+            // Too close to the character to see past it (a wall of rock behind it): it fades out of the way.
+            const Kin k = walker_body();
+            const double near = length(eye - (k.r + unit(k.r) * 0.9));
+            const bool hide = camera_frame == fixed_ && tour_ == 0 && near < character_control().camera_fade_distance;
+            if (hide != pilot_hidden_) {
+                if (hide) {
+                    pilot_entity_.remove<veach::RuntimeMeshInstance>();
+                } else {
+                    pilot_entity_.set(veach::RuntimeMeshInstance{pilot_mesh_});
+                }
+                pilot_hidden_ = hide;
+            }
+        }
         static_cast<void>(world);
+    }
+
+    /// The steered chase camera (display only): behind the craft, looking between its nose and the reticle, its up
+    /// eased toward the craft's roof (level near the ground), so a loop or a roll reads from behind. It lags the craft
+    /// a little and stands further back the faster it goes.
+    void steer_chase(const Kin& subject, const dvec3& up, double size, double chase, dvec3& eye, dvec3& look) {
+        const vs::Heading a = vs::attitude_axes(steer_.attitude);
+        dvec3 want_fwd = steer_turn_ ? a.forward * 0.45 + steer_.aim * 0.55 : steer_.aim;
+        want_fwd = math::dot(want_fwd, want_fwd) > 1e-9 ? unit(want_fwd) : a.forward;
+        dvec3 want_up = a.up * (1.0 - steer_level_) + up * steer_level_;
+        want_up = math::dot(want_up, want_up) > 1e-9 ? unit(want_up) : up;
+        if (!cam_valid_) {
+            cam_fwd_ = want_fwd;
+            cam_up_ = want_up;
+            cam_valid_ = true;
+        }
+        const double follow = 1.0 - std::exp(-dt / 0.12);
+        const double roll = 1.0 - std::exp(-dt / 0.25);
+        cam_fwd_ = unit(cam_fwd_ + (want_fwd - cam_fwd_) * follow);
+        dvec3 u = cam_up_ + (want_up - cam_up_) * roll;
+        u -= cam_fwd_ * math::dot(u, cam_fwd_);
+        cam_up_ = math::dot(u, u) > 1e-9 ? unit(u) : up;
+        const double speed = std::clamp(length(subject.v) / 250.0, 0.0, 1.0);
+        const double distance = std::max(0.62 * chase, 1.8 * size + 6.0) * (1.0 + 0.45 * speed);
+        eye = subject.r - cam_fwd_ * distance + cam_up_ * (distance * 0.2);
+        look = subject.r + cam_fwd_ * (distance * 2.5) + cam_up_ * (distance * 0.1);
+    }
+
+    /// Where the reticle, the nose and the velocity fall on the screen (pixels from its center, y down), for the
+    /// HUD; empty when behind the camera or not steering. `x`, `y`, `z` are the camera's axes in its frame.
+    void markers(veach::World world, const dvec3& x, const dvec3& y, const dvec3& z, bool inertial,
+                 const vs::Orientation& o, const Kin& subject) {
+        reticle_px_.reset();
+        nose_px_.reset();
+        velocity_px_.reset();
+        if (!steering_ || on_foot_ || tour_ > 0) {
+            return;
+        }
+        const auto* renderer = veach::services(world).find<veach::render::Renderer>();
+        const veach::Camera* camera = camera_.try_get<veach::Camera>();
+        if (renderer == nullptr || camera == nullptr) {
+            return;
+        }
+        const veach::render::RenderScaleStatus& status = renderer->render_scale_status();
+        if (status.output_height == 0) {
+            return;
+        }
+        const double half = 0.5 * static_cast<double>(status.output_height);
+        const double k = half / std::tan(0.5 * static_cast<double>(camera->fov_y));
+        const auto project = [&](dvec3 d) -> std::optional<math::vec2> {
+            if (inertial) {
+                d = o.to_system(d);
+            }
+            const double ahead = -math::dot(d, z);
+            if (ahead < 0.05 * length(d)) {
+                return std::nullopt;
+            }
+            return math::vec2(static_cast<float>(k * math::dot(d, x) / ahead),
+                              static_cast<float>(-k * math::dot(d, y) / ahead));
+        };
+        const vs::Heading a = vs::attitude_axes(steer_.attitude);
+        reticle_px_ = project(steer_.aim * 1000.0);
+        nose_px_ = project(a.forward * 1000.0);
+        if (length(subject.v) > 2.0) {
+            velocity_px_ = project(subject.v);
+        }
     }
 
     /// The camera keys and the mouse (display only: read outside the simulation, never hashed).
@@ -2098,10 +2510,14 @@ private:
             look_pitch_ += static_cast<double>(veach::axis_value(world, axis_actions[0].name)) * rate;
         } else {
             look_yaw_ += (down(look_right_action) - down(look_left_action)) * rate + options_.camera_turn * deg * dt;
-            look_yaw_ += static_cast<double>(veach::axis_value(world, "slice_look_x"));
+            if (!steering_) {
+                look_yaw_ += static_cast<double>(veach::axis_value(world, "slice_look_x"));
+            }
         }
         look_pitch_ += (down(look_up_action) - down(look_down_action)) * rate;
-        look_pitch_ += static_cast<double>(veach::axis_value(world, "slice_look_y"));
+        if (!steering_ || on_foot_) {
+            look_pitch_ += static_cast<double>(veach::axis_value(world, "slice_look_y"));
+        }
         const bool view = veach::action_down(world, view_action.name);
         if (view && !last_view_) {
             wide_view_ = !wide_view_;
@@ -2125,15 +2541,45 @@ private:
         if (platform == nullptr || platform->backend() == veach::PlatformBackend::headless) {
             return;
         }
-        world.each([](veach::Entity e, const veach::Window&) {
-            if (e.has<veach::PrimaryWindow>()) {
-                e.set(veach::RelativeMouse{.enabled = true});
-            }
-        });
+        set_cursor_free(world, false);
     }
 
+    /// The cursor free (shown, the mouse no longer looks) or captured for mouse look.
+    void set_cursor_free(veach::World world, bool free) {
+        cursor_free_ = free;
+        world.each([free](veach::Entity e, const veach::Window&) {
+            if (e.has<veach::PrimaryWindow>()) {
+                e.set(veach::RelativeMouse{.enabled = !free});
+            }
+        });
+        const float sensitivity = free ? 0.0f : 0.004f;
+        veach::bind_axis(world, "slice_look_x", {.source = veach::Axis::mouse_x, .sensitivity = sensitivity});
+        veach::bind_axis(world, "slice_look_y", {.source = veach::Axis::mouse_y, .sensitivity = sensitivity});
+    }
+
+public:
+    /// Esc frees the cursor (to take a screenshot, or reach another window); a click in the window or Esc again
+    /// captures it. Shift+Esc quits, as do Cmd+Q and closing the window. Display only: read once per frame.
+    void cursor(veach::World world) {
+        if (veach::action_pressed(world, quit_action.name)) {
+            if (veach::action_down(world, boost_action.name)) {
+                world.quit();
+                return;
+            }
+            if (mouse_captured_) {
+                set_cursor_free(world, !cursor_free_);
+            }
+        } else if (cursor_free_ && veach::action_pressed(world, click_action.name)) {
+            set_cursor_free(world, false);
+        }
+    }
+
+private:
     double look_yaw_ = 0.0, look_pitch_ = 0.0;
-    bool look_started_ = false, mouse_captured_ = false, wide_view_ = false, last_view_ = false;
+    bool pivot_set_ = false;  ///< VEACH_SLICE_PIVOT
+    dvec3 pivot_eye_{0.0}, pivot_dir_{0.0}, pivot_up_{0.0};
+    double pivot_yaw_ = 0.0;
+    bool look_started_ = false, mouse_captured_ = false, cursor_free_ = false, wide_view_ = false, last_view_ = false;
 
     /// How open the camera's surroundings are to the sky, for the renderer's occluded aerial perspective (ADR 0082
     /// rule 5): hemisphere rays against the surface scene's static colliders (terrain with the dug hole), smoothed
@@ -2191,6 +2637,10 @@ private:
         std::ranges::replace(mode, '_', ' ');
         t += std::format("MODE  {}{}{}\n", mode, r.boost ? "   BOOST" : "",
                          r.limited_by.empty() ? std::string() : "   " + r.limited_by);
+        if (r.flight == "steer" && !on_foot_) {
+            t += std::format("SHIP  throttle {:.0f}%   pitch {:.0f}°   roll {:.0f}°{}\n", 100.0 * r.throttle, r.pitch,
+                             r.roll, r.drift ? "   DRIFT" : "");
+        }
         t += std::format("TIME  {} local   sun {:.0f}°   {}\n", clock_text(r.local_solar_time), r.sun_elevation,
                          warp_text(r));
         if (r.weather == "vacuum") {
@@ -2246,6 +2696,20 @@ private:
             return within_reach() ? "Next to the craft: X to get in."
                                   : "On foot: walk around, G digs, X by the craft gets in.";
         }
+        if (steering_) {
+            if (r.landed) {
+                return "Landed: R to lift off (or W to fly off), X to get out, mouse looks around.";
+            }
+            if (r.altitude > r.top && !r.engine) {
+                return "Above the air, engine off: the mouse turns the ship, W/S/R/F burn. Space: engine on.";
+            }
+            if (!r.engine) {
+                return "Engine off: Space (or R) starts it.";
+            }
+            return r.height < 60.0
+                       ? "Low: the assist levels the ship. S to stop, F to land; the engine stops on the ground."
+                       : "Aim with the mouse. Hold Ctrl to drift (the ship turns, the course holds).";
+        }
         if (r.landed) {
             return "Landed: hold Space and R to take off, X to get out, Up arrow to speed up time.";
         }
@@ -2267,23 +2731,49 @@ private:
                                 : "Hold R and Left Shift to climb to orbit; F to go down.";
     }
 
-    [[nodiscard]] static const char* controls_hint(ControlMode m) {
+    [[nodiscard]] const char* controls_hint(ControlMode m) const {
+        if (steering_ && m == ControlMode::craft) {
+            return "F1 all controls   mouse aim   W/S throttle   Q/E roll   A/D slide   R/F up/down   Ctrl drift   "
+                   "Shift boost\n"
+                   "Space engine   O orbit   N travel   Up/Down time   X out/in   Esc quit";
+        }
         switch (m) {
             case ControlMode::on_foot:
                 return "F1 all controls   W/S/A/D walk   mouse look   Q/E turn   Shift run   Space jump   G dig\n"
-                       "X get in (by the craft)   Up/Down time   Esc quit";
+                       "X get in (by the craft)   Up/Down time   Esc free the mouse   Shift+Esc quit";
             case ControlMode::orbit:
                 return "F1 all controls   W/S prograde/retro   R/F radial   A/D sideways   Q/E turn   T/G pitch   "
                        "Shift boost\n"
-                       "Space+F descend   O circular orbit   N travel   Up/Down time   mouse look   V planet view   "
-                       "Esc quit";
+                       "Space+F descend   O circular orbit   N travel   Up/Down time   V planet view\n"
+                       "Esc free the mouse   Shift+Esc quit";
             case ControlMode::craft: break;
         }
         return "F1 all controls   Space engine   R/F up/down   W/S/A/D move   Q/E turn   Shift boost\n"
-               "O orbit   N travel (moon, home)   Up/Down time   X out/in   mouse or I/J/K/L look   Esc quit";
+               "O orbit   N travel   Up/Down time   X out/in   I/J/K/L look   Esc free the mouse   Shift+Esc quit";
     }
 
-    [[nodiscard]] static const char* controls_list(ControlMode m) {
+    [[nodiscard]] const char* controls_list(ControlMode m) const {
+        if (steering_ && m == ControlMode::craft) {
+            return "FLYING (steer)                 KEYBOARD        GAMEPAD\n"
+                   "Aim (the nose follows)         mouse           right stick\n"
+                   "Throttle up / down             W / S           left stick up / down\n"
+                   "Roll left / right              Q / E           left stick left / right\n"
+                   "Slide left / right             A / D\n"
+                   "Up / down                      R / F           right / left trigger\n"
+                   "Drift: turn, keep course       Left Ctrl       east button (B / circle)\n"
+                   "Boost (hold)                   Left Shift      left shoulder\n"
+                   "Engine on / off                Space           right stick click\n"
+                   "Orbit drive (hold, above air)  O               north button (Y / triangle)\n"
+                   "Travel to the moon / home      N (hold)        right shoulder\n"
+                   "Get out / back in              X               south button (A / cross)\n"
+                   "Swap the engines (landed)      F4\n"
+                   "Time faster / slower           Up / Down       d-pad up / down\n"
+                   "Wide view of the planet        V (in orbit)    left stick click\n"
+                   "This list                      F1              view (back)\n"
+                   "Readout on / off               F2\n"
+                   "Force the weather (cycle)      F3\n"
+                   "Quit                           Esc";
+        }
         switch (m) {
             case ControlMode::on_foot:
                 return "ON FOOT                        KEYBOARD        GAMEPAD\n"
@@ -2299,7 +2789,8 @@ private:
                        "This list                      F1              view (back)\n"
                        "Readout on / off               F2\n"
                        "Force the weather (cycle)      F3\n"
-                       "Quit                           Esc";
+                       "Free the mouse (click: back)   Esc\n"
+                       "Quit                           Shift+Esc, Cmd+Q";
             case ControlMode::orbit:
                 return "IN ORBIT (engine off)          KEYBOARD        GAMEPAD\n"
                        "Burn prograde / retrograde     W / S           left stick up / down\n"
@@ -2317,7 +2808,8 @@ private:
                        "This list                      F1              view (back)\n"
                        "Readout on / off               F2\n"
                        "Force the weather (cycle)      F3\n"
-                       "Quit                           Esc";
+                       "Free the mouse (click: back)   Esc\n"
+                       "Quit                           Shift+Esc, Cmd+Q";
             case ControlMode::craft: break;
         }
         return "FLYING                         KEYBOARD        GAMEPAD\n"
@@ -2336,7 +2828,8 @@ private:
                "This list                      F1              view (back)\n"
                "Readout on / off               F2\n"
                "Force the weather (cycle)      F3\n"
-               "Quit                           Esc";
+               "Free the mouse (click: back)   Esc\n"
+               "Quit                           Shift+Esc, Cmd+Q";
     }
 
     /// The readout, the hint and (F1) the controls list as ScreenText entities. The keys are read here, outside the
@@ -2367,6 +2860,26 @@ private:
                                         .offset = {0.0f, 0.0f},
                                         .background = 0.75f,
                                         .visible = show_help_});
+        // Steering: the reticle (where the nose is going), the nose and the velocity marker, over the view.
+        if (!hud_reticle_.is_valid()) {
+            hud_reticle_ = world.entity("hud_reticle");
+            hud_nose_ = world.entity("hud_nose");
+            hud_velocity_ = world.entity("hud_velocity");
+        }
+        const auto marker = [&](veach::Entity e, const std::optional<math::vec2>& at, const char* glyphs,
+                                const math::vec3& color, float opacity) {
+            e.set(veach::ScreenText{.text = glyphs,
+                                    .anchor = veach::TextAnchor::center,
+                                    .offset = at.value_or(math::vec2(0.0f)),
+                                    .color = color,
+                                    .opacity = opacity,
+                                    .background = 0.0f,
+                                    .visible = at.has_value() && show_hud_ && !show_help_,
+                                    .layer = 1});
+        };
+        marker(hud_reticle_, reticle_px_, "(   )", {1.0f, 1.0f, 1.0f}, 0.9f);
+        marker(hud_nose_, nose_px_, "+", {1.0f, 0.85f, 0.4f}, 0.9f);
+        marker(hud_velocity_, velocity_px_, "-o-", {0.45f, 1.0f, 0.55f}, 0.85f);
     }
 
     veach::Entity hud_, hud_hint_, hud_help_;
@@ -2431,6 +2944,11 @@ private:
             exhaust.velocity = math::vec3(away * 45.0);
             exhaust.rate =
                 static_cast<float>(600.0 + 1400.0 * std::min(length(command_.acceleration) / std::max(g, 1.0), 2.0));
+            if (steering_) {
+                // Steered, the chase camera sits in the plume's way above the hover: a thinner plume keeps the ship
+                // in sight (the exhaust from the nozzles that fire is VCH-220).
+                exhaust.rate *= static_cast<float>(0.3 + 0.7 * steer_level_);
+            }
         }
         exhaust_.set(exhaust);
         // The grass (ADR 0140): the engine's downwash blows it flat in a wide ring while it fires near the ground; a
@@ -3106,6 +3624,20 @@ private:
         r.pz = k.r.z;
         r.heading = compass(k.r, h.forward);
         r.view_heading = compass(k.r, on_foot_ ? view_heading_.forward : h.forward);
+        r.flight = steering_ ? "steer" : "assist";
+        if (steering_ && !on_foot_) {
+            const vs::Heading a = vs::attitude_axes(steer_.attitude);
+            const dvec3 side = math::cross(a.forward, up);
+            r.pitch = dmath::asin(std::clamp(math::dot(a.forward, up), -1.0, 1.0)) / deg;
+            if (math::dot(side, side) > 1e-9) {
+                const dvec3 right = unit(side);
+                const dvec3 roof = math::cross(right, a.forward);
+                r.roll = dmath::atan2(math::dot(a.up, right), math::dot(a.up, roof)) / deg;
+            }
+            r.aim_offset = dmath::acos(std::clamp(math::dot(a.forward, steer_.aim), -1.0, 1.0)) / deg;
+            r.throttle = steer_.throttle;
+            r.drift = steer_.drift;
+        }
         travel_readout(r, k);
         return r;
     }
@@ -3148,6 +3680,15 @@ private:
         h.add(b.linear_velocity);
         h.add(heading_.up);
         h.add(heading_.forward);
+        if (steering_) {
+            // Steered flight's state (none while the heading assist flies: its hashes as before).
+            h.add(dvec3(steer_.attitude.x, steer_.attitude.y, steer_.attitude.z));
+            h.add(dvec3(steer_.attitude.w, steer_.throttle, steer_.drift ? 1.0 : 0.0));
+            h.add(steer_.rate);
+            h.add(steer_.aim);
+            h.add(steer_.drift_velocity);
+            h.add(static_cast<std::uint64_t>(engine_on_) | (static_cast<std::uint64_t>(touch_steps_) << 8));
+        }
         if (on_foot_) {
             const ph::CharacterState c = physics_->character(walker_);
             h.add(c.position);
@@ -3316,6 +3857,21 @@ private:
     vs::WeatherModel::Air air_;  ///< the air at the craft this step (canonical weather)
     Controls controls_;
     bool last_exit_ = false, last_dig_ = false, last_warp_up_ = false, last_warp_down_ = false, last_weather_ = false;
+    // Steered flight (FlightSteer, VCH-229): canonical while steering_.
+    bool steering_ = false;
+    vs::SteerState steer_;
+    bool engine_on_ = false;  ///< the steered craft's engine (Space toggles it; R or W start it; touchdown stops it)
+    bool engine_toggle_edge_ = false, last_engine_toggle_ = false;
+    std::int64_t touch_steps_ = 0;  ///< steps the steered craft has sat on the ground with nothing asked
+    double steer_level_ = 1.0;      ///< how much the assist levelled it this step
+    bool steer_turn_ = false;       ///< whether it turned toward the reticle this step
+    // The steered chase camera and the HUD's markers (display only, never hashed).
+    dvec3 cam_fwd_{0.0, 0.0, -1.0}, cam_up_{0.0, 1.0, 0.0};
+    bool cam_valid_ = false;
+    dvec3 foot_pivot_{0.0};      ///< the third-person camera's pivot over the shoulder (display)
+    bool pilot_hidden_ = false;  ///< the camera is too close to the character: it is not drawn
+    std::optional<math::vec2> reticle_px_, nose_px_, velocity_px_;
+    veach::Entity hud_reticle_, hud_nose_, hud_velocity_;
     Slice options_;
     dvec3 craft_half_ = box_half;       ///< half the craft collider's box
     ph::Shape craft_shape_;             ///< the box, or a ship's compound of its parts' hulls
@@ -3369,6 +3925,9 @@ private:
     std::uint32_t arm_digs_ = 0;
     bool arm_valid_ = false;
     std::optional<BenchPilot> bench_;  ///< VEACH_SLICE_BENCH
+    std::optional<SteerDemo> demo_;    ///< VEACH_SLICE_DEMO=loop
+    SteerDemo::Phase last_demo_phase_ = SteerDemo::Phase::settle;
+    Controls demo_controls_;
     BenchPilot::Phase last_bench_phase_ = BenchPilot::Phase::settle;
     Controls bench_controls_;
     std::string shots_;
@@ -3447,6 +4006,7 @@ SliceModule::SliceModule(veach::World& world) {
         .member(&Slice::ship_style, "ship_style")
         .member(&Slice::ship_seed, "ship_seed")
         .member(&Slice::body, "body")
+        .member(&Slice::flight, "flight")
         .add<veach::Scriptable>();
     world.component<SliceReadout>()
         .member(&SliceReadout::tick, "tick")
@@ -3516,16 +4076,28 @@ SliceModule::SliceModule(veach::World& world) {
         .member(&SliceReadout::target, "target")
         .member(&SliceReadout::target_distance, "target_distance")
         .member(&SliceReadout::gravity, "gravity")
+        .member(&SliceReadout::flight, "flight")
+        .member(&SliceReadout::throttle, "throttle")
+        .member(&SliceReadout::roll, "roll")
+        .member(&SliceReadout::aim_offset, "aim_offset")
+        .member(&SliceReadout::drift, "drift")
         .add<veach::Scriptable>();
     for (const AxisAction& a : axis_actions) {
         veach::bind_axis(world, a.name,
                          {.source = a.axis, .negative = a.negative, .positive = a.positive, .dead_zone = a.dead_zone});
     }
+    for (const AxisAction& a : steer_axes) {
+        veach::bind_axis(world, a.name,
+                         {.source = a.axis, .negative = a.negative, .positive = a.positive, .dead_zone = a.dead_zone});
+    }
+    for (const ButtonAction& b : {drift_action, engine_toggle_action}) {
+        veach::bind_action(world, b.name, b.key, b.pad);
+    }
     for (const ButtonAction& b :
          {exit_action, dig_action,       boost_action,      orbit_action,   warp_up_action,   warp_down_action,
           jump_action, pitch_up_action,  pitch_down_action, travel_action,  help_action,      hud_action,
           quit_action, look_left_action, look_right_action, look_up_action, look_down_action, look_reset_action,
-          view_action, weather_action,   swap_action}) {
+          view_action, weather_action,   swap_action,       click_action}) {
         veach::bind_action(world, b.name, b.key, b.pad);
     }
     // The mouse turns the camera too (radians per window point; up looks up).
@@ -3580,9 +4152,7 @@ SliceModule::SliceModule(veach::World& world) {
     world.system("SliceFrameTime").kind<veach::phase::Render>().run([game](veach::Iter& it) {
         veach::World w = it.world();
         game->time_frame(w);
-        if (veach::action_down(w, quit_action.name)) {
-            w.quit();
-        }
+        game->cursor(w);
     });
 }
 

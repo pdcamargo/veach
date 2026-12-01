@@ -430,7 +430,7 @@ std::vector<dvec3> section_points(const Section& section, std::uint32_t lod) {
 Result<nature::Model> mesh_part(const Part& part, std::string generator) {
     nature::Model model;
     model.generator = std::move(generator);
-    model.materials = paint_materials(Paint{});
+    model.materials = placeholder_materials();  // drawn with the host's paint_materials
     for (std::uint32_t lod = 0; lod < 4; ++lod) {
         Builder b;
         for (const Section& s : part.sections) {

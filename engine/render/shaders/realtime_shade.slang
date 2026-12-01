@@ -113,6 +113,37 @@ float2 inside_triangle(float2 b) {
     return w.yz;
 }
 
+/// The share of a directional light toward `l` that reaches a grass blade `along` of its length up (0 root, 1 tip),
+/// through the blades around it, `up` the sky's up (VCH-223). Blades cast into no shadow map: their shadows on one
+/// another, re-rasterized every frame as the wind moved them, popped. Statistically instead: the lower a blade's part
+/// and the lower the light, the more of the sward stands between them, by the blade's own coordinate, so it moves
+/// with the blade and never pops.
+float grass_self_shadow(float along, float3 l, float3 up) {
+    const float elevation = saturate(dot(l, up));
+    // How far up the blades the shade of the sward reaches: most of a blade at a grazing light, little at noon.
+    const float reach = 0.7 * (1.0 - elevation);
+    return lerp(0.2, 1.0, smoothstep(reach - 0.35, reach + 0.15, along));
+}
+
+/// How much of the ground around pixel `pixel` the grass hides, 0 to 1: the share of 12 pixels on two rings around it
+/// that show a blade. The ground between blades takes it as the sward's shade (VCH-223): blades cast neither shadow
+/// maps nor screen-space occlusion, so without it the bare soil between them read as lit.
+float sward_cover(float2 pixel) {
+    static const float2 ring[12] = { float2(4.0, 0.0),   float2(-2.0, 3.5),  float2(-2.0, -3.5), float2(0.0, 8.0),
+                                     float2(7.0, -4.0),  float2(-7.0, -4.0), float2(-6.0, 6.0),  float2(6.0, 6.0),
+                                     float2(9.0, 1.0),   float2(-9.0, 1.0),  float2(1.0, -9.0),  float2(-3.0, 10.0) };
+    float blades = 0.0;
+    [unroll]
+    for (uint i = 0; i < 12; ++i) {
+        const int2 q = clamp(int2(pixel + ring[i] * params.gradient_scale), int2(0, 0), int2(params.size) - 1);
+        const uint2 v = params.visibility.Load(int3(q, 0));
+        if (v.x != no_geometry && (v.x & 0x80000000u) == 0u && (params.instances[v.x].flags & instance_grass) != 0u) {
+            blades += 1.0;
+        }
+    }
+    return blades / 12.0;
+}
+
 /// A pixel with no geometry: the sky, with the sun's disk.
 float4 sky_pixel(SkyFrame sky, float3 direction, float exposure) {
     // Alpha 2 marks the pixels the space backdrop pass (shaders/backdrop.slang) draws into: it adds the backdrop
@@ -152,6 +183,8 @@ float4 surface_pixel(SkyFrame sky, uint kind, uint2 visible_id, float2 pixel, fl
                             params.gradient_scale;
 
     const float distance = length(hit.surface.position - origin);  // meters, along the view ray
+    // The ground in the grass: in the sward's shade, by how much of it the blades around hide.
+    const float sward = (inst.flags & instance_ground) != 0 && distance < 60.0 ? sward_cover(pixel) : 0.0;
     MaterialContext ctx = { hit.surface, hit.material };
     SurfaceSample s = evaluateSurface(kind, ctx);
     const bool double_sided = (hit.material.flags & material_double_sided) != 0;
@@ -167,6 +200,8 @@ float4 surface_pixel(SkyFrame sky, uint kind, uint2 visible_id, float2 pixel, fl
         w.thin = double_sided && any(s.transmission > 0.0);
         w.object_position = hit.surface.object_position;
         w.object_up = normalize(mul(sky.weather_up.xyz, hit.surface.object_to_world));
+        w.snow = (inst.flags & (instance_ground | instance_grass | instance_weathers)) != 0;
+        w.blade = (inst.flags & instance_grass) != 0;
         apply_surface_weather(sky, w, s);
     }
     // Which way the surface faces, to keep lights behind it out (ADR 0078). A double-sided material is a thin sheet:
@@ -212,9 +247,17 @@ float4 surface_pixel(SkyFrame sky, uint kind, uint2 visible_id, float2 pixel, fl
             // The one seam for shadows: the share of this light its shadow map lets through (1 if it casts none).
             float shadow = light_shadow(shadows, i, hit.surface.position, through ? -facing : facing, l, abs(cos_l),
                                         length(hit.surface.position - origin), veach_scene.lights[i].size);
-            if ((params.flags & shade_contact_shadows) != 0 && i == params.contact_light) {
+            const bool blade = (inst.flags & instance_grass) != 0;
+            // Thin sheets (blades, leaves) take no contact shadows: a march through foliage's depth hits a leaf or
+            // misses it by the frame's jitter and start, blinking on leaves the cascades already shadow (VCH-223).
+            const bool sheet = double_sided && any(s.transmission > 0.0);
+            if ((params.flags & shade_contact_shadows) != 0 && i == params.contact_light && !blade && !sheet) {
                 shadow *= params.contact_shadows.Load(int3(int2(pixel), 0));  // what the cascades are too coarse for
             }
+            if (blade && veach_scene.lights[i].kind == light_directional) {
+                shadow *= grass_self_shadow(hit.surface.uv.y, l, sky.weather_up.xyz);
+            }
+            shadow *= 1.0 - 0.6 * sward;
             if (shadow <= 0.0) {
                 continue;
             }
@@ -245,9 +288,15 @@ float4 surface_pixel(SkyFrame sky, uint kind, uint2 visible_id, float2 pixel, fl
         ambient.occlusion = (params.flags & shade_ambient_occlusion) != 0
                                 ? params.ambient_occlusion.Load(int3(int2(pixel), 0))
                                 : 1.0;
+        if ((inst.flags & instance_grass) != 0) {
+            // Blades are left out of the screen-space occlusion (contact_shadows.slang's ground depth): the sward's
+            // own occlusion instead, darker toward the roots, by the blade's coordinate (VCH-223).
+            ambient.occlusion *= lerp(0.35, 1.0, smoothstep(0.0, 0.85, hit.surface.uv.y));
+        }
+        ambient.occlusion *= 1.0 - 0.6 * sward;
         ambient.distance = distance;
         ambient.sky = (params.flags & shade_sky_occlusion) != 0
-                          ? sky_occlusion_at(params.sky_occlusion[0], pixel, distance)
+                          ? sky_occlusion_pixel(params.sky_occlusion[0], pixel, distance)
                           : sky_occlusion_open();
         ambient.transmission = double_sided ? s.transmission : float3(0.0, 0.0, 0.0);
         if ((params.flags & shade_show_sky_occlusion) != 0) {

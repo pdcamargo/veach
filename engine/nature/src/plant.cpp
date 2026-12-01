@@ -344,6 +344,10 @@ private:
     const Plant& p_;
 };
 
+/// A plant with at most this many leaves keeps them all in every LOD, with at least few_leaves_segments segments.
+constexpr std::size_t few_leaves_count = 48;
+constexpr std::uint32_t few_leaves_segments = 4;
+
 struct LodSettings {
     double sides = 1.0;  // fraction of the sides
     std::uint32_t stride = 1;
@@ -637,13 +641,21 @@ Result<Model> generate_plant(const nlohmann::json& j, std::uint64_t seed) {
                 std::max<std::uint32_t>(3, static_cast<std::uint32_t>(std::floor(spec.sides * settings.sides + 0.5)));
             mesh_stem(b, s, sides, settings.stride, plant.bark_tile);
         }
-        const double scale = std::sqrt(static_cast<double>(settings.leaf_keep));
+        // A plant of few large leaves (a palm's fronds, a fern's) keeps every one in every LOD, at its own size and
+        // with enough segments for its curve (VCH-226): dropping most and scaling the rest up to keep the area turned
+        // a palm's crown into a few giant blurred cards that popped against the near model. Many small leaves still
+        // thin out, scaled to keep the area.
+        const bool few_leaves = grower.leaves.size() <= few_leaves_count;
+        const std::uint32_t keep = few_leaves ? 1u : settings.leaf_keep;
+        const std::uint32_t segments =
+            few_leaves ? std::max(settings.leaf_segments, few_leaves_segments) : settings.leaf_segments;
+        const double scale = std::sqrt(static_cast<double>(keep));
         for (const Leaf& l : grower.leaves) {
-            if (settings.leaf_keep > 1 && hash(l.key, hash_id("lod")) % settings.leaf_keep != 0) {
+            if (keep > 1 && hash(l.key, hash_id("lod")) % keep != 0) {
                 continue;
             }
-            mesh_leaf(b, l, scale, std::min(plant.leaf_segments, settings.leaf_segments), plant.leaf_bend, center,
-                      crown_radius, plant.leaf_normals);
+            mesh_leaf(b, l, scale, std::min(plant.leaf_segments, segments), plant.leaf_bend, center, crown_radius,
+                      plant.leaf_normals);
         }
         Lod lod = b.take(true);
         lod.min_screen = settings.min_screen;

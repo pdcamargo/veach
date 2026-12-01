@@ -191,7 +191,9 @@ inline constexpr ButtonAction travel_action{"slice_travel", veach::Key::gamepad_
 /// Display only (never simulated): the full controls list, and the readout on or off.
 inline constexpr ButtonAction help_action{"slice_help", veach::Key::gamepad_back, veach::Key::f1};
 inline constexpr ButtonAction hud_action{"slice_hud", veach::Key::unknown, veach::Key::f2};
+/// Esc frees the mouse (a click takes it back); Shift+Esc quits.
 inline constexpr ButtonAction quit_action{"slice_quit", veach::Key::unknown, veach::Key::escape};
+inline constexpr ButtonAction click_action{"slice_click", veach::Key::unknown, veach::Key::mouse_left};
 /// Creators and testing: cycles the weather forced over the planet (WeatherOverride): clear, partly cloudy, overcast,
 /// rain, thunderstorm, snow, then the natural weather again. Read in the fixed step (a recording replays it); it never
 /// touches the canonical state (the craft's air stays the canonical weather's).

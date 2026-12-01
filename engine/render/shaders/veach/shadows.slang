@@ -31,7 +31,7 @@ struct ShadowFrame {
     uint light_count;                                  ///< 0: nothing casts
     uint cascade_count;
     uint2 lights;          ///< the LightRecord index of each shadowed light
-    float4 view_axis;      ///< the camera's forward; w: minus its dot with the camera's position
+    float4 view_axis;      ///< xyz: the eye; cascades are picked by the distance from it (shadow_depth)
     float4 splits;         ///< each cascade's far view depth (m)
     float fade_start;      ///< meters from the camera where the last cascade starts fading out...
     float fade_end;        ///< ...to unshadowed
@@ -56,6 +56,12 @@ static const float2 shadow_disk[16] = {
     float2(-0.24188840, 0.99706507),  float2(-0.81409955, 0.91437590),  float2(0.19984126, 0.78641367),
     float2(0.14383161, -0.14100790)
 };
+
+/// How far p is from the eye: what picks its cascade (each a sphere around the eye, so turning the camera changes
+/// nothing, VCH-223).
+float shadow_depth(ShadowFrame f, float3 p) {
+    return length(p - f.view_axis.xyz);
+}
 
 /// The lit fraction of one cascade at p: a blocker search over max_penumbra texels, then PCF over the penumbra the
 /// light's angular radius gives the average blocker's distance (at least one texel).
@@ -92,14 +98,27 @@ float cascade_shadow(ShadowFrame f, ShadowCascade c, float3 p, float3 n, float3 
             return 0.0;
         }
     }
-    // Blockers: texels nearer the light than the receiver (reverse-Z: greater), on a 4x4 grid.
+    // Blockers: texels nearer the light than the receiver (reverse-Z: greater): the 2 x 2 texels under the receiver
+    // and the disk over the search radius. The 4 x 4 grid this was had no tap within two texels of the receiver: a
+    // blade, a frond or a twig narrower than its spacing cast no shadow at all where it lay between taps, and blinked
+    // on and off as the wind moved it across them (VCH-223).
     float blocker_sum = 0.0;
     float blockers = 0.0;
     const float2 center = uv * size - 0.5;
+    const int2 last = int2(int(size) - 1, int(size) - 1);
+    const int2 base = int2(floor(center));
+    [unroll]
+    for (uint i = 0; i < 4; ++i) {
+        const int2 t = clamp(base + int2(int(i & 1u), int(i >> 1)), int2(0, 0), last);
+        const float z = f.map.Load(int4(t, int(layer), 0));
+        if (z > depth) {
+            blocker_sum += z;
+            blockers += 1.0;
+        }
+    }
     [unroll]
     for (uint i = 0; i < 16; ++i) {
-        const float2 offset = (float2(float(i % 4), float(i / 4)) - 1.5) * (search / 1.5);
-        const int2 t = clamp(int2(floor(center + offset + 0.5)), int2(0, 0), int2(int(size) - 1, int(size) - 1));
+        const int2 t = clamp(int2(floor(center + shadow_disk[i] * search + 0.5)), int2(0, 0), last);
         const float z = f.map.Load(int4(t, int(layer), 0));
         if (z > depth) {
             blocker_sum += z;
@@ -138,7 +157,7 @@ float light_shadow(ShadowFrame f, uint light, float3 p, float3 n, float3 l, floa
         return 1.0;
     }
     // The cascade by view depth: each one's culling kept the casters of its own slice (shadows.cpp).
-    const float depth = dot(f.view_axis.xyz, p) + f.view_axis.w;
+    const float depth = shadow_depth(f, p);
     uint c = 0;
     while (c < f.cascade_count && depth > f.splits[c]) {
         ++c;

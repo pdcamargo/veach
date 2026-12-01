@@ -43,7 +43,7 @@ struct ShadowFrame {
     std::uint32_t light_count = 0;
     std::uint32_t cascade_count = 0;
     std::array<std::uint32_t, 2> lights{};  ///< LightRecord indices
-    math::vec4 view_axis{0.0f};             ///< the camera's forward; w: minus its dot with the camera's position
+    math::vec4 view_axis{0.0f};             ///< xyz: the eye (render space): cascades by the distance from it
     math::vec4 splits{0.0f};                ///< each cascade's far view depth (m)
     float fade_start = 0.0f;
     float fade_end = 0.0f;

@@ -176,10 +176,13 @@ void receivers_mark(uint3 id: SV_DispatchThreadID, uint3 group: SV_GroupID, uint
         float z_lo = 3.4e38;
         float z_hi = -3.4e38;
         for (uint i = 0; i < 8; ++i) {
-            const float z = dot(axis.xyz, tile_corners[i]) + axis.w;
+            const float z = length(tile_corners[i] - axis.xyz);
             z_lo = min(z_lo, z);
             z_hi = max(z_hi, z);
         }
+        // The distances of a tile's corners bound its pixels' but where the eye's nearest point falls inside it:
+        // a little slack below.
+        z_lo *= 0.9;
         if (serves(layer % cascade_count, z_lo, z_hi)) {
             const float4x4 clip_from_render = params.shadows[0].cascades[layer].clip_from_render;
             float2 at_lo = float2(3.4e38, 3.4e38);
@@ -221,7 +224,7 @@ void receivers_mark(uint3 id: SV_DispatchThreadID, uint3 group: SV_GroupID, uint
         return;
     }
     const float3 p = render_position(float2(id.xy) + 0.5, d);
-    const float z = dot(axis.xyz, p) + axis.w;
+    const float z = length(p - axis.xyz);
     for (uint layer = 0; layer < layers; ++layer) {
         if ((tile_fallback & (1u << layer)) == 0 || !serves(layer % cascade_count, z, z)) {
             continue;

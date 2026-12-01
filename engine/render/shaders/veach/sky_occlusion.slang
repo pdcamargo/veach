@@ -43,10 +43,11 @@ struct SkyOcclusionFrame {
     /// The height map's heights above its center along `up` (sky_heights: x the highest surface), for what rain and
     /// snow reach (sky_open_above); valid with reach.w = 1.
     DescriptorHandle<Texture2D<float4>> heights;
-    uint pad0;
-    uint pad1;
+    /// With resolved_valid: the occlusion per full-resolution pixel, accumulated over frames (sky_resolve): rgb the
+    /// diffuse share, a the specular share, as sky_occlusion_at gives them.
+    DescriptorHandle<Texture2D<float4>> resolved;
+    uint resolved_valid;
     uint pad2;
-    uint pad3;
 };
 
 /// Azimuth k's direction in the map's frame: cos and sin of k * 45 degrees.
@@ -112,6 +113,24 @@ SkyOcclusionSample sky_occlusion_at(SkyOcclusionFrame f, float2 pixel, float dis
     return o;
 }
 
+/// The occlusion at full-resolution pixel `pixel` whose surface is `distance` meters away: the temporally resolved one
+/// (sky_resolve) when there is one, else sky_occlusion_at.
+SkyOcclusionSample sky_occlusion_pixel(SkyOcclusionFrame f, float2 pixel, float distance) {
+    if (f.resolved_valid == 0u) {
+        return sky_occlusion_at(f, pixel, distance);
+    }
+    SkyOcclusionSample o = sky_occlusion_open();
+    o.fade = 1.0 - smoothstep(f.reach.x, f.reach.y, distance);
+    if (o.fade <= 0.0) {
+        o.fade = 0.0;
+        return o;
+    }
+    const float4 ratio = f.resolved.Load(int3(int2(pixel), 0));
+    o.diffuse = ratio.rgb;
+    o.specular = ratio.a;
+    return o;
+}
+
 /// How open to the sky straight above render-space point `p` is (0: under a roof, a canopy or a craft at least `clear`
 /// m above it; 1: nothing above it), from the height map's highest surfaces: the 2 x 2 texels around it, each
 /// compared on its own, so the edge of a shelter is a texel wide. 1 off the map or without it: what falls on the
@@ -129,16 +148,28 @@ float sky_open_above(SkyOcclusionFrame f, float3 p, float clear) {
         return 1.0;
     }
     const float h = dot(d, f.up.xyz);
-    const int2 base = int2(floor(at));
-    const float2 t = at - float2(base);
+    // A 4 x 4 grid of texels two apart (about two meters across at the default reach), bilinear-weighted tents: the
+    // shelter of a canopy is soft over a meter or two, so a blade or a leaf moving in the wind, or the jitter, never
+    // carries a pixel across a hard edge between snow and none (VCH-223, VCH-224).
+    const float2 g = at * 0.5;
+    const int2 base = int2(floor(g - 1.0));
+    const float2 t = g - 1.0 - float2(base);
+    const int last = size - 1;
     float open = 0.0;
+    float weight = 0.0;
     [unroll]
-    for (uint i = 0; i < 4; ++i) {
-        const int2 q = base + int2(int(i & 1u), int(i >> 1));
+    for (uint i = 0; i < 16; ++i) {
+        const int2 k = int2(int(i & 3u), int(i >> 2));
+        const int2 q = clamp((base + k) * 2, int2(0, 0), int2(last, last));
         const float top = f.heights.Load(int3(q, 0)).x;
-        const float w = ((i & 1u) != 0 ? t.x : 1.0 - t.x) * ((i >> 1) != 0 ? t.y : 1.0 - t.y);
+        // Cubic B-spline-like weights over 4 taps from the fraction (a smooth, wide tent).
+        const float2 x = float2(k) - 1.0 - t;
+        const float2 a = saturate(1.0 - abs(x) / 2.0);
+        const float w = a.x * a.x * a.y * a.y;
         open += w * saturate(1.0 - (top - h - clear) / clear);
+        weight += w;
     }
+    open /= max(weight, 1e-6);
     // Fade to open toward the map's rim.
     const float edge = saturate(min(min(at.x, at.y), float(size - 2) - max(at.x, at.y)) / 16.0);
     return lerp(1.0, open, edge);

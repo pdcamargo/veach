@@ -24,6 +24,8 @@ constexpr float normal_offset_texels = 1.5f;
 constexpr float depth_bias_texels = 0.5f;
 constexpr float max_penumbra_texels = 6.0f;
 constexpr float cascade_blend = 0.1f;  ///< the share of a cascade's far distance over which it blends into the next
+/// A cascade's sphere is this many times its far distance: lookups at its rim (the filter, the normal offset) stay in.
+constexpr float shadow_sphere_margin = 1.06f;
 /// Casters whose bounding sphere is smaller than this many texels of a cascade are left out of it: their shadow
 /// would be under a texel (the far cascades' small details).
 constexpr float small_caster_texels = 0.35f;
@@ -143,23 +145,15 @@ std::array<float, max_shadow_cascades> cascade_splits(float distance, std::uint3
 
 CascadeFit fit_cascade(const RenderView& view, const math::dvec3& origin, math::vec3 l, float near, float far,
                        std::uint32_t resolution, float toward_light, float radius_scale, math::vec3 lead) {
-    // The slice's bounding sphere: on the view axis, through its far corners (and its near ones when it fits both).
-    const float tan_x = 1.0f / view.projection[0][0];
-    const float tan_y = 1.0f / view.projection[1][1];
-    const float k2 = tan_x * tan_x + tan_y * tan_y;
-    float along = 0.5f * (near + far) * (1.0f + k2);
-    float radius = 0.0f;
-    if (along >= far) {
-        along = far;
-        radius = far * std::sqrt(k2);
-    } else {
-        radius = std::sqrt((far - along) * (far - along) + far * far * k2);
-    }
-    radius *= radius_scale;
+    // A sphere around the eye through everything `far` meters away or nearer (VCH-223): turning the camera changes
+    // nothing in any cascade, its center or its texels. Fitted to the frustum's slice (the sphere on the view axis it
+    // was), each turn moved every cascade and switched points between cascades of different texels by their view
+    // depth: the shadows under the trees changed shape as the camera turned left and right. Points are looked up by
+    // their distance (veach/shadows.slang), so a cascade serves a shell of distances, never a slice of view depths.
+    static_cast<void>(near);
+    const float radius = far * shadow_sphere_margin * radius_scale;
     const math::mat4 world_from_view = math::inverse(view.view);
-    const math::vec3 forward = -math::normalize(math::vec3(world_from_view[2]));
-    const math::vec3 eye = math::vec3(world_from_view[3]) + lead;
-    math::vec3 center = eye + forward * along;
+    math::vec3 center = math::vec3(world_from_view[3]) + lead;
 
     // The light's axes depend only on its direction: turning the camera never rotates the map.
     l = math::normalize(l);
@@ -231,21 +225,18 @@ bool cascade_covers(const CascadeFit& held, const CascadeFit& need, math::vec3 l
 }
 
 std::array<math::vec4, 6> receiver_planes(const RenderView& view, float near, float far, float margin) {
-    const math::mat4& m = view.view_projection;
-    const auto row = [&](int i) {
-        return math::vec4(m[0][i], m[1][i], m[2][i], m[3][i]);
-    };
-    std::array<math::vec4, 6> planes{row(3) + row(0), row(3) - row(0), row(3) + row(1), row(3) - row(1), {}, {}};
-    for (std::size_t i = 0; i < 4; ++i) {
-        planes.at(i) /= math::length(math::vec3(planes.at(i)));
-    }
+    // The box around the eye that holds the cascade's shell of distances (VCH-223): the same whichever way the camera
+    // looks. Which receivers are in view is the receiver mask's job (shadow_pyramids.slang), from this frame's depth.
+    static_cast<void>(near);
     const math::mat4 world_from_view = math::inverse(view.view);
-    const math::vec3 forward = -math::normalize(math::vec3(world_from_view[2]));
-    const float eye = math::dot(forward, math::vec3(world_from_view[3]));
-    planes[4] = math::vec4(forward, -(eye + near));
-    planes[5] = math::vec4(-forward, eye + far);
-    for (math::vec4& p : planes) {
-        p.w += margin;
+    const math::vec3 eye = math::vec3(world_from_view[3]);
+    const float reach = far * shadow_sphere_margin + margin;
+    std::array<math::vec4, 6> planes{};
+    for (int axis = 0; axis < 3; ++axis) {
+        math::vec3 n(0.0f);
+        n[axis] = 1.0f;
+        planes.at(static_cast<std::size_t>(2 * axis)) = math::vec4(n, reach - eye[axis]);
+        planes.at(static_cast<std::size_t>(2 * axis + 1)) = math::vec4(-n, reach + eye[axis]);
     }
     return planes;
 }
@@ -796,9 +787,9 @@ ShadowRenderer::Output ShadowRenderer::record(RenderGraph& graph, const FrameCon
     shadow.max_penumbra = max_penumbra_texels;
     shadow.blend = cascade_blend;
     {
+        // The eye: cascades are picked by the distance from it (VCH-223).
         const math::mat4 world_from_view = math::inverse(view.view);
-        const math::vec3 forward = -math::normalize(math::vec3(world_from_view[2]));
-        shadow.view_axis = math::vec4(forward, -math::dot(forward, math::vec3(world_from_view[3])));
+        shadow.view_axis = math::vec4(math::vec3(world_from_view[3]), 0.0f);
     }
 
     const std::array<float, max_shadow_cascades> splits = cascade_splits(settings.distance, cascade_count);

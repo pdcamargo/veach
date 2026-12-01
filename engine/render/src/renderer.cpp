@@ -327,8 +327,14 @@ float next_dynamic_scale(DynamicScale& state, const RenderScale& settings, float
     const double median = state.samples[dynamic_scale_window / 2];
     state.samples.clear();
     const double target = std::max(static_cast<double>(settings.target_ms), 1.0);
-    if (median <= target && median >= dynamic_scale_raise_below * target) {
-        return state.scale;  // the dead band: hold
+    // Hysteresis (VCH-223): every step resamples what the frame shows, so steps are few and never alternate. A
+    // step takes two windows in a row that agree, and the opposite of the last step waits several windows more.
+    ++state.windows;
+    const int verdict = median > target ? -1 : (median < dynamic_scale_raise_below * target ? 1 : 0);
+    const int agreed = verdict != 0 && verdict == state.pending ? verdict : 0;
+    state.pending = verdict;
+    if (agreed == 0 || (agreed == -state.last_step && state.windows < dynamic_scale_reverse_windows)) {
+        return state.scale;  // the dead band, a first verdict, or too soon to reverse: hold
     }
     // The GPU time taken as proportional to the pixels shaded: the scale that would cost the aim.
     const auto ideal = static_cast<float>(state.scale * std::sqrt(dynamic_scale_aim * target / median));
@@ -338,6 +344,9 @@ float next_dynamic_scale(DynamicScale& state, const RenderScale& settings, float
         next = std::max(state.scale - render_scale_step, lowest);  // over budget: at least a step down
     }
     if (next != state.scale) {
+        state.last_step = next < state.scale ? -1 : 1;
+        state.windows = 0;
+        state.pending = 0;
         state.scale = next;
         state.skip = dynamic_scale_latency;
     }
@@ -493,7 +502,17 @@ Renderer::Renderer(rhi::Device& device) : device_(device), pool_(device), readba
                 view.render_scale_settings = *scale;
             }
             if (forced_scale > 0.0f) {  // VEACH_RENDER_SCALE=s: every camera at s, fixed, uncapped (comparisons)
-                view.render_scale_settings = {.scale = forced_scale, .max_pixels_per_point = 0.0f};
+                // VEACH_RENDER_SCALE_TOGGLE=t,n: t and s alternating every n frames (how a scale step looks).
+                static const std::string toggle = env("VEACH_RENDER_SCALE_TOGGLE").value_or("");
+                float scale = forced_scale;
+                if (const std::size_t comma = toggle.find(','); comma != std::string::npos) {
+                    const auto every =
+                        std::max<std::uint64_t>(std::strtoull(toggle.c_str() + comma + 1, nullptr, 10), 1);
+                    if ((out.frame / every) % 2 == 1) {
+                        scale = static_cast<float>(std::strtod(toggle.c_str(), nullptr));
+                    }
+                }
+                view.render_scale_settings = {.scale = scale, .max_pixels_per_point = 0.0f};
             }
             const AntiAliasing* aa = world.entity(id).try_get<AntiAliasing>();
             view.temporal_aa = !no_taa && !view.photo_mode && (aa == nullptr || aa->temporal);

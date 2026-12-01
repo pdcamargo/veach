@@ -38,7 +38,10 @@ struct SkyOcclusionFrame {
     rhi::DescriptorHandle distances;     ///< r16_float, a texel per cell
     std::array<std::uint32_t, 2> extent{};
     rhi::DescriptorHandle heights;  ///< rgba16_float: the height map (x: the highest surface), with reach.w = 1
-    std::array<std::uint32_t, 4> pad{};
+    /// rgba16_float, a texel per pixel: the occlusion accumulated over frames (sky_resolve), with resolved_valid.
+    rhi::DescriptorHandle resolved;
+    std::uint32_t resolved_valid = 0;
+    std::uint32_t pad = 0;
 };
 static_assert(sizeof(SkyOcclusionFrame) == 160);
 static_assert(offsetof(SkyOcclusionFrame, ratios) == 112 && offsetof(SkyOcclusionFrame, extent) == 128);
@@ -77,15 +80,16 @@ public:
     struct Output {
         rhi::BufferHandle frame;  ///< SkyOcclusionFrame, in upload memory: always valid after prepare
         bool active = false;      ///< the shade pass applies it (shade_sky_occlusion)
-        std::array<GraphResource, 3>
-            textures{};  ///< with active: what the shade pass reads (ratios, distances, heights)
+        std::array<GraphResource, 4>
+            textures{};  ///< with active: what the shade pass reads (ratios, distances, heights, resolved)
     };
     /// Draws the height map around `view` when it is stale, and traces it from the visibility pass's `depth` and
     /// `visibility` (rasterized with `inverse_view_projection`'s inverse), with the sun shadow maps `shadows` and the
     /// scene's sky.
     Output record(RenderGraph& graph, const FrameContext& frame, const RenderView& view, const RealtimeScene& scene,
-                  GraphResource depth, GraphResource visibility, const math::mat4& inverse_view_projection,
-                  const ShadowRenderer::Output& shadows, std::uint32_t width, std::uint32_t height);
+                  GraphResource depth, GraphResource visibility, GraphResource motion,
+                  const math::mat4& inverse_view_projection, const ShadowRenderer::Output& shadows, std::uint32_t width,
+                  std::uint32_t height);
 
     struct Impl;
 

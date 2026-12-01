@@ -2234,6 +2234,26 @@ private:
             camera_frame = fixed_;
             tour_view(eye, look, up_hint, camera_frame);
         }
+        // VEACH_SLICE_PIVOT=1 (measurements): landed, the look keys turn the camera about its own eye instead of
+        // orbiting the craft, so frames differ by a pure rotation (what turning alone does to the image).
+        static const bool pivot = veach::env_is_one("VEACH_SLICE_PIVOT");
+        if (pivot && !on_foot_ && camera_frame == fixed_ && tour_ == 0) {
+            if (!pivot_set_) {
+                pivot_eye_ = eye;
+                pivot_dir_ = look - eye;
+                pivot_up_ = unit(up_hint);
+                pivot_yaw_ = look_yaw_;
+                pivot_set_ = true;
+            }
+            const double a = -(look_yaw_ - pivot_yaw_);
+            const dvec3 k = pivot_up_;
+            const dvec3 v = pivot_dir_;
+            const dvec3 turned =
+                v * std::cos(a) + math::cross(k, v) * std::sin(a) + k * (math::dot(k, v) * (1.0 - std::cos(a)));
+            eye = pivot_eye_;
+            look = eye + turned;
+            up_hint = pivot_up_;
+        }
         if (camera_.parent() != camera_frame) {
             camera_.child_of(camera_frame);
         }
@@ -2377,15 +2397,45 @@ private:
         if (platform == nullptr || platform->backend() == veach::PlatformBackend::headless) {
             return;
         }
-        world.each([](veach::Entity e, const veach::Window&) {
-            if (e.has<veach::PrimaryWindow>()) {
-                e.set(veach::RelativeMouse{.enabled = true});
-            }
-        });
+        set_cursor_free(world, false);
     }
 
+    /// The cursor free (shown, the mouse no longer looks) or captured for mouse look.
+    void set_cursor_free(veach::World world, bool free) {
+        cursor_free_ = free;
+        world.each([free](veach::Entity e, const veach::Window&) {
+            if (e.has<veach::PrimaryWindow>()) {
+                e.set(veach::RelativeMouse{.enabled = !free});
+            }
+        });
+        const float sensitivity = free ? 0.0f : 0.004f;
+        veach::bind_axis(world, "slice_look_x", {.source = veach::Axis::mouse_x, .sensitivity = sensitivity});
+        veach::bind_axis(world, "slice_look_y", {.source = veach::Axis::mouse_y, .sensitivity = sensitivity});
+    }
+
+public:
+    /// Esc frees the cursor (to take a screenshot, or reach another window); a click in the window or Esc again
+    /// captures it. Shift+Esc quits, as do Cmd+Q and closing the window. Display only: read once per frame.
+    void cursor(veach::World world) {
+        if (veach::action_pressed(world, quit_action.name)) {
+            if (veach::action_down(world, boost_action.name)) {
+                world.quit();
+                return;
+            }
+            if (mouse_captured_) {
+                set_cursor_free(world, !cursor_free_);
+            }
+        } else if (cursor_free_ && veach::action_pressed(world, click_action.name)) {
+            set_cursor_free(world, false);
+        }
+    }
+
+private:
     double look_yaw_ = 0.0, look_pitch_ = 0.0;
-    bool look_started_ = false, mouse_captured_ = false, wide_view_ = false, last_view_ = false;
+    bool pivot_set_ = false;  ///< VEACH_SLICE_PIVOT
+    dvec3 pivot_eye_{0.0}, pivot_dir_{0.0}, pivot_up_{0.0};
+    double pivot_yaw_ = 0.0;
+    bool look_started_ = false, mouse_captured_ = false, cursor_free_ = false, wide_view_ = false, last_view_ = false;
 
     /// How open the camera's surroundings are to the sky, for the renderer's occluded aerial perspective (ADR 0082
     /// rule 5): hemisphere rays against the surface scene's static colliders (terrain with the dug hole), smoothed
@@ -2546,16 +2596,16 @@ private:
         switch (m) {
             case ControlMode::on_foot:
                 return "F1 all controls   W/S/A/D walk   mouse look   Q/E turn   Shift run   Space jump   G dig\n"
-                       "X get in (by the craft)   Up/Down time   Esc quit";
+                       "X get in (by the craft)   Up/Down time   Esc free the mouse   Shift+Esc quit";
             case ControlMode::orbit:
                 return "F1 all controls   W/S prograde/retro   R/F radial   A/D sideways   Q/E turn   T/G pitch   "
                        "Shift boost\n"
-                       "Space+F descend   O circular orbit   N travel   Up/Down time   mouse look   V planet view   "
-                       "Esc quit";
+                       "Space+F descend   O circular orbit   N travel   Up/Down time   V planet view\n"
+                       "Esc free the mouse   Shift+Esc quit";
             case ControlMode::craft: break;
         }
         return "F1 all controls   Space engine   R/F up/down   W/S/A/D move   Q/E turn   Shift boost\n"
-               "O orbit   N travel (moon, home)   Up/Down time   X out/in   mouse or I/J/K/L look   Esc quit";
+               "O orbit   N travel   Up/Down time   X out/in   I/J/K/L look   Esc free the mouse   Shift+Esc quit";
     }
 
     [[nodiscard]] const char* controls_list(ControlMode m) const {
@@ -2595,7 +2645,8 @@ private:
                        "This list                      F1              view (back)\n"
                        "Readout on / off               F2\n"
                        "Force the weather (cycle)      F3\n"
-                       "Quit                           Esc";
+                       "Free the mouse (click: back)   Esc\n"
+                       "Quit                           Shift+Esc, Cmd+Q";
             case ControlMode::orbit:
                 return "IN ORBIT (engine off)          KEYBOARD        GAMEPAD\n"
                        "Burn prograde / retrograde     W / S           left stick up / down\n"
@@ -2613,7 +2664,8 @@ private:
                        "This list                      F1              view (back)\n"
                        "Readout on / off               F2\n"
                        "Force the weather (cycle)      F3\n"
-                       "Quit                           Esc";
+                       "Free the mouse (click: back)   Esc\n"
+                       "Quit                           Shift+Esc, Cmd+Q";
             case ControlMode::craft: break;
         }
         return "FLYING                         KEYBOARD        GAMEPAD\n"
@@ -2632,7 +2684,8 @@ private:
                "This list                      F1              view (back)\n"
                "Readout on / off               F2\n"
                "Force the weather (cycle)      F3\n"
-               "Quit                           Esc";
+               "Free the mouse (click: back)   Esc\n"
+               "Quit                           Shift+Esc, Cmd+Q";
     }
 
     /// The readout, the hint and (F1) the controls list as ScreenText entities. The keys are read here, outside the
@@ -3900,7 +3953,7 @@ SliceModule::SliceModule(veach::World& world) {
          {exit_action, dig_action,       boost_action,      orbit_action,   warp_up_action,   warp_down_action,
           jump_action, pitch_up_action,  pitch_down_action, travel_action,  help_action,      hud_action,
           quit_action, look_left_action, look_right_action, look_up_action, look_down_action, look_reset_action,
-          view_action, weather_action,   swap_action}) {
+          view_action, weather_action,   swap_action,       click_action}) {
         veach::bind_action(world, b.name, b.key, b.pad);
     }
     // The mouse turns the camera too (radians per window point; up looks up).
@@ -3955,9 +4008,7 @@ SliceModule::SliceModule(veach::World& world) {
     world.system("SliceFrameTime").kind<veach::phase::Render>().run([game](veach::Iter& it) {
         veach::World w = it.world();
         game->time_frame(w);
-        if (veach::action_down(w, quit_action.name)) {
-            w.quit();
-        }
+        game->cursor(w);
     });
 }
 

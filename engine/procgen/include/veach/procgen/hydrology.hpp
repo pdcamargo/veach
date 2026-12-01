@@ -57,14 +57,14 @@ struct HydrologySettings {
     std::uint32_t lakes = 0;        ///< basins dug on valley floors
     std::array<double, 2> lake_radius_m{150.0, 300.0};
     std::array<double, 2> lake_depth_m{6.0, 12.0};  ///< a dug basin's floor under its water's surface
-    std::array<double, 2> lake_rise_m{3.0, 8.0};     ///< its surface over the valley floor (a dam holds it)
+    std::array<double, 2> lake_rise_m{3.0, 8.0};    ///< its surface over the valley floor (a dam holds it)
     /// The drainage area of the valley floor a dug basin sits on: [lo, hi], m^2.
     std::array<double, 2> lake_area_m2{0.0, std::numeric_limits<double>::infinity()};
     double lake_spacing_m = 1000.0;  ///< between dug basins, center to center
     double border = 0.15;            ///< the share of each side next to the border where no basin is dug
 
-    double dry_m = 0.2;          ///< on dry ground near water the level is at least this far below it
-    double dry_reach_m = 60.0;   ///< farther from water than this, the level is 5 m under the ground
+    double dry_m = 0.2;         ///< on dry ground near water the level is at least this far below it
+    double dry_reach_m = 60.0;  ///< farther from water than this, the level is 5 m under the ground
     std::uint64_t seed = 0;
 };
 

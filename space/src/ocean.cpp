@@ -259,7 +259,9 @@ InlandWaterPatch inland_water_patch(const procgen::FieldMap& map, double radius_
     const auto& ct = map.channel(static_cast<std::size_t>(weight)).values;
     const auto& ce = map.channel(static_cast<std::size_t>(flow_e)).values;
     const auto& cn = map.channel(static_cast<std::size_t>(flow_n)).values;
-    const auto at = [w](std::uint32_t i, std::uint32_t j) { return std::size_t{j} * w + i; };
+    const auto at = [w](std::uint32_t i, std::uint32_t j) {
+        return std::size_t{j} * w + i;
+    };
     // Water where the region is itself (its weight over a quarter), then three nodes around it: under the banks the
     // terrain hides the surface, so the shoreline is where the drawn ground meets it.
     std::vector<std::uint8_t> wet(cw.size(), 0);
@@ -277,7 +279,8 @@ InlandWaterPatch inland_water_patch(const procgen::FieldMap& map, double radius_
                 for (int a = -grow; a <= grow; ++a) {
                     const auto x = static_cast<std::int64_t>(i) + a;
                     const auto y = static_cast<std::int64_t>(j) + b;
-                    if (x >= 0 && y >= 0 && x < w && y < h && ct[at(static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(y))] > 0.05f) {
+                    if (x >= 0 && y >= 0 && x < w && y < h &&
+                        ct[at(static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(y))] > 0.05f) {
                         near[at(static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(y))] = 1;
                     }
                 }

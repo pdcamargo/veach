@@ -590,8 +590,8 @@ Result<std::vector<ErosionRegionSpec>> erosion_of(const Where& at, const json& v
                               "feature changes the ground most");
         }
         if (auto ok = only_keys(at, r, "an erosion region",
-                                {"id", "at", "size", "nodes", "blend", "input", "exclude", "avoid", "inland",
-                                 "coast", "max_latitude", "seek", "erosion", "strata", "detail", "water"});
+                                {"id", "at", "size", "nodes", "blend", "input", "exclude", "avoid", "inland", "coast",
+                                 "max_latitude", "seek", "erosion", "strata", "detail", "water"});
             !ok) {
             return std::unexpected(ok.error());
         }
@@ -706,11 +706,10 @@ Result<std::vector<ErosionRegionSpec>> erosion_of(const Where& at, const json& v
                 into->push_back(full(f.get<std::string>()));
             }
         }
-        for (const auto& [key, into] :
-             {std::pair<const char*, json*>{"erosion", &e.erosion},
-              {"strata", &e.strata},
-              {"detail", &e.detail},
-              {"water", &e.water}}) {
+        for (const auto& [key, into] : {std::pair<const char*, json*>{"erosion", &e.erosion},
+                                        {"strata", &e.strata},
+                                        {"detail", &e.detail},
+                                        {"water", &e.water}}) {
             if (r.contains(key)) {
                 if (!r[key].is_object()) {
                     return at.invalid(std::format("erosion region '{}': '{}' must be an object", e.id, key));

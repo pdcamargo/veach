@@ -44,8 +44,8 @@ struct InlandWaterFrame {
         math::mat3 render_from_body{1.0f};  ///< rotation: body axes into render space's
     };
     std::vector<Patch> patches;
-    double seconds = 0.0;  ///< the water's time (the ripples' and the current's phase)
-    InlandWaterLook look;  ///< the InlandWaterLook component's, when a world has one
+    double seconds = 0.0;   ///< the water's time (the ripples' and the current's phase)
+    InlandWaterLook look;   ///< the InlandWaterLook component's, when a world has one
     math::vec3 wind{0.0f};  ///< the wind at the water, body axes, m/s: the lakes' ripples
 };
 

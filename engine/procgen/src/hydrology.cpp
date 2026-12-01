@@ -169,7 +169,8 @@ Result<HydrologyResult> hydrology(std::span<const float> height, const Hydrology
             open.pop_front();
             for (std::size_t d = 0; d < 8; ++d) {
                 const std::int64_t m = g.neighbor(c, d);
-                if (m >= 0 && outlet[static_cast<std::size_t>(m)] == 0 && z[static_cast<std::size_t>(m)] <= s.sea_level_m) {
+                if (m >= 0 && outlet[static_cast<std::size_t>(m)] == 0 &&
+                    z[static_cast<std::size_t>(m)] <= s.sea_level_m) {
                     outlet[static_cast<std::size_t>(m)] = 1;
                     open.push_back(static_cast<std::uint32_t>(m));
                 }

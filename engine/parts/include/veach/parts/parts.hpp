@@ -251,8 +251,12 @@ struct Paint {
     double roughness = 0.45;
     double wear = 0.3;     ///< 0 .. 1: edges and panel seams worn to metal
     double dirt = 0.25;    ///< 0 .. 1: grime under the hull and in seams
-    double panel_m = 1.2;  ///< panel line spacing
-    double pattern = 0.0;  ///< 0 none, 1 stripes, 2 blocks (secondary over base)
+    double panel_m = 1.2;  ///< panel line spacing, 0.1 .. 8 m
+    double pattern = 0.0;  ///< secondary over base: 0 none, 1 the belly, 2 scattered panels, 3 blocks of panels
+    dvec3 glass{0.018, 0.021, 0.026};  ///< the canopy's tint: near black reads as glossy dark glass
+    double decals = 1.0;               ///< 0 .. 3: how many panels carry numbers, chevrons, insignia, hazard bars
+    double stripes = 1.0;              ///< 0 .. 3: how many panel rows carry accent pinstripes
+    double livery = 0.0;               ///< 0 .. 15: which panels the decals and stripes land on
 };
 
 /// Reads a paint object ({"base": [r, g, b], "wear": 0.3, ...}); unknown keys and bad values are
@@ -265,6 +269,10 @@ struct Paint {
 /// The materials of the seven regions for a paint: kind "ShipHull" (engine/parts/shaders/ship_hull.slang), the
 /// region's color in base_color, panel size, wear, dirt and region packed in custom.
 [[nodiscard]] std::vector<nature::Material> paint_materials(const Paint& paint);
+/// The slots a part's model carries (one per region, the default paint as SP-ship-1 packed it), frozen: part hashes
+/// include a model's materials, and what is drawn always comes from paint_materials of the host's paint, so the hull
+/// material's look and data can change without moving a part hash.
+[[nodiscard]] std::vector<nature::Material> placeholder_materials();
 
 /// Profile samples per quadrant for each LOD.
 inline constexpr std::array<std::uint32_t, 4> lod_profile_samples{6, 4, 2, 1};

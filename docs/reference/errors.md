@@ -621,9 +621,9 @@ closest id.
 **A part's parameters or a paint are malformed or out of range.**
 
 The message names the parameter, what it was and the range; unknown keys get a did-you-mean. Every generator lists
-its parameters with `describe` (the `parts_list` MCP tool). Paint keys: `base`, `secondary`, `accent`, `emissive`
-(linear colors), `emissive_nits`, `metallic`, `roughness`, `wear`, `dirt`, `panel_m`, `pattern`. Guide:
-[ships](../guides/ships.md).
+its parameters with `describe` (the `parts_list` MCP tool). Paint keys: `base`, `secondary`, `accent`, `emissive`,
+`glass` (linear colors), `emissive_nits`, `metallic`, `roughness`, `wear`, `dirt`, `panel_m` (0.1 to 8 m), `pattern`,
+`decals`, `stripes` (0 to 3), `livery` (0 to 15). Guide: [ships](../guides/ships.md#paint-and-the-hull-material).
 
 ## parts.invalid_part
 

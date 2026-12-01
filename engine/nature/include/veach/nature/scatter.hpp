@@ -91,6 +91,9 @@ struct ScatterLayer {
     double cluster_cover = 0.5;  ///< the share of the land the clusters cover
     double cluster_edge = 0.15;  ///< how soft their edges are, in the noise's units
     double cluster_floor = 0.0;  ///< the density outside the clusters, as a fraction
+    /// The layer id whose cluster noise this layer reads (0: its own): layers sharing it grow in the same forests.
+    std::uint64_t cluster_id = 0;
+    bool cluster_outside = false;  ///< grows outside the clusters (the clearings) and `cluster_floor` inside
     /// Ground cover (grass carpets, VCH-184): placed by place_cover, not place: dense clumps from a lattice of the
     /// sampler's answers (heights every 2 m, weights every 8 m), and items picked in patches `patch_m` wide so a
     /// field's color varies in drifts, not per clump. Visual tier: deterministic, but nothing gameplay reads.

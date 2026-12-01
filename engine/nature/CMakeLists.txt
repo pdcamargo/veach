@@ -8,6 +8,7 @@ veach_add_engine_library(nature
         src/build.cpp
         src/grass.cpp
         src/model.cpp
+        src/mushroom.cpp
         src/plant.cpp
         src/presets.cpp
         src/rock.cpp

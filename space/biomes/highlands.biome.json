@@ -2,7 +2,7 @@
   "$schema": "../../schemas/biome.schema.json",
   "veach_biome": 1,
   "id": "space:highlands",
-  "version": 5,
+  "version": 6,
   "name": "Rocky highlands",
   "description": "High ground: bare rock above the grass line (the cliffs' layer, so the desert's red sandstone fits in six).",
   "envelope": { "priority": 30, "altitude": { "above": [0.12, 0.28] } },
@@ -34,8 +34,8 @@
       "cluster": {"wavelength_m": 200, "cover": 0.45, "edge": 0.15, "floor": 0.2},
       "rules": [{"depth": "surface"}],
       "items": [
-        {"preset": "veach:boulder", "weight": 1, "size_m": [1.0, 4.5], "variants": 3, "align": 0.9, "bury": 0.12, "footprint": 0.35, "max_slope": 40, "collides": true, "wind": 0, "blend_m": 0.3},
-        {"preset": "veach:chipped", "weight": 2, "size_m": [0.5, 2.2], "variants": 3, "align": 0.9, "bury": 0.15, "footprint": 0.35, "max_slope": 50, "collides": true, "wind": 0, "blend_m": 0.2}
+        {"preset": "veach:boulder", "params": {"color_v": 0.6}, "weight": 1, "size_m": [1.0, 4.5], "variants": 3, "align": 0.9, "bury": 0.12, "footprint": 0.35, "max_slope": 40, "collides": true, "wind": 0, "blend_m": 0.3},
+        {"preset": "veach:chipped", "params": {"color_v": 0.6}, "weight": 2, "size_m": [0.5, 2.2], "variants": 3, "align": 0.9, "bury": 0.15, "footprint": 0.35, "max_slope": 50, "collides": true, "wind": 0, "blend_m": 0.2}
       ]
     },
     {

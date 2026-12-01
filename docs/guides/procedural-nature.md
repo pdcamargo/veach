@@ -52,13 +52,18 @@ the path and the fix (`'leaves.colour' unknown — did you mean 'color'?`) and d
 | `veach:willow` | plant | weeping shoots with long leaves |
 | `veach:palm` | plant | ringed curved trunk, drooping fronds |
 | `veach:bush`, `veach:fern` | plant | shrub; rosette of fronds |
+| `veach:wildflowers`, `veach:flowering_bush` | plant | a clump of stems with daisy-like heads (recolor the petals with `leaves.color`); a shrub in pink bloom |
+| `veach:fallen_log`, `veach:fallen_branch`, `veach:stump` | plant | forest-floor clutter: a mossy trunk lying down (`lying`), a twiggy branch with dry leaves, a broken stump |
+| `veach:mushrooms`, `veach:fly_agaric` | mushroom | a cluster of small brown mushrooms; red white-spotted toadstools |
+| `veach:alien_mushroom` | mushroom | tall mushrooms with wide glowing teal caps |
+| `veach:alien_bloom`, `veach:alien_frond` | plant | a cup of wide orange petals; a tall rosette of golden feathery fronds |
 | `veach:alien_spiral` | plant | helical coiled stems, ring leaves |
 | `veach:alien_bulb` | plant | swollen succulent stems, glowing pods |
 | `veach:alien_fan` | plant | whip stems with fans in whorls |
 | `veach:alien_tendril` | plant | weeping red tendrils with spikes |
 | `veach:boulder`, `veach:chipped`, `veach:strata`, `veach:pebble` | rock | mossy boulder, sharp facets, layered sandstone, pebble |
 | `veach:alien_crystal`, `veach:alien_ridged` | rock | spiky glowing host rock; ridged porous outcrop |
-| `veach:meadow`, `veach:dry_grass`, `veach:alien_stalks` | grass | ground cover clumps (cards) |
+| `veach:meadow`, `veach:dry_grass`, `veach:alien_stalks`, `veach:reeds` | grass | ground cover clumps (cards); tall reeds with seed heads for wet ground |
 | `veach:meadow_blades`, `veach:tall_blades`, `veach:alien_blades` | blades | tiles of geometric grass blades ([grass](grass.md)) |
 
 `veach::nature::presets()` lists them with their parameters (engine/nature/src/presets.cpp).
@@ -85,6 +90,8 @@ degrees, sizes meters.
   `hole`, `notch`, each overridable. Color: `color`, `color_tip`, `color_v` (variation), `glow` (nits), `roughness`.
   `scan` and `cells`: an atlas (below).
 - `bark`: `color`, `ridges`, `depth`, `plates`, `lichen`, `lichen_color`, `tile_m`, `roughness`, `scan`.
+- `lying` (false): the plant turned onto its side, the trunk along +X centered on the origin and resting on the ground:
+  a fallen log or branch (scatter it with `align` near 1).
 
 ## Rock parameters (`veach:rock@1`)
 
@@ -92,7 +99,18 @@ degrees, sizes meters.
 their edges are); `noise`, `noise_scale`, `octaves`, `ridged`, `detail` (relief); `strata`, `strata_count`,
 `strata_tilt` (layers with eroded lips); `spikes`, `spike_length`, `spike_sharpness` (crystal-like growths); `base`
 (flattened bottom); `resolution` (LOD 0 grid; LODs halve it). Look: `color`, `color2`, `banding`, `grit`, `cavity`,
-`moss`, `moss_color`, `glow`, `glow_color`, `roughness`, `scan` (projected triplanar).
+`moss`, `moss_color`, `glow`, `glow_color`, `roughness`, `scan` (projected triplanar). Variety: `tint` (rgb, multiplies
+the color, scan or procedural: blue boulders on an alien body) and `color_v` (0 to 1: each seed, so each scatter
+variant, comes out lighter or darker, warmer or cooler, with more or less moss).
+
+## Mushroom parameters (`veach:mushroom@1`)
+
+A cluster of `count` mushrooms within `spread_m`, the biggest in the middle, stems leaning out (`lean`, a share of the
+height), each a stem (`stem`: its radius, a share of the height; `foot`: how it swells at the ground) and a cap turned
+on a lathe: `height_m`, `size_v`, `cap` (its radius, a share of the height), `dome` (0 a flat disc, 1 a dome, 2 a
+bell), `point` (0 round, 1 a cone), `droop` (how far the rim curls down), gills under it. Look: `color` (the cap's
+middle), `color_rim`, `color_stem`, `color_gills`, `spots` and `color_spots`, `color_v`, `glow` (nits, on the cap),
+`roughness`, `sides`.
 
 ## Ground cover parameters (`veach:grass@1`)
 

@@ -580,3 +580,27 @@ TEST_CASE("[scatter.AC12] rocks collide as their mesh: a ray meets the rock's to
     CHECK(height > 0.0);
     CHECK(height < top_over_center + 1.5);
 }
+
+TEST_CASE("[scatter.AC13] a layer follows another's clusters: the same patches inside, the clearings outside") {
+    // Undergrowth and logs in the forest, flowers in its clearings (VCH-227): cluster_id names the layer whose noise
+    // a layer reads; cluster_outside turns it inside out.
+    nature::ScatterLayer forest{.id = hash_id("test/forest"), .cluster_m = 300.0, .cluster_cover = 0.5};
+    nature::ScatterLayer under = forest;
+    under.id = hash_id("test/under");
+    under.cluster_floor = 0.1;
+    const nature::ScatterLayer own = under;
+    under.cluster_id = forest.id;
+    nature::ScatterLayer clearing = forest;
+    clearing.id = hash_id("test/clearing");
+    clearing.cluster_id = forest.id;
+    clearing.cluster_outside = true;
+    std::size_t differs = 0;
+    for (int i = 0; i < 200; ++i) {
+        const math::dvec3 p(radius, 37.0 * i, -23.0 * i);
+        const double f = nature::cluster_at(forest, 7, p);
+        CHECK(nature::cluster_at(under, 7, p) == doctest::Approx(0.1 + 0.9 * f));
+        CHECK(nature::cluster_at(clearing, 7, p) == doctest::Approx(1.0 - f));
+        differs += std::abs(nature::cluster_at(own, 7, p) - nature::cluster_at(under, 7, p)) > 0.2 ? 1 : 0;
+    }
+    CHECK(differs > 10);  // its own noise puts its patches elsewhere
+}

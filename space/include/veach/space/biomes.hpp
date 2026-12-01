@@ -113,6 +113,10 @@ struct ScatterSpec {
     double cluster_cover = 0.5;
     double cluster_edge = 0.15;
     double cluster_floor = 0.0;
+    /// Another set of the same biome whose clusters this one follows (its wavelength, cover and edge, and the same
+    /// noise): undergrowth, mushrooms and fallen logs inside the forest, flowers in its clearings. Empty: its own.
+    std::string cluster_with;
+    bool cluster_outside = false;  ///< grows outside the clusters instead (the clearings), `cluster_floor` inside
     /// Which bodies grow it, by how their surface is drawn: "any", "scanned" (Earth-like) or "palette" (alien
     /// colors get alien flora).
     std::string colors = "any";

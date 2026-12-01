@@ -79,6 +79,9 @@ CMake: `veach_add_nature_materials(<target>)` registers `NatureBark`, `NatureLea
   color (`tests/foliage_tests.cpp`).
 - **nature.AC8** — A model made on a job (`NatureModels::prefetch`, VCH-196) has the model hash, LOD meshes (indices,
   slots, meshlets, vertices) and materials of the one `get()` makes without it; asking twice makes it once.
+- **nature.AC9** — World variety (VCH-227): a `lying` plant rests on the ground along +X, centered; `color_v` gives a
+  rock's seeds different tints and none without it (its parameters, key and model unchanged); `veach:mushroom@1` makes a
+  cluster of `count` caps above the ground.
 
 ## Out of scope
 

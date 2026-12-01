@@ -618,7 +618,9 @@ json scatter_schema(const json& rules) {
                            {{"wavelength_m", {{"type", "number"}, {"minimum", 0}}},
                             {"cover", {{"type", "number"}, {"minimum", 0}, {"maximum", 1}}},
                             {"edge", {{"type", "number"}, {"exclusiveMinimum", 0}}},
-                            {"floor", {{"type", "number"}, {"minimum", 0}, {"maximum", 1}}}}},
+                            {"floor", {{"type", "number"}, {"minimum", 0}, {"maximum", 1}}},
+                            {"with", {{"type", "string"}}},
+                            {"outside", {{"type", "boolean"}}}}},
                           {"additionalProperties", false}};
     const json items = {{"type", "array"}, {"minItems", 1}, {"items", scatter_item_schema()}};
     const json set = {{"type", "object"},

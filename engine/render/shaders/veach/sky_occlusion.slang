@@ -148,16 +148,28 @@ float sky_open_above(SkyOcclusionFrame f, float3 p, float clear) {
         return 1.0;
     }
     const float h = dot(d, f.up.xyz);
-    const int2 base = int2(floor(at));
-    const float2 t = at - float2(base);
+    // A 4 x 4 grid of texels two apart (about two meters across at the default reach), bilinear-weighted tents: the
+    // shelter of a canopy is soft over a meter or two, so a blade or a leaf moving in the wind, or the jitter, never
+    // carries a pixel across a hard edge between snow and none (VCH-223, VCH-224).
+    const float2 g = at * 0.5;
+    const int2 base = int2(floor(g - 1.0));
+    const float2 t = g - 1.0 - float2(base);
+    const int last = size - 1;
     float open = 0.0;
+    float weight = 0.0;
     [unroll]
-    for (uint i = 0; i < 4; ++i) {
-        const int2 q = base + int2(int(i & 1u), int(i >> 1));
+    for (uint i = 0; i < 16; ++i) {
+        const int2 k = int2(int(i & 3u), int(i >> 2));
+        const int2 q = clamp((base + k) * 2, int2(0, 0), int2(last, last));
         const float top = f.heights.Load(int3(q, 0)).x;
-        const float w = ((i & 1u) != 0 ? t.x : 1.0 - t.x) * ((i >> 1) != 0 ? t.y : 1.0 - t.y);
+        // Cubic B-spline-like weights over 4 taps from the fraction (a smooth, wide tent).
+        const float2 x = float2(k) - 1.0 - t;
+        const float2 a = saturate(1.0 - abs(x) / 2.0);
+        const float w = a.x * a.x * a.y * a.y;
         open += w * saturate(1.0 - (top - h - clear) / clear);
+        weight += w;
     }
+    open /= max(weight, 1e-6);
     // Fade to open toward the map's rim.
     const float edge = saturate(min(min(at.x, at.y), float(size - 2) - max(at.x, at.y)) / 16.0);
     return lerp(1.0, open, edge);

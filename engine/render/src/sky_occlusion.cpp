@@ -604,7 +604,11 @@ SkyOcclusionRenderer::Output SkyOcclusionRenderer::record(
         const VisibilityParams draw_params{
             .view_projection = fit.clip_from_render,
             .previous_view_projection = fit.clip_from_render,
-            .inverse_size = {1.0f / static_cast<float>(map_resolution), 1.0f / static_cast<float>(map_resolution)}};
+            .inverse_size = {1.0f / static_cast<float>(map_resolution), 1.0f / static_cast<float>(map_resolution)},
+            // Without the wind's sway (VCH-223): the map is drawn again every refresh_frames, and drawn swaying it
+            // caught the canopy in a new pose each time, so the occlusion under a tree (and the snow's shelter)
+            // changed shape every second.
+            .flags = visibility_rigid};
         for (std::size_t m = 0; m < maps.size(); ++m) {
             graph.add_graphics_pass(
                 std::format("sky map: {}", map_layer_names.at(m)),

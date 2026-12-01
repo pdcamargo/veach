@@ -197,7 +197,10 @@ static const float sky_sunlit_texel_m = 0.15;
 /// two texels of the cascade its depth picks (as it always did), not of the coarser one read. Reads the
 /// shadow frame's fields where they are (a copy of the whole frame would hold its 8 cascades in registers). The
 /// cascades cover what the camera sees; elsewhere (behind the camera, beyond the shadows' distance) the height map
-/// says, as for a sun no shadow map follows: read as sunlit, a cave's walls behind the camera lit its chamber.
+/// says, as for a sun no shadow map follows: read as sunlit, a cave's walls behind the camera lit its chamber. Only
+/// cascades that hold every caster answer (shadow_complete): one drawn for this frame's receivers alone (the far
+/// cascades on the first frame) has no roof over a cave seen from inside, which lit the chamber on that frame, and the
+/// per-pixel resolve carried it for a second (VCH-223).
 float sky_sunlit(SkyOcclusionFrame f, uint slot, float3 q, float3 l) {
     if (slot >= params.shadows[0].light_count) {
         return sky_map_visible(f, q, l);
@@ -226,6 +229,9 @@ float sky_sunlit(SkyOcclusionFrame f, uint slot, float3 q, float3 l) {
     }
     for (; c < count; ++c) {
         const uint layer = slot * count + c;
+        if (!shadow_complete(axis, layer)) {
+            continue;  // only this frame's receivers' casters: wrong for what the camera does not see
+        }
         const float4 clip = mul(params.shadows[0].cascades[layer].clip_from_render, float4(lifted, 1.0));
         const float2 uv = float2(clip.x * 0.5 + 0.5, 0.5 - clip.y * 0.5);
         if (all(uv > float2(0.0, 0.0)) && all(uv < float2(1.0, 1.0)) && clip.z > 0.0 && clip.z < 1.0) {

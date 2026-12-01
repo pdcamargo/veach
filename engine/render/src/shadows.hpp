@@ -43,8 +43,10 @@ struct ShadowFrame {
     std::uint32_t light_count = 0;
     std::uint32_t cascade_count = 0;
     std::array<std::uint32_t, 2> lights{};  ///< LightRecord indices
-    math::vec4 view_axis{0.0f};             ///< xyz: the eye (render space): cascades by the distance from it
-    math::vec4 splits{0.0f};                ///< each cascade's far view depth (m)
+    /// xyz: the eye (render space): cascades by the distance from it. w: a bit per cascade (by layer) whose map holds
+    /// every caster in its sphere, not only those of this frame's receivers (shadow_complete).
+    math::vec4 view_axis{0.0f};
+    math::vec4 splits{0.0f};  ///< each cascade's far view depth (m)
     float fade_start = 0.0f;
     float fade_end = 0.0f;
     float resolution = 0.0f;

@@ -46,8 +46,11 @@ renderer pass (VCH-142).
   earlier cycle's), fewer and several a frame when the camera moves too fast for the kept map to cover the slice
   meanwhile; a light's two cascades take turns a frame each while both draw. The new map MUST be swapped in when
   whole, and redrawn again at once if something changed over a strip it had already drawn. Only a kept map that no
-  longer covers the slice (the camera turned) is drawn whole at once. Render space moving to another cell MUST carry
-  the kept maps along, not drop them.
+  longer covers the slice (the camera turned) is drawn whole at once, as is every kept cascade on the first frame and
+  on a frame the render frame or the lights changed: never for that frame's receivers alone, since the sky occlusion
+  looks up points the camera does not see in the kept cascades (only those, `ShadowFrame::view_axis.w`), and a map
+  without them lit a cave's chamber on its first frame (VCH-223). Render space moving to another cell MUST carry the
+  kept maps along, not drop them.
 - Casters between a cascade and the light MUST cast even when they lie beyond its near plane.
 - Acne and peter-panning MUST be held off by a slope-scaled raster bias on the casters and a normal offset and a
   constant bias on the receivers, sized in texels of each cascade.
@@ -111,8 +114,8 @@ const float shadow = light_shadow(shadows, i, position, facing, l, cos_l, view_d
 - **shadows.AC8** — On the GPU: a box hidden from the sun behind a roof, its shadow on a floor the camera sees, and a
   box whose shadow falls on floor the roof hides from the camera, are not drawn into the cascade; the image is the
   frame's before the culling knew of them.
-- **shadows.AC9** — On the GPU: in a still scene the third cascade is drawn by its receivers on the first frame, whole
-  on the second, then not at all, with the image unchanged; a box that moves has it drawn again (a strip a frame,
+- **shadows.AC9** — On the GPU: in a still scene the third cascade is drawn whole on the first frame, then not at all,
+  with the image unchanged; a box that moves has it drawn again (a strip a frame,
   shadows.AC12), then kept again once the scene is still.
 - **shadows.AC10** — The texel grid is anchored to the render origin rounded to 256 m, not to the frame's origin: a sun
   turning by a planet's spin (6.6e-7 rad a frame at the slice's meadow, render origin 640 km from the frame's)

@@ -71,6 +71,7 @@ struct Scene {
         world.component<RuntimeMeshInstance>();
         world.component<DirectionalLight>();
         world.component<Sky>();
+        world.component<AmbientOcclusion>();
         renderer = std::make_unique<render::Renderer>(*device);
         auto owned = std::make_unique<render::SceneRenderer>(
             render::SceneShaders{test_shaders::path_tracer(), test_shaders::realtime_visibility(),
@@ -100,8 +101,13 @@ struct Scene {
                      .set(Transform{{0.0, 0.0, 0.0}, math::quat(1.0f, 0.0f, 0.0f, 0.0f), math::vec3(1.0f)})
                      .set(Camera{math::radians(60.0f), 0.1f, true});
     }
-    /// Each frame's image alone, for images compared byte for byte: no jitter and no history (ADR 0061).
-    void without_taa() { camera.set(AntiAliasing{.temporal = false}); }
+    /// Each frame's image alone, for images compared byte for byte: no jitter and no history (ADR 0061), and no
+    /// large-scale sky occlusion, whose per-pixel resolve also keeps a history (VCH-223: it moves a few pixels by a
+    /// display step over the first frames while culling changes nothing).
+    void without_taa() {
+        camera.set(AntiAliasing{.temporal = false});
+        camera.set(AmbientOcclusion{.sky_distance = 0.0f});
+    }
     void look_from(math::dvec3 position, float yaw) {
         camera.set(Transform{position, math::angleAxis(yaw, math::vec3(0.0f, 1.0f, 0.0f)), math::vec3(1.0f)});
     }

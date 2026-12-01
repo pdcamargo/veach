@@ -47,6 +47,7 @@ add_executable(veach-tests
     weather_tests.cpp  # VCH-154: the canonical weather
     clouds_tests.cpp  # VCH-186: volumetric clouds
     surface_weather_tests.cpp  # VCH-187: weather on the ground
+    fog_tests.cpp  # VCH-227: fog (ADR 0150)
     particles_tests.cpp  # VCH-174: particles
     text_overlay_tests.cpp  # VCH-192: the screen-space text overlay
     loading_tests.cpp  # VCH-197: the loading screen
@@ -102,8 +103,21 @@ file(CONFIGURE OUTPUT "${_veach_doctest_discovery}" @ONLY CONTENT
     "include(\"${_DOCTEST_DISCOVER_TESTS_SCRIPT}\")\ninclude(\"${CMAKE_CURRENT_SOURCE_DIR}/cmake/doctest_gpu_labels.cmake\")\n")
 set(_DOCTEST_DISCOVER_TESTS_SCRIPT "${_veach_doctest_discovery}")
 # veach_gpu_test(<test>...): the tests need a GPU (a Metal or DX12 device, a golden image): label them `gpu`.
+# A GPU test gets at least _veach_gpu_min_timeout seconds: after a shader change, the first run of a scene compiles its
+# pipelines from a cold Metal cache (the driver turns each metallib into GPU code once, then caches it), and with four
+# tests at a time competing for the compiler that took a golden about 106 s, past the 120 s it had (they passed on a
+# retry). On a loaded machine (other builds running) a golden's run with Metal's shader validation, which compiles its
+# own variants, took over 280 s, and GPU unit tests up to 370 s: as long as the unit tests get. A hang still ends at the
+# limit, with the lab's log (golden_test.cmake).
+set(_veach_gpu_min_timeout 900)
 function(veach_gpu_test)
     set_property(TEST ${ARGN} APPEND PROPERTY LABELS gpu)
+    foreach(_test IN LISTS ARGN)
+        get_property(_timeout TEST "${_test}" PROPERTY TIMEOUT)
+        if(NOT _timeout OR _timeout LESS _veach_gpu_min_timeout)
+            set_property(TEST "${_test}" PROPERTY TIMEOUT ${_veach_gpu_min_timeout})
+        endif()
+    endforeach()
 endfunction()
 # The end-to-end slice replays (orbit to a dug hole) take minutes in Debug on CI's runners, and sanitized builds run
 # the heavier canonical tests about ten times slower (VCH-131 makes them faster). Test cases in the doctest suite
@@ -312,12 +326,13 @@ set(_twilight_env VEACH_SP10=earth VEACH_SP10_ALTITUDE=300 VEACH_SP10_SUN_ELEVAT
 # veach_golden_test(<name> <script> <golden> <rhi> [FRAMES n] [MAX_MEAN x] [MAX_P999 x] [MAX_OUTLIERS n]
 #                   [NO_RAY_TRACING] [TAA] [TIMEOUT s] [ENV VAR=value...])
 # Goldens render without temporal AA (one frame's shading) unless TAA is given (golden_test.cmake, ADR 0061).
-# TIMEOUT is CTest's (default 120 s); the lab gets 15 s less, so a hang prints its log (golden_test.cmake).
+# TIMEOUT is CTest's (default and least _veach_gpu_min_timeout: a cold shader cache); each lab run gets 15 s less, so a
+# hang prints its log (golden_test.cmake).
 function(veach_golden_test name script golden rhi)
     # ENV: VAR=value pairs the lab runs with (the SP-10 spike's planet sky is set up from the environment).
     cmake_parse_arguments(ARG "NO_RAY_TRACING;TAA" "FRAMES;MAX_MEAN;MAX_P999;MAX_OUTLIERS;TIMEOUT" "ENV" ${ARGN})
-    if(NOT ARG_TIMEOUT)
-        set(ARG_TIMEOUT 120)
+    if(NOT ARG_TIMEOUT OR ARG_TIMEOUT LESS _veach_gpu_min_timeout)
+        set(ARG_TIMEOUT ${_veach_gpu_min_timeout})
     endif()
     math(EXPR lab_timeout "${ARG_TIMEOUT} - 15")
     if(NOT ARG_FRAMES)

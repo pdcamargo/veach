@@ -396,13 +396,33 @@ Result<BiomeSpec> biome_of(const Where& at, const json& doc) {
             }
             if (s.contains("cluster")) {
                 const json& c = s["cluster"];
-                if (auto ok = only_keys(at, c, "a scatter cluster", {"wavelength_m", "cover", "edge", "floor"}); !ok) {
+                if (auto ok = only_keys(at, c, "a scatter cluster",
+                                        {"wavelength_m", "cover", "edge", "floor", "with", "outside"});
+                    !ok) {
                     return std::unexpected(ok.error());
                 }
                 set.cluster_m = c.value("wavelength_m", 0.0);
                 set.cluster_cover = c.value("cover", 0.5);
                 set.cluster_edge = c.value("edge", 0.15);
                 set.cluster_floor = c.value("floor", 0.0);
+                set.cluster_outside = c.value("outside", false);
+                if (c.contains("with")) {
+                    // Another set's clusters: the same noise, wavelength, cover and edge (an earlier set of this
+                    // biome), so undergrowth grows in its forests or flowers in its clearings.
+                    set.cluster_with = c.value("with", "");
+                    const auto other = std::ranges::find(b.scatter, set.cluster_with, &ScatterSpec::id);
+                    if (other == b.scatter.end() || other->cluster_m <= 0.0 || !other->cluster_with.empty()) {
+                        return at.invalid(
+                            std::format("scatter set '{}': cluster 'with' names '{}', which is not an earlier set of "
+                                        "this biome with its own cluster",
+                                        set.id, set.cluster_with),
+                            "list the forest first, then {\"cluster\": {\"with\": \"forest\", \"floor\": 0.05}} on the "
+                            "set that follows it (\"outside\": true for its clearings)");
+                    }
+                    set.cluster_m = other->cluster_m;
+                    set.cluster_cover = other->cluster_cover;
+                    set.cluster_edge = other->cluster_edge;
+                }
                 if (set.cluster_m < 0.0 || set.cluster_cover < 0.0 || set.cluster_cover > 1.0 ||
                     set.cluster_edge <= 0.0 || set.cluster_floor < 0.0 || set.cluster_floor > 1.0) {
                     return at.invalid(

@@ -509,7 +509,7 @@ TEST_CASE("[seas.AC2] Earth-like worlds' seas cover a third to three quarters of
                 static_cast<unsigned long long>(h));
     CHECK(shares.back() - shares.front() > 0.1);  // it varies by body
     // Regenerate only on purpose: the temperate type, its features, the draw or procgen changed (last: temperate 8,
-    // the coast kept one line, ADR 0149).
+    // the coast kept one line, ADR 0151).
     CHECK(h == 0xfc70a0e9288b0c56ULL);
 }
 

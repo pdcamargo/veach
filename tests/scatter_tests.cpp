@@ -9,6 +9,8 @@
 #include <veach/nature/scatter.hpp>
 #include <veach/physics/module.hpp>
 #include <veach/platform/clock.hpp>
+#include <veach/render/impostors.hpp>
+#include <veach/render/mesh_store.hpp>
 #include <veach/runtime/scatter.hpp>
 #include <veach/veach.hpp>
 
@@ -579,4 +581,109 @@ TEST_CASE("[scatter.AC12] rocks collide as their mesh: a ray meets the rock's to
     CHECK(math::length(rest.velocity) < 0.5);
     CHECK(height > 0.0);
     CHECK(height < top_over_center + 1.5);
+}
+
+TEST_CASE(
+    "[scatter.AC13] impostors: frames on the hemi-octahedral grid, "
+    "quads, an atlas that keeps its coverage") {
+    // The grid's corners: straight up at the center, the horizon on its border,
+    // every frame in the upper hemisphere.
+    const math::vec3 top = render::impostor_frame_direction(render::impostor_frames / 2, render::impostor_frames / 2);
+    CHECK(top.y > 0.8f);
+    CHECK(render::impostor_frame_direction(0, 0).y == doctest::Approx(0.0f));
+    for (std::uint32_t j = 0; j < render::impostor_frames; ++j) {
+        for (std::uint32_t i = 0; i < render::impostor_frames; ++i) {
+            const math::vec3 d = render::impostor_frame_direction(i, j);
+            CHECK(math::length(d) == doctest::Approx(1.0f));
+            CHECK(d.y >= 0.0f);
+        }
+    }
+    // A quad: four corners of an upright square around the center, two triangles
+    // of slot 2, the reach of a turned square and its lift.
+    render::MeshData quad;
+    render::impostor_quad(quad, math::vec3(1.0f, 5.0f, 0.0f), math::vec3(0.0f, 1.0f, 0.0f),
+                          math::vec3(1.0f, 0.0f, 0.0f), 4.0f, 2);
+    REQUIRE(quad.vertices.size() == 4);
+    CHECK(quad.indices.size() == 6);
+    CHECK(quad.triangle_slots == std::vector<std::uint32_t>{2, 2});
+    CHECK(quad.vertices[0].position[0] == doctest::Approx(-3.0f));
+    CHECK(quad.vertices[2].position[1] == doctest::Approx(9.0f));
+    CHECK(quad.vertices[0].tangent[3] == doctest::Approx(4.0f));
+    CHECK(quad.impostor_reach >= 4.0f * 2.83f);
+    // An atlas from a bake where every frame holds a disc of half its width in a
+    // ring of sparse coverage: coarser mips keep about the share of texels
+    // passing the cutoff that the finest has, and the disc's color everywhere.
+    constexpr std::uint32_t size =
+        render::impostor_frames * render::impostor_frame_texels * render::impostor_bake_scale;
+    constexpr std::uint32_t frame = render::impostor_frame_texels * render::impostor_bake_scale;
+    std::vector<std::byte> albedo(std::size_t{size} * size * 4);
+    std::vector<std::byte> normal(std::size_t{size} * size * 4);
+    for (std::uint32_t y = 0; y < size; ++y) {
+        for (std::uint32_t x = 0; x < size; ++x) {
+            const float dx = static_cast<float>(x % frame) + 0.5f - 0.5f * frame;
+            const float dy = static_cast<float>(y % frame) + 0.5f - 0.5f * frame;
+            const float r = std::sqrt(dx * dx + dy * dy) / (0.5f * frame);
+            const bool covered = r < 0.5f || (r < 0.8f && (x + y) % 3 == 0);
+            const std::size_t at = (std::size_t{y} * size + x) * 4;
+            albedo[at + 0] = std::byte{40};
+            albedo[at + 1] = std::byte{120};
+            albedo[at + 2] = std::byte{30};
+            albedo[at + 3] = covered ? std::byte{255} : std::byte{0};
+            normal[at + 0] = std::byte{128};
+            normal[at + 1] = std::byte{255};
+            normal[at + 2] = std::byte{128};
+            normal[at + 3] = std::byte{100};
+        }
+    }
+    const Result<render::ImpostorAtlas> atlas = render::impostor_atlas(albedo, normal);
+    REQUIRE(atlas.has_value());
+    REQUIRE(atlas->albedo.mips.size() == render::impostor_mips);
+    CHECK(atlas->albedo.format == TextureFormat::rgba8_srgb);
+    const auto passing = [&](std::uint32_t k) {
+        const std::uint32_t s = (render::impostor_frames * render::impostor_frame_texels) >> k;
+        const std::vector<std::byte>& level = atlas->albedo.mips.at(k);
+        REQUIRE(level.size() == std::size_t{s} * s * 4);
+        std::size_t count = 0;
+        std::size_t off_color = 0;
+        for (std::size_t i = 0; i < std::size_t{s} * s; ++i) {
+            const std::uint32_t a = std::to_integer<std::uint32_t>(level[i * 4 + 3]);
+            count += a >= 128 ? 1u : 0u;
+            // Texels near the disc, covered or not, carry its color (no dark fringe
+            // where filtering reaches them).
+            const std::uint32_t g = std::to_integer<std::uint32_t>(level[i * 4 + 1]);
+            off_color += a > 0 && (g < 110 || g > 130) ? 1u : 0u;
+        }
+        CHECK(off_color == 0);
+        return static_cast<double>(count) / (static_cast<double>(s) * s);
+    };
+    const double finest = passing(0);
+    CHECK(finest > 0.15);
+    for (std::uint32_t k = 1; k < render::impostor_mips; ++k) {
+        CHECK(passing(k) == doctest::Approx(finest).epsilon(0.25));
+    }
+    CHECK_FALSE(render::impostor_atlas(std::span(albedo).first(16), normal).has_value());
+}
+
+TEST_CASE("[scatter.AC14] a layer follows another's clusters: the same patches inside, the clearings outside") {
+    // Undergrowth and logs in the forest, flowers in its clearings (VCH-227): cluster_id names the layer whose noise
+    // a layer reads; cluster_outside turns it inside out.
+    nature::ScatterLayer forest{.id = hash_id("test/forest"), .cluster_m = 300.0, .cluster_cover = 0.5};
+    nature::ScatterLayer under = forest;
+    under.id = hash_id("test/under");
+    under.cluster_floor = 0.1;
+    const nature::ScatterLayer own = under;
+    under.cluster_id = forest.id;
+    nature::ScatterLayer clearing = forest;
+    clearing.id = hash_id("test/clearing");
+    clearing.cluster_id = forest.id;
+    clearing.cluster_outside = true;
+    std::size_t differs = 0;
+    for (int i = 0; i < 200; ++i) {
+        const math::dvec3 p(radius, 37.0 * i, -23.0 * i);
+        const double f = nature::cluster_at(forest, 7, p);
+        CHECK(nature::cluster_at(under, 7, p) == doctest::Approx(0.1 + 0.9 * f));
+        CHECK(nature::cluster_at(clearing, 7, p) == doctest::Approx(1.0 - f));
+        differs += std::abs(nature::cluster_at(own, 7, p) - nature::cluster_at(under, 7, p)) > 0.2 ? 1 : 0;
+    }
+    CHECK(differs > 10);  // its own noise puts its patches elsewhere
 }

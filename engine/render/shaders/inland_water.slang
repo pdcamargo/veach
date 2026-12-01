@@ -1,4 +1,4 @@
-// Lakes and rivers (docs/adr/0149-lakes-and-rivers-from-drainage.md; render/inland_water.hpp, src/inland_water.cpp):
+// Lakes and rivers (docs/adr/0151-lakes-and-rivers-from-drainage.md; render/inland_water.hpp, src/inland_water.cpp):
 // fresh water drawn in the transparent stage from a module's meshes at the water's surface.
 //
 //   inland_vs, inland_fs  a patch's triangles; the water's light: the sky's reflection and what stands on the banks

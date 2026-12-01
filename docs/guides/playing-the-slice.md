@@ -171,6 +171,7 @@ picked when it starts, from the planet and the weather at that moment, so it is 
 | `slice_orbit.luau` | Coasting in orbit, one planet radius up | the planet, its clouds and seas from space (V: the wide view), the galaxy; burn with W/S, F with Space to go down |
 | `slice_s1_ground.luau` | Landed at s = 1 | the real-size planet: a flatter horizon, a longer climb |
 | `slice_meadow.luau` | In the equatorial grassland at a forest's edge, 10:00 local (the clock skips ahead) | dense grass under oaks and pines; hop up a few meters to see the meadows and forests |
+| `slice_meadow_open.luau` | Out in the same grassland, 10:00 local | grass in patches: bare openings, short and wild, dry and lush, flowering |
 | `slice_ship.luau` | Landed on flat land at 40°N in the default generated industrial shuttle | edit `ship_type` (a hauler climbs and brakes far slower, a fighter strafes and turns fast), `ship_style` and `ship_seed` in the script for another ([ships](ships.md)); F4 swaps its engines |
 | `slice_alien.luau` | Home drawn in its alien palette, landed in the equatorial grassland at 10:00 local | violet and teal carpets, spiral and tendril trees, glowing pods, orange ground |
 | `slice_coast.luau` | 50 m inland of the nearest shore, facing the open sea, partly cloudy with a sea breeze | one continuous beach, palms, waves and glint to the horizon; fly out over the sea |

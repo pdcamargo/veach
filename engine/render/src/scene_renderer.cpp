@@ -43,6 +43,8 @@ constexpr float ground_above_m = 2000.0f;
 constexpr float ground_range_m = 4000.0f;
 /// The ground's albedo for grass (ADR 0140): over the ground map's area at half its resolution.
 constexpr std::uint32_t ground_albedo_size = ground_map_texels / 2;
+/// Impostor bakes recorded per frame at most (ADR 0149): each draws its model once per frame of the atlas.
+constexpr std::size_t max_impostor_bakes_per_frame = 2;
 
 }  // namespace
 
@@ -156,6 +158,8 @@ struct SceneRenderer::Impl {
     rhi::PipelineHandle ground_pipeline;  ///< the ground map: ground draws from above, depth only (VCH-184)
     /// The ground map with the ground's albedo too, when grass is drawn (ADR 0140).
     rhi::PipelineHandle ground_albedo_pipeline;
+    /// Impostor bakes (ADR 0149): a model into its atlas, every frame in one draw.
+    rhi::PipelineHandle impostor_pipeline;
     /// The ground map and its albedo, kept while nothing they draw changed (VCH-195 round 2: the albedo evaluates the
     /// terrain material over 256 x 256 texels, 0.6 ms a frame): the same fit, render space, ground draws and
     /// materials, and no CPU record changed over the map. VEACH_GROUND_MAP_EVERY_FRAME=1 draws them every frame.
@@ -480,6 +484,11 @@ struct SceneRenderer::Impl {
         if (gpu.runtime && gpu.runtime->grass_reach > 0.0f) {
             gpu.base.flags |= instance_grass;
             gpu.base.grass_reach = gpu.runtime->grass_reach;
+            gpu.base.grass_patches = gpu.runtime->grass_patches;
+        }
+        if (gpu.runtime && gpu.runtime->impostor_reach > 0.0f) {
+            gpu.base.flags |= instance_impostor;
+            gpu.base.grass_reach = gpu.runtime->impostor_reach;  // culling grows the meshlets' spheres by it
         }
         if (gpu.runtime && !gpu.runtime->deform.empty()) {
             auto deform = device->create_buffer({.size = gpu.runtime->deform.size() * sizeof(math::vec4),
@@ -731,6 +740,15 @@ Result<> SceneRenderer::prepare(rhi::Device& device) {
             return std::unexpected(albedo.error());
         }
         s.ground_albedo_pipeline = *albedo;
+        desc.vertex_entry = "impostor_bake_vs";
+        desc.fragment_entry = "impostor_bake_fs";
+        desc.color_formats = {rhi::Format::rgba8_unorm, rhi::Format::rgba8_unorm};
+        desc.debug_name = "impostor bake";
+        auto impostor = device.create_graphics_pipeline(desc);
+        if (!impostor) {
+            return std::unexpected(impostor.error());
+        }
+        s.impostor_pipeline = *impostor;
         if (auto trample = s.trample.prepare(device); !trample) {
             return trample;
         }
@@ -845,7 +863,24 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
         const float l = math::length(o);
         return l > 1e-12f ? o * (math::length(v) / l) : math::vec3(0.0f);
     };
-    for (const MeshDraw& draw : frame.world.meshes) {
+    // Impostor bakes (ADR 0149): a few models a frame, each a record of its own that no view draws (instance_bake).
+    std::vector<MeshDraw> bake_draws;
+    std::vector<std::pair<const ImpostorBake*, std::uint32_t>> bakes;  ///< the bake and its record
+    if (!photo && s.impostor_pipeline.is_valid() && frame.readbacks != nullptr) {
+        for (const ImpostorBake& bake : frame.world.impostor_bakes) {
+            if (bake_draws.size() >= max_impostor_bakes_per_frame) {
+                break;
+            }
+            if (bake.state && !bake.state->submitted() && s.mesh(bake.mesh) != nullptr) {
+                bake_draws.push_back({.mesh = bake.mesh, .materials = bake.materials, .entity = 0xBA4Eu});
+                bakes.emplace_back(&bake, 0u);
+            }
+        }
+    }
+    const std::size_t scene_draws = frame.world.meshes.size();
+    for (std::size_t draw_index = 0; draw_index < scene_draws + bake_draws.size(); ++draw_index) {
+        const bool baking = draw_index >= scene_draws;
+        const MeshDraw& draw = baking ? bake_draws[draw_index - scene_draws] : frame.world.meshes[draw_index];
         Impl::GpuMesh* mesh = s.mesh(draw.mesh);
         if (mesh == nullptr) {
             continue;
@@ -922,6 +957,13 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
                 ground_draws.emplace_back(static_cast<std::uint32_t>(instances.size()),
                                           static_cast<std::uint32_t>(mesh->source->indices.size()));
             }
+        }
+        if ((inst.flags & instance_impostor) != 0) {
+            inst.flags &= ~instance_cone_culling;  // its quads turn toward the viewer
+        }
+        if (baking) {
+            inst.flags = (inst.flags | instance_bake) & ~instance_impostor;
+            bakes[draw_index - scene_draws].second = static_cast<std::uint32_t>(instances.size());
         }
         instances.push_back(inst);
         entities.push_back(draw.entity);
@@ -1101,7 +1143,11 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
             h.grass_density = batch.grass_density;
             blends = blends || batch.blend_m > 0.0f;
             snaps = snaps || batch.snap || batch.ground;
+            // Grass tiles and impostor quads read this frame's GrassFrame (the camera, the ground, the wind).
             grass = grass || (templates.at(lod_template).flags & instance_grass) != 0;
+            for (std::uint32_t k = 0; k < n; ++k) {
+                grass = grass || (templates.at(lod_template + k).flags & instance_impostor) != 0;
+            }
             const auto index = static_cast<std::uint32_t>(headers.size());
             headers.push_back(h);
             {
@@ -1158,13 +1204,13 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
     // Grass blades (ADR 0140): this frame's GrassFrame, in an upload buffer every grass record names (the batches'
     // tiles and entities' own); the ground map's handles are written into it when its pass records (transient
     // textures exist only then).
-    const bool cpu_grass =
-        std::ranges::any_of(instances, [](const InstanceRecord& i) { return (i.flags & instance_grass) != 0; });
+    const bool cpu_grass = std::ranges::any_of(
+        instances, [](const InstanceRecord& i) { return (i.flags & (instance_grass | instance_impostor)) != 0; });
     rhi::BufferHandle grass_buffer;
     if (!photo && (grass || cpu_grass)) {
         grass_buffer = s.upload(std::vector<GrassFrame>(1), sizeof(GrassFrame), "grass frame");
         for (InstanceRecord& i : instances) {
-            if ((i.flags & instance_grass) != 0 && grass_buffer.is_valid()) {
+            if ((i.flags & (instance_grass | instance_impostor)) != 0 && grass_buffer.is_valid()) {
                 i.grass = s.device->descriptor(grass_buffer);
             }
         }
@@ -1434,6 +1480,107 @@ void SceneRenderer::record(RenderGraph& graph, const FrameContext& frame) {
                 }
             }
         };
+    }
+
+    // Impostor bakes (ADR 0149): each model drawn into its atlas (impostor_frames^2 frames, one draw instance each) at
+    // impostor_bake_scale times the atlas's resolution, copied out and read back; impostor_atlas() makes the mips on
+    // the render thread when both targets arrive, and the module that asked takes them from the bake's state.
+    for (const auto& [bake, record] : bakes) {
+        constexpr std::uint32_t size = impostor_frames * impostor_frame_texels * impostor_bake_scale;
+        constexpr std::uint64_t bytes = std::uint64_t{size} * size * 4;
+        std::array<rhi::BufferHandle, 2> copies;
+        bool ok = true;
+        for (rhi::BufferHandle& copy : copies) {
+            auto b = s.device->create_buffer({.size = bytes,
+                                              .usage = rhi::BufferUsage::copy_src | rhi::BufferUsage::copy_dst,
+                                              .debug_name = "impostor bake copy"});
+            if (!b) {
+                s.report("impostor bake", b.error());
+                ok = false;
+                break;
+            }
+            copy = *b;
+            s.frame_buffers.push_back(copy);
+        }
+        if (!ok) {
+            break;
+        }
+        const rhi::TextureUsage usage = rhi::TextureUsage::color_target | rhi::TextureUsage::copy_src;
+        const GraphResource albedo =
+            graph.create_texture({size, size, rhi::Format::rgba8_unorm, usage, "impostor bake albedo"});
+        const GraphResource normal =
+            graph.create_texture({size, size, rhi::Format::rgba8_unorm, usage, "impostor bake normal"});
+        const GraphResource depth = graph.create_texture(
+            {size, size, rhi::Format::depth32_float, rhi::TextureUsage::depth_target, "impostor bake depth"});
+        const std::uint32_t indices = static_cast<std::uint32_t>(s.mesh(bake->mesh)->source->indices.size());
+        math::mat4 sphere(0.0f);  // VisibilityParams::view_projection's first row in the shader: the sphere
+        for (int c = 0; c < 4; ++c) {
+            sphere[c][0] = bake->sphere[c];
+        }
+        graph.add_graphics_pass(
+            "impostor bake",
+            [&](PassBuilder& b) {
+                b.color_target(albedo, rhi::LoadOp::clear, {0.0f, 0.0f, 0.0f, 0.0f});
+                b.color_target(normal, rhi::LoadOp::clear, {0.5f, 1.0f, 0.5f, 0.0f});
+                b.depth_target(depth, rhi::LoadOp::clear, 0.0f);
+                read_geometry(b);
+            },
+            [sphere, record, indices, instance_data, material_data, pipeline = s.impostor_pipeline](PassContext& ctx) {
+                VisibilityParams p;
+                p.view_projection = sphere;
+                p.jitter = {static_cast<float>(impostor_frame_texels * impostor_bake_scale), 0.0f};
+                p.gradient_scale = 1.0f;
+                p.list_offset = record;
+                p.instances = ctx.device.descriptor(ctx.buffer(instance_data));
+                p.materials = ctx.device.descriptor(ctx.buffer(material_data));
+                ctx.cmd.set_pipeline(pipeline);
+                ctx.cmd.set_parameters(p);
+                ctx.cmd.draw(indices, impostor_frames * impostor_frames);
+            });
+        const GraphResource albedo_copy =
+            graph.import(copies[0], "impostor albedo copy", rhi::ResourceState::undefined);
+        const GraphResource normal_copy =
+            graph.import(copies[1], "impostor normal copy", rhi::ResourceState::undefined);
+        graph.add_transfer_pass(
+            "impostor bake copy",
+            [&](PassBuilder& b) {
+                b.read(albedo, rhi::ResourceState::copy_src);
+                b.read(normal, rhi::ResourceState::copy_src);
+                b.write(albedo_copy, rhi::ResourceState::copy_dst);
+                b.write(normal_copy, rhi::ResourceState::copy_dst);
+            },
+            [albedo, normal, albedo_copy, normal_copy](PassContext& ctx) {
+                ctx.cmd.copy_texture_to_buffer(ctx.texture(albedo), ctx.buffer(albedo_copy));
+                ctx.cmd.copy_texture_to_buffer(ctx.texture(normal), ctx.buffer(normal_copy));
+            });
+        struct Arrived {
+            std::vector<std::byte> albedo, normal;
+            std::uint32_t count = 0;
+            bool failed = false;
+        };
+        auto arrived = std::make_shared<Arrived>();
+        std::shared_ptr<ImpostorBakeState> state = bake->state;
+        const auto deliver = [arrived, state](bool is_albedo) {
+            return [arrived, state, is_albedo](Result<ReadbackData> data) {
+                if (!data) {
+                    arrived->failed = true;
+                } else {
+                    (is_albedo ? arrived->albedo : arrived->normal) = std::move(data->bytes);
+                }
+                if (++arrived->count < 2) {
+                    return;
+                }
+                if (arrived->failed) {
+                    state->finish(make_error(ErrorCode::render_readback_dropped, "an impostor bake's frame was dropped",
+                                             "It is asked again by the module."));
+                    return;
+                }
+                state->finish(impostor_atlas(arrived->albedo, arrived->normal));
+            };
+        };
+        frame.readbacks->read(graph, albedo_copy, bytes, deliver(true), "impostor albedo readback");
+        frame.readbacks->read(graph, normal_copy, bytes, deliver(false), "impostor normal readback");
+        bake->state->set_submitted();
     }
 
     // The sky (ADR 0038): its LUTs for this view. A lit scene without one is dark

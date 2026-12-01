@@ -1,5 +1,5 @@
-// Lakes and rivers from drainage, and a coastline that stays one line (VCH-155, VCH-233,
-// docs/specs/lakes-and-rivers/spec.md, ADR 0149). The hashes were committed from macOS arm64; Windows x64 CI checks
+// Lakes and rivers from drainage, and a coastline that stays one line (VCH-155, VCH-234,
+// docs/specs/lakes-and-rivers/spec.md, ADR 0151). The hashes were committed from macOS arm64; Windows x64 CI checks
 // them (canonical code, ADR 0043): a changed hash is a version bump, never a test update.
 
 #include "support/test_support.hpp"

@@ -111,7 +111,7 @@ constexpr std::array<FeatureKindInfo, 20> kinds{{
     {"space:dunes@1", "ridged waves of sand", dune_params, false},
     {"space:flats@1", "the ground pulled toward a level: beaches, salt pans, swamps", flat_params, false},
     {"space:shore@1",
-     "the ground pushed away from the sea level (ADR 0149): a beach rising out of the water and a shelf dropping off "
+     "the ground pushed away from the sea level (ADR 0151): a beach rising out of the water and a shelf dropping off "
      "under it, so the waterline is one clean line",
      shore_params, false},
     {"space:caves@1", "tunnels in the cave band below the surface, opening where they reach it (superseded by @2)",
@@ -917,7 +917,7 @@ Result<Lowered> lower_feature(Builder& g, const Ctx& ctx, const FeatureSpec& f, 
         g.fbm("detail", w->second, w->first, *octaves, 0.5, *amplitude);
         std::string down = g.scale(s + "neg", "detail", -1.0);
         if (*shore > 0.0 && ctx.has_sea && !h.empty()) {
-            // Calm near the sea (ADR 0149): the band grows from shore_keep at the sea level to its whole strength
+            // Calm near the sea (ADR 0151): the band grows from shore_keep at the sea level to its whole strength
             // `shore` meters above or below it, and never moves ground across the waterline: on land it lowers the
             // ground by at most half its height over the sea, under the sea it raises it by at most half its depth.
             // On a flat coast hummocks a few meters high had risen as sandbars and islets and sunk as puddles; the
@@ -1072,7 +1072,7 @@ Result<Lowered> lower_feature(Builder& g, const Ctx& ctx, const FeatureSpec& f, 
         return Lowered{g.add(s + "sum", base, delta), delta, {}};
     }
     if (f.kind == "space:shore@1") {
-        // A step through the waterline (ADR 0149): rise × (2 smoothstep(-band, band, height - sea) - 1), so the ground
+        // A step through the waterline (ADR 0151): rise × (2 smoothstep(-band, band, height - sea) - 1), so the ground
         // climbs out of the sea over a beach and drops to a shelf under it, the waterline itself left where it was.
         VEACH_TRY(rise, height(ctx, params, "rise", {{"m", 4.0}}));
         VEACH_TRY(band, height(ctx, params, "band", {{"m", 0.6}}));
@@ -1339,7 +1339,7 @@ struct PlanetTerrain::Impl {
         double size_m = 0.0;
     };
     std::optional<Strata> strata;
-    /// The regions with rivers and lakes (ADR 0149): their maps' water and flow channels.
+    /// The regions with rivers and lakes (ADR 0151): their maps' water and flow channels.
     struct Water {
         std::shared_ptr<const procgen::FieldMap> map;
         std::size_t water = 0, flow_e = 0, flow_n = 0, bank = 0, level = 0, weight = 0;
@@ -1548,7 +1548,7 @@ Result<std::shared_ptr<const PlanetTerrain>> build_terrain(const StarSystem& sys
                 const double keep = std::clamp(r.spec->detail.value("keep", 0.3), 0.0, 1.0);
                 std::string fade = g.remap(scope + "erosion_fade", map_node(r, "weight"), 0.0, 1.0, 1.0, keep);
                 if (r.map->find("calm") >= 0) {
-                    // Rivers and lakes (ADR 0149): none of it at the water, so it never pokes through or dams it.
+                    // Rivers and lakes (ADR 0151): none of it at the water, so it never pokes through or dams it.
                     fade = g.mul(scope + "erosion_calm", fade, map_node(r, "calm"));
                 }
                 const std::string delta = g.mul(scope + "erosion_kept", own->delta, fade);
@@ -1842,7 +1842,7 @@ Result<std::shared_ptr<const PlanetTerrain>> build_terrain(const StarSystem& sys
             wet = wet.empty() ? add : g.add(std::format("erosion/{}/wetter", r.spec->id), wet, add);
         }
         if (r.map->find("bank") >= 0) {
-            // Wet banks along the rivers and around the lakes (ADR 0149): greener ground, reeds where a biome has them.
+            // Wet banks along the rivers and around the lakes (ADR 0151): greener ground, reeds where a biome has them.
             auto look = detail::water_of(*r.spec, *type);
             if (!look) {
                 return std::unexpected(look.error());

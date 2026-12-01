@@ -1,6 +1,6 @@
 --!strict
 -- Bookmark: a lake (docs/guides/playing-the-slice.md).
--- Landed on the shore of the deepest lake of home's river country (ADR 0149),
+-- Landed on the shore of the deepest lake of home's river country (ADR 0151),
 -- facing the water: a calm surface mirroring the far bank, the shore following
 -- the valley's contours, the river running in at one end and out over the dam.
 local veach = require("@veach")

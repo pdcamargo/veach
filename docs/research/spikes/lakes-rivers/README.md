@@ -1,6 +1,6 @@
 # Lakes and rivers, and the coast (VCH-155, VCH-227)
 
-Findings of the first pass of inland water and of the coast fix ([ADR 0149](../../../adr/0149-lakes-and-rivers-from-drainage.md),
+Findings of the first pass of inland water and of the coast fix ([ADR 0151](../../../adr/0151-lakes-and-rivers-from-drainage.md),
 [spec](../../../specs/lakes-and-rivers/spec.md)). Screenshots from the slice's release build, headless, 400 frames,
 on an M5 Max.
 
@@ -50,5 +50,5 @@ What was learned:
 - **Trees stand back.** Nothing is scattered within about 40 m of the water: the chase camera behind a craft on a
   bank otherwise starts inside a tree.
 
-Left (VCH-233): rivers outside eroded regions (a whole-planet drainage), reeds, waterfalls and spray, the far shore's
+Left (VCH-234): rivers outside eroded regions (a whole-planet drainage), reeds, waterfalls and spray, the far shore's
 reflection where the screen-space march misses it, a mesh LOD for distant water.

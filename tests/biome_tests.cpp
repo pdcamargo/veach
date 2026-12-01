@@ -127,7 +127,7 @@ TEST_CASE("[biomes.AC1] the built-in catalog claims every body of the slice syst
 }
 
 TEST_CASE("[biomes.AC2] with its features off, the temperate planet is the legacy terrain bit for bit") {
-    // The meter band as the legacy terrain had it: without the calm near the sea the temperate type adds (ADR 0149).
+    // The meter band as the legacy terrain had it: without the calm near the sea the temperate type adds (ADR 0151).
     auto c = build_catalog({{"biomes/temperate.planet.json",
                              R"({"veach_planet": 1, "id": "space:temperate", "extends": "space:temperate",
         "finish": [{"id": "detail", "kind": "space:detail@1"}]})"}});
@@ -155,7 +155,7 @@ TEST_CASE("[biomes.AC3] terrain with features is canonical: committed shape hash
     // Changed on purpose: canyon systems and mountain chains (VCH-160), the temperate seas (ADR 0115), the temperate
     // erosion regions (VCH-175, ADR 0118), the canyon inland with multiple-flow side canyons (VCH-185, ADR 0122), walls
     // broken into joint blocks and the region's cliffs (VCH-185, ADR 0142), the coast kept one line and the river
-    // country's region (VCH-155, ADR 0149).
+    // country's region (VCH-155, ADR 0151).
     constexpr Expected expected[] = {{0.01, 0x44be5acc32ec8d5cULL, 0xb15b432923650765ULL},
                                      {1.0, 0x48728a0fb8c9ef2cULL, 0xe730c7d5ddd21015ULL}};
     for (const Expected& e : expected) {
@@ -253,6 +253,12 @@ TEST_CASE("[biomes.AC5] loading errors name the file, the field and the fix") {
     e = catalog_error({{"biomes/a.biome.json", R"({"veach_biome": 1, "id": "game:a",
         "scatter": [{"id": "s", "items": [{"weight": 1}]}]})"}});
     CHECK(e.hint.find("generator") != std::string::npos);
+    // A set following the clusters of a set that is not an earlier one of the biome (VCH-227).
+    e = catalog_error({{"biomes/a.biome.json", R"({"veach_biome": 1, "id": "game:a",
+        "scatter": [{"id": "floor", "cluster": {"with": "forest"}, "items": [{"preset": "veach:fern"}]},
+                    {"id": "forest", "cluster": {"wavelength_m": 300}, "items": [{"preset": "veach:oak"}]}]})"}});
+    CHECK(e.code == ErrorCode::biome_invalid);
+    CHECK(e.hint.find("\"with\": \"forest\"") != std::string::npos);
     e = catalog_error({{"biomes/a.biome.json", R"({"veach_biome": 1, "id": "game:a", "hook": "a.biome.luau"})"}});
     CHECK(e.hint.find("hook_outputs") != std::string::npos);
     // Not JSON at all.

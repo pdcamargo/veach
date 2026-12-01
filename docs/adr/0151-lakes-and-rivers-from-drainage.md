@@ -1,4 +1,4 @@
-# 0149: Lakes and rivers come from an eroded region's drainage; the coast is one line
+# 0151: Lakes and rivers come from an eroded region's drainage; the coast is one line
 
 Date: 2026-12-01
 
@@ -8,7 +8,7 @@ Accepted. Builds on [0118](0118-terrain-from-generated-erosion-maps.md) (erosion
 [0110](0110-canonical-water-foundations.md) (the canonical sea), [0116](0116-visual-ocean.md) and
 [0120](0120-ocean-look-amendments.md) (the ocean's look), [0115](0115-moons-by-formation-and-seas-by-cover.md) (sea
 level by cover), [0106](0106-water-and-weather-owner-decisions.md) (nothing floods), [0113](0113-features-are-reusable-components.md).
-Spec: [lakes-and-rivers](../specs/lakes-and-rivers/spec.md). Backlog: VCH-155, VCH-227, VCH-233.
+Spec: [lakes-and-rivers](../specs/lakes-and-rivers/spec.md). Backlog: VCH-155, VCH-227, VCH-234.
 
 ## Context
 
@@ -65,7 +65,7 @@ query for it and no way to draw a surface off the sea's level.
 
 - Home's terrain hash changes (temperate v8, coast v5): the committed slice, terrain and erosion hashes are regenerated
   on purpose. The first run generates a third region (about 10 s in release on an M5 Max; cached after).
-- Rivers exist only in eroded regions with water: elsewhere, river valleys stay dry. A whole-planet drainage (VCH-233)
+- Rivers exist only in eroded regions with water: elsewhere, river valleys stay dry. A whole-planet drainage (VCH-234)
   is the next step; a river leaving a region through its border fades out over the border band.
 - Inland water is visual-only for physics today: nothing floats or swims in it (buoyancy is VCH-155 phase 4, for the
   sea and for this water alike).

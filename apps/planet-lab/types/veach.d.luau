@@ -247,6 +247,25 @@ export type FlightSteer = {
 	roll_on_strafe: boolean,
 	invert_y: boolean,
 }
+export type Fog = {
+	enabled: boolean,
+	amount: number,
+	floor_m: number,
+	visibility_m: number,
+	height_m: number,
+	density: number,
+	mist: number,
+	mist_m: number,
+	haze: number,
+	color: vector,
+	glow: number,
+	speed: number,
+}
+export type FogState = {
+	amount: number,
+	floor_m: number,
+	started: boolean,
+}
 export type dquat = {
 	x: number,
 	y: number,
@@ -501,6 +520,8 @@ export type Scatter = {
 	near_m: number,
 	mid_m: number,
 	far_m: number,
+	impostors: boolean,
+	impostor_screen: number,
 	density: number,
 	lod_scale: number,
 	promote_m: number,
@@ -533,6 +554,7 @@ export type ScatterReadout = {
 	batches: number,
 	promoted: number,
 	regions: number,
+	impostors: number,
 	removed: number,
 	colliders: number,
 	error: string,
@@ -808,6 +830,8 @@ export type Veach = {
 		read DirectionalLight: Component<DirectionalLight>,
 		read FlightAssist: Component<FlightAssist>,
 		read FlightSteer: Component<FlightSteer>,
+		read Fog: Component<Fog>,
+		read FogState: Component<FogState>,
 		read FrameSpin: Component<FrameSpin>,
 		read Grass: Component<Grass>,
 		read GrassInteractor: Component<GrassInteractor>,

@@ -21,6 +21,7 @@
 #include <veach/render/atmosphere.hpp>
 #include <veach/render/backdrop.hpp>
 #include <veach/render/camera.hpp>
+#include <veach/render/impostors.hpp>
 #include <veach/render/mesh_store.hpp>
 #include <veach/render/png.hpp>
 #include <veach/render/readback.hpp>
@@ -338,8 +339,8 @@ struct GroundMapFit {
     math::vec3 e1{1.0f, 0.0f, 0.0f};  ///< the map's x axis
     math::vec3 e2{0.0f, 0.0f, 1.0f};  ///< its y axis
 };
-inline constexpr std::uint32_t ground_map_texels = 512;
-inline constexpr float ground_map_half_m = 128.0f;
+inline constexpr std::uint32_t ground_map_texels = 640;
+inline constexpr float ground_map_half_m = 160.0f;
 /// The ground map around a camera at `position` (render space) with `up`, render space's origin being `origin` in the
 /// frame (double).
 [[nodiscard]] GroundMapFit fit_ground_map(const math::vec3& position, const math::vec3& up, const math::dvec3& origin);
@@ -410,6 +411,8 @@ public:
     std::vector<InstanceBatch> batches;  ///< instances without entities (the scatter), drawn after `meshes`
     SceneWind wind;                      ///< what swaying draws bend in
     std::vector<GrassInteraction> grass_bodies;  ///< what flattens the grass this frame (the trample map)
+    /// Models to bake into impostor atlases (ADR 0149): the renderer bakes those not yet submitted, a few a frame.
+    std::vector<ImpostorBake> impostor_bakes;
     std::vector<RenderLight> lights;
     ResolvedSky sky;
     /// The MeshStore's meshes and materials this frame (runtime meshes in `meshes` name them by id).

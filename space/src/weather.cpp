@@ -891,6 +891,7 @@ WeatherSample WeatherModel::sample(const WeatherTick& w, const dvec3& position, 
     const double fog =
         smoothstep(0.92, 1.0, rh) * smoothstep(4.0, 1.0, v10) * smoothstep(0.25, -0.05, math::dot(up, w.sun_lag));
     extinction += 0.02 * fog + 0.01 * dust + 0.015 * ash;
+    s.fog = fog;
     s.visibility = std::min(3.912 / extinction, 100'000.0);
     return s;
 }

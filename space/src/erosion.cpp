@@ -34,7 +34,7 @@ using nlohmann::json;
 
 /// The generator's version: part of every cache key. Bump it when the erosion, the sampling or the channels change.
 constexpr std::string_view generator = "space:erosion@2";
-/// The rivers and lakes' version (ADR 0149): part of the key of a region with water.
+/// The rivers and lakes' version (ADR 0151): part of the key of a region with water.
 constexpr std::string_view hydrology_generator = "space:hydrology@4";
 
 constexpr double pi = 3.141592653589793238462643383279502884;
@@ -451,7 +451,7 @@ Result<std::optional<dvec3>> place_of(const PlanetTerrain& input, const Realized
                                       const std::function<bool(const dvec3&, double)>& ocean) {
     const auto names = input.features();
     if (std::find(names.begin(), names.end(), feature) == names.end()) {
-        // A project's biome without the feature (its features replaced, ADR 0149): no region, as where the feature
+        // A project's biome without the feature (its features replaced, ADR 0151): no region, as where the feature
         // shapes no dry ground.
         return std::nullopt;
     }
@@ -589,7 +589,7 @@ Result<std::shared_ptr<const procgen::FieldMap>> map_of(const procgen::MapChart&
     if (cliffs) {
         ch[4].name = "slope";
     }
-    // Rivers and lakes (ADR 0149): the water's surface over the region's ground (positive: its depth; at most
+    // Rivers and lakes (ADR 0151): the water's surface over the region's ground (positive: its depth; at most
     // -dry_m on land; outside -1), the surface above the datum (the sea level: what the drawn water's mesh reads),
     // the water's velocity along the chart's east and north, where the meter band calms near the water (outside 1),
     // and the banks' wetness (outside 0).
@@ -727,7 +727,7 @@ Result<std::vector<ErodedRegion>> erode_regions(const StarSystem& system, const 
                           {"inland", spec.inland},
                           {"max_latitude", spec.max_latitude},
                           {"seek", spec.seek_area ? "area" : "point"}};
-        // Rivers and lakes (ADR 0149) and the coast condition only when set: regions without them keep their keys.
+        // Rivers and lakes (ADR 0151) and the coast condition only when set: regions without them keep their keys.
         if (spec.coast > 0.0) {
             spec_json["coast"] = spec.coast;
         }

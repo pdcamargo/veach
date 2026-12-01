@@ -29,6 +29,10 @@ PlanetScatter::PlanetScatter(std::shared_ptr<const PlanetTerrain> planet, std::u
         layer.placement.cluster_cover = spec.cluster_cover;
         layer.placement.cluster_edge = spec.cluster_edge;
         layer.placement.cluster_floor = spec.cluster_floor;
+        if (!spec.cluster_with.empty()) {
+            layer.placement.cluster_id = hash_id(set.biome + "/" + spec.cluster_with);
+        }
+        layer.placement.cluster_outside = spec.cluster_outside;
         layer.placement.cover = spec.cover;
         layer.placement.patch_m = spec.patch_m;
         for (std::size_t i = 0; i < spec.items.size(); ++i) {
@@ -127,7 +131,7 @@ void PlanetScatter::weights(const nature::ScatterCell& /*cell*/, std::span<const
         at[i] = points[i].direction * points[i].radius_m;
     }
     const std::vector<TerrainPoint> ground = planet_->query(at);
-    // In lakes and rivers, on the last meter of their banks and near them (ADR 0149: open banks, the trees standing
+    // In lakes and rivers, on the last meter of their banks and near them (ADR 0151: open banks, the trees standing
     // back) nothing grows either.
     const std::vector<InlandWater> water =
         planet_->has_inland_water() ? planet_->water_over(at) : std::vector<InlandWater>(points.size());

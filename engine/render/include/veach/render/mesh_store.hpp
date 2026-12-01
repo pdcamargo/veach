@@ -43,6 +43,13 @@ struct MeshData {
     /// (nature's veach:blades@1, shaders/veach/grass.slang), which the renderer turns into bent blades on the ground,
     /// and this is how far a blade reaches from its root (object space). 0: an ordinary mesh.
     float grass_reach = 0.0f;
+    /// A blade tile's patch fields (nature::Model::blade_patches): bare, wild and flowering patches, 0..1 at eight
+    /// bits each packed in one float, which shaders/veach/grass.slang draws. 0: one even carpet.
+    float grass_patches = 0.0f;
+    /// Impostor quads (render::impostor_quad, ADR 0149): its vertices carry impostor data, which the renderer turns
+    /// into squares facing the viewer, and this is the largest quad's reach from its vertex (object space: the
+    /// capture's radius and the quad's lift toward the viewer). 0: an ordinary mesh.
+    float impostor_reach = 0.0f;
 };
 
 /// float4s of RuntimeMesh::deform per vertex: the vertex's branch chain from the first level down, at most three.
@@ -59,6 +66,8 @@ struct RuntimeMesh {
     std::vector<math::vec4> deform;  ///< MeshData::deform: deform_per_vertex per vertex, or empty
     float sway_height = 0.0f;        ///< MeshData::sway_height, or the bounds' top
     float grass_reach = 0.0f;        ///< MeshData::grass_reach
+    float grass_patches = 0.0f;      ///< MeshData::grass_patches
+    float impostor_reach = 0.0f;     ///< MeshData::impostor_reach
 };
 
 /// Everything in the store at one moment. Extraction copies the pointer into RenderWorld::runtime_assets.

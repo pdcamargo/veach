@@ -1,6 +1,6 @@
 #pragma once
 
-// Rivers and lakes on a heightfield (VCH-155, docs/adr/0149-lakes-and-rivers-from-drainage.md): run once at
+// Rivers and lakes on a heightfield (VCH-155, docs/adr/0151-lakes-and-rivers-from-drainage.md): run once at
 // generation over an eroded region (erosion.hpp), its result cached with the region's map. Generic: a grid of heights
 // in meters, the nodes where water leaves (the sea, the border), and the rules of where water stands and runs:
 //

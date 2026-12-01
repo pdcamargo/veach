@@ -299,6 +299,7 @@ render::MeshData lod_data(const nature::Model& model, const nature::Lod& lod, st
     data.materials = std::move(materials);
     data.deform = wind_data(model, lod);
     data.grass_reach = model.blade_reach;
+    data.grass_patches = model.blade_patches;
     return data;
 }
 

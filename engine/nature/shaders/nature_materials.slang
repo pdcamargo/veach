@@ -10,8 +10,9 @@
 //   NatureGrass  a card of blades, stalks, fronds or tendrils: uv = cell + local (0..1 across, 0..1 root to tip).
 //   NatureBlade  a geometric grass blade the renderer builds from blade data (veach:blades@1, veach/grass.slang).
 //   NatureRock   rock from object-space noise: two colors, banding, grit, moss on top, cavities (uv.x) and height
-//                (uv.y) baked by the generator; a scan is projected triplanar.
+//                (uv.y) baked by the generator; a scan is projected triplanar; metallic: a seed's tint (0: none).
 import veach.bindless;  // every DescriptorHandle dereference is checked in debug builds (ADR 0027)
+import veach.impostor;
 import veach.material;
 
 static const float nature_pi = 3.14159265;
@@ -383,11 +384,25 @@ struct NatureGrass : IMaterial {
 
 // ---- blades (veach:blades@1, docs/specs/grass/spec.md) ---------------------------------------------------------------
 
-/// Six-bit values packed four to a float by the renderer's grass vertices (veach/grass.slang's grass_pack): how far a
-/// blade is into its hand-over to the terrain, its drift, its hash and its tile's density.
-float4 blade_unpack(float packed) {
+/// A blade's values as the renderer's grass vertices pack them (veach/grass.slang's grass_pack).
+struct BladeValues {
+    float far;      ///< how far into its hand-over to the terrain
+    float tone;     ///< its patch's: 0 lush, 0.5 plain, 1 dry
+    float value;    ///< its patch's brightness drift (a flower's species)
+    float hash;
+    float density;  ///< its tile's
+    bool flower;
+};
+BladeValues blade_unpack(float packed) {
     const uint v = uint(round(max(packed, 0.0)));
-    return float4(float((v >> 18) & 63u), float((v >> 12) & 63u), float((v >> 6) & 63u), float(v & 63u)) / 63.0;
+    BladeValues b;
+    b.far = float((v >> 18) & 63u) / 63.0;
+    b.tone = float((v >> 12) & 63u) / 63.0;
+    b.value = float((v >> 9) & 7u) / 7.0;
+    b.hash = float((v >> 4) & 31u) / 31.0;
+    b.density = float((v >> 1) & 7u) / 7.0;
+    b.flower = (v & 1u) != 0u;
+    return b;
 }
 
 /// A geometric grass blade (the renderer builds it from blade data, veach/grass.slang): uv = (across, root to tip);
@@ -398,23 +413,38 @@ float4 blade_unpack(float packed) {
 struct NatureBlade : IMaterial {
     float3 blade_color(MaterialContext c, out float far) {
         const float v = saturate(c.surface.uv.y);
-        const float4 packed = blade_unpack(c.surface.object_tangent.w);
-        far = packed.x;
-        const float drift = packed.y;
-        const float hash = packed.z;
-        const float density = packed.w;
+        const BladeValues packed = blade_unpack(c.surface.object_tangent.w);
+        far = packed.far;
+        const float hash = packed.hash;
+        const float density = packed.density;
         const float3 tip = nature_unpack3(c.record.custom0.x);
         const float3 dry = nature_unpack3(c.record.custom0.y);
         const float3 p = nature_unpack3(c.record.custom0.z);  // variation, root darkening, ground share
         const float3 q = nature_unpack3(c.record.custom0.w);  // roundness, drift dryness
         const float3 ground = c.surface.object_tangent.xyz;
         const bool has_ground = ground.x >= 0.0;
-        // Drifts: some patches go dry at the tips; each blade varies a little in brightness and hue.
-        const float dryness = q.y * smoothstep(0.5, 0.85, drift + 0.3 * (hash - 0.5));
+        // Patches (veach/grass.slang's grass_patch): dry ones go straw-colored from the tips down, lush ones turn a
+        // fresher, deeper green; each patch drifts in brightness, each blade a little in brightness and hue.
+        const float tone = packed.tone + 0.3 * (hash - 0.5);
+        const float dryness = q.y * smoothstep(0.5, 0.85, tone);
+        const float lush = smoothstep(0.45, 0.1, tone);
         const float3 tip_color = lerp(tip, dry, dryness);
-        float3 color = lerp(c.record.base_color.rgb, tip_color, pow(v, 1.2));
+        float3 root_color = lerp(c.record.base_color.rgb, dry * 0.5, dryness * 0.45);
+        float3 color = lerp(root_color, tip_color, pow(v, lerp(1.2, 0.8, dryness)));
+        color = lerp(color, color * float3(0.75, 1.08, 0.7), lush * 0.7);
+        color *= 0.8 + 0.4 * packed.value;
         color *= 1.0 + p.x * (hash - 0.5) * 1.4;
         color = lerp(color, color.gbr * 0.5 + color * 0.5, p.x * 0.25 * (frac(hash * 7.31) - 0.5));
+        // A flower: its stalk the tips' green, its head one of three colors by its patch (the item's, the item's
+        // turned in hue, a cream white), lighter toward the top.
+        if (packed.flower) {
+            const float3 bloom = nature_unpack3(c.record.base_color.a);
+            const float species = packed.value * 2.999;
+            const float3 head = species < 1.0 ? bloom
+                                              : (species < 2.0 ? bloom.gbr * 0.8 + 0.1 : float3(0.82, 0.78, 0.62));
+            const float in_head = smoothstep(0.52, 0.66, v);
+            color = lerp(tip * (0.9 + 0.2 * hash), head * (0.75 + 0.35 * v), in_head);
+        }
         // The root takes the ground's color, so a carpet and its soil read as one surface.
         if (has_ground) {
             color = lerp(color, ground, p.z * (1.0 - v) * (1.0 - v));
@@ -441,14 +471,14 @@ struct NatureBlade : IMaterial {
     override float3 evalNormal(MaterialContext c) { return c.surface.normal; }
     override float2 evalMetallicRoughness(MaterialContext c) {
         // Rougher with distance: far blades are sub-pixel, their sheen would alias.
-        const float far = blade_unpack(c.surface.object_tangent.w).x;
+        const float far = blade_unpack(c.surface.object_tangent.w).far;
         return float2(0.0, lerp(c.record.roughness, 0.9, saturate(far * 1.5)));
     }
     override SurfaceSample evalSurface(MaterialContext c) {
         SurfaceSample s = evaluateChannels(this, c);
         s.metallic = 0.0;
         const float3 m = nature_unpack3(c.record.emission_metallic.w);  // translucency, tip shape
-        const float far = blade_unpack(c.surface.object_tangent.w).x;
+        const float far = blade_unpack(c.surface.object_tangent.w).far;
         s.transmission = nature_transmission(s.base_color, m.x * (1.0 - far));
         return s;
     }
@@ -503,6 +533,10 @@ struct NatureRock : IMaterial {
             color *= 1.0 + m.y * 0.22 * speck;
         }
         color *= 1.0 - m.z * 0.75 * saturate(c.surface.uv.x);
+        // A seed's tint (rock@1 color_v), scan or procedural; 0 is none.
+        if (c.record.emission_metallic.w > 0.0) {
+            color *= nature_unpack3(c.record.emission_metallic.w) * 2.0;
+        }
         if (m.x > 0.0) {
             const float up = c.surface.object_normal.y + nature_fbm(p * 2.3, 41u, 3) * 0.35;
             const float moss = smoothstep(1.0 - m.x, 1.0 - m.x + 0.22, up);
@@ -530,5 +564,121 @@ struct NatureRock : IMaterial {
     override float2 evalMetallicRoughness(MaterialContext c) {
         const float cavity = saturate(c.surface.uv.x);
         return float2(0.0, lerp(c.record.roughness, 1.0, cavity * 0.5));
+    }
+};
+
+// ---- impostors (ADR 0149, veach/impostor.slang) -------------------------------------------------------------------
+// A far tree as one quad facing the viewer: its three nearest baked frames blended, from the atlas's albedo and
+// coverage (base_color_texture) and its normal and light transmission (normal_texture), at the mip the pixel's
+// footprint asks (custom0.x: texels per frame; custom0.y: the coarsest mip, which keeps each frame apart). The quad's
+// normal and tangent are the model's up and x axis (scene.slang's impostor_vertex): the baked normals turn with them.
+
+struct ImpostorTaps {
+    float3 color;
+    float alpha;
+    float3 normal;  ///< the model's space; zero unless asked
+    float share;
+};
+
+ImpostorTaps impostor_taps(MaterialContext c, bool with_normal) {
+    float2 local;
+    const float2 grid = impostor_decode_uv(c.surface.uv, local);
+    uint2 frames[3];
+    float3 weights;
+    impostor_blend(grid, frames, weights);
+    const float3 d = impostor_decode(grid / float(impostor_frames - 1));
+    const float footprint = max(length(c.surface.uv_dx), length(c.surface.uv_dy)) * c.record.custom0.x;
+    const float lod = clamp(log2(max(footprint, 1e-6)), 0.0, c.record.custom0.y);
+    ImpostorTaps t;
+    t.color = float3(0.0, 0.0, 0.0);
+    t.alpha = 0.0;
+    t.normal = float3(0.0, 0.0, 0.0);
+    t.share = 0.0;
+    for (uint k = 0; k < 3; ++k) {
+        if (weights[k] <= 0.0) {
+            continue;
+        }
+        const float2 uv = impostor_atlas_uv(frames[k], impostor_frame_local(frames[k], d, local));
+        const float4 a = nonuniform(c.record.base_color_texture)->SampleLevel(nonuniform(c.record.sampler), uv, lod);
+        const float w = weights[k] * a.a;
+        t.color += w * a.rgb;
+        t.alpha += w;
+        if (with_normal) {
+            const float4 n = nonuniform(c.record.normal_texture)->SampleLevel(nonuniform(c.record.sampler), uv, lod);
+            t.normal += w * (n.xyz * 2.0 - 1.0);
+            t.share += w * n.w;
+        }
+    }
+    if (t.alpha > 1e-4) {
+        t.color /= t.alpha;
+        t.share /= t.alpha;
+    }
+    return t;
+}
+
+struct NatureImpostor : IMaterial {
+    override float4 evalBaseColor(MaterialContext c) {
+        const ImpostorTaps t = impostor_taps(c, false);
+        return float4(t.color, t.alpha);
+    }
+    override SurfaceSample evalSurface(MaterialContext c) {
+        const ImpostorTaps t = impostor_taps(c, true);
+        SurfaceSample s;
+        s.base_color = t.color;
+        s.alpha = t.alpha;
+        const float3 y = normalize(c.surface.normal);
+        float3 x = c.surface.tangent.xyz - y * dot(c.surface.tangent.xyz, y);
+        x = dot(x, x) > 1e-12 ? normalize(x) : normalize(cross(y, float3(0.0, 0.0, 1.0)) + float3(1e-5, 0.0, 0.0));
+        const float3 z = cross(x, y);
+        float3 n = x * t.normal.x + y * t.normal.y + z * t.normal.z;
+        n = dot(n, n) > 1e-8 ? normalize(n) : c.surface.geometric_normal;
+        // A baked normal turned away from the viewer (a leaf seen edge-on in its frame) is brought back to its side.
+        const float facing = dot(n, c.surface.geometric_normal);
+        if (facing < 0.05) {
+            n = normalize(n + c.surface.geometric_normal * (0.05 - facing));
+        }
+        s.normal = n;
+        s.metallic = 0.0;
+        s.roughness = c.record.roughness;
+        s.emission = float3(0.0, 0.0, 0.0);
+        s.transmission = nature_transmission(t.color, t.share);
+        return s;
+    }
+    override float2 evalMetallicRoughness(MaterialContext c) { return float2(0.0, c.record.roughness); }
+};
+
+/// A mushroom (veach:mushroom@1): uv.x the part (0 stem, 0.5 gills, 1 cap), uv.y how far out on the cap or up the
+/// stem. base_color the cap's middle; custom0 the rim, stem, gills and spots colors; metallic packs the spots' share,
+/// the color variation and the spots' frequency (log2 of per-meter, / 16); the record's emission glows on the cap.
+struct NatureMushroom : IMaterial {
+    override float4 evalBaseColor(MaterialContext c) {
+        const float part = c.surface.uv.x;
+        const float t = saturate(c.surface.uv.y);
+        const float3 m = nature_unpack3(c.record.emission_metallic.w);  // spots, color_v, log2(frequency) / 16
+        const float3 p = c.surface.object_position;
+        float3 color;
+        if (part > 0.75) {
+            color = lerp(c.record.base_color.rgb, nature_unpack3(c.record.custom0.x), smoothstep(0.25, 1.0, t));
+            color *= 1.0 + m.y * 0.6 * nature_fbm(p * 18.0, 61u, 2);
+            if (m.x > 0.0) {
+                const float frequency = exp2(m.z * 16.0);
+                const float n = nature_noise(p * frequency, 67u, 0);
+                const float spot = smoothstep(0.82 - 0.5 * m.x, 0.95 - 0.5 * m.x, n) * smoothstep(0.98, 0.7, t);
+                color = lerp(color, nature_unpack3(c.record.custom0.w), spot);
+            }
+        } else if (part > 0.25) {
+            color = nature_unpack3(c.record.custom0.z) * (0.75 + 0.25 * t);
+        } else {
+            color = nature_unpack3(c.record.custom0.y) * (0.8 + 0.2 * t);
+            color *= 1.0 + 0.15 * nature_noise(p * 60.0, 71u, 0);
+        }
+        return float4(color, 1.0);
+    }
+    override float2 evalMetallicRoughness(MaterialContext c) {
+        return float2(0.0, c.surface.uv.x > 0.75 ? c.record.roughness : 0.85);
+    }
+    override float3 evalEmission(MaterialContext c) {
+        const float cap = c.surface.uv.x > 0.75 ? 0.5 + 0.5 * saturate(c.surface.uv.y) : 0.15;
+        return c.record.emission_metallic.xyz * cap;
     }
 };

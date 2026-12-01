@@ -2,7 +2,7 @@
   "$schema": "../../schemas/biome.schema.json",
   "veach_biome": 1,
   "id": "space:desert",
-  "version": 6,
+  "version": 7,
   "name": "Desert",
   "description": "Where a temperate world is dry and warm: sand on the plateaus, canyon systems with layered red walls broken along joints, side canyons and amphitheaters, buttes and temples, caves opening in the canyon walls.",
   "envelope": { "priority": 10, "temperature": { "above": [1, 5] }, "moisture": { "below": [0.2, 0.3] } },
@@ -61,8 +61,8 @@
       "cluster": {"wavelength_m": 260, "cover": 0.4, "edge": 0.15, "floor": 0.15},
       "rules": [{"depth": "surface"}],
       "items": [
-        {"preset": "veach:strata", "weight": 2, "size_m": [1.0, 4.0], "variants": 3, "align": 0.85, "bury": 0.12, "footprint": 0.35, "max_slope": 45, "collides": true, "wind": 0, "blend_m": 0.25},
-        {"preset": "veach:chipped", "weight": 1, "size_m": [0.4, 1.5], "variants": 2, "align": 0.9, "bury": 0.15, "footprint": 0.35, "max_slope": 50, "collides": true, "wind": 0, "blend_m": 0.125, "draw_m": 300}
+        {"preset": "veach:strata", "params": {"color_v": 0.5}, "weight": 2, "size_m": [1.0, 4.0], "variants": 3, "align": 0.85, "bury": 0.12, "footprint": 0.35, "max_slope": 45, "collides": true, "wind": 0, "blend_m": 0.25},
+        {"preset": "veach:chipped", "params": {"color_v": 0.5}, "weight": 1, "size_m": [0.4, 1.5], "variants": 2, "align": 0.9, "bury": 0.15, "footprint": 0.35, "max_slope": 50, "collides": true, "wind": 0, "blend_m": 0.125, "draw_m": 300}
       ]
     },
     {
@@ -72,8 +72,8 @@
       "cluster": {"wavelength_m": 120, "cover": 0.55, "edge": 0.2, "floor": 0.25},
       "rules": [{"slope": {"above": [0.05, 0.1], "below": [0.3, 0.4]}, "depth": "surface"}],
       "items": [
-        {"preset": "veach:strata", "weight": 2, "size_m": [2.0, 7.0], "variants": 4, "align": 0.8, "bury": 0.15, "footprint": 0.35, "max_slope": 45, "collides": true, "wind": 0, "blend_m": 0.35},
-        {"preset": "veach:chipped", "weight": 2, "size_m": [1.0, 3.5], "variants": 3, "align": 0.85, "bury": 0.15, "footprint": 0.35, "max_slope": 48, "collides": true, "wind": 0, "blend_m": 0.2}
+        {"preset": "veach:strata", "params": {"color_v": 0.5}, "weight": 2, "size_m": [2.0, 7.0], "variants": 4, "align": 0.8, "bury": 0.15, "footprint": 0.35, "max_slope": 45, "collides": true, "wind": 0, "blend_m": 0.35},
+        {"preset": "veach:chipped", "params": {"color_v": 0.5}, "weight": 2, "size_m": [1.0, 3.5], "variants": 3, "align": 0.85, "bury": 0.15, "footprint": 0.35, "max_slope": 48, "collides": true, "wind": 0, "blend_m": 0.2}
       ]
     },
     {

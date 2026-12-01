@@ -27,7 +27,9 @@ camera-wide `SkyVisibility` (ADR 0092) is one number for every surface near the 
 - What hides the sky MUST bounce light in its place by whether the sun reaches it (the sun shadow maps), with the sky's
   light where it does not. The sunlit tests MUST read the sun at the trace's scale, not a leaf's: a cascade with texels
   of 15 cm or more, four comparisons a texel apart ([ADR 0133](../../adr/0133-foliage-that-holds-still-and-reads-green.md):
-  the nearest cascade's leaf shadows blinked in blobs of a cell's size on foliage).
+  the nearest cascade's leaf shadows blinked in blobs of a cell's size on foliage), and only a cascade that holds every
+  caster (a kept far cascade, not one drawn for the visible pixels alone), else the height map: the occlusion MUST be
+  right on the first frame, since the per-pixel resolve carries it for a second (VCH-223).
 - It MUST reach from the camera to a few hundred meters and fade to the open sky beyond, at s = 0.01 and s = 1.
 - It MUST NOT need ray tracing and MUST NOT need TAA; a still camera MUST render the same image every frame, whatever
   frame the scene was last drawn from above in.
@@ -63,8 +65,8 @@ surfaces.
   back (the height map drawn again).
 - **skyocc.AC6** — The Bistro goldens are regenerated and inspected; the facade at sunset reads as shadowed.
 - **skyocc.AC7** — In SP-14's cave (12 x 10 x 30 m inside, walls and roof half a meter thick) with the noon sun on its
-  roof and its mouth in the shade, the back wall and the floor 20 m in are within a stop of the path tracer (VCH-166,
-  [ADR 0109](../../adr/0109-sky-occlusion-amendments-from-vch-166.md)).
+  roof and its mouth in the shade, the back wall and the floor 20 m in are within a stop of the path tracer from the
+  first frame (VCH-166, [ADR 0109](../../adr/0109-sky-occlusion-amendments-from-vch-166.md), VCH-223).
 
 ## Out of scope
 

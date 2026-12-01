@@ -297,3 +297,21 @@ TEST_CASE("[grass.AC5] the grass's components are registered with the engine") {
     CHECK(e.get<Grass>().thin_m == 12.0f);
     CHECK(e.get<GrassInteractor>().radius_m == 2.0f);
 }
+
+TEST_CASE("[grass.AC6] a meadow's tiles carry its patch fields, and their reach holds its wild grass") {
+    // Without fields: one even carpet, as before.
+    const nature::Model plain = blade_tile();
+    CHECK(plain.blade_patches == 0.0f);
+    // The fields ride to the renderer packed (bare, wild, flowers: eight bits each), the flowers' color in the
+    // material's alpha (blades are opaque).
+    const nature::Model meadow = blade_tile(R"({"tile_m": 2.0, "density": 64, "bare": 0.2, "wild": 0.6,
+                                                "flowers": 0.4, "flower_color": [1.0, 0.0, 0.0]})");
+    const auto packed = static_cast<std::uint32_t>(meadow.blade_patches);
+    CHECK((packed >> 16) == 51u);           // bare 0.2
+    CHECK(((packed >> 8) & 255u) == 153u);  // wild 0.6
+    CHECK((packed & 255u) == 102u);         // flowers 0.4
+    CHECK(static_cast<std::uint32_t>(meadow.materials[0].base_color[3]) == 255u * 65536u);
+    // Wild patches stand up to 1 + 1.1 x wild times as tall (shaders/veach/grass.slang): the culling reach grows too.
+    CHECK(meadow.blade_reach > 1.65f * plain.blade_reach);
+    CHECK(nature::model_hash(meadow) != nature::model_hash(plain));
+}

@@ -1,7 +1,7 @@
 --!strict
 -- Bookmark: the coast (docs/guides/playing-the-slice.md).
 -- Landed 50 m inland of the shore nearest the default site, facing
--- the sea: one continuous shoreline (ADR 0149), the open sea to the
+-- the sea: one continuous shoreline (ADR 0151), the open sea to the
 -- horizon, its waves, surf, swash, wet sand and glint, under a partly
 -- cloudy afternoon sky with a sea breeze.
 local veach = require("@veach")

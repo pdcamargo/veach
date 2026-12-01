@@ -34,7 +34,7 @@ struct Slice {
     /// Where the site is. "auto": the flattest daylit land at 20° to 40° north; "near": the flattest land near
     /// `latitude`, `longitude`; "coast": land by the sea, facing it; "rain" or "snow": on land under that falling
     /// now; "canyon": in the eroded canyon country; "river", "lake": on a river's bank or a lake's
-    /// shore, facing the water (ADR 0149), near `latitude`, `longitude` when set; "aurora": near the pole that is in night now, at local midnight;
+    /// shore, facing the water (ADR 0151), near `latitude`, `longitude` when set; "aurora": near the pole that is in night now, at local midnight;
     /// "place": the flattest land near `latitude`, `longitude` kept where it is, the clock skipping ahead to
     /// `local_time` there (10:00 when unset).
     std::string site = "auto";

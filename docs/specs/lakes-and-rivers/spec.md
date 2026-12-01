@@ -71,13 +71,13 @@ veach.spawn("slice"):set(c.Slice, { start = "ground", site = "lake" })
 
 ## Out of scope
 
-- A whole-planet drainage, so rivers run everywhere and cross region borders (VCH-233).
+- A whole-planet drainage, so rivers run everywhere and cross region borders (VCH-234).
 - Buoyancy, swimming and currents that push (VCH-155 phase 4); waterfalls and rapids' spray (particles, VCH-188).
-- Reeds and water plants (a scatter rule on the banks' wetness, VCH-233); underwater rendering (VCH-155 phase 6).
+- Reeds and water plants (a scatter rule on the banks' wetness, VCH-234); underwater rendering (VCH-155 phase 6).
 
 ## Links
 
-- ADRs: [0149](../../adr/0149-lakes-and-rivers-from-drainage.md), [0118](../../adr/0118-terrain-from-generated-erosion-maps.md),
+- ADRs: [0149](../../adr/0151-lakes-and-rivers-from-drainage.md), [0118](../../adr/0118-terrain-from-generated-erosion-maps.md),
   [0110](../../adr/0110-canonical-water-foundations.md), [0116](../../adr/0116-visual-ocean.md)
-- Backlog: VCH-155, VCH-227, VCH-233
+- Backlog: VCH-155, VCH-227, VCH-234
 - Guides: [water](../../guides/water.md), [biomes](../../guides/biomes.md)

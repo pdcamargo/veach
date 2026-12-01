@@ -7,6 +7,7 @@
 // app's shader library with its materials (veach_add_scene_shaders). Layout matches render::VisibilityParams.
 
 import veach.bindless;
+import veach.impostor;
 import veach.material;
 import veach.materials_generated;  // evaluateAlpha(kind, c)
 import veach.scene;
@@ -67,7 +68,7 @@ VisibilityVertex vis_vs(uint vertex: SV_VertexID, uint draw_instance: SV_Instanc
     out.position = mul(visibility.view_projection, float4(to_world(inst.object_to_world, now, 1.0), 1.0));
     out.previous =
         mul(visibility.previous_view_projection, float4(to_world(inst.previous_object_to_world, before, 1.0), 1.0));
-    out.uv = float2(nonuniform(inst.vertices)[index * 12 + 10], nonuniform(inst.vertices)[index * 12 + 11]);
+    out.uv = vertex_uv(inst, index);
     return out;
 }
 
@@ -144,8 +145,10 @@ uint meshlet_corner(InstanceRecord inst, uint meshlet, uint triangle, uint corne
     return nonuniform(inst.meshlet_vertices)[vertex_offset + ((packed >> (8 * corner)) & 0xFFu)];
 }
 
-/// A caster's corner in the cascade's clip space, flattened onto its near plane if beyond it.
+/// A caster's corner in the cascade's clip space, flattened onto its near plane if beyond it. Impostor quads face the
+/// light (the orthographic view_projection's depth row points at it: reverse-Z, 1 toward the light).
 float4 shadow_position(InstanceRecord inst, uint vertex) {
+    veach_impostor_light = normalize(visibility.view_projection[2].xyz);
     const float3 p = vertex_position(inst, vertex, false, (visibility.flags & visibility_rigid) != 0, true);
     float4 position = mul(visibility.view_projection, float4(to_world(inst.object_to_world, p, 1.0), 1.0));
     position.z = min(position.z, position.w);  // orthographic: w is 1
@@ -168,7 +171,7 @@ ShadowVertex shadow_vs(uint vertex: SV_VertexID, uint draw_instance: SV_Instance
     }
     const uint corner = meshlet_corner(inst, entry.y, triangle, vertex % 3);
     out.position = shadow_position(inst, corner);
-    out.uv = float2(nonuniform(inst.vertices)[corner * 12 + 10], nonuniform(inst.vertices)[corner * 12 + 11]);
+    out.uv = vertex_uv(inst, corner);
     return out;
 }
 
@@ -268,4 +271,92 @@ void shadow_fs_masked(ShadowVertex in) {
         masked_alpha(material, in.uv, uv_dx, uv_dy) < cutoff) {
         discard;
     }
+}
+
+// ---- impostor bakes (ADR 0149, veach/impostor.slang): a model drawn into an atlas of impostor_frames^2 frames, one
+// draw instance per frame. Each frame is an orthographic view along its hemi-octahedral direction of the sphere
+// view_projection[0] holds (object space: center, radius) in its square of the atlas; the material is evaluated per
+// texel as the shading would see it from that direction: albedo (sRGB-encoded) and coverage, and the shading normal
+// (object space) with the share of light the surface lets through. The record at list_offset is the model with an
+// identity transform (instance_bake).
+
+struct ImpostorBakeVertex {
+    float4 position : SV_Position;
+    float2 bary : TEXCOORD0;
+    float2 uv : TEXCOORD1;
+    nointerpolation uint primitive : TEXCOORD2;
+    nointerpolation uint frame : TEXCOORD3;
+};
+
+struct ImpostorBakeTargets {
+    float4 albedo : SV_Target0;
+    float4 normal : SV_Target1;
+};
+
+[shader("vertex")]
+ImpostorBakeVertex impostor_bake_vs(uint vertex: SV_VertexID, uint frame: SV_InstanceID) {
+    veach_scene.instances = visibility.instances;
+    const InstanceRecord inst = visibility.instances[visibility.list_offset];
+    const uint index = nonuniform(inst.indices)[vertex];
+    const float3 p = fetch_rest(inst, index).position;
+    const float4 sphere = visibility.view_projection[0];
+    const uint2 cell = uint2(frame % impostor_frames, frame / impostor_frames);
+    const float3 d = impostor_frame_direction(cell);
+    float3 right;
+    float3 up;
+    impostor_axes(d, right, up);
+    const float3 q = (p - sphere.xyz) / sphere.w;
+    const float2 local = float2(dot(q, right), dot(q, up)) * 0.5 + 0.5;
+    const float2 atlas = impostor_atlas_uv(cell, saturate(local));
+    ImpostorBakeVertex out;
+    out.position = float4(atlas.x * 2.0 - 1.0, 1.0 - atlas.y * 2.0, saturate(0.5 + 0.5 * dot(q, d)), 1.0);
+    const uint corner = vertex % 3;
+    out.bary = float2(corner == 1 ? 1.0 : 0.0, corner == 2 ? 1.0 : 0.0);
+    out.uv = float2(nonuniform(inst.vertices)[index * 12 + 10], nonuniform(inst.vertices)[index * 12 + 11]);
+    out.primitive = vertex / 3;
+    out.frame = frame;
+    return out;
+}
+
+float impostor_srgb(float c) {
+    return c <= 0.0031308 ? c * 12.92 : 1.055 * pow(c, 1.0 / 2.4) - 0.055;
+}
+
+[shader("fragment")]
+ImpostorBakeTargets impostor_bake_fs(ImpostorBakeVertex in) {
+    // The footprint first, in uniform control flow (before any discard): the bake's texel, as the visibility pass's.
+    const float2 uv_dx = ddx(in.uv);
+    const float2 uv_dy = ddy(in.uv);
+    veach_scene.instances = visibility.instances;
+    veach_scene.materials = visibility.materials;
+    const InstanceRecord inst = visibility.instances[visibility.list_offset];
+    const TriangleRef tri = triangle_of(inst, in.primitive);
+    const MaterialRecord material = visibility.materials[inst.material_base + tri.slot];
+    const float cutoff = (material.flags & material_alpha_mask) != 0 ? material.alpha_cutoff : 0.5;
+    if ((material.flags & (material_alpha_mask | material_alpha_blend)) != 0 &&
+        masked_alpha(material, in.uv, uv_dx, uv_dy) < cutoff) {
+        discard;
+    }
+    const float3 d = impostor_frame_direction(uint2(in.frame % impostor_frames, in.frame / impostor_frames));
+    Corner c0;
+    Corner c1;
+    Corner c2;
+    triangle_corners(inst, tri, c0, c1, c2);
+    const float3 w = float3(1.0 - in.bary.x - in.bary.y, in.bary.x, in.bary.y);
+    const float3 at = c0.position * w.x + c1.position * w.y + c2.position * w.z;
+    TriangleHit hit = surface_of_corners(inst, tri, c0, c1, c2, in.bary, at + d * 1000.0);
+    hit.surface.uv_dx = uv_dx;
+    hit.surface.uv_dy = uv_dy;
+    const float texel = 2.0 * visibility.view_projection[0].w / visibility.jitter.x;
+    hit.surface.object_dx = float3(texel, 0.0, 0.0);
+    hit.surface.object_dy = float3(0.0, texel, 0.0);
+    MaterialContext ctx = { hit.surface, hit.material };
+    const SurfaceSample sample = evaluateSurface(hit.material.kind, ctx);
+    const float y = max(dot(sample.base_color, float3(0.2126, 0.7152, 0.0722)), 1e-4);
+    const float share = saturate(dot(sample.transmission, float3(0.2126, 0.7152, 0.0722)) / y);
+    ImpostorBakeTargets out;
+    out.albedo = float4(impostor_srgb(saturate(sample.base_color.r)), impostor_srgb(saturate(sample.base_color.g)),
+                        impostor_srgb(saturate(sample.base_color.b)), 1.0);
+    out.normal = float4(normalize(sample.normal) * 0.5 + 0.5, share);
+    return out;
 }

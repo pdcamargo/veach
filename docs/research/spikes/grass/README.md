@@ -110,3 +110,37 @@ measure on an idle machine.
   casting shadows past 30 m.
 - **An alien carpet on orange ground.** Converging blades to the ground's albedo turned a violet carpet brown a few tens
   of meters out; brightness now converges from a fifth of the range and hue only over its last two fifths.
+
+## Patches and angles (VCH-225, 2026-12-01)
+
+The owner's second session: "uniform: full everywhere, barely any color or height variation, no bare areas, no wild
+tall patches"; "from some camera angles blades rotate, twist or disappear"; "the blade technique should allow grass
+much farther away". Views from the planet lab at the meadow (`latitude -0.9, longitude -121.2`, 10:00).
+
+| | Before | After |
+|---|---|---|
+| From 14 m | ![](patches_before_14m.jpg) | ![](patches_after_14m.jpg) |
+| Eye height | ![](patches_before_eye.jpg) | ![](patches_after_eye.jpg) |
+
+Alien carpet after: ![](patches_after_alien.jpg); looking down at one's feet after: ![](patches_after_down.jpg).
+
+- **Patch fields** ([grass guide](../../../guides/grass.md#patches-a-meadow-not-a-lawn)): bare openings, short and
+  wild patches (to about twice the height), lush/plain/dry tones over 11 and 57 m drifts, brightness over 9 m, and
+  flowering patches, all world-anchored noise per blade from the tile's `bare`, `wild`, `flowers` (packed in
+  `InstanceRecord::grass_patches`, which was padding) and `flower_color` (the blade material's alpha).
+- **Twisting and vanishing.** The edge-on thickening measured how edge-on a blade was on the horizontal plane and
+  pushed its edges along a horizontal sideways direction: looking down, both are ill-defined (a normalized near-zero
+  vector), so blades thickened and spun as the camera turned. It now measures the blade's width along the view in 3D
+  and pushes across both the blade and the view. A blade pushed along its own width (gusts, trampling from the side)
+  folded into a sliver that vanished; its width now turns across its bend. Blades could also outgrow their culling
+  reach (the height drift reached 1.3 times the tallest blade against a reach of 1.1): the reach now holds the drift
+  and the wild patches, so meshlets at the screen's edge no longer drop blades.
+- **Farther.** `Scatter::cover_m` 110 to 150 m, the ground map 256 to 320 m across (640 texels, 0.5 m as before) so
+  every blade still sits on the drawn ground and fades into its albedo.
+- **GPU** (approximate: other engineers' builds and renders kept the load at 29 to 61): the open meadow bookmark
+  (`slice_meadow_open.luau`), before and after interleaved twice, mean of the last 120 of 420 frames at 75 %: the whole
+  frame 14.4 and 14.3 ms before, 21.2 and 17.7 after, but the clouds' march (untouched) rose 20 to 30 % in the same
+  runs. Against it, the visibility pass grew about 5 to 13 % (0.2 to 0.4 ms of 2.7), the ground map and its albedo
+  about 0.2 ms together (a larger area). The performance pass (VCH-170) should remeasure on an idle machine.
+- **Left:** the ground under bare patches is the terrain's grass layer (a short lawn) on Earth-like bodies, not soil;
+  fresher green near water and in shade needs moisture or occlusion at the blade (neither reaches the vertex today).

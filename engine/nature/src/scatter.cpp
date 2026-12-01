@@ -211,13 +211,16 @@ double cluster_at(const ScatterLayer& layer, std::uint64_t seed, const math::dve
     if (layer.cluster_m <= 0.0) {
         return 1.0;
     }
-    const std::uint64_t s = hash(seed, layer.id, 0xC1u);
+    const std::uint64_t s = hash(seed, layer.cluster_id != 0 ? layer.cluster_id : layer.id, 0xC1u);
     const math::dvec3 q = point / layer.cluster_m;
     const double n = 0.62 * value_noise(q, s) + 0.38 * value_noise(q * 2.37 + math::dvec3(17.3, 5.1, 11.7), s + 1);
     // Value noise of two octaves sits near 0.5; the threshold puts about `cover` of the land above it.
     const double threshold = 0.5 + 0.32 * (0.5 - std::clamp(layer.cluster_cover, 0.0, 1.0));
     const double edge = std::max(layer.cluster_edge, 1e-3);
-    const double inside = smooth((n - (threshold - edge)) / (2.0 * edge));
+    double inside = smooth((n - (threshold - edge)) / (2.0 * edge));
+    if (layer.cluster_outside) {
+        inside = 1.0 - inside;
+    }
     return layer.cluster_floor + (1.0 - layer.cluster_floor) * inside;
 }
 
@@ -727,6 +730,11 @@ std::vector<CanopyBlob> place_canopy(const ScatterGrid& regions, const ScatterCe
                 blob.radius_m = 0.34 * size * std::min(widen, 2.0);
                 blob.layer = l;
                 blob.item = item;
+                blob.variant = choice.variants > 1
+                                   ? static_cast<std::uint32_t>(mix64(h ^ 0x53u) % std::uint64_t{choice.variants})
+                                   : 0u;
+                blob.yaw = 2.0 * pi * unit_double(mix64(h ^ 0x54u));
+                blob.widen = std::max(1.0, expected);
                 out.push_back(blob);
             }
         }

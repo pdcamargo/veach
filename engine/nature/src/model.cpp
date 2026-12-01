@@ -91,6 +91,8 @@ const Generators& builtin_generators() {
         g.add({"veach:blades@1",
                "Ground cover: a square tile of geometric grass blades the renderer bends, sets on the ground and thins",
                detail::resolve_blades, detail::generate_blades});
+        g.add({"veach:mushroom@1", "Mushrooms: a cluster of stems and caps (flat, domed, bell or cone), spots, glow",
+               detail::resolve_mushroom, detail::generate_mushroom});
         return g;
     }();
     return generators;
@@ -112,6 +114,7 @@ std::uint64_t model_hash(const Model& model) {
     k.text(model.generator);
     if (model.blade_reach > 0.0f) {
         k.f(model.blade_reach);
+        k.f(model.blade_patches);
     }
     for (const Material& m : model.materials) {
         k.text(m.name);

@@ -108,7 +108,7 @@ land without a line, but there is no surf or swash.
 
 ## Lakes and rivers
 
-Inland water comes from an eroded region's drainage ([ADR 0149](../adr/0149-lakes-and-rivers-from-drainage.md),
+Inland water comes from an eroded region's drainage ([ADR 0151](../adr/0151-lakes-and-rivers-from-drainage.md),
 [spec](../specs/lakes-and-rivers/spec.md)): a region with a `"water"` block ([biomes guide](biomes.md#erosion)) runs
 `veach::procgen::hydrology` on its eroded ground once, when the body is generated, and caches the result with the
 region's map. Lakes stand at their spill level in basins deep and large enough, and in `lakes.count` basins dug behind
@@ -147,4 +147,4 @@ veach.spawn("look"):set(c.InlandWaterLook, {
 Lakes are clear and green-blue, rivers carry silt; the bottom turns to silt over the first meter; the sky and what
 stands on the banks are mirrored where a short march through the screen finds them. Inland water does not float
 anything yet (buoyancy is VCH-155's phase 4), and rivers run only in regions with water (a whole-planet drainage is
-VCH-233).
+VCH-234).

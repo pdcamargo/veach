@@ -14,14 +14,36 @@ pass (visibility, shadows, shading):
 
 - its root on the ground as drawn (the ground map), on slopes too, a little sunk;
 - a cubic Bézier to a tip pushed by its lean, the wind's gusts and a flutter, and the trample map;
-- tapered (pointed, or rounded with `tip`), normals rolled across it, a little wider where it is seen edge-on;
+- tapered (pointed, or rounded with `tip`), normals rolled across it, a little wider where it is seen edge-on (its
+  width along the view, measured in 3D: looking down at it or at a flattened blade adds nothing), its width turning
+  across its bend when pushed sideways, so it never folds into a sliver;
+- shaped by the tile's patch fields (below): bare ground, short and wild grass, dry and lush tones, flowers;
 - thinned by distance: half the blades remain at `Grass::thin_m`, fewer and wider ones as the square of the distance
-  past it, every blade shrinking to nothing before `Scatter::cover_m`; the tile's LODs only drop blades already gone;
+  past it, every blade shrinking to nothing before `Scatter::cover_m` (150 m; the ground map, 320 m across, covers
+  it); the tile's LODs only drop blades already gone;
 - colored from root (`color`, taking some of the ground's color) to tip (`color_tip`, drying toward `color_dry` in
   drifts), darker low and in dense tiles, letting light through (`translucency`), and fading into the ground's own color
   with distance, brightness first, hue last, so the terrain carries the field past the grass's range.
 
 Blades are opaque geometry: nothing to alpha-test, nothing to sparkle the way cards of thin blades did.
+
+## Patches: a meadow, not a lawn
+
+A tile's `bare`, `wild` and `flowers` parameters switch on noise fields anchored in the world (meters on the ground,
+the same every frame and from every viewpoint), evaluated per blade where it is built:
+
+- **bare** (share of the ground): openings of a few to tens of meters where the blades thin out and shorten toward
+  their edge, showing the terrain (a short lawn on Earth-like ground, soil on alien ones);
+- **wild** (strength): a field of heights with patches cut short (half height, fresher green) and patches grown wild,
+  up to 1 + 1.1 x `wild` times as tall and drier at the tips; a tile's culling reach grows with it;
+- **tones**: every field drifts between lush (deeper, fresher green), plain and dry (straw from the tips down, by
+  `dry` and `color_dry`) over 11 and 57 m drifts, and in brightness over 9 m;
+- **flowers** (strength): flowering patches (a few meters across) where a share of the blades are flowers instead:
+  stiffer, a little taller, a thin stalk to a head that faces the camera, one species a patch: `flower_color`, the
+  same turned in hue (`gbr`), or a cream white.
+
+Without them a tile is one even carpet with drifts of dry tips (as before). The built-in presets set them; override in
+an item's `params`.
 
 ## In biome data
 
@@ -38,8 +60,9 @@ the item's `tile_m`), `density` (up to 1) scales the share of blades that grow, 
 wide as their slot). Give a set one item (with variants): different items would change look tile by tile. Color drifts
 come from the blades' own `dry` and `color_dry`. The grassland biome's `meadow` and `alien_carpet` are such sets.
 
-Presets: `veach:meadow_blades` (temperate meadow), `veach:tall_blades` (tall, sparse field grass), `veach:alien_blades`
-(wide, rounded violet fronds with teal drifts).
+Presets: `veach:meadow_blades` (temperate meadow: some bare ground, wild patches, yellow, violet and white flowers),
+`veach:tall_blades` (tall, sparse field grass), `veach:alien_blades` (wide, rounded violet fronds with teal drifts and
+orange, violet and cream flowers).
 
 ## `veach:blades@1` parameters
 
@@ -57,6 +80,8 @@ Presets: `veach:meadow_blades` (temperate meadow), `veach:tall_blades` (tall, sp
 | `color_v` | 0.25 | per-blade variation |
 | `root_dark`, `ground` | 0.55, 0.2 | darkening low on the blade; how much of the ground's color the root takes |
 | `roughness`, `translucency`, `glow` | 0.7, 0.35, 0 | shading; glowing tips (nits) |
+| `bare`, `wild`, `flowers` | 0, 0, 0 | patch fields (above): share of bare ground, wild/short patches, flowering patches |
+| `flower_color` | yellow | the first flower species' head color (the others derive from it) |
 
 ## Components
 

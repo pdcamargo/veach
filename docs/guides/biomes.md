@@ -95,7 +95,7 @@ over the built-ins).
 |---|---|---|
 | `space:continents@1` | continents and ridged ranges (planet types only) | `continent_wavelength`, `mountain_wavelength`, `amplitude` |
 | `space:basins@1` | rolling basins, a moon's planetary band (planet types only) | `wavelength`, `octaves`, `amplitude` |
-| `space:detail@1` | the meter band: rocks and hummocks (planet types only, usually in `finish`); with `shore` (a height) it grows from `shore_keep` (default 0.1) at the sea level to its whole strength that far above or below it, and never moves ground across the waterline ([ADR 0149](../adr/0149-lakes-and-rivers-from-drainage.md): no islets or puddles on a flat coast) | `wavelength`, `octaves`, `amplitude`, `shore`, `shore_keep` |
+| `space:detail@1` | the meter band: rocks and hummocks (planet types only, usually in `finish`); with `shore` (a height) it grows from `shore_keep` (default 0.1) at the sea level to its whole strength that far above or below it, and never moves ground across the waterline ([ADR 0151](../adr/0151-lakes-and-rivers-from-drainage.md): no islets or puddles on a flat coast) | `wavelength`, `octaves`, `amplitude`, `shore`, `shore_keep` |
 | `space:volcanoes@1` | cones with a caldera, scattered | `cell`, `chance`, `radius`, `height`, `caldera`, `caldera_depth`, `variation` |
 | `space:craters@1` | bowls with a raised rim, scattered | `cell`, `chance`, `radius`, `depth`, `rim` |
 | `space:canyons@2` | a deep meandering gorge: walls of rock layers (cliffs over benches), an inner gorge, side canyons and amphitheaters, buttes; or (`"valley"`) a smooth river valley | `profile`, `wavelength` (the course's meanders), `octaves`, `width` (rim to rim), `depth`, `widening`, `gorge`, `gorge_width`, `rim`, `buttes`, `tributaries`, `reach`, `layers`, `cliff`, `bench` |
@@ -236,7 +236,7 @@ talus. The result is cached and the terrain reads it as maps; noise still adds t
   blocks that move the beds up or down), `beds_m`, `cliff`, `bench` (thin beds that break a wall into ledges)).
 - **Rivers end at the sea**: ground below the body's sea level where the ocean mask has open sea is held; a basin below
   sea level cut off from it erodes like land.
-- **`water`** (rivers and lakes, [ADR 0149](../adr/0149-lakes-and-rivers-from-drainage.md), [water guide](water.md#lakes-and-rivers)):
+- **`water`** (rivers and lakes, [ADR 0151](../adr/0151-lakes-and-rivers-from-drainage.md), [water guide](water.md#lakes-and-rivers)):
   `rivers` (`area`: the share of the region's area draining through a node where a river starts; `full`: the share at
   which it is `width_m[1]` wide and `depth_m[1]` deep; `width_m`, `depth_m` [lo, hi]; `bank_m`: its surface under the
   ground it crosses; `bank_slope`; `manning`; `smoothing`), `lakes` (`count` basins dug behind dams on valley floors

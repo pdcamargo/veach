@@ -91,6 +91,9 @@ struct ScatterLayer {
     double cluster_cover = 0.5;  ///< the share of the land the clusters cover
     double cluster_edge = 0.15;  ///< how soft their edges are, in the noise's units
     double cluster_floor = 0.0;  ///< the density outside the clusters, as a fraction
+    /// The layer id whose cluster noise this layer reads (0: its own): layers sharing it grow in the same forests.
+    std::uint64_t cluster_id = 0;
+    bool cluster_outside = false;  ///< grows outside the clusters (the clearings) and `cluster_floor` inside
     /// Ground cover (grass carpets, VCH-184): placed by place_cover, not place: dense clumps from a lattice of the
     /// sampler's answers (heights every 2 m, weights every 8 m), and items picked in patches `patch_m` wide so a
     /// field's color varies in drifts, not per clump. Visual tier: deterministic, but nothing gameplay reads.
@@ -161,14 +164,18 @@ struct ScatterInstance {
                                                        std::span<const ScatterLayer> layers, std::uint32_t layer,
                                                        const ScatterSampler& sampler, std::uint64_t seed);
 
-/// One crown of a far region's canopy (the far tier, HLOD): where a tree of `item` stands for the trees around it.
+/// One tree of a far region (the far tier, HLOD): where a tree of `item`'s `variant` stands for the trees around it,
+/// drawn as that model's impostor (ADR 0149).
 struct CanopyBlob {
     math::dvec3 base{0.0};  ///< body frame, on the ground
     math::dvec3 up{0.0, 1.0, 0.0};
-    double height_m = 1.0;
-    double radius_m = 1.0;  ///< the crown's horizontal radius
+    double height_m = 1.0;  ///< the tree's size (the item's size_m)
+    double radius_m = 1.0;  ///< the crown's horizontal radius, widened for the trees it stands for
     std::uint32_t layer = 0;
     std::uint32_t item = 0;
+    std::uint32_t variant = 0;  ///< which of the item's variants
+    double yaw = 0.0;           ///< radians about `up`
+    double widen = 1.0;         ///< trees this one stands for where the weight is 1, at least 1
 };
 
 /// The canopy of region `region` of a coarse grid (hundreds of meters a cell): the layers' tall items (`min_size_m`

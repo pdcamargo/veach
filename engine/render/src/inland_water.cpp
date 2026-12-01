@@ -1,4 +1,4 @@
-// Lakes and rivers on the GPU (veach/render/inland_water.hpp, shaders/inland_water.slang, ADR 0149).
+// Lakes and rivers on the GPU (veach/render/inland_water.hpp, shaders/inland_water.slang, ADR 0151).
 
 #include <veach/render/inland_water.hpp>
 

@@ -31,8 +31,10 @@ struct ShadowFrame {
     uint light_count;                                  ///< 0: nothing casts
     uint cascade_count;
     uint2 lights;          ///< the LightRecord index of each shadowed light
-    float4 view_axis;      ///< xyz: the eye; cascades are picked by the distance from it (shadow_depth)
-    float4 splits;         ///< each cascade's far view depth (m)
+    /// xyz: the eye; cascades are picked by the distance from it (shadow_depth). w: a bit per cascade whose map holds
+    /// every caster in its sphere (shadow_complete).
+    float4 view_axis;
+    float4 splits;        ///< each cascade's far view depth (m)
     float fade_start;      ///< meters from the camera where the last cascade starts fading out...
     float fade_end;        ///< ...to unshadowed
     float resolution;      ///< texels per side
@@ -61,6 +63,14 @@ static const float2 shadow_disk[16] = {
 /// nothing, VCH-223).
 float shadow_depth(ShadowFrame f, float3 p) {
     return length(p - f.view_axis.xyz);
+}
+
+/// Whether cascade `layer` (light slot x cascade count + cascade) holds every caster in its sphere this frame, from the
+/// frame's `view_axis`: a kept far cascade. The others hold only the casters of the pixels the camera sees (the
+/// receiver mask, ADR 0100), so a point the camera does not see (a cave's roof seen from inside) reads as sunlit in
+/// them: the near cascades always, the far ones on a frame they are drawn anew for another view (the first frame).
+bool shadow_complete(float4 view_axis, uint layer) {
+    return (uint(view_axis.w + 0.5) & (1u << layer)) != 0u;
 }
 
 /// The lit fraction of one cascade at p: a blocker search over max_penumbra texels, then PCF over the penumbra the

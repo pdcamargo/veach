@@ -267,6 +267,14 @@ struct GroundScene {
         camera.set(AntiAliasing{.temporal = false});
         place("ground", {0.0, -0.5, 0.0}, {400.0f, 1.0f, 400.0f});
         place("roof", {3.0, 4.1, -12.0}, {6.0f, 0.2f, 8.0f});  // over x 0..6
+        // The slab is drawn as the ground (as terrain chunks are): snow settles on the ground, plants and rocks, never
+        // on other meshes such as characters and craft (VCH-224).
+        const std::uint64_t ground = world.lookup("ground").id();
+        renderer->add_extractor("ground", [ground](const World&, vr::RenderWorld& out) {
+            for (vr::MeshDraw& draw : out.meshes) {
+                draw.ground = draw.ground || draw.entity == ground;
+            }
+        });
         world.entity("sky").set(Sky{.mode = SkyMode::physical, .time_of_day = 11.0f, .aerial_perspective = false});
         weather = world.entity("weather");
         const math::vec3 eye(0.0f, 3.0f, 0.0f);

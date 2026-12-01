@@ -52,10 +52,11 @@ struct Expected {
 // trees and rocks, and the rocks collide as their meshes, ADR 0141), VCH-185 (canyon walls in joint blocks and the
 // region's cliffs, ADR 0142: the weather and the ocean mask read the new ground), VCH-207 (the craft is the generated
 // industrial shuttle: its mass, hull collider, per-axis authority and slope-settling; the autopilot brakes by its
-// lift; the state hash includes its record).
+// lift; the state hash includes its record), VCH-155 (the coast kept one line, the river country's region, nothing
+// scattered on the banks, ADR 0151).
 constexpr Expected expected[] = {
-    {0.01, "scripts/slice_s0.01.luau", 0x03ee6be3a5cfe1a4ULL, 0xd0e9d4871c379ccaULL},
-    {1.0, "scripts/slice_s1.luau", 0xf7ce8f592636e04dULL, 0x059567d5644ce538ULL},
+    {0.01, "scripts/slice_s0.01.luau", 0x1dbc8fb4d63cb071ULL, 0x2604bb931a24f2a8ULL},
+    {1.0, "scripts/slice_s1.luau", 0xdce6b56be3041249ULL, 0xb8f9de2013a95bbcULL},
 };
 
 std::string hex(std::uint64_t v) {

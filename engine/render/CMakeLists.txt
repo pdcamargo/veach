@@ -58,7 +58,8 @@ veach_add_shader(veach_render shaders/instance_batches.slang ENTRIES batch_expan
 veach_add_shader(veach_render shaders/grass_trample.slang ENTRIES trample:compute)
 veach_add_shader(veach_render shaders/hiz.slang ENTRIES hiz_reduce:compute)
 # Screen-space contact shadows toward the main sun (VCH-178, realtime_renderer.cpp).
-veach_add_shader(veach_render shaders/contact_shadows.slang ENTRIES contact_trace:compute)
+veach_add_shader(veach_render shaders/contact_shadows.slang ENTRIES contact_trace:compute contact_ground_depth:compute
+    INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/shaders/default_materials")
 # Mesh blending: soft seams where blending surfaces meet (VCH-177, realtime_renderer.cpp).
 veach_add_shader(veach_render shaders/mesh_blend.slang ENTRIES mesh_blend:compute mesh_blend_apply:compute
     INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/shaders/default_materials")

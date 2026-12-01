@@ -140,13 +140,16 @@ struct alignas(16) ContactParams {
     std::array<std::uint32_t, 2> size{};
     std::uint32_t frame = 0;
     std::uint32_t pad0 = 0;
+    rhi::DescriptorHandle visibility;  ///< contact_ground_depth
+    rhi::DescriptorHandle instances;   ///< contact_ground_depth
 };
 static_assert(rhi::parameters_match<ContactParams>(
     veach_render_shaders::layout::contact_shadows,
     {VEACH_PARAM(ContactParams, view_projection), VEACH_PARAM(ContactParams, inverse_view_projection),
      VEACH_PARAM(ContactParams, light), VEACH_PARAM(ContactParams, settings), VEACH_PARAM(ContactParams, camera),
      VEACH_PARAM(ContactParams, depth), VEACH_PARAM(ContactParams, target), VEACH_PARAM(ContactParams, size),
-     VEACH_PARAM(ContactParams, frame), VEACH_PARAM(ContactParams, pad0)}));
+     VEACH_PARAM(ContactParams, frame), VEACH_PARAM(ContactParams, pad0), VEACH_PARAM(ContactParams, visibility),
+     VEACH_PARAM(ContactParams, instances)}));
 constexpr std::uint32_t shade_contact_shadows = 64u;
 
 /// Mirrors MeshBlendParams in shaders/mesh_blend.slang (VCH-177).
@@ -337,8 +340,9 @@ struct RealtimeRenderer::Impl {
     rhi::PipelineHandle cull_recheck;
     rhi::PipelineHandle cull_args;
     rhi::PipelineHandle hiz_reduce;
-    rhi::PipelineHandle contact_trace;  ///< VCH-178
-    rhi::PipelineHandle mesh_blend;     ///< VCH-177
+    rhi::PipelineHandle contact_trace;         ///< VCH-178
+    rhi::PipelineHandle contact_ground_depth;  ///< the depth without grass blades (VCH-223)
+    rhi::PipelineHandle mesh_blend;            ///< VCH-177
     rhi::PipelineHandle mesh_blend_apply;
     rhi::PipelineHandle visibility_opaque;
     rhi::PipelineHandle visibility_masked;
@@ -461,10 +465,10 @@ struct RealtimeRenderer::Impl {
             device->destroy(linear_clamp);
         }
         std::vector<rhi::PipelineHandle*> pipelines{
-            &cull_reset,         &cull_instances,    &cull_meshlets,     &cull_recheck,        &cull_args,
-            &hiz_reduce,         &classify,          &classify_args,     &contact_trace,       &mesh_blend,
-            &mesh_blend_apply,   &visibility_opaque, &visibility_masked, &display_pipeline,    &backdrop_pipeline,
-            &histogram_pipeline, &resolve_pipeline,  &taa_pipeline,      &taa_sharpen_pipeline};
+            &cull_reset,        &cull_instances,     &cull_meshlets,     &cull_recheck,      &cull_args,
+            &hiz_reduce,        &classify,           &classify_args,     &contact_trace,     &contact_ground_depth,
+            &mesh_blend,        &mesh_blend_apply,   &visibility_opaque, &visibility_masked, &display_pipeline,
+            &backdrop_pipeline, &histogram_pipeline, &resolve_pipeline,  &taa_pipeline,      &taa_sharpen_pipeline};
         for (rhi::PipelineHandle& p : shade) {
             pipelines.push_back(&p);
         }
@@ -697,6 +701,11 @@ Result<> RealtimeRenderer::prepare(rhi::Device& device, const SceneShaders& shad
         return made;
     }
     if (auto made = compute(veach_render_shaders::contact_shadows(), "contact_trace", {8, 8, 1}, s.contact_trace);
+        !made) {
+        return made;
+    }
+    if (auto made =
+            compute(veach_render_shaders::contact_shadows(), "contact_ground_depth", {8, 8, 1}, s.contact_ground_depth);
         !made) {
         return made;
     }
@@ -1157,8 +1166,32 @@ void RealtimeRenderer::record(RenderGraph& graph, const FrameContext& frame, con
     const ShadowRenderer::Output shadow_maps =
         s.shadows.record(graph, frame, view, scene, depth, inverse_jittered, s.stats);
 
+    // ---- the depth the screen-space passes trace: without the grass blades (VCH-223).
+    const GraphResource ground_depth =
+        graph.create_texture({width, height, rhi::Format::r32_float,
+                              rhi::TextureUsage::storage | rhi::TextureUsage::sampled, "depth without blades"});
+    graph.add_compute_pass(
+        "depth without blades",
+        [&](PassBuilder& b) {
+            scene.read_geometry(b);
+            b.read(depth);
+            b.read(visibility);
+            b.write(ground_depth);
+        },
+        [depth, visibility, ground_depth, instances = scene.instances, pipeline = s.contact_ground_depth,
+         size = std::array<std::uint32_t, 2>{width, height}](PassContext& ctx) {
+            ContactParams p{.size = size};
+            p.depth = ctx.device.descriptor(ctx.texture(depth));
+            p.target = ctx.device.descriptor(ctx.texture(ground_depth), rhi::View::storage);
+            p.visibility = ctx.device.descriptor(ctx.texture(visibility));
+            p.instances = ctx.device.descriptor(ctx.buffer(instances));
+            ctx.cmd.set_pipeline(pipeline);
+            ctx.cmd.set_parameters(p);
+            ctx.cmd.dispatch((size[0] + 7) / 8, (size[1] + 7) / 8);
+        });
+
     // ---- ambient occlusion from the final depth (ADR 0096): the shading's ambient light reads it.
-    const std::optional<GraphResource> occlusion = s.ambient_occlusion.record(graph, depth, view, width, height);
+    const std::optional<GraphResource> occlusion = s.ambient_occlusion.record(graph, ground_depth, view, width, height);
     if (occlusion && frame.blackboard != nullptr) {
         frame.blackboard->set("ambient_occlusion", *occlusion);
     }
@@ -1195,11 +1228,11 @@ void RealtimeRenderer::record(RenderGraph& graph, const FrameContext& frame, con
             graph.add_compute_pass(
                 "contact shadows",
                 [&](PassBuilder& b) {
-                    b.read(depth);
+                    b.read(ground_depth);
                     b.write(target);
                 },
-                [params, depth, target, pipeline = s.contact_trace](PassContext& ctx) mutable {
-                    params.depth = ctx.device.descriptor(ctx.texture(depth));
+                [params, ground_depth, target, pipeline = s.contact_trace](PassContext& ctx) mutable {
+                    params.depth = ctx.device.descriptor(ctx.texture(ground_depth));
                     params.target = ctx.device.descriptor(ctx.texture(target), rhi::View::storage);
                     ctx.cmd.set_pipeline(pipeline);
                     ctx.cmd.set_parameters(params);

@@ -7,6 +7,7 @@
 // (realtime_renderer.cpp).
 
 import veach.bindless;
+import veach.scene;  // InstanceRecord, instance_grass
 
 struct ContactParams {
     float4x4 view_projection;  ///< jittered, as the depth was drawn
@@ -19,11 +20,32 @@ struct ContactParams {
     uint2 size;
     uint frame;
     uint pad0;
+    DescriptorHandle<Texture2D<uint2>> visibility;               ///< contact_ground_depth
+    DescriptorHandle<StructuredBuffer<InstanceRecord>> instances;  ///< contact_ground_depth
 };
 [[vk::push_constant]] ConstantBuffer<ContactParams> params;
 
 static const uint contact_steps = 14;
 static const float contact_far_m = 400.0;  ///< contact shadows fade out toward this distance
+
+/// The depth the screen-space passes trace (contact shadows, ambient occlusion): the visibility depth with the grass
+/// blades left out (as the sky, reverse-Z 0). A blade is a centimeter wide: its own contact shadow and occlusion on
+/// the ground were dots that came and went as the wind moved it (VCH-223). The ground under the grass is darkened by
+/// the blades' own shading instead, toward their roots (realtime_shade.slang), as Ghost of Tsushima does.
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void contact_ground_depth(uint3 id: SV_DispatchThreadID) {
+    if (any(id.xy >= params.size)) {
+        return;
+    }
+    const float d = params.depth.Load(int3(id.xy, 0));
+    const uint2 v = params.visibility.Load(int3(id.xy, 0));
+    bool blade = false;
+    if (d > 0.0 && v.x != 0xFFFFFFFFu && (v.x & 0x80000000u) == 0u) {
+        blade = (params.instances[v.x].flags & instance_grass) != 0u;
+    }
+    params.target[id.xy] = blade ? 0.0 : d;
+}
 
 float noise_at(float2 pixel, uint frame) {
     const float2 p = pixel + float(frame % 64u) * float2(5.588238, 5.588238);
@@ -73,10 +95,11 @@ void contact_trace(uint3 id: SV_DispatchThreadID) {
         }
         // Reverse-Z with an infinite far plane: view distance is near / depth.
         const float behind = near_plane / ndc.z - near_plane / scene;
-        if (behind > max(0.004 * grow, 0.004 * distance) && behind < thickness) {  // grazing far ground: a larger bias
-            occluded = 1.0 - t * 0.5;  // a nearer occluder shadows harder
-            break;
-        }
+        // A soft hit (VCH-223): ramped in over a few biases behind the occluder and out toward its thickness, so a
+        // step landing just in front of or behind an edge changes the result by a little, not from lit to shadowed.
+        const float bias = max(0.004 * grow, 0.004 * distance);  // grazing far ground: a larger bias
+        const float hit = saturate((behind - bias) / (3.0 * bias)) * saturate((thickness - behind) / (0.3 * thickness));
+        occluded = max(occluded, hit * (1.0 - t * 0.5));  // a nearer occluder shadows harder
     }
     // Past a few hundred meters the cascades are fine enough and grazing far ground would shadow itself: fade out.
     const float fade = saturate((contact_far_m - distance) / (0.5 * contact_far_m));

@@ -125,6 +125,25 @@ float grass_self_shadow(float along, float3 l, float3 up) {
     return lerp(0.2, 1.0, smoothstep(reach - 0.35, reach + 0.15, along));
 }
 
+/// How much of the ground around pixel `pixel` the grass hides, 0 to 1: the share of 12 pixels on two rings around it
+/// that show a blade. The ground between blades takes it as the sward's shade (VCH-223): blades cast neither shadow
+/// maps nor screen-space occlusion, so without it the bare soil between them read as lit.
+float sward_cover(float2 pixel) {
+    static const float2 ring[12] = { float2(4.0, 0.0),   float2(-2.0, 3.5),  float2(-2.0, -3.5), float2(0.0, 8.0),
+                                     float2(7.0, -4.0),  float2(-7.0, -4.0), float2(-6.0, 6.0),  float2(6.0, 6.0),
+                                     float2(9.0, 1.0),   float2(-9.0, 1.0),  float2(1.0, -9.0),  float2(-3.0, 10.0) };
+    float blades = 0.0;
+    [unroll]
+    for (uint i = 0; i < 12; ++i) {
+        const int2 q = clamp(int2(pixel + ring[i] * params.gradient_scale), int2(0, 0), int2(params.size) - 1);
+        const uint2 v = params.visibility.Load(int3(q, 0));
+        if (v.x != no_geometry && (v.x & 0x80000000u) == 0u && (params.instances[v.x].flags & instance_grass) != 0u) {
+            blades += 1.0;
+        }
+    }
+    return blades / 12.0;
+}
+
 /// A pixel with no geometry: the sky, with the sun's disk.
 float4 sky_pixel(SkyFrame sky, float3 direction, float exposure) {
     // Alpha 2 marks the pixels the space backdrop pass (shaders/backdrop.slang) draws into: it adds the backdrop
@@ -164,6 +183,8 @@ float4 surface_pixel(SkyFrame sky, uint kind, uint2 visible_id, float2 pixel, fl
                             params.gradient_scale;
 
     const float distance = length(hit.surface.position - origin);  // meters, along the view ray
+    // The ground in the grass: in the sward's shade, by how much of it the blades around hide.
+    const float sward = (inst.flags & instance_ground) != 0 && distance < 60.0 ? sward_cover(pixel) : 0.0;
     MaterialContext ctx = { hit.surface, hit.material };
     SurfaceSample s = evaluateSurface(kind, ctx);
     const bool double_sided = (hit.material.flags & material_double_sided) != 0;
@@ -236,6 +257,7 @@ float4 surface_pixel(SkyFrame sky, uint kind, uint2 visible_id, float2 pixel, fl
             if (blade && veach_scene.lights[i].kind == light_directional) {
                 shadow *= grass_self_shadow(hit.surface.uv.y, l, sky.weather_up.xyz);
             }
+            shadow *= 1.0 - 0.6 * sward;
             if (shadow <= 0.0) {
                 continue;
             }
@@ -266,6 +288,12 @@ float4 surface_pixel(SkyFrame sky, uint kind, uint2 visible_id, float2 pixel, fl
         ambient.occlusion = (params.flags & shade_ambient_occlusion) != 0
                                 ? params.ambient_occlusion.Load(int3(int2(pixel), 0))
                                 : 1.0;
+        if ((inst.flags & instance_grass) != 0) {
+            // Blades are left out of the screen-space occlusion (contact_shadows.slang's ground depth): the sward's
+            // own occlusion instead, darker toward the roots, by the blade's coordinate (VCH-223).
+            ambient.occlusion *= lerp(0.35, 1.0, smoothstep(0.0, 0.85, hit.surface.uv.y));
+        }
+        ambient.occlusion *= 1.0 - 0.6 * sward;
         ambient.distance = distance;
         ambient.sky = (params.flags & shade_sky_occlusion) != 0
                           ? sky_occlusion_pixel(params.sky_occlusion[0], pixel, distance)

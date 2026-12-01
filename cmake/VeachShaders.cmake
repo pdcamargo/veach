@@ -164,6 +164,7 @@ function(veach_add_nature_materials target)
     veach_add_material(${target} NatureRock "${file}")
     veach_add_material(${target} NatureBlade "${file}")
     veach_add_material(${target} NatureImpostor "${file}")
+    veach_add_material(${target} NatureMushroom "${file}")
 endfunction()
 
 # The engine's hard-surface part material (ADR 0135 decision 8, docs/guides/ships.md): ShipHull, drawn by

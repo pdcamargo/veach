@@ -194,6 +194,13 @@ Result<nlohmann::json> resolve_rock(const nlohmann::json& params) {
     p.number("glow", 0.0, 0.0, 100.0);
     p.color("glow_color", {0.2, 0.6, 1.0});
     p.text("scan", "");
+    // Read only when given, so every model made without it keeps its resolved parameters (and cache key).
+    if (p.has("color_v")) {
+        p.number("color_v", 0.0, 0.0, 1.0);
+    }
+    if (p.has("tint")) {
+        p.vector("tint", {1.0, 1.0, 1.0}, 0.0, 2.0);
+    }
     return p.finish();
 }
 
@@ -261,6 +268,20 @@ Result<Model> generate_rock(const nlohmann::json& j, std::uint64_t seed) {
     const dvec3 gc = get_color(j, "glow_color");
     m.emissive = {static_cast<float>(gc.x * glow), static_cast<float>(gc.y * glow), static_cast<float>(gc.z * glow)};
     m.scan = j.at("scan").get<std::string>();
+    // Color variety: `tint` multiplies the rock's color, scan or procedural (a palette body's blue boulders), and
+    // `color_v` makes each seed (a scatter item's variant) lighter or darker, warmer or cooler, with more or less
+    // moss. Packed into the never-metallic slot; 0 is no tint.
+    const double color_v = j.contains("color_v") ? get(j, "color_v") : 0.0;
+    if (color_v > 0.0 || j.contains("tint")) {
+        Random cr(k.seed, hash_id("tint"));
+        const double value = 1.0 + 0.4 * color_v * cr.signed_unit();
+        const double warm = color_v * cr.signed_unit();
+        const dvec3 base = j.contains("tint") ? get_color(j, "tint") : dvec3(1.0);
+        const dvec3 tint = base * dvec3(1.0 + 0.22 * warm, 1.0 + 0.04 * warm, 1.0 - 0.22 * warm) * value;
+        m.metallic = pack3(tint.x * 0.5, tint.y * 0.5, tint.z * 0.5);
+        const double moss = std::clamp(get(j, "moss") * (1.0 + 0.7 * color_v * cr.signed_unit()), 0.0, 1.0);
+        m.custom[2] = pack3(moss, get(j, "grit"), get(j, "cavity"));
+    }
     model.materials.push_back(m);
     finish_bounds(model);
     return model;

@@ -247,6 +247,12 @@ TEST_CASE("[biomes.AC5] loading errors name the file, the field and the fix") {
     e = catalog_error({{"biomes/a.biome.json", R"({"veach_biome": 1, "id": "game:a",
         "scatter": [{"id": "s", "items": [{"weight": 1}]}]})"}});
     CHECK(e.hint.find("generator") != std::string::npos);
+    // A set following the clusters of a set that is not an earlier one of the biome (VCH-227).
+    e = catalog_error({{"biomes/a.biome.json", R"({"veach_biome": 1, "id": "game:a",
+        "scatter": [{"id": "floor", "cluster": {"with": "forest"}, "items": [{"preset": "veach:fern"}]},
+                    {"id": "forest", "cluster": {"wavelength_m": 300}, "items": [{"preset": "veach:oak"}]}]})"}});
+    CHECK(e.code == ErrorCode::biome_invalid);
+    CHECK(e.hint.find("\"with\": \"forest\"") != std::string::npos);
     e = catalog_error({{"biomes/a.biome.json", R"({"veach_biome": 1, "id": "game:a", "hook": "a.biome.luau"})"}});
     CHECK(e.hint.find("hook_outputs") != std::string::npos);
     // Not JSON at all.

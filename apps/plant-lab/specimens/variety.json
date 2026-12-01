@@ -1,0 +1,44 @@
+{
+  "comment": "World variety (VCH-227): flowers, shrubs in bloom, reeds, forest-floor clutter, mushrooms, alien blooms, and rocks tinted per variant (color_v) or for a palette body (tint).",
+  "gap_m": 2,
+  "row_gap_m": 4,
+  "rows": [
+    {
+      "label": "Flowers and shrubs",
+      "items": [
+        {"preset": "veach:wildflowers", "seed": 31, "variants": 2},
+        {"preset": "veach:wildflowers", "seed": 32, "params": {"leaves": {"color": [0.6, 0.03, 0.02], "color_tip": [0.75, 0.06, 0.03], "shape": "round", "aspect": 0.9, "count": 5, "size_m": 0.045}}},
+        {"preset": "veach:wildflowers", "seed": 33, "params": {"leaves": {"color": [0.2, 0.08, 0.45], "color_tip": [0.45, 0.3, 0.75]}}},
+        {"preset": "veach:flowering_bush", "seed": 34},
+        {"preset": "veach:reeds", "seed": 35},
+        {"preset": "veach:bush", "seed": 36}
+      ]
+    },
+    {
+      "label": "Forest floor",
+      "items": [
+        {"preset": "veach:fallen_log", "seed": 41},
+        {"preset": "veach:stump", "seed": 42},
+        {"preset": "veach:fallen_branch", "seed": 43},
+        {"preset": "veach:mushrooms", "seed": 44},
+        {"preset": "veach:fly_agaric", "seed": 45}
+      ]
+    },
+    {
+      "label": "Rocks with color_v",
+      "items": [
+        {"preset": "veach:boulder", "seed": 51, "variants": 4, "params": {"color_v": 0.8}},
+        {"preset": "veach:chipped", "seed": 52, "variants": 3, "params": {"color_v": 0.8, "moss": 0.3}},
+        {"preset": "veach:chipped", "seed": 53, "variants": 2, "params": {"tint": [0.55, 0.75, 1.3], "color_v": 0.4}}
+      ]
+    },
+    {
+      "label": "Alien",
+      "items": [
+        {"preset": "veach:alien_mushroom", "seed": 61, "variants": 2},
+        {"preset": "veach:alien_bloom", "seed": 62, "variants": 2},
+        {"preset": "veach:alien_frond", "seed": 63}
+      ]
+    }
+  ]
+}

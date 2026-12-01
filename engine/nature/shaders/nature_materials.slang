@@ -10,7 +10,7 @@
 //   NatureGrass  a card of blades, stalks, fronds or tendrils: uv = cell + local (0..1 across, 0..1 root to tip).
 //   NatureBlade  a geometric grass blade the renderer builds from blade data (veach:blades@1, veach/grass.slang).
 //   NatureRock   rock from object-space noise: two colors, banding, grit, moss on top, cavities (uv.x) and height
-//                (uv.y) baked by the generator; a scan is projected triplanar.
+//                (uv.y) baked by the generator; a scan is projected triplanar; metallic: a seed's tint (0: none).
 import veach.bindless;  // every DescriptorHandle dereference is checked in debug builds (ADR 0027)
 import veach.impostor;
 import veach.material;
@@ -533,6 +533,10 @@ struct NatureRock : IMaterial {
             color *= 1.0 + m.y * 0.22 * speck;
         }
         color *= 1.0 - m.z * 0.75 * saturate(c.surface.uv.x);
+        // A seed's tint (rock@1 color_v), scan or procedural; 0 is none.
+        if (c.record.emission_metallic.w > 0.0) {
+            color *= nature_unpack3(c.record.emission_metallic.w) * 2.0;
+        }
         if (m.x > 0.0) {
             const float up = c.surface.object_normal.y + nature_fbm(p * 2.3, 41u, 3) * 0.35;
             const float moss = smoothstep(1.0 - m.x, 1.0 - m.x + 0.22, up);
@@ -641,4 +645,40 @@ struct NatureImpostor : IMaterial {
         return s;
     }
     override float2 evalMetallicRoughness(MaterialContext c) { return float2(0.0, c.record.roughness); }
+};
+
+/// A mushroom (veach:mushroom@1): uv.x the part (0 stem, 0.5 gills, 1 cap), uv.y how far out on the cap or up the
+/// stem. base_color the cap's middle; custom0 the rim, stem, gills and spots colors; metallic packs the spots' share,
+/// the color variation and the spots' frequency (log2 of per-meter, / 16); the record's emission glows on the cap.
+struct NatureMushroom : IMaterial {
+    override float4 evalBaseColor(MaterialContext c) {
+        const float part = c.surface.uv.x;
+        const float t = saturate(c.surface.uv.y);
+        const float3 m = nature_unpack3(c.record.emission_metallic.w);  // spots, color_v, log2(frequency) / 16
+        const float3 p = c.surface.object_position;
+        float3 color;
+        if (part > 0.75) {
+            color = lerp(c.record.base_color.rgb, nature_unpack3(c.record.custom0.x), smoothstep(0.25, 1.0, t));
+            color *= 1.0 + m.y * 0.6 * nature_fbm(p * 18.0, 61u, 2);
+            if (m.x > 0.0) {
+                const float frequency = exp2(m.z * 16.0);
+                const float n = nature_noise(p * frequency, 67u, 0);
+                const float spot = smoothstep(0.82 - 0.5 * m.x, 0.95 - 0.5 * m.x, n) * smoothstep(0.98, 0.7, t);
+                color = lerp(color, nature_unpack3(c.record.custom0.w), spot);
+            }
+        } else if (part > 0.25) {
+            color = nature_unpack3(c.record.custom0.z) * (0.75 + 0.25 * t);
+        } else {
+            color = nature_unpack3(c.record.custom0.y) * (0.8 + 0.2 * t);
+            color *= 1.0 + 0.15 * nature_noise(p * 60.0, 71u, 0);
+        }
+        return float4(color, 1.0);
+    }
+    override float2 evalMetallicRoughness(MaterialContext c) {
+        return float2(0.0, c.surface.uv.x > 0.75 ? c.record.roughness : 0.85);
+    }
+    override float3 evalEmission(MaterialContext c) {
+        const float cap = c.surface.uv.x > 0.75 ? 0.5 + 0.5 * saturate(c.surface.uv.y) : 0.15;
+        return c.record.emission_metallic.xyz * cap;
+    }
 };

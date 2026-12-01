@@ -197,9 +197,15 @@
                 "minimum": 0,
                 "type": "number"
               },
+              "outside": {
+                "type": "boolean"
+              },
               "wavelength_m": {
                 "minimum": 0,
                 "type": "number"
+              },
+              "with": {
+                "type": "string"
               }
             },
             "type": "object"

@@ -2,7 +2,7 @@
   "$schema": "../../schemas/biome.schema.json",
   "veach_biome": 1,
   "id": "space:grassland",
-  "version": 4,
+  "version": 5,
   "name": "Grassland",
   "description": "The temperate base: grass on gentle ground, rock on cliffs and deep in digs, soil under the grass; river valleys wind through it; cave systems open in its slopes and valleys.",
   "envelope": { "priority": 0 },
@@ -78,8 +78,8 @@
       "cluster": {"wavelength_m": 300, "cover": 0.35, "edge": 0.12, "floor": 0.1},
       "rules": [{"depth": "surface"}],
       "items": [
-        {"preset": "veach:boulder", "weight": 2, "size_m": [1.2, 3.8], "variants": 3, "align": 0.9, "bury": 0.12, "footprint": 0.35, "max_slope": 40, "collides": true, "wind": 0, "blend_m": 0.3},
-        {"preset": "veach:chipped", "weight": 1, "size_m": [0.9, 2.6], "variants": 3, "align": 0.9, "bury": 0.15, "footprint": 0.35, "max_slope": 50, "collides": true, "wind": 0, "blend_m": 0.225}
+        {"preset": "veach:boulder", "params": {"color_v": 0.6}, "weight": 2, "size_m": [1.2, 3.8], "variants": 3, "align": 0.9, "bury": 0.12, "footprint": 0.35, "max_slope": 40, "collides": true, "wind": 0, "blend_m": 0.3},
+        {"preset": "veach:chipped", "params": {"color_v": 0.6}, "weight": 1, "size_m": [0.9, 2.6], "variants": 3, "align": 0.9, "bury": 0.15, "footprint": 0.35, "max_slope": 50, "collides": true, "wind": 0, "blend_m": 0.225}
       ]
     },
     {
@@ -89,8 +89,8 @@
       "cluster": {"wavelength_m": 90, "cover": 0.4, "edge": 0.2, "floor": 0.2},
       "rules": [{"depth": "surface"}],
       "items": [
-        {"preset": "veach:pebble", "weight": 3, "size_m": [0.12, 0.4], "variants": 3, "align": 1, "bury": 0.1, "footprint": 0.35, "max_slope": 40, "wind": 0, "blend_m": 0.04, "draw_m": 70},
-        {"preset": "veach:chipped", "weight": 1, "size_m": [0.3, 0.7], "variants": 2, "align": 0.9, "bury": 0.15, "footprint": 0.35, "max_slope": 50, "collides": true, "wind": 0, "blend_m": 0.075, "draw_m": 110}
+        {"preset": "veach:pebble", "params": {"color_v": 0.7}, "weight": 3, "size_m": [0.12, 0.4], "variants": 3, "align": 1, "bury": 0.1, "footprint": 0.35, "max_slope": 40, "wind": 0, "blend_m": 0.04, "draw_m": 70},
+        {"preset": "veach:chipped", "params": {"color_v": 0.6}, "weight": 1, "size_m": [0.3, 0.7], "variants": 2, "align": 0.9, "bury": 0.15, "footprint": 0.35, "max_slope": 50, "collides": true, "wind": 0, "blend_m": 0.075, "draw_m": 110}
       ]
     },
     {
@@ -151,6 +151,129 @@
       "rules": [{"slope": {"below": [0.1, 0.22]}, "depth": "surface", "temperature": {"above": [-1, 4]}, "moisture": {"above": [0.15, 0.3]}}],
       "items": [
         {"preset": "veach:alien_stalks", "weight": 1, "size_m": [0.4, 0.7], "variants": 2, "wind": 2.5}
+      ]
+    },
+    {
+      "id": "wildflowers",
+      "colors": "scanned",
+      "cover": true,
+      "patch_m": 9,
+      "density": 0.8,
+      "spacing_m": 1.1,
+      "cluster": {"with": "forest", "outside": true, "floor": 0.15},
+      "rules": [{"slope": {"below": [0.1, 0.2]}, "depth": "surface", "temperature": {"above": [2, 6]}, "moisture": {"above": [0.2, 0.35]}}],
+      "items": [
+        {"preset": "veach:wildflowers", "weight": 3, "size_m": [0.4, 0.7], "variants": 2, "wind": 2.2, "draw_m": 80},
+        {"preset": "veach:wildflowers", "params": {"leaves": {"color": [0.85, 0.6, 0.02], "color_tip": [0.9, 0.72, 0.05]}}, "weight": 2, "size_m": [0.35, 0.65], "variants": 2, "wind": 2.2, "draw_m": 80},
+        {"preset": "veach:wildflowers", "params": {"leaves": {"shape": "round", "aspect": 0.9, "count": 5, "color": [0.6, 0.03, 0.02], "color_tip": [0.75, 0.06, 0.03]}}, "weight": 1.5, "size_m": [0.4, 0.7], "variants": 2, "wind": 2.2, "draw_m": 80},
+        {"preset": "veach:wildflowers", "params": {"leaves": {"color": [0.22, 0.08, 0.45], "color_tip": [0.45, 0.3, 0.75]}}, "weight": 1.5, "size_m": [0.4, 0.7], "variants": 2, "wind": 2.2, "draw_m": 80}
+      ]
+    },
+    {
+      "id": "reeds",
+      "colors": "scanned",
+      "cover": true,
+      "patch_m": 12,
+      "density": 0.6,
+      "spacing_m": 1.2,
+      "cluster": {"wavelength_m": 70, "cover": 0.4, "edge": 0.15},
+      "rules": [{"slope": {"below": [0.06, 0.14]}, "depth": "surface", "temperature": {"above": [4, 8]}, "moisture": {"above": [0.55, 0.7]}}],
+      "items": [
+        {"preset": "veach:reeds", "weight": 1, "size_m": [1.0, 1.8], "variants": 3, "wind": 2.4, "draw_m": 100}
+      ]
+    },
+    {
+      "id": "shrubs",
+      "colors": "scanned",
+      "density": 0.012,
+      "spacing_m": 2.6,
+      "cluster": {"with": "forest", "outside": true, "floor": 0.35},
+      "rules": [{"slope": {"below": [0.12, 0.24]}, "depth": "surface", "moisture": {"above": [0.2, 0.35]}}],
+      "items": [
+        {"preset": "veach:flowering_bush", "weight": 2, "size_m": [0.9, 1.8], "variants": 3, "footprint": 0.08, "max_slope": 40, "wind": 1.6, "draw_m": 500},
+        {"preset": "veach:flowering_bush", "params": {"leaves": {"color": [0.7, 0.62, 0.55], "color_tip": [0.95, 0.93, 0.88]}}, "weight": 1, "size_m": [0.9, 1.6], "variants": 2, "footprint": 0.08, "max_slope": 40, "wind": 1.6, "draw_m": 500},
+        {"preset": "veach:flowering_bush", "params": {"leaves": {"color": [0.65, 0.35, 0.02], "color_tip": [0.9, 0.7, 0.1]}}, "weight": 1, "size_m": [0.8, 1.5], "variants": 2, "footprint": 0.08, "max_slope": 40, "wind": 1.6, "draw_m": 500},
+        {"preset": "veach:bush", "weight": 2, "size_m": [1.0, 2.2], "variants": 3, "footprint": 0.08, "max_slope": 40, "wind": 1.6, "draw_m": 500}
+      ]
+    },
+    {
+      "id": "forest_floor",
+      "colors": "scanned",
+      "density": 0.05,
+      "spacing_m": 2.4,
+      "cluster": {"with": "forest", "floor": 0.04},
+      "rules": [{"slope": {"below": [0.12, 0.24]}, "depth": "surface", "moisture": {"above": [0.25, 0.4]}}],
+      "items": [
+        {"preset": "veach:fallen_log", "weight": 1.2, "size_m": [3.5, 8.0], "variants": 3, "align": 0.85, "sink_m": 0.05, "max_slope": 25, "wind": 0, "blend_m": 0.15, "draw_m": 350},
+        {"preset": "veach:stump", "weight": 0.8, "size_m": [0.5, 1.0], "variants": 2, "align": 0.3, "sink_m": 0.05, "footprint": 0.3, "max_slope": 30, "wind": 0, "blend_m": 0.1, "draw_m": 200},
+        {"preset": "veach:fallen_branch", "weight": 2.5, "size_m": [0.8, 1.8], "variants": 3, "align": 0.9, "max_slope": 35, "wind": 0, "draw_m": 60},
+        {"preset": "veach:fern", "weight": 3, "size_m": [0.6, 1.3], "variants": 2, "footprint": 0.08, "max_slope": 40, "wind": 2.2, "draw_m": 200},
+        {"preset": "veach:mushrooms", "weight": 2.5, "size_m": [0.2, 0.45], "variants": 3, "max_slope": 35, "wind": 0, "draw_m": 45},
+        {"preset": "veach:fly_agaric", "weight": 1.2, "size_m": [0.25, 0.5], "variants": 2, "max_slope": 35, "wind": 0, "draw_m": 45}
+      ]
+    },
+    {
+      "id": "rocks",
+      "density": 0.01,
+      "spacing_m": 3,
+      "cluster": {"wavelength_m": 140, "cover": 0.3, "edge": 0.12, "floor": 0.08},
+      "rules": [{"depth": "surface"}],
+      "items": [
+        {"preset": "veach:boulder", "params": {"color_v": 0.7}, "weight": 2, "size_m": [0.8, 2.4], "variants": 5, "align": 0.9, "bury": 0.15, "footprint": 0.35, "max_slope": 40, "collides": true, "wind": 0, "blend_m": 0.2, "draw_m": 600},
+        {"preset": "veach:chipped", "params": {"color_v": 0.8, "moss": 0.35}, "weight": 2, "size_m": [0.5, 1.6], "variants": 5, "align": 0.9, "bury": 0.15, "footprint": 0.35, "max_slope": 50, "collides": true, "wind": 0, "blend_m": 0.12, "draw_m": 400},
+        {"preset": "veach:pebble", "params": {"color_v": 0.8}, "weight": 4, "size_m": [0.15, 0.4], "variants": 4, "align": 1, "bury": 0.1, "footprint": 0.35, "max_slope": 40, "wind": 0, "blend_m": 0.04, "draw_m": 70}
+      ]
+    },
+    {
+      "id": "alien_blooms",
+      "colors": "palette",
+      "cover": true,
+      "patch_m": 10,
+      "density": 0.16,
+      "spacing_m": 1.6,
+      "cluster": {"with": "alien_forest", "outside": true, "floor": 0.2},
+      "rules": [{"slope": {"below": [0.1, 0.2]}, "depth": "surface", "temperature": {"above": [-1, 4]}}],
+      "items": [
+        {"preset": "veach:alien_bloom", "weight": 2, "size_m": [0.5, 1.0], "variants": 2, "wind": 1.5, "draw_m": 100},
+        {"preset": "veach:alien_bloom", "params": {"leaves": {"color": [0.5, 0.02, 0.25], "color_tip": [0.95, 0.3, 0.6]}}, "weight": 1.5, "size_m": [0.5, 0.9], "variants": 2, "wind": 1.5, "draw_m": 100},
+        {"preset": "veach:alien_bloom", "params": {"leaves": {"color": [0.5, 0.4, 0.02], "color_tip": [0.95, 0.9, 0.2], "glow": 0.3}}, "weight": 1, "size_m": [0.4, 0.8], "variants": 2, "wind": 1.5, "draw_m": 100}
+      ]
+    },
+    {
+      "id": "alien_fronds",
+      "colors": "palette",
+      "density": 0.03,
+      "spacing_m": 2.2,
+      "cluster": {"wavelength_m": 110, "cover": 0.45, "edge": 0.15, "floor": 0.1},
+      "rules": [{"slope": {"below": [0.12, 0.24]}, "depth": "surface"}],
+      "items": [
+        {"preset": "veach:alien_frond", "weight": 3, "size_m": [1.0, 2.2], "variants": 3, "footprint": 0.08, "max_slope": 40, "wind": 2.0, "draw_m": 300},
+        {"preset": "veach:alien_frond", "params": {"leaves": {"color": [0.03, 0.15, 0.3], "color_tip": [0.15, 0.55, 0.85]}}, "weight": 1, "size_m": [0.9, 1.8], "variants": 2, "footprint": 0.08, "max_slope": 40, "wind": 2.0, "draw_m": 300}
+      ]
+    },
+    {
+      "id": "alien_mushrooms",
+      "colors": "palette",
+      "density": 0.008,
+      "spacing_m": 4,
+      "cluster": {"with": "alien_forest", "floor": 0.15},
+      "rules": [{"slope": {"below": [0.12, 0.24]}, "depth": "surface"}],
+      "items": [
+        {"preset": "veach:alien_mushroom", "weight": 2, "size_m": [1.5, 4.0], "variants": 3, "footprint": 0.1, "max_slope": 35, "wind": 0.2, "draw_m": 500},
+        {"preset": "veach:alien_mushroom", "params": {"color": [0.4, 0.05, 0.3], "color_rim": [0.9, 0.35, 0.7], "color_gills": [0.5, 0.2, 0.4], "color_spots": [1.0, 0.8, 0.9]}, "weight": 1, "size_m": [1.2, 3.0], "variants": 2, "footprint": 0.1, "max_slope": 35, "wind": 0.2, "draw_m": 500}
+      ]
+    },
+    {
+      "id": "alien_rocks",
+      "colors": "palette",
+      "density": 0.01,
+      "spacing_m": 3,
+      "cluster": {"wavelength_m": 130, "cover": 0.35, "edge": 0.12, "floor": 0.1},
+      "rules": [{"depth": "surface"}],
+      "items": [
+        {"preset": "veach:chipped", "params": {"tint": [0.6, 0.8, 1.35], "color_v": 0.45}, "weight": 2, "size_m": [0.6, 2.2], "variants": 4, "align": 0.9, "bury": 0.15, "footprint": 0.35, "max_slope": 50, "collides": true, "wind": 0, "blend_m": 0.15, "draw_m": 500},
+        {"preset": "veach:boulder", "params": {"tint": [0.7, 0.85, 1.3], "color_v": 0.4, "moss": 0.3, "moss_color": [0.45, 0.3, 0.05]}, "weight": 1, "size_m": [1.0, 3.0], "variants": 3, "align": 0.9, "bury": 0.12, "footprint": 0.35, "max_slope": 40, "collides": true, "wind": 0, "blend_m": 0.25, "draw_m": 600},
+        {"preset": "veach:pebble", "params": {"tint": [0.7, 0.85, 1.3], "color_v": 0.6}, "weight": 3, "size_m": [0.15, 0.4], "variants": 3, "align": 1, "bury": 0.1, "footprint": 0.35, "max_slope": 40, "wind": 0, "blend_m": 0.04, "draw_m": 70}
       ]
     }
   ]

@@ -530,6 +530,10 @@ Result<nlohmann::json> resolve_plant(const nlohmann::json& params) {
     bark.number("roughness", 0.85, 0.0, 1.0);
     bark.text("scan", "");
     p.adopt("bark", bark);
+    // A fallen trunk: read only when given, so every model made without it keeps its resolved parameters.
+    if (p.has("lying")) {
+        p.flag("lying", false);
+    }
     return p.finish();
 }
 
@@ -697,6 +701,27 @@ Result<Model> generate_plant(const nlohmann::json& j, std::uint64_t seed) {
     leaf.masked = true;
     leaf.double_sided = true;
     model.materials.push_back(leaf);
+    // A fallen trunk (`lying`): the plant turned onto its side, the trunk along +X centered on the origin, resting on
+    // the ground (y = 0) by its base's radius. Read only when given (see resolve_plant).
+    if (j.contains("lying") && j.at("lying").get<bool>()) {
+        const double lift = plant.trunk.radius * plant.height;
+        const double half = 0.5 * plant.height;
+        const auto turn = [](std::array<float, 3>& v) {
+            v = {v[1], -v[0], v[2]};
+        };
+        for (Lod& lod : model.lods) {
+            for (Vertex& v : lod.vertices) {
+                v.position = {static_cast<float>(v.position[1] - half), static_cast<float>(lift - v.position[0]),
+                              v.position[2]};
+                turn(v.normal);
+                v.tangent = {v.tangent[1], -v.tangent[0], v.tangent[2], v.tangent[3]};
+            }
+        }
+        for (Branch& b : model.branches) {
+            b.origin = {static_cast<float>(b.origin[1] - half), static_cast<float>(lift - b.origin[0]), b.origin[2]};
+            turn(b.axis);
+        }
+    }
     finish_bounds(model);
     return model;
 }

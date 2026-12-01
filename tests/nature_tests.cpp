@@ -224,3 +224,52 @@ TEST_CASE(
         }
     }
 }
+
+TEST_CASE("[nature.AC9] world variety: fallen logs lie on the ground, rocks vary per seed, mushrooms cluster") {
+    const nature::Generators& g = nature::builtin_generators();
+    // A fallen log: along +X, centered, resting on y = 0 (branch stubs may poke a little into the ground).
+    const nature::Preset* log = nature::find_preset("veach:fallen_log");
+    REQUIRE(log != nullptr);
+    auto lying = g.generate(log->generator, preset_params(*log), 3);
+    REQUIRE(lying);
+    const float length = lying->bounds_max[0] - lying->bounds_min[0];
+    CHECK(length > 5.0f);
+    CHECK(length > 4.0f * (lying->bounds_max[1] - std::max(lying->bounds_min[1], 0.0f)));
+    CHECK(std::abs(lying->bounds_max[0] + lying->bounds_min[0]) < 0.25f * length);
+    float trunk_bottom = 1e9f;
+    for (const nature::Vertex& v : lying->lods[0].vertices) {
+        if (std::abs(v.position[0]) < 0.3f * length && std::abs(v.position[2]) < 0.05f) {
+            trunk_bottom = std::min(trunk_bottom, v.position[1]);
+        }
+    }
+    CHECK(trunk_bottom > -0.05f);
+    CHECK(trunk_bottom < 0.15f);
+
+    // color_v: each seed its own tint; without it no tint, and the parameters (the cache key) as before.
+    const nlohmann::json plain = nlohmann::json::parse(nature::find_preset("veach:boulder")->params);
+    nlohmann::json varied = plain;
+    varied["color_v"] = 0.8;
+    std::vector<float> tints;
+    for (std::uint64_t seed = 1; seed <= 4; ++seed) {
+        auto m = g.generate("veach:rock@1", varied, seed);
+        REQUIRE(m);
+        tints.push_back(m->materials[0].metallic);
+        CHECK(m->materials[0].metallic > 0.0f);
+    }
+    std::ranges::sort(tints);
+    CHECK(std::ranges::adjacent_find(tints) == tints.end());
+    auto untinted = g.generate("veach:rock@1", plain, 1);
+    REQUIRE(untinted);
+    CHECK(untinted->materials[0].metallic == 0.0f);
+    CHECK(g.resolve("veach:rock@1", plain)->contains("color_v") == false);
+
+    // Mushrooms: count caps, every stem standing up out of the ground.
+    auto cluster = g.generate("veach:mushroom@1", nlohmann::json{{"count", 4}, {"height_m", 0.2}}, 9);
+    REQUIRE(cluster);
+    CHECK(cluster->materials[0].kind == "NatureMushroom");
+    CHECK(cluster->bounds_max[1] > 0.15f);
+    CHECK(cluster->bounds_min[1] > -0.05f);
+    for (std::size_t l = 1; l < cluster->lods.size(); ++l) {
+        CHECK(cluster->lods[l].indices.size() < cluster->lods[l - 1].indices.size());
+    }
+}

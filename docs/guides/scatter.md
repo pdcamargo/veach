@@ -28,7 +28,7 @@ A biome's `scatter` array (see [biomes](biomes.md)) lists sets; each is a layer:
 |---|---|
 | `density` | instances per m² where the rules and the clusters give 1 |
 | `spacing_m` | slot grid: about the closest two come (a crown's radius for trees) |
-| `cluster` | `{wavelength_m, cover, edge, floor}`: forests and clearings, scree fields; `floor` keeps a share outside |
+| `cluster` | `{wavelength_m, cover, edge, floor}`: forests and clearings, scree fields; `floor` keeps a share outside. `with` (an earlier set of the biome) follows that set's clusters: the same patches, so undergrowth, logs and mushrooms grow in its forests; `outside: true` grows in the clearings instead (flowers), `floor` of it inside |
 | `colors` | `any`, `scanned` (Earth-like bodies) or `palette` (alien-colored bodies grow it instead) |
 | `rules` | surface-slot rules (slope, altitude, temperature, moisture); times the biome's weight. Nothing grows below the sea. |
 | `cover`, `patch_m` | ground cover: dense clumps near the viewer only, items in drifts `patch_m` wide; a set of `veach:blades@1` items is laid as abutting grass tiles ([grass](grass.md)) |

@@ -136,6 +136,29 @@ widest point. Landed, F4 swaps the main engines for the same nozzle a tier up wi
 the fixed step: the stats, the assist, the collider and the mass change for the next step, and a recording replays
 it).
 
+## Flying a ship
+
+`FlightSteer` (Scriptable, on the craft next to `FlightAssist`; [ADR 0148](../adr/0148-steered-flight-any-attitude-toward-a-reticle.md))
+is mouse-steered flight with any attitude: the mouse or the right stick moves an aim reticle (a direction in the
+world, kept within `aim_limit` of the nose), and the nose turns toward it at `response` per radian, within the
+ship's own `yaw_rate` and `pitch_rate` from its thrusters, easing over `turn_tau`; Q/E roll at `roll_rate` (0: twice
+the yaw rate). Hold the reticle at its edge and the nose keeps coming round: loops, flying inverted. W/S move a
+throttle lever and the assist flies the nose's way at that share of the governor's cap (coupled flight; at zero,
+S held backs up at `reverse`); A/D slide (`roll_on_strafe`: roll), R/F push along the roof. Held, drift latches the
+velocity and the assist holds it while the ship turns freely (W/S/R/F/A/D burn on it; the ship's per-axis authority
+still limits everything). Under `level_height` plus `level_band` over the ground the assist levels the ship back
+toward the local up (fully under `level_height`): the nose follows only the reticle's bearing, hover and landing
+work as with the heading assist, and the landing limit brakes along gravity's up whatever the attitude. Landed, the
+reticle is the view. `enabled = false` is the heading assist (always level, Q/E yaw), which the slice's autopilot
+and benchmark fly.
+
+The steering is canonical (`veach::space::steer`, `dmath` only): the attitude, turn rate, reticle, throttle and drift
+are in the slice's state hash while steering, and a recording replays them bit for bit (ships.AC17). The slice's
+chase camera follows the craft's roof (level near the ground), looks between the nose and the reticle, and stands
+further back the faster it goes; the HUD draws the reticle `( )`, the nose `+` and the velocity `-o-`.
+`VEACH_SLICE_DEMO=loop` flies a demonstration (lift off, climb, loop, roll, drift) from a ground start, with
+`VEACH_SLICE_SHOTS=dir` taking screenshots along it.
+
 ## Articulated parts: the ornithopter
 
 A socket can carry a **joint** (`parts::Joint`: a role, up to two axes in the socket's frame, a range for each,

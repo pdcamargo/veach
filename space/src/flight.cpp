@@ -159,7 +159,8 @@ FlightCommand fly(const Governor& g, const CraftParams& craft, const FlightContr
         }
         return out;
     }
-    math::dvec3 target = (h.up * c.lift + h.right() * c.right + h.forward * c.forward) * out.cap;
+    math::dvec3 target =
+        c.hold ? c.hold_velocity : (h.up * c.lift + h.right() * c.right + h.forward * c.forward) * out.cap;
     const double speed = length(target);
     if (speed > out.cap) {
         target *= out.cap / speed;
@@ -171,13 +172,14 @@ FlightCommand fly(const Governor& g, const CraftParams& craft, const FlightContr
     if (p.landing_braking > 0.0 || (axes && craft.landing_braking > 0.0)) {
         // Near the ground, no faster down than the braking curve allows, less the assist's lag behind a target that
         // slows at a (a τ), so the craft itself follows the curve: a keyboard's full stick down lands.
-        const double down = -math::dot(target, h.up);
+        const math::dvec3 vertical = math::dot(s.vertical, s.vertical) > 0.0 ? s.vertical : h.up;
+        const double down = -math::dot(target, vertical);
         const double curve = std::sqrt(2.0 * p.landing_braking * std::max(s.height, 0.0));
         const double last_meters = p.landing_tau > 0.0 ? std::max(s.height, 0.0) / p.landing_tau : curve;
         const double limit =
             std::max(p.touchdown_speed, std::min(curve - p.landing_braking * p.assist_tau, last_meters));
         if (down > limit) {
-            target += h.up * (down - limit);
+            target += vertical * (down - limit);
         }
     }
     out.boost = c.boost > 0.5 && p.boost_acceleration > p.max_acceleration;
@@ -199,6 +201,104 @@ FlightCommand fly(const Governor& g, const CraftParams& craft, const FlightContr
         a *= authority / magnitude;
     }
     out.acceleration = a;
+    return out;
+}
+
+SteerRates steer_rates(const FlightSteer& s, const FlightAssist& a) {
+    SteerRates r;
+    r.yaw = a.yaw_rate;
+    r.pitch = a.pitch_rate > 0.0 ? a.pitch_rate : a.yaw_rate;
+    r.roll = s.roll_rate > 0.0 ? s.roll_rate : std::max(2.0 * a.yaw_rate, 1.2);
+    return r;
+}
+
+double steer_level(const FlightSteer& s, double height) {
+    if (s.level_band <= 0.0) {
+        return height < s.level_height ? 1.0 : 0.0;
+    }
+    return std::clamp((s.level_height + s.level_band - height) / s.level_band, 0.0, 1.0);
+}
+
+Heading attitude_axes(const math::dquat& q) {
+    return {.up = unit(q * math::dvec3(0.0, 1.0, 0.0)), .forward = unit(q * math::dvec3(0.0, 0.0, -1.0))};
+}
+
+math::dquat axis_angle(const math::dvec3& axis, double angle) {
+    const double s = dmath::sin(0.5 * angle);
+    return {dmath::cos(0.5 * angle), axis.x * s, axis.y * s, axis.z * s};
+}
+
+namespace {
+
+/// `v` turned by `angle` about the unit `axis` (Rodrigues).
+math::dvec3 rotate(const math::dvec3& v, const math::dvec3& axis, double angle) {
+    const double c = dmath::cos(angle);
+    const double s = dmath::sin(angle);
+    return v * c + math::cross(axis, v) * s + axis * (math::dot(axis, v) * (1.0 - c));
+}
+
+}  // namespace
+
+SteerState steer(const FlightSteer& s, const SteerRates& rates, const SteerState& state, const SteerInput& in,
+                 const math::dvec3& level_up, double level, double dt) {
+    SteerState out = state;
+    const math::dvec3 nose = unit(state.attitude * math::dvec3(0.0, 0.0, -1.0));
+    const math::dvec3 roof = unit(state.attitude * math::dvec3(0.0, 1.0, 0.0));
+    const math::dvec3 right = math::cross(nose, roof);
+
+    // The reticle: turned about the view's up (the roof, the local up as the craft levels) and its own right.
+    math::dvec3 yaw_axis = roof + (level_up - roof) * level;
+    yaw_axis = math::dot(yaw_axis, yaw_axis) > 1e-12 ? unit(yaw_axis) : roof;
+    const double pitch_sign = s.invert_y ? -1.0 : 1.0;
+    math::dvec3 aim = unit(state.aim);
+    if (in.aim_yaw != 0.0) {
+        aim = unit(rotate(aim, yaw_axis, in.aim_yaw));
+    }
+    if (in.aim_pitch != 0.0) {
+        math::dvec3 side = math::cross(aim, yaw_axis);
+        side = math::dot(side, side) > 1e-12 ? unit(side) : right;
+        aim = unit(rotate(aim, side, in.aim_pitch * pitch_sign));
+    }
+    // Within aim_limit of the nose: a reticle held at the edge drags the nose round (a loop with the mouse held up).
+    const double c = math::dot(aim, nose);
+    if (c < dmath::cos(s.aim_limit)) {
+        math::dvec3 off = aim - nose * c;
+        off = math::dot(off, off) > 1e-12 ? unit(off) : roof;
+        aim = unit(nose * dmath::cos(s.aim_limit) + off * dmath::sin(s.aim_limit));
+    }
+    out.aim = aim;
+    out.throttle = std::clamp(state.throttle + in.throttle * s.throttle_rate * dt, 0.0, 1.0);
+
+    // The turn asked: toward the reticle (near the ground only toward its bearing), within the pitch and yaw rates.
+    math::dvec3 want{0.0};
+    if (in.turn) {
+        math::dvec3 goal = aim - level_up * (math::dot(aim, level_up) * level);
+        goal = math::dot(goal, goal) > 1e-12 ? unit(goal) : nose;
+        const math::dvec3 axis = math::cross(nose, goal);
+        const double sine = length(axis);
+        if (sine > 1e-9) {
+            const double angle = dmath::atan2(sine, math::dot(nose, goal));
+            const math::dvec3 w = axis * (angle * s.response / sine);
+            const double pitch = std::clamp(math::dot(w, right), -rates.pitch, rates.pitch);
+            const double yaw = std::clamp(math::dot(w, roof), -rates.yaw, rates.yaw);
+            want = right * pitch + roof * yaw;
+        }
+        // Roll: positive turns the roof toward the right wing (clockwise seen from behind), less as it levels.
+        want += nose * (std::clamp(in.roll, -1.0, 1.0) * rates.roll * (1.0 - level));
+    }
+    if (level > 0.0) {
+        // Level: the roof back toward level_up (upside down: roll the shorter way round).
+        math::dvec3 back = math::cross(roof, level_up);
+        if (math::dot(roof, level_up) < 0.0) {
+            back += nose * ((math::dot(right, level_up) >= 0.0 ? 1.0 : -1.0) * -math::dot(roof, level_up));
+        }
+        want += back * (level / std::max(s.level_tau, dt));
+    }
+    out.rate = state.rate + (want - state.rate) * filter_alpha(dt, std::max(s.turn_tau, 1e-3));
+    const double turned = length(out.rate) * dt;
+    if (turned > 1e-12) {
+        out.attitude = math::normalize(axis_angle(out.rate / length(out.rate), turned) * state.attitude);
+    }
     return out;
 }
 

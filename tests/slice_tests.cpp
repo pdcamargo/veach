@@ -66,9 +66,10 @@ std::uint64_t join(std::int64_t hi, std::int64_t lo) {
     return (static_cast<std::uint64_t>(hi) << 32) | static_cast<std::uint64_t>(lo);
 }
 
-/// The slice app's own modules on its own project and script, headless on the null RHI.
+/// The slice app's own modules on its own project and script, headless on the null RHI. These tests fly the heading
+/// assist (Slice::flight = "assist": Q/E yaw, always level) unless `steer` (the player's default, FlightSteer).
 struct SliceRun {
-    SliceRun(const char* script, const std::vector<std::string>& extra) {
+    SliceRun(const char* script, const std::vector<std::string>& extra, bool steer = false) {
         std::vector<std::string> args{"--project", std::string(VEACH_SOURCE_DIR) + "/apps/slice", "--headless",
                                       "--script", script};
         args.insert(args.end(), extra.begin(), extra.end());
@@ -80,6 +81,14 @@ struct SliceRun {
         slice::import_modules(*engine);
         REQUIRE(engine->init().has_value());
         REQUIRE(engine->start().has_value());
+        World& world = engine->world();
+        Entity e = world.lookup("slice");
+        if (!e.is_valid()) {
+            e = world.entity("slice");
+        }
+        slice::Slice options = e.has<slice::Slice>() ? e.get<slice::Slice>() : slice::Slice{};
+        options.flight = steer ? "steer" : "assist";
+        e.set(options);
     }
     [[nodiscard]] const slice::SliceReadout* readout() const {
         return engine->world().lookup("slice").try_get<slice::SliceReadout>();
@@ -390,6 +399,7 @@ struct Route {
 Route ground_orbit_ground(const char* script, slice::Slice options = {}) {
     SliceRun run(script, {"--frames", "400000"});
     options.start = "ground";
+    options.flight = "assist";
     run.engine->world().entity("slice").set(options);
     Route route;
     constexpr std::int32_t one = veach::axis_one;
@@ -666,6 +676,7 @@ struct Player {
     explicit Player(const char* script, const char* start) : run(script, {"--frames", "400000"}) {
         slice::Slice options;
         options.start = start;
+        options.flight = "assist";
         run.engine->world().entity("slice").set(options);
     }
     void step(const slice::Controls& c) {
@@ -1177,5 +1188,200 @@ TEST_CASE("[ships.AC14] an engine swapped while landed changes the stats on the 
         replay.engine->shutdown();
         CHECK_FALSE(replay.logs.contains("replay.diverged"));
         CHECK_MESSAGE(replay.logs.errors().empty(), replay.logs.errors());
+    }
+}
+
+namespace {
+
+/// A pilot steering with the mouse and the keyboard (FlightSteer, VCH-229): the mouse moves the reticle, W/S (the left
+/// stick's y) the throttle lever, Q/E roll, R/F up and down, Left Ctrl drift, Space the engine.
+struct SteerPilot {
+    double mouse_x = 0.0, mouse_y = 0.0;  ///< window points this frame
+    int roll = 0, rise = 0;               ///< -1, 0, 1
+    bool drift = false, space = false;
+    std::int32_t throttle = 0;
+};
+
+struct SteerRun {
+    explicit SteerRun(const std::vector<std::string>& extra) : run("scripts/slice_ship.luau", extra, true) {}
+    void key(Key k, bool down, bool& was) {
+        if (down != was) {
+            run.engine->services().get<Platform>().inject(
+                {.type = down ? PlatformEvent::Type::key_down : PlatformEvent::Type::key_up, .key = k});
+            was = down;
+        }
+    }
+    slice::SliceReadout step(const SteerPilot& p) {
+        slice::Controls c;
+        c.forward = p.throttle;
+        run.inject(c);
+        Platform& platform = run.engine->services().get<Platform>();
+        if (p.mouse_x != 0.0) {
+            platform.inject(
+                {.type = PlatformEvent::Type::axis_moved, .axis = Axis::mouse_x, .value = quantize_axis(p.mouse_x)});
+        }
+        if (p.mouse_y != 0.0) {
+            platform.inject(
+                {.type = PlatformEvent::Type::axis_moved, .axis = Axis::mouse_y, .value = quantize_axis(p.mouse_y)});
+        }
+        key(Key::e, p.roll > 0, roll_right);
+        key(Key::q, p.roll < 0, roll_left);
+        key(Key::r, p.rise > 0, rise_up);
+        key(Key::f, p.rise < 0, rise_down);
+        key(Key::left_ctrl, p.drift, drift);
+        key(Key::space, p.space, space);
+        REQUIRE(run.engine->frame());
+        const slice::SliceReadout* r = run.readout();
+        REQUIRE(r != nullptr);
+        hashes.push_back(join(r->hash_hi, r->hash_lo));
+        return *r;
+    }
+    SliceRun run;
+    std::vector<std::uint64_t> hashes;
+    bool roll_right = false, roll_left = false, rise_up = false, rise_down = false, drift = false, space = false;
+};
+
+math::dvec3 where(const slice::SliceReadout& r) {
+    return {r.px, r.py, r.pz};
+}
+
+}  // namespace
+
+TEST_CASE("[ships.AC17] steered flight: lift off, a loop, a drifting turn and a landing, recorded and replayed" *
+          doctest::test_suite("slow")) {
+    const test::TempProject out("slice-steer");
+    const std::string recording = (out.path() / "steer.vreplay").string();
+    std::vector<std::uint64_t> hashes;
+    {
+        SteerRun s({"--record", recording, "--frames", "400000"});
+        slice::SliceReadout r;
+        for (int i = 0; i < 600 && !r.landed; ++i) {
+            r = s.step({});
+        }
+        REQUIRE(r.landed);
+        CHECK(r.flight == "steer");
+        // R lifts off (the engine starts with it); the assist holds the ship level near the ground.
+        SteerPilot p;
+        p.rise = 1;
+        for (int i = 0; i < 150; ++i) {
+            r = s.step(p);
+        }
+        MESSAGE("lift-off: height " << r.height << " m, pitch " << r.pitch << ", roll " << r.roll);
+        CHECK(r.engine);
+        CHECK(r.height > 10.0);
+        CHECK(std::abs(r.pitch) < 3.0);
+        CHECK(std::abs(r.roll) < 3.0);
+        // W: the throttle lever up; the reticle a little up: a climb along the nose to 300 m.
+        p = {};
+        p.throttle = veach::axis_one;
+        for (int i = 0; i < 80; ++i) {
+            r = s.step(p);
+        }
+        CHECK(r.throttle > 0.95);
+        p.throttle = 0;
+        p.mouse_y = 110.0;
+        r = s.step(p);
+        p.mouse_y = 0.0;
+        int climb = 0;
+        while (r.height < 300.0 && climb++ < 3000) {
+            r = s.step(p);
+        }
+        MESSAGE("climb: " << climb << " steps to " << r.height << " m at " << r.speed << " m/s, pitch " << r.pitch);
+        REQUIRE(r.height >= 300.0);
+        CHECK(r.pitch > 15.0);
+        // The loop: the mouse held up drags the reticle round; the nose goes up, over on its back and down again.
+        bool up = false, inverted = false, down = false;
+        double lowest = r.height;
+        int steps = 0;
+        p.mouse_y = 30.0;
+        for (; steps < 1200; ++steps) {
+            r = s.step(p);
+            up = up || r.pitch > 75.0;
+            inverted = inverted || (up && std::abs(r.roll) > 150.0);
+            down = down || (inverted && r.pitch < -60.0);
+            lowest = std::min(lowest, r.height);
+            if (down && r.pitch > 10.0) {
+                break;
+            }
+        }
+        MESSAGE("loop: " << steps << " steps, lowest " << lowest << " m, at " << r.speed << " m/s, roll " << r.roll);
+        CHECK(up);
+        CHECK(inverted);
+        CHECK(down);
+        CHECK(steps < 1200);
+        CHECK(std::abs(r.roll) < 30.0);  // upright again after the loop
+        // Level off, then drift: the nose swings right while the course holds.
+        p.mouse_y = -110.0;
+        r = s.step(p);
+        p.mouse_y = 0.0;
+        for (int i = 0; i < 240; ++i) {
+            r = s.step(p);
+        }
+        math::dvec3 last = where(r);
+        r = s.step(p);
+        const math::dvec3 course = math::normalize(where(r) - last);
+        const double heading = r.heading;
+        p.drift = true;
+        double drifted = 0.0;
+        last = where(r);
+        for (int i = 0; i < 150; ++i) {
+            p.mouse_x = i < 60 ? 25.0 : 0.0;
+            r = s.step(p);
+            const math::dvec3 d = math::normalize(where(r) - last);
+            drifted = std::max(drifted, std::acos(std::clamp(math::dot(d, course), -1.0, 1.0)) / degree);
+            last = where(r);
+        }
+        const double swung = turn(heading, r.heading);
+        MESSAGE("drift: the nose swung " << swung << " deg, the course moved at most " << drifted << " deg");
+        CHECK(r.drift);
+        CHECK(std::abs(swung) > 60.0);
+        CHECK(drifted < 5.0);
+        // Released: coupled again, the course swings to the nose.
+        p = {};
+        for (int i = 0; i < 300; ++i) {
+            r = s.step(p);
+        }
+        last = where(r);
+        r = s.step(p);
+        const double off = turn(r.heading, bearing(last, where(r)));
+        MESSAGE("after the drift: the course " << off << " deg from the nose");
+        CHECK_FALSE(r.drift);
+        CHECK(std::abs(off) < 20.0);  // the side thrusters swing the course: a shuttle's are weak
+        // S to stop, F down: the assist levels and lands, and the engine stops on the ground.
+        p.throttle = -veach::axis_one;
+        for (int i = 0; i < 90; ++i) {
+            r = s.step(p);
+        }
+        p.throttle = 0;
+        p.rise = -1;
+        int landing = 0;
+        while (!r.landed && landing++ < 6000) {
+            r = s.step(p);
+        }
+        MESSAGE("landing: " << landing << " steps");
+        CHECK(r.landed);
+        CHECK_FALSE(r.engine);
+        hashes = s.hashes;
+        s.run.engine->shutdown();
+        CHECK_MESSAGE(s.run.logs.errors().empty(), s.run.logs.errors());
+    }
+    {
+        SliceRun replay("scripts/slice_ship.luau", {"--replay", recording}, true);
+        std::size_t diverged = hashes.size();
+        for (std::size_t i = 0; i < hashes.size(); ++i) {
+            const bool more = replay.engine->frame();
+            const slice::SliceReadout* r = replay.readout();
+            REQUIRE(r != nullptr);
+            if (join(r->hash_hi, r->hash_lo) != hashes[i] && diverged == hashes.size()) {
+                diverged = i;
+            }
+            if (!more) {
+                break;
+            }
+        }
+        CHECK_MESSAGE(diverged == hashes.size(),
+                      "the replay left the recording at frame " << diverged << ": " << replay.logs.errors());
+        replay.engine->shutdown();
+        CHECK_FALSE(replay.logs.contains("replay.diverged"));
     }
 }

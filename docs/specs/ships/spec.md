@@ -108,6 +108,11 @@ Guide: [ships](../../guides/ships.md). Findings: [SP-ship-1](../../research/spik
   blades and the set's bonus; through the engine its `ShipArticulation` beats the blades in a hover (more than 30°
   of swing), folds them to their limit landed (the drawn rotation leaves the rest pose), and the record's hash never
   changes (visual only, [ADR 0144](../../adr/0144-articulated-parts-turn-at-socket-joints-visual-only.md)).
+- **ships.AC17**: In the slice, steered (`FlightSteer`, [ADR 0148](../../adr/0148-steered-flight-any-attitude-toward-a-reticle.md)),
+  the shuttle lifts off level, climbs along its nose with the throttle lever open, flies a loop with the reticle held
+  up (nose past 75° up, inverted over the top, past 60° down, upright after), holds its course within 5° while
+  drifting with the nose swung more than 60°, swings the course back toward the nose once released, lands with the
+  engine stopping on the ground, and `--replay` repeats the run to the same state hash every frame.
 - **ships.AC9** (by eye): the 24-ship sheet and close-ups read as one designed ship each, and the two styles are told
   apart ([findings](../../research/spikes/ship-1/README.md)).
 

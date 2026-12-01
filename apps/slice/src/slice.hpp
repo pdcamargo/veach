@@ -54,6 +54,9 @@ struct Slice {
     std::string ship_type = "space:shuttle";
     std::string ship_style = "space:style.industrial@1";
     std::string ship_seed = "1";
+    /// How the craft is flown (VCH-229): "steer" (the default) the mouse aims and the nose follows, any attitude, a
+    /// throttle lever (the craft's FlightSteer); "assist" the heading assist, always level, Q/E yaw (the autopilot's).
+    std::string flight = "steer";
     /// The body the slice starts on or over (ADR 0146): "" (home), "moon" (home's largest moon with terrain) or a
     /// body's name ("b9"). Its site is chosen the same way; on a moon also with the planet up in its sky.
     std::string body;
@@ -118,6 +121,11 @@ struct SliceReadout {
     std::string target;                           ///< where travel goes from here ("" when nowhere)
     double target_distance = 0.0;                 ///< m from the subject to the target's site (0 without a target)
     double gravity = 0.0;                         ///< m/s² at the subject, from the body flown over
+    std::string flight;                           ///< "steer" or "assist" (FlightSteer::enabled)
+    double throttle = 0.0;                        ///< steer: the lever, [-0.25, 1]
+    double roll = 0.0;        ///< degrees: the craft's roof from the vertical plane through its nose (steer)
+    double aim_offset = 0.0;  ///< degrees between the nose and the reticle (steer)
+    bool drift = false;       ///< steer: decoupled, the velocity held
 };
 
 /// Controls in 1/65536 fixed point, as the input path delivers them. On foot (space::walk): forward and right walk
@@ -139,6 +147,16 @@ struct Controls {
     bool warp_down = false;    ///< one rung down (edge)
     bool jump = false;         ///< on foot: jump (edge)
     bool travel = false;       ///< travel to the TravelTarget (held): out of the air, across, over its site
+    // Steered flight (FlightSteer, VCH-229); the heading assist ignores these.
+    std::int32_t aim_yaw = 0;      ///< radians this step, positive left: the mouse moving the reticle
+    std::int32_t aim_pitch = 0;    ///< radians this step, positive up
+    std::int32_t stick_yaw = 0;    ///< [-1, 1]: the right stick moving the reticle (times FlightSteer::aim_rate)
+    std::int32_t stick_pitch = 0;  ///< [-1, 1]
+    std::int32_t roll = 0;         ///< [-1, 1]: Q/E, the left stick's x; positive rolls right
+    std::int32_t strafe = 0;       ///< [-1, 1]: A/D
+    std::int32_t rise = 0;         ///< [-1, 1]: R/F, the triggers: up and down along the roof
+    bool drift = false;            ///< held: decoupled flight
+    bool engine_toggle = false;    ///< Space: engine on or off (edge)
     bool operator==(const Controls&) const = default;
 };
 
@@ -181,6 +199,18 @@ inline constexpr ButtonAction weather_action{"slice_weather", veach::Key::unknow
 /// Landed in a ship: swap its main engines for the next in the hangar's list (the same nozzle a tier up, its bell
 /// flipped). Read in the fixed step (a recording replays it): the stats, FlightAssist, collider and mass change.
 inline constexpr ButtonAction swap_action{"slice_swap", veach::Key::unknown, veach::Key::f4};
+/// Steered flight (FlightSteer): the axes and buttons that differ from the heading assist's.
+inline constexpr std::array<AxisAction, 6> steer_axes{{
+    {"slice_steer_roll", veach::Axis::gamepad_left_x, veach::Key::q, veach::Key::e, 0.12f},
+    {"slice_steer_strafe", veach::Axis::none, veach::Key::a, veach::Key::d, 0.0f},
+    {"slice_steer_rise", veach::Axis::gamepad_right_trigger, veach::Key::f, veach::Key::r, 0.05f},
+    {"slice_steer_sink", veach::Axis::gamepad_left_trigger, veach::Key::unknown, veach::Key::unknown, 0.05f},
+    {"slice_steer_aim_x", veach::Axis::gamepad_right_x, veach::Key::unknown, veach::Key::unknown, 0.12f},
+    {"slice_steer_aim_y", veach::Axis::gamepad_right_y, veach::Key::unknown, veach::Key::unknown, 0.12f},
+}};
+inline constexpr ButtonAction drift_action{"slice_drift", veach::Key::gamepad_east, veach::Key::left_ctrl};
+inline constexpr ButtonAction engine_toggle_action{"slice_engine_toggle", veach::Key::gamepad_right_stick,
+                                                   veach::Key::space};
 inline constexpr ButtonAction look_left_action{"slice_look_left", veach::Key::unknown, veach::Key::j};
 inline constexpr ButtonAction look_right_action{"slice_look_right", veach::Key::unknown, veach::Key::l};
 inline constexpr ButtonAction look_up_action{"slice_look_up", veach::Key::unknown, veach::Key::i};

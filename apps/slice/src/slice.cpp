@@ -1923,6 +1923,26 @@ private:
             camera_frame = fixed_;
             tour_view(eye, look, up_hint, camera_frame);
         }
+        // VEACH_SLICE_PIVOT=1 (measurements): landed, the look keys turn the camera about its own eye instead of
+        // orbiting the craft, so frames differ by a pure rotation (what turning alone does to the image).
+        static const bool pivot = veach::env_is_one("VEACH_SLICE_PIVOT");
+        if (pivot && !on_foot_ && camera_frame == fixed_ && tour_ == 0) {
+            if (!pivot_set_) {
+                pivot_eye_ = eye;
+                pivot_dir_ = look - eye;
+                pivot_up_ = unit(up_hint);
+                pivot_yaw_ = look_yaw_;
+                pivot_set_ = true;
+            }
+            const double a = -(look_yaw_ - pivot_yaw_);
+            const dvec3 k = pivot_up_;
+            const dvec3 v = pivot_dir_;
+            const dvec3 turned =
+                v * std::cos(a) + math::cross(k, v) * std::sin(a) + k * (math::dot(k, v) * (1.0 - std::cos(a)));
+            eye = pivot_eye_;
+            look = eye + turned;
+            up_hint = pivot_up_;
+        }
         if (camera_.parent() != camera_frame) {
             camera_.child_of(camera_frame);
         }
@@ -2016,6 +2036,9 @@ public:
 
 private:
     double look_yaw_ = 0.0, look_pitch_ = 0.0;
+    bool pivot_set_ = false;  ///< VEACH_SLICE_PIVOT
+    dvec3 pivot_eye_{0.0}, pivot_dir_{0.0}, pivot_up_{0.0};
+    double pivot_yaw_ = 0.0;
     bool look_started_ = false, mouse_captured_ = false, cursor_free_ = false, wide_view_ = false, last_view_ = false;
 
     /// How open the camera's surroundings are to the sky, for the renderer's occluded aerial perspective (ADR 0082

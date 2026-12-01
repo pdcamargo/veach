@@ -571,7 +571,7 @@ Result<std::vector<ErosionRegionSpec>> erosion_of(const Where& at, const json& v
         }
         if (auto ok = only_keys(at, r, "an erosion region",
                                 {"id", "at", "size", "nodes", "blend", "input", "exclude", "avoid", "inland",
-                                 "max_latitude", "seek", "erosion", "strata", "detail"});
+                                 "coast", "max_latitude", "seek", "erosion", "strata", "detail", "water"});
             !ok) {
             return std::unexpected(ok.error());
         }
@@ -615,6 +615,15 @@ Result<std::vector<ErosionRegionSpec>> erosion_of(const Where& at, const json& v
                                   "how far from the sea the region's center must be, in reliefs (0: anywhere dry)");
             }
             e.inland = inland["relief"].get<double>();
+        }
+        if (r.contains("coast")) {
+            const json& coast = r["coast"];
+            if (!coast.is_object() || coast.size() != 1 || !coast.contains("relief") || !coast["relief"].is_number() ||
+                !(coast["relief"].get<double>() > 0.0)) {
+                return at.invalid(std::format("erosion region '{}': 'coast' must be like {{\"relief\": 2}}", e.id),
+                                  "open sea within this many reliefs of the region's center, so its rivers reach it");
+            }
+            e.coast = coast["relief"].get<double>();
         }
         if (r.contains("seek")) {
             if (!r["seek"].is_string() || (r["seek"] != "point" && r["seek"] != "area")) {
@@ -678,7 +687,10 @@ Result<std::vector<ErosionRegionSpec>> erosion_of(const Where& at, const json& v
             }
         }
         for (const auto& [key, into] :
-             {std::pair<const char*, json*>{"erosion", &e.erosion}, {"strata", &e.strata}, {"detail", &e.detail}}) {
+             {std::pair<const char*, json*>{"erosion", &e.erosion},
+              {"strata", &e.strata},
+              {"detail", &e.detail},
+              {"water", &e.water}}) {
             if (r.contains(key)) {
                 if (!r[key].is_object()) {
                     return at.invalid(std::format("erosion region '{}': '{}' must be an object", e.id, key));

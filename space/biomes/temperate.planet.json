@@ -2,7 +2,7 @@
   "$schema": "../../schemas/planet.schema.json",
   "veach_planet": 1,
   "id": "space:temperate",
-  "version": 7,
+  "version": 8,
   "name": "Temperate",
   "description": "Potentially habitable worlds: green lowlands cut by river valleys, deserts with canyons and mesas where it is dry, seas over about half the surface (a third to three quarters, by body) with sandy beaches and shallow shelves, mountain ranges along long belts, rift valleys, rocky highlands, snow on the peaks and toward the poles, and scattered volcanoes.",
   "priority": 30,
@@ -21,7 +21,7 @@
       "params": { "cell": { "planet_m": 300000 }, "chance": 0.12, "radius": [0.12, 0.3], "height": { "relief": 0.45 } }
     }
   ],
-  "finish": [{ "id": "detail", "kind": "space:detail@1" }],
+  "finish": [{ "id": "detail", "kind": "space:detail@1", "params": { "shore": { "m": 14 }, "shore_keep": 0.1 } }],
   "erosion": {
     "regions": [
       {
@@ -97,6 +97,35 @@
           "rock": { "talus": 0.9 }
         },
         "detail": { "keep": 0.6, "wetness": 0.3 }
+      },
+      {
+        "id": "rivers",
+        "at": "space:grassland/rivers",
+        "size": { "relief": 8 },
+        "nodes": 1024,
+        "exclude": ["detail"],
+        "avoid": ["ranges", "volcanoes", "rifts", "space:desert/canyons"],
+        "coast": { "relief": 3 },
+        "max_latitude": 50,
+        "seek": "area",
+        "erosion": {
+          "iterations": 220,
+          "incision": 0.02,
+          "weathering": 0.03,
+          "routing": "mfd",
+          "diffusion": 0.12,
+          "diffusion_slope": 0.4,
+          "channel": 120,
+          "sediment_decay": 0.03
+        },
+        "detail": { "keep": 0.35, "wetness": 0.2 },
+        "water": {
+          "rivers": { "area": 0.012, "full": 0.15, "width_m": [12, 48], "depth_m": [1.2, 4.5], "bank_m": 0.7 },
+          "lakes": { "count": 3, "radius_m": [220, 400], "depth_m": [6, 12], "rise_m": [4, 9], "on": [0.01, 0.1], "spacing_m": 2500 },
+          "calm_m": [12, 50],
+          "banks_m": 60,
+          "wetness": 0.5
+        }
       }
     ]
   },

@@ -239,6 +239,98 @@ void ShoreMaps::update(const PlanetTerrain& terrain, const RealizedBody& body, d
     }
 }
 
+InlandWaterPatch inland_water_patch(const procgen::FieldMap& map, double radius_m, double datum_m) {
+    InlandWaterPatch out;
+    out.key = map.hash();
+    const procgen::MapChart& chart = map.chart();
+    const std::ptrdiff_t water = map.find("water");
+    const std::ptrdiff_t level = map.find("level");
+    const std::ptrdiff_t weight = map.find("weight");
+    const std::ptrdiff_t flow_e = map.find("flow_e");
+    const std::ptrdiff_t flow_n = map.find("flow_n");
+    if (water < 0 || level < 0 || weight < 0 || flow_e < 0 || flow_n < 0) {
+        return out;
+    }
+    const std::uint32_t w = chart.width;
+    const std::uint32_t h = chart.height;
+    out.size_m = chart.cell * static_cast<double>(std::max(w, h) - 1) * radius_m;
+    const auto& cw = map.channel(static_cast<std::size_t>(water)).values;
+    const auto& cl = map.channel(static_cast<std::size_t>(level)).values;
+    const auto& ct = map.channel(static_cast<std::size_t>(weight)).values;
+    const auto& ce = map.channel(static_cast<std::size_t>(flow_e)).values;
+    const auto& cn = map.channel(static_cast<std::size_t>(flow_n)).values;
+    const auto at = [w](std::uint32_t i, std::uint32_t j) { return std::size_t{j} * w + i; };
+    // Water where the region is itself (its weight over a quarter), then three nodes around it: under the banks the
+    // terrain hides the surface, so the shoreline is where the drawn ground meets it.
+    std::vector<std::uint8_t> wet(cw.size(), 0);
+    for (std::size_t k = 0; k < cw.size(); ++k) {
+        wet[k] = cw[k] > 0.0f && ct[k] > 0.25f ? 1 : 0;
+    }
+    constexpr int grow = 3;
+    std::vector<std::uint8_t> near(cw.size(), 0);
+    for (std::uint32_t j = 0; j < h; ++j) {
+        for (std::uint32_t i = 0; i < w; ++i) {
+            if (wet[at(i, j)] == 0) {
+                continue;
+            }
+            for (int b = -grow; b <= grow; ++b) {
+                for (int a = -grow; a <= grow; ++a) {
+                    const auto x = static_cast<std::int64_t>(i) + a;
+                    const auto y = static_cast<std::int64_t>(j) + b;
+                    if (x >= 0 && y >= 0 && x < w && y < h && ct[at(static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(y))] > 0.05f) {
+                        near[at(static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(y))] = 1;
+                    }
+                }
+            }
+        }
+    }
+    const math::dvec3 center{chart.center[0], chart.center[1], chart.center[2]};
+    const math::dvec3 east{chart.east[0], chart.east[1], chart.east[2]};
+    const math::dvec3 north{chart.north[0], chart.north[1], chart.north[2]};
+    out.origin = center * (radius_m + datum_m);
+    auto mesh = std::make_shared<render::InlandWaterMesh>();
+    std::vector<std::uint32_t> index(cw.size(), ~0u);
+    for (std::uint32_t j = 0; j < h; ++j) {
+        for (std::uint32_t i = 0; i < w; ++i) {
+            const std::size_t k = at(i, j);
+            if (near[k] == 0) {
+                continue;
+            }
+            const double t = static_cast<double>(ct[k]);
+            const auto d = chart.node_direction(static_cast<double>(i), static_cast<double>(j));
+            const math::dvec3 up{d[0], d[1], d[2]};
+            const double surface = datum_m + static_cast<double>(cl[k]) / t;
+            const math::dvec3 p = up * (radius_m + surface) - out.origin;
+            math::dvec3 flow = (east * static_cast<double>(ce[k]) + north * static_cast<double>(cn[k])) / t;
+            flow -= up * math::dot(flow, up);
+            const double speed = math::length(flow);
+            const math::dvec3 along = speed > 1e-6 ? flow / speed : math::dvec3{0.0};
+            index[k] = static_cast<std::uint32_t>(mesh->vertices.size() / 3);
+            mesh->vertices.emplace_back(math::vec3(p), static_cast<float>(static_cast<double>(cw[k]) / t));
+            mesh->vertices.emplace_back(math::vec3(up), static_cast<float>(speed));
+            mesh->vertices.emplace_back(math::vec3(along), speed > 0.05 ? 1.0f : 0.0f);
+        }
+    }
+    for (std::uint32_t j = 0; j + 1 < h; ++j) {
+        for (std::uint32_t i = 0; i + 1 < w; ++i) {
+            const std::uint32_t a = index[at(i, j)];
+            const std::uint32_t b = index[at(i + 1, j)];
+            const std::uint32_t c = index[at(i + 1, j + 1)];
+            const std::uint32_t d = index[at(i, j + 1)];
+            if (a == ~0u || b == ~0u || c == ~0u || d == ~0u) {
+                continue;
+            }
+            for (const std::uint32_t v : {a, b, c, a, c, d}) {
+                mesh->indices.push_back(v);
+            }
+        }
+    }
+    if (!mesh->indices.empty()) {
+        out.mesh = std::move(mesh);
+    }
+    return out;
+}
+
 std::shared_ptr<const water::Ocean> with_wind(const water::Ocean& ocean, std::shared_ptr<const water::WindField> wind) {
     water::OceanDesc d = ocean.desc();
     d.wind = std::move(wind);

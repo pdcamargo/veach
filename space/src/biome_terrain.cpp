@@ -31,7 +31,7 @@ constexpr float big = std::numeric_limits<float>::max();
 
 constexpr std::array<std::string_view, 3> continents_params{"continent_wavelength", "mountain_wavelength", "amplitude"};
 constexpr std::array<std::string_view, 3> basins_params{"wavelength", "octaves", "amplitude"};
-constexpr std::array<std::string_view, 3> detail_params{"wavelength", "octaves", "amplitude"};
+constexpr std::array<std::string_view, 5> detail_params{"wavelength", "octaves", "amplitude", "shore", "shore_keep"};
 constexpr std::array<std::string_view, 7> volcano_params{"cell",    "chance",        "radius",   "height",
                                                          "caldera", "caldera_depth", "variation"};
 constexpr std::array<std::string_view, 5> crater_params{"cell", "chance", "radius", "depth", "rim"};
@@ -41,6 +41,7 @@ constexpr std::array<std::string_view, 6> mesa_params{"wavelength", "octaves", "
                                                       "height",     "steps",   "sharpness"};
 constexpr std::array<std::string_view, 3> dune_params{"wavelength", "octaves", "height"};
 constexpr std::array<std::string_view, 3> flat_params{"level", "strength", "reach"};
+constexpr std::array<std::string_view, 2> shore_params{"rise", "band"};
 constexpr std::array<std::string_view, 4> cave_params{"wavelength", "octaves", "width", "size"};
 constexpr std::array<std::string_view, 2> graph_params{"nodes", "output"};
 constexpr std::array<std::string_view, 15> canyon2_params{"profile",     "wavelength", "octaves",     "width", "depth",
@@ -65,7 +66,7 @@ constexpr std::array<std::string_view, 7> escarpment_params{"wavelength", "octav
 constexpr std::array<std::string_view, 10> cave2_params{
     "cell", "chance", "radius", "spacing", "height", "width", "wavelength", "undulation", "chambers", "chamber_height"};
 
-constexpr std::array<FeatureKindInfo, 19> kinds{{
+constexpr std::array<FeatureKindInfo, 20> kinds{{
     {"space:continents@1", "continents and ridged ranges in planet meters (the planetary band; fixed node ids)",
      continents_params, true},
     {"space:basins@1", "rolling basins in planet meters (a moon's planetary band; fixed node ids)", basins_params,
@@ -109,6 +110,10 @@ constexpr std::array<FeatureKindInfo, 19> kinds{{
     {"space:mesas@1", "stepped table-top plateaus where a noise is high", mesa_params, false},
     {"space:dunes@1", "ridged waves of sand", dune_params, false},
     {"space:flats@1", "the ground pulled toward a level: beaches, salt pans, swamps", flat_params, false},
+    {"space:shore@1",
+     "the ground pushed away from the sea level (ADR 0148): a beach rising out of the water and a shelf dropping off "
+     "under it, so the waterline is one clean line",
+     shore_params, false},
     {"space:caves@1", "tunnels in the cave band below the surface, opening where they reach it (superseded by @2)",
      cave_params, false},
     {"space:caves@2",
@@ -195,6 +200,7 @@ struct Ctx {
     double relief_scale = 1.0;  ///< s_p^relief_exponent: planet_m heights to meters
     double planet_m = 1.0;      ///< s_p: realized meters per planet_m along the ground
     double sea_m = 0.0;         ///< the sea level above the radius (0 without a sea, and for planet features)
+    bool has_sea = false;       ///< the planet type has a sea level (set before the biomes and the finish)
     std::string where;          ///< for errors: "<file> (<owner>) feature '<id>'"
 };
 
@@ -906,8 +912,26 @@ Result<Lowered> lower_feature(Builder& g, const Ctx& ctx, const FeatureSpec& f, 
         VEACH_TRY(w, horizontal(ctx, params, "wavelength", {{"m", 300}}));
         VEACH_TRY(octaves, number(ctx, params, "octaves", 8, 1, 16));
         VEACH_TRY(amplitude, height(ctx, params, "amplitude", {{"m", 30}}));
+        VEACH_TRY(shore, height(ctx, params, "shore", {{"m", 0.0}}));
+        VEACH_TRY(shore_keep, number(ctx, params, "shore_keep", 0.1, 0.0, 1.0));
         g.fbm("detail", w->second, w->first, *octaves, 0.5, *amplitude);
-        const std::string down = g.scale(s + "neg", "detail", -1.0);
+        std::string down = g.scale(s + "neg", "detail", -1.0);
+        if (*shore > 0.0 && ctx.has_sea && !h.empty()) {
+            // Calm near the sea (ADR 0148): the band fades to shore_keep within `shore` meters of the sea level, and
+            // never moves ground across the waterline (land keeps at least half its height above the sea, the seabed
+            // half its depth below it). Without it hummocks a few meters high over a flat coast rose as sandbars and
+            // islets and sank as puddles: the shoreline is the smooth contour of the ground under the band.
+            const std::string a = g.add(s + "shore_a", h, g.constant(s + "shore_sea", -ctx.sea_m));
+            g.abs(s + "shore_abs", a);
+            const std::string fade = g.ramp(s + "shore_fade", s + "shore_abs", 0.0, *shore, *shore_keep, 1.0);
+            const std::string faded = g.mul(s + "shore_faded", down, fade);
+            constexpr double steep = 1000.0;
+            g.scale(s + "shore_half", a, -0.5);
+            g.scale(s + "shore_steep", a, steep);
+            const std::string lo = g.min(s + "shore_lo", s + "shore_half", s + "shore_steep");
+            const std::string hi = g.max(s + "shore_hi", s + "shore_half", s + "shore_steep");
+            down = g.min(s + "shore_kept", g.max(s + "shore_above", faded, lo), hi);
+        }
         return Lowered{h.empty() ? down : g.add(s + "sum", h, down), down, {}};
     }
     const std::string base = h.empty() ? g.constant(s + "zero", 0.0) : h;
@@ -1040,6 +1064,19 @@ Result<Lowered> lower_feature(Builder& g, const Ctx& ctx, const FeatureSpec& f, 
         g.add(s + "gap", g.constant(s + "level", *level), g.scale(s + "below", base, -1.0));
         g.scale(s + "pull_raw", s + "gap", *strength);
         const std::string delta = g.clamp(s + "pull", s + "pull_raw", -std::fabs(*reach), std::fabs(*reach));
+        return Lowered{g.add(s + "sum", base, delta), delta, {}};
+    }
+    if (f.kind == "space:shore@1") {
+        // A step through the waterline (ADR 0148): rise × (2 smoothstep(-band, band, height - sea) - 1), so the ground
+        // climbs out of the sea over a beach and drops to a shelf under it, the waterline itself left where it was.
+        VEACH_TRY(rise, height(ctx, params, "rise", {{"m", 4.0}}));
+        VEACH_TRY(band, height(ctx, params, "band", {{"m", 0.6}}));
+        if (!(*band > 0.0)) {
+            return invalid(ctx, "'band' must be above 0", "the height above and below the sea level the step spans");
+        }
+        const std::string a = g.add(s + "a", base, g.constant(s + "sea", -ctx.sea_m));
+        g.window(s + "step", a, TerrainWindow{static_cast<float>(-*band), static_cast<float>(*band), big, big});
+        const std::string delta = g.remap(s + "lift", s + "step", 0.0, 1.0, -*rise, *rise);
         return Lowered{g.add(s + "sum", base, delta), delta, {}};
     }
     if (f.kind == "space:caves@1") {
@@ -1297,6 +1334,12 @@ struct PlanetTerrain::Impl {
         double size_m = 0.0;
     };
     std::optional<Strata> strata;
+    /// The regions with rivers and lakes (ADR 0148): their maps' water and flow channels.
+    struct Water {
+        std::shared_ptr<const procgen::FieldMap> map;
+        std::size_t water = 0, flow_e = 0, flow_n = 0, bank = 0, level = 0, weight = 0;
+    };
+    std::vector<Water> water;
 };
 
 namespace {
@@ -1498,7 +1541,11 @@ Result<std::shared_ptr<const PlanetTerrain>> build_terrain(const StarSystem& sys
                     return own;
                 }
                 const double keep = std::clamp(r.spec->detail.value("keep", 0.3), 0.0, 1.0);
-                const std::string fade = g.remap(scope + "erosion_fade", map_node(r, "weight"), 0.0, 1.0, 1.0, keep);
+                std::string fade = g.remap(scope + "erosion_fade", map_node(r, "weight"), 0.0, 1.0, 1.0, keep);
+                if (r.map->find("calm") >= 0) {
+                    // Rivers and lakes (ADR 0148): none of it at the water, so it never pokes through or dams it.
+                    fade = g.mul(scope + "erosion_calm", fade, map_node(r, "calm"));
+                }
                 const std::string delta = g.mul(scope + "erosion_kept", own->delta, fade);
                 return Lowered{g.add(scope + "erosion_sum", before, delta), delta, {}, 0.0};
             }
@@ -1613,6 +1660,7 @@ Result<std::shared_ptr<const PlanetTerrain>> build_terrain(const StarSystem& sys
         out->sea_level_m_ = sea_m;
     }
     ctx.sea_m = sea_m;
+    ctx.has_sea = type->sea_level.has_value();
     impl->sea_m = sea_m;
 
     // The climate from the planet features' height (latitude: the spin axis is +Y).
@@ -1787,6 +1835,24 @@ Result<std::shared_ptr<const PlanetTerrain>> build_terrain(const StarSystem& sys
         if (wetness > 0.0) {
             const std::string add = g.scale(std::format("erosion/{}/wet", r.spec->id), map_node(r, "flow"), wetness);
             wet = wet.empty() ? add : g.add(std::format("erosion/{}/wetter", r.spec->id), wet, add);
+        }
+        if (r.map->find("bank") >= 0) {
+            // Wet banks along the rivers and around the lakes (ADR 0148): greener ground, reeds where a biome has them.
+            auto look = detail::water_of(*r.spec, *type);
+            if (!look) {
+                return std::unexpected(look.error());
+            }
+            if (look->wetness > 0.0) {
+                const std::string add =
+                    g.scale(std::format("erosion/{}/banks", r.spec->id), map_node(r, "bank"), look->wetness);
+                wet = wet.empty() ? add : g.add(std::format("erosion/{}/banks_wetter", r.spec->id), wet, add);
+            }
+            impl->water.push_back({r.map, static_cast<std::size_t>(r.map->find("water")),
+                                   static_cast<std::size_t>(r.map->find("flow_e")),
+                                   static_cast<std::size_t>(r.map->find("flow_n")),
+                                   static_cast<std::size_t>(r.map->find("bank")),
+                                   static_cast<std::size_t>(r.map->find("level")),
+                                   static_cast<std::size_t>(r.map->find("weight"))});
         }
         // Talus and alluvium hold water and plants: debris a hundredth of the relief deep or more is `talus` wetter
         // (grey-green aprons under the cliffs in a desert).
@@ -1975,6 +2041,89 @@ std::vector<float> PlanetTerrain::heights(std::span<const math::dvec3> positions
 
 TerrainPoint PlanetTerrain::query(const math::dvec3& position) const {
     return query(std::span(&position, 1)).front();
+}
+
+bool PlanetTerrain::has_inland_water() const {
+    return !impl_->water.empty();
+}
+
+std::vector<InlandWater> PlanetTerrain::inland_water(std::span<const math::dvec3> positions, JobSystem* jobs) const {
+    const Impl& m = *impl_;
+    std::vector<InlandWater> out(positions.size());
+    if (m.water.empty()) {
+        return out;
+    }
+    out = water_over(positions);
+    // Outside every region's water the level is the ground's less a meter (the biome height: no water there).
+    std::vector<math::dvec3> outside;
+    std::vector<std::size_t> which;
+    for (std::size_t k = 0; k < positions.size(); ++k) {
+        if (!(out[k].level_m > -1.0e29)) {
+            outside.push_back(positions[k]);
+            which.push_back(k);
+        }
+    }
+    if (!outside.empty()) {
+        const std::vector<float> ground = heights(outside, jobs);
+        for (std::size_t i = 0; i < which.size(); ++i) {
+            out[which[i]].level_m = static_cast<double>(ground[i]) + out[which[i]].depth_m;
+        }
+    }
+    return out;
+}
+
+std::vector<InlandWater> PlanetTerrain::water_over(std::span<const math::dvec3> positions) const {
+    const Impl& m = *impl_;
+    std::vector<InlandWater> out(positions.size());
+    if (m.water.empty()) {
+        return out;
+    }
+    for (std::size_t k = 0; k < positions.size(); ++k) {
+        // The point the terrain samples (the half-meter lattice), as its direction.
+        const math::dvec3& p = positions[k];
+        const math::dvec3 q{std::floor(p.x / 0.5 + 0.5) * 0.5, std::floor(p.y / 0.5 + 0.5) * 0.5,
+                            std::floor(p.z / 0.5 + 0.5) * 0.5};
+        const double length = std::sqrt(math::dot(q, q));
+        if (!(length > 0.0)) {
+            continue;
+        }
+        const math::dvec3 d = q / length;
+        const std::array<double, 3> dir{d.x, d.y, d.z};
+        InlandWater& w = out[k];
+        w.depth_m = -1.0;
+        w.level_m = -1.0e30;
+        for (const Impl::Water& region : m.water) {
+            const double depth = region.map->sample(region.water, dir);
+            w.bank = std::max(w.bank, std::clamp(region.map->sample(region.bank, dir), 0.0, 1.0));
+            if (depth <= w.depth_m) {
+                continue;
+            }
+            w.depth_m = depth;
+            // The surface: the level channel (faded by the region's weight) over the datum.
+            const double t = region.map->sample(region.weight, dir);
+            if (t > 0.05) {
+                w.level_m = m.sea_m + region.map->sample(region.level, dir) / t;
+            }
+            const procgen::MapChart& c = region.map->chart();
+            const math::dvec3 east{c.east[0], c.east[1], c.east[2]};
+            const math::dvec3 north{c.north[0], c.north[1], c.north[2]};
+            math::dvec3 flow = east * region.map->sample(region.flow_e, dir) + north * region.map->sample(region.flow_n, dir);
+            flow -= d * math::dot(flow, d);
+            w.flow = flow;
+        }
+        if (!(w.depth_m > 0.0)) {
+            w.flow = math::dvec3{0.0};
+        }
+    }
+    return out;
+}
+
+std::vector<PlanetTerrain::WaterMap> PlanetTerrain::water_maps() const {
+    std::vector<WaterMap> out;
+    for (const Impl::Water& w : impl_->water) {
+        out.push_back({w.map, impl_->sea_m});
+    }
+    return out;
 }
 
 std::vector<TerrainPoint> PlanetTerrain::query(std::span<const math::dvec3> positions) const {

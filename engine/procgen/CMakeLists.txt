@@ -9,6 +9,7 @@ veach_add_engine_library(procgen
         src/field_graph.cpp
         src/field_map.cpp
         src/erosion.cpp
+        src/hydrology.cpp
         src/sandbox.cpp
         src/stage.cpp
     PUBLIC_DEPS veach::core

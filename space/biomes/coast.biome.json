@@ -2,12 +2,13 @@
   "$schema": "../../schemas/biome.schema.json",
   "veach_biome": 1,
   "id": "space:coast",
-  "version": 4,
+  "version": 5,
   "name": "Coast",
-  "description": "Warm shores at sea level: the ground on both sides of the waterline pulled toward it, so sandy beaches rise gently out of shallow sandy shelves.",
+  "description": "Warm shores at sea level: the ground stepped away from the waterline (a beach rising out of the water, a sandy shelf dropping off under it) and pulled gently toward it beyond, so the shoreline is one continuous line.",
   "envelope": { "priority": 20, "altitude": { "above": [-0.06, -0.03], "below": [0.012, 0.03] }, "temperature": { "above": [1, 4] } },
   "features": [
-    { "id": "beaches", "kind": "space:flats@1", "params": { "level": { "altitude": 0.0 }, "strength": 0.6, "reach": { "relief": 0.04 } } }
+    { "id": "beaches", "kind": "space:flats@1", "params": { "level": { "altitude": 0.0 }, "strength": 0.3, "reach": { "relief": 0.02 } } },
+    { "id": "shoreline", "kind": "space:shore@1", "params": { "rise": { "m": 4 }, "band": { "m": 0.6 } } }
   ],
   "surface": [
     {

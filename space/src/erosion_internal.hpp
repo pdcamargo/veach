@@ -47,6 +47,17 @@ struct StrataColors {
     return "erosion/" + spec.id + "/beds";
 }
 
+/// How a region's rivers and lakes (its "water", ADR 0148) touch the terrain around them: where the meter band calms
+/// near the water, how far the banks are wet and how much wetter they make the ground. Part of the cache key (the
+/// water's channels are made from it).
+struct WaterLook {
+    bool present = false;                      ///< the region has water (its map has the water channels)
+    std::array<double, 2> calm_m{15.0, 60.0};  ///< the meter band is off within the first, whole past the second
+    double banks_m = 40.0;                     ///< the banks are wet this far from the water
+    double wetness = 0.5;                      ///< added to the moisture on the banks (greener, reeds)
+};
+[[nodiscard]] Result<WaterLook> water_of(const ErosionRegionSpec& spec, const PlanetTypeSpec& type);
+
 /// Whether a region is on: neither it ("<type>/erosion.<id>"), nor the feature it is placed at, nor that feature's
 /// biome is switched off.
 [[nodiscard]] inline bool region_enabled(const PlanetTypeSpec& type, const ErosionRegionSpec& spec,

@@ -16,6 +16,7 @@
 // level per region.
 
 #include <veach/core/error.hpp>
+#include <veach/render/inland_water.hpp>
 #include <veach/render/ocean.hpp>
 #include <veach/space/biomes.hpp>
 #include <veach/space/realization.hpp>
@@ -76,6 +77,16 @@ private:
                                                              const RealizedBody& body, const PlanetTerrain& terrain,
                                                              std::shared_ptr<const water::WindField> wind,
                                                              const SeaSettings& settings, JobSystem* jobs = nullptr);
+/// Lakes and rivers drawn (ADR 0148): the surface of one water map (PlanetTerrain::water_maps) as a mesh around its
+/// center, built once. Visual tier.
+struct InlandWaterPatch {
+    std::shared_ptr<const render::InlandWaterMesh> mesh;  ///< null: no water in the map
+    math::dvec3 origin{0.0};  ///< body-fixed: the map's center at the datum, the mesh's origin
+    double size_m = 0.0;      ///< the map's side
+    std::uint64_t key = 0;    ///< the map's hash
+};
+[[nodiscard]] InlandWaterPatch inland_water_patch(const procgen::FieldMap& map, double radius_m, double datum_m);
+
 /// The same sea with another wind (the mask and the rest shared).
 [[nodiscard]] std::shared_ptr<const water::Ocean> with_wind(const water::Ocean& ocean,
                                                             std::shared_ptr<const water::WindField> wind);

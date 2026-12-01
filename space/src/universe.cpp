@@ -670,6 +670,103 @@ void extract_ocean(const World& world, const UniverseWorld& u, OceanExtraction& 
     }
 }
 
+/// What the lakes and rivers' extractor keeps: each water map's mesh, built the first time the camera comes near.
+struct InlandExtraction {
+    std::map<std::uint64_t, InlandWaterPatch> patches;  ///< by map hash
+};
+
+/// Lakes and rivers (ADR 0148): the water maps of the body whose fixed frame the camera is in, those within reach of
+/// the camera, for render::InlandWaterSurface.
+void extract_inland_water(const World& world, const UniverseWorld& u, InlandExtraction& x, render::RenderWorld& out) {
+    if (!u.ready() || out.views.empty()) {
+        return;
+    }
+    const render::RenderView& view = out.views.front();
+    for (const auto& [index, planet] : u.planets_) {
+        if (planet == nullptr || !planet->has_inland_water()) {
+            continue;
+        }
+        const Entity fixed(world, u.frames_.at(index).fixed);
+        const Entity render_frame = out.space.frame != 0 ? Entity(world, out.space.frame) : Entity{};
+        const auto pose = frame_pose(world, fixed, render_frame);
+        if (!pose) {
+            continue;
+        }
+        const math::dvec3 camera = out.space.origin + math::dvec3(view.position);
+        const math::dvec3 body_fixed = math::transpose(pose->rotation) * (camera - pose->position);
+        const double radius = planet->radius_m();
+        if (math::length(body_fixed) - radius > 60000.0) {
+            continue;  // too high for a lake to be more than a pixel or two
+        }
+        render::InlandWaterFrame frame;
+        frame.surface = hash(fixed.id(), hash_id("inland water"));
+        for (const PlanetTerrain::WaterMap& m : planet->water_maps()) {
+            auto it = x.patches.find(m.map->hash());
+            if (it == x.patches.end()) {
+                it = x.patches.emplace(m.map->hash(), inland_water_patch(*m.map, radius, m.datum_m)).first;
+                log::info("space", "inland water: {} triangles over a {:.0f} m square",
+                          it->second.mesh ? it->second.mesh->indices.size() / 3 : 0, it->second.size_m);
+                if (it->second.mesh) {  // DEBUG(remove)
+                    std::size_t lakes = 0;
+                    float lo = 1e9f, hi = -1e9f;
+                    for (std::size_t v = 0; v < it->second.mesh->vertices.size(); v += 3) {
+                        if (it->second.mesh->vertices[v + 2].w == 0.0f && it->second.mesh->vertices[v].w > 0.0f) {
+                            ++lakes;
+                            lo = std::min(lo, it->second.mesh->vertices[v].w);
+                            hi = std::max(hi, it->second.mesh->vertices[v].w);
+                        }
+                    }
+                    log::info("space", "DEBUG lake vertices {} depth {} .. {}", lakes, lo, hi);
+                    double rlo = 1e30, rhi = -1e30;
+                    for (std::size_t v = 0; v < it->second.mesh->vertices.size(); v += 3) {
+                        const double r = math::length(it->second.origin + math::dvec3(math::vec3(it->second.mesh->vertices[v]))) - radius;
+                        rlo = std::min(rlo, r);
+                        rhi = std::max(rhi, r);
+                    }
+                    log::info("space", "DEBUG surface heights {} .. {}", rlo, rhi);
+                    const auto& mv = it->second.mesh->vertices;
+                    const auto& mi = it->second.mesh->indices;
+                    double worst = 0.0;
+                    std::size_t bad = 0;
+                    for (std::size_t t = 0; t < mi.size(); t += 3) {
+                        float hl = 1e9f, hh = -1e9f;
+                        for (std::size_t q = 0; q < 3; ++q) {
+                            const math::vec3 pv = math::vec3(mv[mi[t + q] * 3]);
+                            const math::vec3 up = math::vec3(mv[mi[t + q] * 3 + 1]);
+                            const float hgt = math::dot(pv, up);
+                            hl = std::min(hl, hgt);
+                            hh = std::max(hh, hgt);
+                        }
+                        worst = std::max(worst, double(hh - hl));
+                        bad += hh - hl > 20.0f ? 1 : 0;
+                    }
+                    log::info("space", "DEBUG worst triangle span {} m, {} over 20 m", worst, bad);
+                }
+            }
+            const InlandWaterPatch& patch = it->second;
+            if (patch.mesh == nullptr || math::length(body_fixed - patch.origin) > patch.size_m + 40000.0) {
+                continue;
+            }
+            frame.patches.push_back({.key = patch.key,
+                                     .mesh = patch.mesh,
+                                     .origin = math::vec3(pose->rotation * (patch.origin - body_fixed)),
+                                     .render_from_body = math::mat3(pose->rotation)});
+        }
+        if (frame.patches.empty()) {
+            continue;
+        }
+        const std::pair<std::int64_t, double> shown = shown_tick(world, u);
+        frame.seconds = (static_cast<double>(shown.first % (1000 * ticks_per_second)) + shown.second) /
+                        static_cast<double>(ticks_per_second);
+        world.each([&](const InlandWaterLook& look) { frame.look = look; });
+        if (const auto ocean = u.oceans_.find(index); ocean != u.oceans_.end() && ocean->second->desc().wind) {
+            frame.wind = math::vec3(ocean->second->desc().wind->wind_at(body_fixed, shown.first));
+        }
+        out.emplace<render::InlandWaterFrame>(std::move(frame));
+        return;
+    }
+}
+
 void extract_sky(const World& world, const UniverseWorld& u, render::RenderWorld& out) {
     if (!u.ready() || out.views.empty()) {
         return;
@@ -1107,6 +1204,12 @@ UniverseModule::UniverseModule(World& world) {
             extract_ocean(w, *state, *extraction, out);
         });
         renderer->add_feature(std::make_unique<render::OceanSurface>());
+        // Lakes and rivers (ADR 0148): the eroded regions' water, drawn after the sea.
+        auto inland = std::make_shared<InlandExtraction>();
+        renderer->add_extractor("universe_inland_water", [state, inland](const World& w, render::RenderWorld& out) {
+            extract_inland_water(w, *state, *inland, out);
+        });
+        renderer->add_feature(std::make_unique<render::InlandWaterSurface>());
         // The clouds of the sky's body from its canonical weather (VCH-186).
         auto clouds = std::make_shared<CloudExtraction>();
         renderer->add_extractor("universe_clouds", [state, clouds](const World& w, render::RenderWorld& out) {

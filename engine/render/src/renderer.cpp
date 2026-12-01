@@ -1097,6 +1097,13 @@ RenderModule::RenderModule(World& world) {
         .member(&OceanLook::tint, "tint")
         .member(&OceanLook::shore, "shore")
         .add<Scriptable>();
+    world.component<InlandWaterLook>()
+        .member(&InlandWaterLook::enabled, "enabled")
+        .member(&InlandWaterLook::clarity, "clarity")
+        .member(&InlandWaterLook::ripples, "ripples")
+        .member(&InlandWaterLook::foam, "foam")
+        .member(&InlandWaterLook::tint, "tint")
+        .add<Scriptable>();
     world.component<Clouds>()
         .member(&Clouds::enabled, "enabled")
         .member(&Clouds::coverage, "coverage")

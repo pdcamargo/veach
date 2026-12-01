@@ -259,6 +259,16 @@ struct OceanLook {
     bool shore = true;        ///< bake the ground near the camera for the shore effects (false: none)
 };
 
+/// On any one entity: how lakes and rivers look (docs/guides/water.md, ADR 0148). Visual only: where the water is,
+/// how deep and how fast it runs are the generator's. None means the defaults. Scriptable.
+struct InlandWaterLook {
+    bool enabled = true;    ///< draw lakes and rivers
+    float clarity = 1.0f;   ///< how far one sees into the water, times this
+    float ripples = 1.0f;   ///< the small waves on lakes and the current's ripples on rivers, times this
+    float foam = 1.0f;      ///< foam where a river runs fast, times this (0: none)
+    math::vec3 tint{1.0f};  ///< the water's own color, times this
+};
+
 /// On any one entity: the volumetric clouds (docs/specs/clouds/spec.md). With it the real-time renderer marches a
 /// layer of clouds in a shell around the sky's planet (or under the Sky's flat world), lit by its suns and moons and
 /// the sky, seen through the air, shadowing the ground. A module that knows the weather (the space toolbox, from the

@@ -10,6 +10,7 @@ veach_add_engine_library(render
         src/instance_batches.cpp
         src/lightning.cpp
         src/mesh_store.cpp
+        src/inland_water.cpp
         src/ocean.cpp
         src/particles.cpp
         src/realtime_renderer.cpp
@@ -89,6 +90,9 @@ veach_add_shader(veach_render shaders/transparent_copy.slang ENTRIES transparent
 # The ocean's GPU side: the waves' grids, foam, the rings' vertices, probes and the surface (ADR 0110, ADR 0111).
 veach_add_shader(veach_render shaders/ocean.slang
     ENTRIES ocean_rows:compute ocean_columns:compute ocean_foam:compute ocean_displace:compute ocean_probe:compute ocean_visible:compute ocean_gate:compute ocean_vs:vertex ocean_fs:fragment
+    INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/shaders/default_materials")
+# Lakes and rivers: fresh water's surface (ADR 0148, inland_water.cpp).
+veach_add_shader(veach_render shaders/inland_water.slang ENTRIES inland_vs:vertex inland_fs:fragment
     INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/shaders/default_materials")
 # Volumetric clouds and the aurora (docs/specs/clouds/spec.md, clouds.cpp).
 veach_add_shader(veach_render shaders/clouds.slang

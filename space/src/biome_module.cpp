@@ -236,6 +236,16 @@ Result<McpToolOutput> planet_point(World& world, const json& args) {
     json out = point_json(p);
     out["body"] = b->name;
     out["position"] = json::array({at.x, at.y, at.z});
+    if (planet.has_inland_water()) {
+        // Lakes and rivers (ADR 0148): canonical, like the sea's queries.
+        const InlandWater w = planet.inland_water(std::span(&at, 1)).front();
+        out["inland_water"] = {{"water", w.water()},
+                               {"depth_m", w.depth_m},
+                               {"level_m", w.level_m},
+                               {"flow", json::array({w.flow.x, w.flow.y, w.flow.z})},
+                               {"speed", math::length(w.flow)},
+                               {"bank", w.bank}};
+    }
     return McpToolOutput{std::move(out)};
 }
 
@@ -452,8 +462,9 @@ BiomeModule::BiomeModule(World& world) {
     add({.name = "planet_point",
          .description = "The ground at a latitude and longitude (degrees) of a body with biome terrain: height above "
                         "the radius (m), the base height the climate sees, temperature (C), moisture, every biome's "
-                        "mask and blend weight, the dominant biome, what each feature adds there (m) and the cave "
-                        "field. Canonical: the same programs as the terrain.",
+                        "mask and blend weight, the dominant biome, what each feature adds there (m), the cave "
+                        "field and, in a region with rivers and lakes, the inland water (depth, level, flow, bank). "
+                        "Canonical: the same programs as the terrain.",
          .input_schema = {{"type", "object"},
                           {"properties",
                            {{"latitude", {{"type", "number"}, {"minimum", -90}, {"maximum", 90}}},

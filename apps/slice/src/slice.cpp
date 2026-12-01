@@ -1130,6 +1130,97 @@ private:
         return std::nullopt;
     }
 
+    /// On the bank of a river or the shore of a lake (ADR 0148), facing the water: the widest reach of the body's rivers
+    /// that runs at a walking pace or more (`lake` false), or the deepest lake, then the dry ground nearest it a few
+    /// meters past the water's edge. Nullopt when the body has no inland water.
+    [[nodiscard]] std::optional<std::pair<dvec3, dvec3>> water_site(bool lake) const {
+        const auto planet = universe_->planet(body_->index);
+        if (!planet) {
+            return std::nullopt;
+        }
+        for (const vs::PlanetTerrain::WaterMap& m : planet->water_maps()) {
+            const veach::procgen::FieldMap& map = *m.map;
+            const auto& chart = map.chart();
+            const auto channel = [&](std::string_view name) -> const std::vector<float>& {
+                return map.channel(static_cast<std::size_t>(map.find(name))).values;
+            };
+            const std::vector<float>& water = channel("water");
+            const std::vector<float>& weight = channel("weight");
+            const std::vector<float>& fe = channel("flow_e");
+            const std::vector<float>& fn = channel("flow_n");
+            const std::vector<float>& level = channel("level");
+            const std::uint32_t w = chart.width;
+            // The water node: deepest, where the region is whole, away from the sea.
+            double best = 0.0;
+            std::size_t at = 0;
+            for (std::size_t k = 0; k < water.size(); ++k) {
+                const double t = weight[k];
+                if (t < 0.999 || water[k] <= 0.0f || level[k] < 12.0f) {
+                    continue;
+                }
+                const double speed = std::hypot(fe[k], fn[k]);
+                if (lake ? speed > 0.0 : speed < 0.4) {
+                    continue;
+                }
+                if (water[k] > best) {
+                    best = water[k];
+                    at = k;
+                }
+            }
+            if (!(best > 0.0)) {
+                continue;
+            }
+            const auto node = [&](double i, double j) {
+                const auto d = chart.node_direction(i, j);
+                return dvec3{d[0], d[1], d[2]};
+            };
+            const double i0 = static_cast<double>(at % w);
+            const double j0 = static_cast<double>(at / w);
+            // Out across the flow (a river) or every way (a lake), node by node, to the first dry node; the nearest
+            // shore wins; then a few meters farther.
+            std::vector<std::pair<double, double>> ways;
+            if (lake) {
+                for (int k = 0; k < 16; ++k) {
+                    ways.emplace_back(dmath::cos(2.0 * pi * k / 16.0), dmath::sin(2.0 * pi * k / 16.0));
+                }
+            } else {
+                const double s = std::hypot(fe[at], fn[at]);
+                ways.emplace_back(-fn[at] / s, fe[at] / s);
+                ways.emplace_back(fn[at] / s, -fe[at] / s);
+            }
+            const auto sample = [&](double i, double j) {
+                const auto d = node(i, j);
+                return map.sample(static_cast<std::size_t>(map.find("water")), {d.x, d.y, d.z});
+            };
+            double nearest = 1e30;
+            std::optional<std::pair<dvec3, dvec3>> out;
+            for (const auto& [di, dj] : ways) {
+                for (double r = 0.5; r < 200.0; r += 0.25) {
+                    if (sample(i0 + di * r, j0 + dj * r) < -0.4) {
+                        const double cell_m = chart.cell * body_->radius;
+                        const double past = r + 6.0 / cell_m;
+                        if (r < nearest) {
+                            nearest = r;
+                            // A river: facing downstream along it (the camera behind stays on the open bank); a
+                            // lake: facing its deepest water.
+                            const double ahead = lake ? 0.0 : 150.0 / cell_m;
+                            const double s = std::hypot(fe[at], fn[at]);
+                            const dvec3 look = lake ? node(i0, j0)
+                                                    : node(i0 + fe[at] / s * ahead + di * (past - r) * 0.5,
+                                                           j0 + fn[at] / s * ahead + dj * (past - r) * 0.5);
+                            out = std::pair{node(i0 + di * past, j0 + dj * past), look};
+                        }
+                        break;
+                    }
+                }
+            }
+            if (out) {
+                return out;
+            }
+        }
+        return std::nullopt;
+    }
+
     /// Dry ground with `kind` ("rain" or "snow") falling now under the clouds drawn (what the particles show), the
     /// heaviest, in daylight if any is. Nullopt when none falls on land anywhere on the grid.
     [[nodiscard]] std::optional<dvec3> weather_site(veach::World world, std::string_view kind, std::int64_t tick,
@@ -1236,6 +1327,11 @@ private:
             lat = r.latitude_deg * deg;
             lon = r.longitude_deg * deg;
             canyon_size = r.size_m;
+        } else if (what == "river" || what == "lake") {
+            if (const auto bank = water_site(what == "lake")) {
+                lat = dmath::asin(std::clamp(bank->first.y, -1.0, 1.0));
+                lon = dmath::atan2(-bank->first.z, bank->first.x);
+            }
         } else if (what == "aurora") {
             // The pole in night: the one whose 70° circle has the lower sun at local midnight.
             lat = 70.0 * deg;
@@ -1250,7 +1346,7 @@ private:
             }
         }
         const double local_time = timed ? o.local_time : (what == "aurora" ? 0.0 : -1.0);
-        if (what == "canyon" || what == "place") {
+        if (what == "canyon" || what == "place" || what == "river" || what == "lake") {
             // A fixed place: the clock skips ahead to the local time asked (10:00 by default) instead.
             skip_to_local_time(vs::local_frame(lat, lon).up, timed ? o.local_time : 10.0);
         } else if (o.sun_elevation >= -90.0 && o.sun_elevation <= 90.0) {
@@ -1291,6 +1387,14 @@ private:
             const auto rim = rim_near(up, canyon_size);
             up = rim.first;
             facing = rim.second;
+        } else if (what == "river" || what == "lake") {
+            const auto bank = water_site(what == "lake");
+            if (!bank) {
+                veach::log::warn("slice", "site '{}': {} has no inland water; the default site", what, body_->name);
+                return;
+            }
+            up = bank->first;
+            facing = bank->second;
         } else if (what == "coast") {
             const auto shore = coast_near(up);
             if (!shore) {

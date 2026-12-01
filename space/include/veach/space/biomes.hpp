@@ -24,6 +24,7 @@
 #include <veach/core/error.hpp>
 #include <veach/core/math.hpp>
 #include <veach/procgen/field_graph.hpp>
+#include <veach/procgen/field_map.hpp>
 #include <veach/runtime/terrain_surface.hpp>
 #include <veach/voxel/density.hpp>
 
@@ -191,6 +192,9 @@ struct ErosionRegionSpec {
     /// How far from the sea the region's center must be, in reliefs (ADR 0122): canyon country inland, whose rivers
     /// leave through the region's border rather than drown in the sea. 0: anywhere on dry ground.
     double inland = 0.0;
+    /// Open sea within this many reliefs of the region's center (ADR 0148): a coastal region whose rivers run into the
+    /// sea inside it. 0: no condition.
+    double coast = 0.0;
     /// The farthest from the equator the region's center may be, degrees (90: anywhere): canyon country under a high
     /// sun, not in a polar winter.
     double max_latitude = 90.0;
@@ -200,6 +204,8 @@ struct ErosionRegionSpec {
     nlohmann::json erosion = nlohmann::json::object();  ///< rates (docs/guides/biomes.md#erosion)
     nlohmann::json strata = nlohmann::json::object();   ///< the rock column
     nlohmann::json detail = nlohmann::json::object();   ///< fine beds and joints over the eroded ground
+    /// Rivers and lakes on the eroded ground (ADR 0148, docs/guides/water.md); empty: none.
+    nlohmann::json water = nlohmann::json::object();
 };
 
 /// A planet type's sea (ADR 0110, 0115): `"sea_level": 0.28` is a fixed level, a fraction of the relief above the
@@ -339,6 +345,15 @@ struct TerrainPoint {
     double cave_m = 0.0;  ///< the cave output (positive inside a tunnel), 0 without caves
 };
 
+/// Rivers and lakes at a point (ADR 0148): canonical, from the eroded regions' water (none elsewhere yet).
+struct InlandWater {
+    double depth_m = -1.0;  ///< of the water over the ground; zero or less: dry (how far below the ground it is)
+    double level_m = 0.0;   ///< the water's surface above the radius (the ground less depth_m when dry)
+    math::dvec3 flow{0.0};  ///< the water's velocity at its surface, body-fixed, m/s (0 when dry)
+    double bank = 0.0;      ///< 1 at the water, falling to 0 over its region's banks_m (wet ground, no trees)
+    [[nodiscard]] bool water() const { return depth_m > 0.0; }
+};
+
 /// One body's terrain: the lowered graph and its programs, the density for voxel terrain, the query.
 class PlanetTerrain {
 public:
@@ -371,6 +386,22 @@ public:
     [[nodiscard]] std::vector<ScatterSet> scatter_sets() const;
     /// The body's radius, the datum heights are measured from.
     [[nodiscard]] double radius_m() const;
+    /// Whether any eroded region has rivers and lakes (ADR 0148).
+    [[nodiscard]] bool has_inland_water() const;
+    /// Rivers and lakes at many body-fixed positions (canonical: the terrain's height there plus the regions' water
+    /// over it), on `jobs` when given.
+    [[nodiscard]] std::vector<InlandWater> inland_water(std::span<const math::dvec3> positions,
+                                                        JobSystem* jobs = nullptr) const;
+    /// The same from the regions' maps alone (cheap): level_m is -1e30 where no region's water reaches.
+    [[nodiscard]] std::vector<InlandWater> water_over(std::span<const math::dvec3> positions) const;
+    /// The maps of the regions with water (channels water, level, flow_e, flow_n, calm, bank; docs/guides/water.md)
+    /// and the datum their level channel is measured from (the sea level, or the radius without a sea): what the
+    /// renderer builds the water's surfaces from.
+    struct WaterMap {
+        std::shared_ptr<const procgen::FieldMap> map;
+        double datum_m = 0.0;
+    };
+    [[nodiscard]] std::vector<WaterMap> water_maps() const;
     /// The regions eroded at generation (ADR 0118), in the planet type's order; empty when it has none.
     [[nodiscard]] std::span<const ErosionRegionInfo> erosion_regions() const { return erosion_; }
     /// Whether "automatic" colors are palettes on this body (its type's `colors`).

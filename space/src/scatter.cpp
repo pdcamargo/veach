@@ -127,11 +127,16 @@ void PlanetScatter::weights(const nature::ScatterCell& /*cell*/, std::span<const
         at[i] = points[i].direction * points[i].radius_m;
     }
     const std::vector<TerrainPoint> ground = planet_->query(at);
+    // In lakes and rivers, on the last meter of their banks and near them (ADR 0148: open banks, the trees standing
+    // back) nothing grows either.
+    const std::vector<InlandWater> water =
+        planet_->has_inland_water() ? planet_->water_over(at) : std::vector<InlandWater>(points.size());
     for (std::size_t i = 0; i < points.size(); ++i) {
         const TerrainPoint& g = ground[i];
         const double altitude = points[i].radius_m - radius_;
         // Under the sea (ADR 0115) nothing of the land grows: seabed sets are a later kind (VCH-155).
-        if (const std::optional<double> sea = planet_->sea_level_m(); sea && altitude < *sea - 0.2) {
+        if (const std::optional<double> sea = planet_->sea_level_m();
+            (sea && altitude < *sea - 0.2) || water[i].depth_m > -1.0 || water[i].bank > 0.11) {
             for (std::size_t l = 0; l < layer_count; ++l) {
                 out[i * layer_count + l] = 0.0;
             }

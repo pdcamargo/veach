@@ -104,6 +104,8 @@ camera.set(veach::ContactShadows{.length_m = 0.6f});
 - **scatter.AC13** — Impostor frames lie on the hemi-octahedral grid (straight up at its center, the horizon on its
   border); an impostor quad carries its model's frame and radius; an atlas keeps the share of texels passing the alpha
   cutoff within a quarter in every mip and carries the model's color into the texels around it.
+- **scatter.AC14** — A layer whose `cluster.with` names another follows that layer's clusters (the same patches, its
+  own floor inside them); with `outside` it grows in their clearings instead.
 
 ## Out of scope
 

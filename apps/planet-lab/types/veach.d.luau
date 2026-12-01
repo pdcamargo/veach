@@ -247,6 +247,25 @@ export type FlightSteer = {
 	roll_on_strafe: boolean,
 	invert_y: boolean,
 }
+export type Fog = {
+	enabled: boolean,
+	amount: number,
+	floor_m: number,
+	visibility_m: number,
+	height_m: number,
+	density: number,
+	mist: number,
+	mist_m: number,
+	haze: number,
+	color: vector,
+	glow: number,
+	speed: number,
+}
+export type FogState = {
+	amount: number,
+	floor_m: number,
+	started: boolean,
+}
 export type dquat = {
 	x: number,
 	y: number,
@@ -801,6 +820,8 @@ export type Veach = {
 		read DirectionalLight: Component<DirectionalLight>,
 		read FlightAssist: Component<FlightAssist>,
 		read FlightSteer: Component<FlightSteer>,
+		read Fog: Component<Fog>,
+		read FogState: Component<FogState>,
 		read FrameSpin: Component<FrameSpin>,
 		read Grass: Component<Grass>,
 		read GrassInteractor: Component<GrassInteractor>,

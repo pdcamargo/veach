@@ -311,6 +311,7 @@ json weather_json(const WeatherSample& s, const dvec3& position) {
     out["storm"] = s.storm;
     out["storm_kind"] = std::string(to_string(s.storm_kind));
     out["visibility_m"] = s.visibility;
+    out["fog"] = s.fog;
     out["air_density"] = s.air_density;
     return out;
 }

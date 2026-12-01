@@ -111,6 +111,40 @@ Fields: `enabled`, the look `wetness`, `puddles`, `snow` (0 to 1; < 0: the state
 `ripples`, `streaks`. In C++ the seam is `SurfaceWeatherSystem::set_source`. Visual only: nothing in the simulation
 reads it. Photo mode does not draw it yet.
 
+## Fog
+
+Fog lies in the low ground ([ADR 0150](../adr/0150-fog-is-a-layer-over-the-valley-floors-in-its-own-froxel-slices.md)):
+a layer over the valley floors around the camera (and the sea), thick at the bottom and thinning in tens of meters,
+broken into banks a couple of hundred meters across that are fixed on the ground, over a thin haze that reaches a few
+hundred meters up. It is lit by the sun through the air above it (a glow toward a low sun) and by the sky, in the
+clouds' shade, and the aerial-perspective volume carries it, so terrain, foliage, water, clouds, particles and the sky
+fade into it alike. Hills stand out of it; walking uphill takes you out of it. Past a few kilometers it gives way to
+its haze.
+
+The toolbox drives how foggy it is from the hour and the air at the camera: radiation fog builds through the night,
+is thickest from about 05:00 to 07:00, burns off by late morning and starts again after 17:00, scaled by the
+humidity, cleared by wind above about 10 m/s, thickened by rain, and never less than the canonical weather's own fog
+(`weather_at`'s `fog`, the one in its visibility). The layer's floor is the mean of the lowest quarter of the ground
+over two rings (600 m and 1.4 km) around nodes 800 m apart fixed on the body, interpolated under the camera, never below
+the sea. `scripts/slice_dawn_fog.luau` is the meadow at 06:30.
+
+The engine keeps the state on a `Fog` entity (`FogState`: `amount` 0 to 1, `floor_m`), eased toward the source over
+about 20 s. A game forces it or tunes it:
+
+```luau
+veach.spawn("fog"):set(c.Fog, { amount = 0.8 })                        -- a foggy morning, wherever the source says
+veach.spawn("fog"):set(c.Fog, { amount = 0.6, floor_m = 0 })           -- a flat world's ground (or a body's radius + m)
+veach.spawn("fog"):set(c.Fog, { enabled = false })                     -- none at all
+veach.spawn("fog"):set(c.Fog, { visibility_m = 80, mist = 0.9, glow = 0.8, color = vector.create(1, 0.95, 0.9) })
+```
+
+Fields: `enabled`; `amount` (0 to 1; < 0: the source's) and `floor_m` (m above the body's radius; below -1e8: the
+source's); the look at an amount of 1: `visibility_m` (200: how far one sees at the floor), `height_m` (35: e-folding
+height, less when thin), `density`, `mist` (0 even, 1 banks with clear gaps), `mist_m` (180: the banks' size),
+`haze`, `color` (its albedo), `glow` (forward scattering), and `speed`. The density at the floor is a² x 3.912 /
+`visibility_m` with a = (amount - 0.05) / 0.95: none below 0.05 (a clear day is as before), about 1.1 km of
+visibility at a morning amount of 0.45. In C++ the seam is `FogSystem::set_source`. Visual only.
+
 ## Lightning and thunder
 
 Storms strike around the camera: see [clouds](clouds.md#storms-rain-haze-the-base-lightning). Each stroke carries a

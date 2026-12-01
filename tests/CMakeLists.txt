@@ -46,6 +46,7 @@ add_executable(veach-tests
     weather_tests.cpp  # VCH-154: the canonical weather
     clouds_tests.cpp  # VCH-186: volumetric clouds
     surface_weather_tests.cpp  # VCH-187: weather on the ground
+    fog_tests.cpp  # VCH-227: fog (ADR 0150)
     particles_tests.cpp  # VCH-174: particles
     text_overlay_tests.cpp  # VCH-192: the screen-space text overlay
     loading_tests.cpp  # VCH-197: the loading screen

@@ -5,6 +5,7 @@
 #include <veach/core/log.hpp>
 #include <veach/core/profile.hpp>
 #include <veach/render/clouds.hpp>
+#include <veach/render/fog.hpp>
 #include <veach/render/lightning.hpp>
 #include <veach/render/surface_weather.hpp>
 
@@ -37,11 +38,15 @@ static_assert(rhi::parameters_match<AtmosphereLutParams>(veach_render_shaders::l
 struct alignas(16) AerialVolumeParams {
     rhi::DescriptorHandle sky;
     rhi::DescriptorHandle output;
-    std::array<std::uint32_t, 4> size{};  ///< cells across, down, slices; w unused
+    rhi::DescriptorHandle fog_output;  ///< the fog volume (SkyFrame::fog_volume)
+    std::array<std::uint32_t, 2> pad{};
+    std::array<std::uint32_t, 4> size{};  ///< cells across, down, slices, fog slices
 };
 static_assert(rhi::parameters_match<AerialVolumeParams>(veach_render_shaders::layout::aerial_volume,
                                                         {VEACH_PARAM(AerialVolumeParams, sky),
                                                          VEACH_PARAM(AerialVolumeParams, output),
+                                                         VEACH_PARAM(AerialVolumeParams, fog_output),
+                                                         VEACH_PARAM(AerialVolumeParams, pad),
                                                          VEACH_PARAM(AerialVolumeParams, size)}));
 
 /// Mirrors SkyFrame in shaders/veach/atmosphere.slang (a structured-buffer element: offsets asserted by hand).
@@ -109,6 +114,16 @@ struct alignas(16) SkyFrame {
     math::vec4 weather_origin{0.0f};  ///< xyz = render space's origin, wrapped (weather_world_period_m); w = 1: on
     math::vec4 flash{0.0f};           ///< xyz = a lightning flash's illuminance at the camera (lux, rgb); w = haze
     math::vec4 flash_position{0.0f};  ///< xyz = the flash's light (from the camera, render axes, m), w = its spread
+    // The fog (FogFrame, ADR 0150; veach/atmosphere.slang's fog_at). fog.w = 0: none.
+    math::vec4 fog{0.0f};       ///< x = extinction at the floor (1/km), y = e-folding height (km), z = the floor (km
+                                ///< above the ground radius), w = 1: on
+    math::vec4 fog_mist{0.0f};  ///< x = mist (0 to 1), y = the banks' size (km), z = the haze's extinction at the floor
+                                ///< (1/km), w = its e-folding height (km)
+    math::vec4 fog_color{0.0f};  ///< xyz = albedo, w = phase g
+    rhi::DescriptorHandle
+        fog_volume;  ///< the fog volume: per cell and fog slice, rgb its mean light, a its optical depth
+    std::uint32_t fog_slices = 0;
+    std::uint32_t fog_pad = 0;
 };
 static_assert(offsetof(SkyFrame, inverse_view_projection) == 128);
 static_assert(offsetof(SkyFrame, transmittance) == 192);
@@ -128,11 +143,14 @@ static_assert(offsetof(SkyFrame, occlusion) == 720);
 static_assert(offsetof(SkyFrame, occluder_count) == 736);
 static_assert(offsetof(SkyFrame, reflector_center) == 752);
 static_assert(offsetof(SkyFrame, reflector_sun) == 816);
+static_assert(offsetof(SkyFrame, fog) == offsetof(SkyFrame, flash_position) + 16);
+static_assert(offsetof(SkyFrame, fog_volume) == offsetof(SkyFrame, fog) + 48);
+static_assert(sizeof(SkyFrame) == offsetof(SkyFrame, fog_volume) + 16);
 static_assert(offsetof(SkyFrame, cloud_center) == 848);
 static_assert(offsetof(SkyFrame, cloud_shadow) == 912);
 static_assert(offsetof(SkyFrame, weather_state) == 928);
 static_assert(offsetof(SkyFrame, flash_position) == 1008);
-static_assert(sizeof(SkyFrame) == 1024);
+static_assert(sizeof(SkyFrame) == 1088);
 
 /// The faintest luminance the backdrop's boost is measured against (nits): a quarter of the Milky Way's band. A lit
 /// sky hides the boost by how much brighter it is than the backdrop's band (veach/backdrop.slang's backdrop_gain);
@@ -169,6 +187,8 @@ constexpr Lut ambient_lut{"sky ambient", "sky_ambient_lut", ambient_table_angles
 /// The aerial-perspective volume: one cell per this many pixels across and down, and its depth slices.
 constexpr std::uint32_t aerial_cell_pixels = 16;
 constexpr std::uint32_t aerial_slices = 32;
+/// The fog volume's depth slices (veach/atmosphere.slang's fog_w): its own, by distance, out to fog_range_km.
+constexpr std::uint32_t fog_slices = 48;
 
 /// The view direction through ndc (x, y) (reverse-Z), as aerial_cell_direction in veach/atmosphere.slang.
 math::vec3 ndc_direction(const math::mat4& inverse_view_projection, math::vec2 ndc) {
@@ -350,7 +370,7 @@ struct AtmosphereRenderer::Impl {
         aerial_pipeline;
     std::array<MediumTables, AtmosphereLutCache::slots> media{};
     AtmosphereLutCache cache;
-    Target sky_view, aerial;
+    Target sky_view, aerial, fog_volume;
     std::array<std::uint32_t, 2> aerial_size{};
     rhi::SamplerHandle linear_clamp, linear_wrap;
     std::vector<rhi::BufferHandle> frame_buffers;
@@ -375,6 +395,7 @@ struct AtmosphereRenderer::Impl {
         }
         destroy(sky_view);
         destroy(aerial);
+        destroy(fog_volume);
         for (rhi::SamplerHandle s : {linear_clamp, linear_wrap}) {
             if (s.is_valid()) {
                 device->destroy(s);
@@ -424,6 +445,7 @@ struct AtmosphereRenderer::Impl {
             return {};
         }
         destroy(aerial);
+        destroy(fog_volume);
         auto texture = device->create_texture({.width = size[0],
                                                .height = size[1],
                                                .format = luminance_format,
@@ -435,6 +457,17 @@ struct AtmosphereRenderer::Impl {
             return std::unexpected(texture.error());
         }
         aerial = {*texture, false};
+        auto fog = device->create_texture({.width = size[0],
+                                           .height = size[1],
+                                           .format = luminance_format,
+                                           .usage = rhi::TextureUsage::storage | rhi::TextureUsage::sampled,
+                                           .debug_name = "fog volume",
+                                           .type = rhi::TextureType::d3,
+                                           .depth = fog_slices});
+        if (!fog) {
+            return std::unexpected(fog.error());
+        }
+        fog_volume = {*fog, false};
         aerial_size = size;
         return {};
     }
@@ -568,6 +601,11 @@ void fill_weather(SkyFrame& f, const RenderWorld& world, const RenderView& view)
     if (const CloudFrame* clouds = world.get<CloudFrame>()) {
         f.flash.w = std::max(clouds->look.rain_haze, 0.0f);  // the rain's haze (aerial_volume.slang)
     }
+    if (const FogFrame* fog = world.get<FogFrame>()) {
+        f.fog = math::vec4(fog->density * 1000.0f, fog->height_m * 0.001f, fog->floor_m * 0.001f, 1.0f);
+        f.fog_mist = math::vec4(fog->mist, fog->mist_m * 0.001f, fog->haze * 1000.0f, fog->haze_height_m * 0.001f);
+        f.fog_color = math::vec4(fog->albedo, fog->g);
+    }
     if (const SurfaceWeatherFrame* w = world.get<SurfaceWeatherFrame>()) {
         f.weather_state = math::vec4(w->look.wetness, w->look.puddles, w->look.snow, w->look.rain);
         const double t = w->time_s - weather_time_period_s * std::floor(w->time_s / weather_time_period_s);
@@ -642,6 +680,8 @@ SkyResources AtmosphereRenderer::record(RenderGraph& graph, const ResolvedSky& s
     f.multiscattering = device.descriptor(tables.multiscattering.handle);
     f.sky_view = device.descriptor(s.sky_view.handle);
     f.aerial = device.descriptor(s.aerial.handle);
+    f.fog_volume = device.descriptor(s.fog_volume.handle);
+    f.fog_slices = fog_slices;
     f.ambient = device.descriptor(tables.ambient.handle);
     f.linear_clamp = device.descriptor(s.linear_clamp);
     f.linear_repeat = device.descriptor(s.linear_wrap);  // the backdrop's, when it draws, is the same
@@ -698,6 +738,7 @@ SkyResources AtmosphereRenderer::record(RenderGraph& graph, const ResolvedSky& s
     const GraphResource sky_view = import(s.sky_view, sky_view_lut.name);
     const GraphResource ambient = import(tables.ambient, ambient_lut.name);
     const GraphResource aerial = import(s.aerial, "aerial perspective");
+    const GraphResource fog_volume = import(s.fog_volume, "fog volume");
 
     if (sky.mode == SkyMode::physical) {
         const auto pass = [&](const Lut& lut, rhi::PipelineHandle pipeline, Impl::Target& target, GraphResource out,
@@ -742,17 +783,20 @@ SkyResources AtmosphereRenderer::record(RenderGraph& graph, const ResolvedSky& s
         pass(sky_view_lut, s.sky_view_pipeline, s.sky_view, sky_view, {transmittance, multiscattering});
         const AerialVolumeParams params{.sky = device.descriptor(*buffer),
                                         .output = device.descriptor(s.aerial.handle, rhi::View::storage),
-                                        .size = {s.aerial_size[0], s.aerial_size[1], aerial_slices, 0}};
+                                        .fog_output = device.descriptor(s.fog_volume.handle, rhi::View::storage),
+                                        .size = {s.aerial_size[0], s.aerial_size[1], aerial_slices, fog_slices}};
         graph.add_compute_pass(
             "aerial perspective",
             [&](PassBuilder& b) {
                 b.read(frame);
                 b.read(transmittance);
                 b.read(multiscattering);
+                b.read(ambient);  // the sky's light on the fog
                 if (cloud_shadow) {
                     b.read(*cloud_shadow);  // the air under the clouds is in their shade
                 }
                 b.write(aerial, rhi::ResourceState::shader_write);
+                b.write(fog_volume, rhi::ResourceState::shader_write);
             },
             [params, pipeline = s.aerial_pipeline](PassContext& ctx) {
                 ctx.cmd.set_pipeline(pipeline);
@@ -760,9 +804,10 @@ SkyResources AtmosphereRenderer::record(RenderGraph& graph, const ResolvedSky& s
                 ctx.cmd.dispatch((params.size[0] + 7) / 8, (params.size[1] + 7) / 8);
             });
         s.aerial.written = true;
+        s.fog_volume.written = true;
     }
 
-    const std::array<GraphResource, 5> targets{transmittance, multiscattering, sky_view, ambient, aerial};
+    const std::array<GraphResource, 6> targets{transmittance, multiscattering, sky_view, ambient, aerial, fog_volume};
     return {*buffer, [frame, targets, backdrop](PassBuilder& b) {
                 b.read(frame);
                 for (const GraphResource& t : targets) {

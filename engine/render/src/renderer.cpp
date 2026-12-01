@@ -13,9 +13,11 @@
 #include <veach/render/png.hpp>
 #include <veach/render/text.hpp>
 
+#include <veach/render/fog.hpp>
 #include <veach/render/lightning.hpp>
 #include <veach/render/surface_weather.hpp>
 #include "atmosphere.hpp"
+#include "fog_internal.hpp"
 #include "lightning_internal.hpp"
 #include "scene_records.hpp"
 #include "surface_weather_internal.hpp"
@@ -606,6 +608,8 @@ Renderer::Renderer(rhi::Device& device) : device_(device), pool_(device), readba
     add_extractor("clouds", cloud_extractor());
     // The ground's weather (veach/render/surface_weather.hpp): the SurfaceWeather component and its state.
     add_extractor("surface_weather", surface_weather_extractor());
+    // Fog (veach/render/fog.hpp): the Fog component and its state.
+    add_extractor("fog", fog_extractor());
     // Lightning (veach/render/lightning.hpp): its channels and its flash.
     add_extractor("lightning", lightning_extractor());
 }
@@ -1145,6 +1149,7 @@ RenderModule::RenderModule(World& world) {
         .member(&Aurora::red, "red")
         .add<Scriptable>();
     register_surface_weather(world);
+    register_fog(world);
     register_lightning(world);
     // The screen-space text overlay (render/text.hpp, VCH-192): every app has it, on every RHI.
     world.component<TextAnchor>();

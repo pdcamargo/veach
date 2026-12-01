@@ -144,11 +144,13 @@ float sward_cover(float2 pixel) {
     return blades / 12.0;
 }
 
-/// A pixel with no geometry: the sky, with the sun's disk.
-float4 sky_pixel(SkyFrame sky, float3 direction, float exposure) {
+/// A pixel with no geometry: the sky, with the sun's disk, behind the fog over its whole range (ADR 0150).
+float4 sky_pixel(SkyFrame sky, float3 direction, float2 uv, float exposure) {
+    const float4 fog = fog_read(sky, uv, fog_range_km);
+    const float3 radiance = sky_radiance_any(sky, direction, true) * fog.a + fog.rgb;
     // Alpha 2 marks the pixels the space backdrop pass (shaders/backdrop.slang) draws into: it adds the backdrop
     // and sets alpha to the share auto-exposure meters.
-    return storable(sky_radiance_any(sky, direction, true) * exposure, backdrop_on(sky) ? 2.0 : 1.0);
+    return storable(radiance * exposure, backdrop_on(sky) ? 2.0 : 1.0);
 }
 
 /// A pixel showing `visible_id`'s triangle, whose material is of `kind` (a constant in each bin's entry point).
@@ -351,7 +353,7 @@ void shade_bin(uint bin, uint3 group, uint3 thread) {
         (params.flags & shade_auto_exposure) != 0 ? params.exposure_state[0].y : params.camera_position.w;
     const float2 pixel = float2(id) + 0.5;
     const float3 direction = camera_ray(pixel);
-    params.radiance[id] = bin == 0 ? sky_pixel(sky, direction, exposure)
+    params.radiance[id] = bin == 0 ? sky_pixel(sky, direction, pixel / float2(params.size), exposure)
                                    : surface_pixel(sky, bin - 1, visible_id, pixel, params.camera_position.xyz,
                                                    direction, exposure);
 }

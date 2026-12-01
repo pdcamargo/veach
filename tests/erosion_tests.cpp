@@ -317,8 +317,8 @@ TEST_CASE("[erosion.AC5] a planet type's erosion region: eroded once, cached on 
     CHECK(in_e != in_p);
     CHECK(out_e == out_p);
     MESSAGE("map " << hex(info.map_hash) << ", terrain " << hex((*eroded)->terrain_hash()));
-    CHECK(hex(info.map_hash) == "0xb5569e121a82ef5c");
-    CHECK(hex((*eroded)->terrain_hash()) == "0x05cb8c105703dc8c");
+    CHECK(hex(info.map_hash) == "0xb9a936ccbd3be2c2");
+    CHECK(hex((*eroded)->terrain_hash()) == "0xa27708522c289a57");
 }
 
 namespace {

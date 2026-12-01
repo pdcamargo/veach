@@ -20,7 +20,7 @@ lakes and rivers approved as next (VCH-155). Home must look alive before more pl
 ## Requirements
 
 - The meter band MUST NOT move ground across the sea level where a planet type asks (`space:detail@1`'s `shore`), and
-  SHOULD fade within that height of it; a coast feature MUST be able to steepen the ground through the waterline
+  SHOULD calm near it; a coast feature MUST be able to steepen the ground through the waterline
   without moving it (`space:shore@1`).
 - An erosion region MAY have `"water"`; the hydrology MUST be canonical (`veach::procgen::hydrology`, committed hash).
 - Lakes MUST stand at their spill level (flat), in natural depressions deep and large enough and in `lakes.count`

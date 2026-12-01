@@ -917,19 +917,24 @@ Result<Lowered> lower_feature(Builder& g, const Ctx& ctx, const FeatureSpec& f, 
         g.fbm("detail", w->second, w->first, *octaves, 0.5, *amplitude);
         std::string down = g.scale(s + "neg", "detail", -1.0);
         if (*shore > 0.0 && ctx.has_sea && !h.empty()) {
-            // Calm near the sea (ADR 0149): the band fades to shore_keep within `shore` meters of the sea level, and
-            // never moves ground across the waterline (land keeps at least half its height above the sea, the seabed
-            // half its depth below it). Without it hummocks a few meters high over a flat coast rose as sandbars and
-            // islets and sank as puddles: the shoreline is the smooth contour of the ground under the band.
+            // Calm near the sea (ADR 0149): the band grows from shore_keep at the sea level to its whole strength
+            // `shore` meters above or below it, and never moves ground across the waterline: on land it lowers the
+            // ground by at most half its height over the sea, under the sea it raises it by at most half its depth.
+            // On a flat coast hummocks a few meters high had risen as sandbars and islets and sunk as puddles; the
+            // shoreline is now the smooth contour of the ground under the band. The bounds on the other side (raising
+            // land, deepening the sea) are 2.5 times the height, not none: a steeper bound's interval kept deep boxes
+            // from proving solid, and it only keeps hummocks low right at the shore.
             const std::string a = g.add(s + "shore_a", h, g.constant(s + "shore_sea", -ctx.sea_m));
             g.abs(s + "shore_abs", a);
             const std::string fade = g.ramp(s + "shore_fade", s + "shore_abs", 0.0, *shore, *shore_keep, 1.0);
             const std::string faded = g.mul(s + "shore_faded", down, fade);
-            constexpr double steep = 1000.0;
             g.scale(s + "shore_half", a, -0.5);
-            g.scale(s + "shore_steep", a, steep);
-            const std::string lo = g.min(s + "shore_lo", s + "shore_half", s + "shore_steep");
-            const std::string hi = g.max(s + "shore_hi", s + "shore_half", s + "shore_steep");
+            g.min(s + "shore_under", a, g.constant(s + "shore_zero", 0.0));
+            g.max(s + "shore_over", a, s + "shore_zero");
+            const std::string lo =
+                g.add(s + "shore_lo", s + "shore_half", g.scale(s + "shore_under3", s + "shore_under", 3.0));
+            const std::string hi =
+                g.add(s + "shore_hi", s + "shore_half", g.scale(s + "shore_over3", s + "shore_over", 3.0));
             down = g.min(s + "shore_kept", g.max(s + "shore_above", faded, lo), hi);
         }
         return Lowered{h.empty() ? down : g.add(s + "sum", h, down), down, {}};
@@ -1847,12 +1852,10 @@ Result<std::shared_ptr<const PlanetTerrain>> build_terrain(const StarSystem& sys
                     g.scale(std::format("erosion/{}/banks", r.spec->id), map_node(r, "bank"), look->wetness);
                 wet = wet.empty() ? add : g.add(std::format("erosion/{}/banks_wetter", r.spec->id), wet, add);
             }
-            impl->water.push_back({r.map, static_cast<std::size_t>(r.map->find("water")),
-                                   static_cast<std::size_t>(r.map->find("flow_e")),
-                                   static_cast<std::size_t>(r.map->find("flow_n")),
-                                   static_cast<std::size_t>(r.map->find("bank")),
-                                   static_cast<std::size_t>(r.map->find("level")),
-                                   static_cast<std::size_t>(r.map->find("weight"))});
+            impl->water.push_back(
+                {r.map, static_cast<std::size_t>(r.map->find("water")), static_cast<std::size_t>(r.map->find("flow_e")),
+                 static_cast<std::size_t>(r.map->find("flow_n")), static_cast<std::size_t>(r.map->find("bank")),
+                 static_cast<std::size_t>(r.map->find("level")), static_cast<std::size_t>(r.map->find("weight"))});
         }
         // Talus and alluvium hold water and plants: debris a hundredth of the relief deep or more is `talus` wetter
         // (grey-green aprons under the cliffs in a desert).
@@ -2107,7 +2110,8 @@ std::vector<InlandWater> PlanetTerrain::water_over(std::span<const math::dvec3> 
             const procgen::MapChart& c = region.map->chart();
             const math::dvec3 east{c.east[0], c.east[1], c.east[2]};
             const math::dvec3 north{c.north[0], c.north[1], c.north[2]};
-            math::dvec3 flow = east * region.map->sample(region.flow_e, dir) + north * region.map->sample(region.flow_n, dir);
+            math::dvec3 flow =
+                east * region.map->sample(region.flow_e, dir) + north * region.map->sample(region.flow_n, dir);
             flow -= d * math::dot(flow, d);
             w.flow = flow;
         }

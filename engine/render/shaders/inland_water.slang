@@ -273,6 +273,11 @@ InlandOut inland_fs(InlandVertex in) {
     const float speed = in.up.w;
     const float river = saturate(in.flow.w);
     const float4 air = aerial_perspective(sky, -view, uv, distance);
+    // Far away the drawn terrain is coarser than the banks the surface reaches under: there the shoreline is the
+    // water's own depth (interpolated between the map's nodes), not where the coarse ground happens to meet it.
+    if (in.world.w < -0.05 && distance > 250.0) {
+        discard;
+    }
 
     // ---- ripples: on a lake they drift with the wind; on a river they run with the current, the pattern carried
     // along it in two phases half a period apart and blended so neither's reset shows.
@@ -297,7 +302,6 @@ InlandOut inland_fs(InlandVertex in) {
     }
     if (river > 0.0 && speed > 0.0) {
         const float2 f = in.chart.zw;
-        const float2 along = normalize(f + float2(1e-6, 0.0));
         const float phase0 = frac(time / flow_period);
         const float phase1 = frac(time / flow_period + 0.5);
         const float w0 = 1.0 - abs(2.0 * phase0 - 1.0);
@@ -305,10 +309,10 @@ InlandOut inland_fs(InlandVertex in) {
         for (uint k = 0; k < 2; ++k) {
             const float phase = k == 0 ? phase0 : phase1;
             const float2 moved = x - f * (phase * flow_period) + float(k) * float2(7.1, 3.3);
-            const float2 rx = float2(dot(moved, along), dot(moved, float2(-along.y, along.x)));
-            const float2 sk = ripple_slope(rx, 0.9, 1.5, 0.0, 0.0, footprint).xy;
-            s += float2(sk.x * along.x - sk.y * along.y, sk.x * along.y + sk.y * along.x) *
-                 (k == 0 ? w0 : 1.0 - w0);
+            // In the chart's own axes: turning them to the current, which changes from vertex to vertex, would
+            // shear the pattern into chevrons kilometers from the chart's origin.
+            const float2 sk = ripple_slope(moved, 0.9, 1.0, 0.0, 0.0, footprint).xy;
+            s += sk * (k == 0 ? w0 : 1.0 - w0);
         }
         slope += s * (0.02 + 0.02 * min(speed, 3.0)) * river;
     }
@@ -394,7 +398,8 @@ InlandOut inland_fs(InlandVertex in) {
     }
     float3 reflected = sky_radiance(sky, mirror, false);
     // The banks, the trees and the hills across the water, where the march finds them.
-    const float4 scene = reflect_scene(c, p + up * 0.02, normalize(mirror), exposure);
+    float4 scene = reflect_scene(c, p + up * 0.02, normalize(mirror), exposure);
+    scene.w *= 1.0 - smoothstep(400.0, 900.0, distance);  // far away the march's few steps miss more than they find
     if (scene.w > 0.0) {
         const float3 seen = max((scene.rgb - air.rgb) / max(air.a, 1e-3), float3(0.0, 0.0, 0.0));
         reflected = lerp(reflected, seen, scene.w);
@@ -418,10 +423,8 @@ InlandOut inland_fs(InlandVertex in) {
     float foam = 0.0;
     if (river > 0.0 && speed > 0.9 && c.look.x > 0.0) {
         const float2 f = in.chart.zw;
-        const float2 along_f = normalize(f + float2(1e-6, 0.0));
         const float2 moved = x - f * frac(time / 8.0) * 8.0;
-        const float2 rx = float2(dot(moved, along_f), dot(moved, float2(-along_f.y, along_f.x)));
-        const float streaks = noise_d(float2(rx.x * 0.25, rx.y * 1.6)).x * 0.6 + noise_d(rx * float2(0.9, 4.0)).x * 0.4;
+        const float streaks = noise_d(moved * 0.6).x * 0.6 + noise_d(moved * 2.1 + 9.7).x * 0.4;
         foam = saturate((streaks - lerp(0.75, 0.2, smoothstep(0.9, 3.0, speed))) * 2.5) * c.look.x * river;
         foam *= 0.4 + 0.6 * fine;
     }

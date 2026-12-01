@@ -120,7 +120,7 @@
         },
         "detail": { "keep": 0.35, "wetness": 0.2 },
         "water": {
-          "rivers": { "area": 0.012, "full": 0.15, "width_m": [12, 48], "depth_m": [1.2, 4.5], "bank_m": 0.7 },
+          "rivers": { "area": 0.012, "full": 0.15, "width_m": [18, 50], "depth_m": [1.5, 4.5], "bank_m": 0.5 },
           "lakes": { "count": 3, "radius_m": [220, 400], "depth_m": [6, 12], "rise_m": [4, 9], "on": [0.01, 0.1], "spacing_m": 2500 },
           "calm_m": [12, 50],
           "banks_m": 60,

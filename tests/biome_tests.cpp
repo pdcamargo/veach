@@ -127,14 +127,19 @@ TEST_CASE("[biomes.AC1] the built-in catalog claims every body of the slice syst
 }
 
 TEST_CASE("[biomes.AC2] with its features off, the temperate planet is the legacy terrain bit for bit") {
-    const vs::BiomeCatalog c = builtin();
+    // The meter band as the legacy terrain had it: without the calm near the sea the temperate type adds (ADR 0149).
+    auto c = build_catalog({{"biomes/temperate.planet.json",
+                             R"({"veach_planet": 1, "id": "space:temperate", "extends": "space:temperate",
+        "finish": [{"id": "detail", "kind": "space:detail@1"}]})"}});
+    REQUIRE_MESSAGE(c, (c ? std::string() : c.error().message));
     const vs::StarSystem s = realized(0.01);
     const vs::RealizedBody& home = *s.home();
     vs::TerrainOptions off;
     off.disabled_features = {"space:temperate/volcanoes", "space:temperate/ranges", "space:temperate/rifts",
                              "space:grassland/rivers",    "space:grassland/caves",  "space:desert/canyons",
-                             "space:desert/mesas",        "space:desert/caves",     "space:coast/beaches"};
-    const auto t = terrain_of(s, home, c, off);
+                             "space:desert/mesas",        "space:desert/caves",     "space:coast/beaches",
+                             "space:coast/shoreline"};
+    const auto t = terrain_of(s, home, *c, off);
     auto legacy = vs::terrain_density(s, home);
     REQUIRE(legacy);
     CHECK(density_hash(*t->density(), home.radius, home.relief) == density_hash(**legacy, home.radius, home.relief));
@@ -149,9 +154,10 @@ TEST_CASE("[biomes.AC3] terrain with features is canonical: committed shape hash
     // Regenerate only on purpose (a feature kind, a built-in biome or a node changed: a version bump).
     // Changed on purpose: canyon systems and mountain chains (VCH-160), the temperate seas (ADR 0115), the temperate
     // erosion regions (VCH-175, ADR 0118), the canyon inland with multiple-flow side canyons (VCH-185, ADR 0122), walls
-    // broken into joint blocks and the region's cliffs (VCH-185, ADR 0142).
-    constexpr Expected expected[] = {{0.01, 0x9f6195991c092a8cULL, 0xa4f2e7bc42c7ed04ULL},
-                                     {1.0, 0x97c93084d061c977ULL, 0xc9906127bfc93affULL}};
+    // broken into joint blocks and the region's cliffs (VCH-185, ADR 0142), the coast kept one line and the river
+    // country's region (VCH-155, ADR 0149).
+    constexpr Expected expected[] = {{0.01, 0x44be5acc32ec8d5cULL, 0xb15b432923650765ULL},
+                                     {1.0, 0x48728a0fb8c9ef2cULL, 0xe730c7d5ddd21015ULL}};
     for (const Expected& e : expected) {
         const vs::StarSystem s = realized(e.scale);
         const vs::RealizedBody& home = *s.home();

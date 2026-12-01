@@ -35,7 +35,7 @@ using nlohmann::json;
 /// The generator's version: part of every cache key. Bump it when the erosion, the sampling or the channels change.
 constexpr std::string_view generator = "space:erosion@2";
 /// The rivers and lakes' version (ADR 0149): part of the key of a region with water.
-constexpr std::string_view hydrology_generator = "space:hydrology@3";
+constexpr std::string_view hydrology_generator = "space:hydrology@4";
 
 constexpr double pi = 3.141592653589793238462643383279502884;
 
@@ -356,7 +356,7 @@ Result<WaterLook> water_of(const ErosionRegionSpec& spec, const PlanetTypeSpec& 
 namespace {
 
 Result<procgen::HydrologySettings> hydrology_of(const ErosionRegionSpec& spec, const PlanetTypeSpec& type,
-                                               double size_m, double cell_m, double sea_m, std::uint64_t seed) {
+                                                double size_m, double cell_m, double sea_m, std::uint64_t seed) {
     const RegionError err{spec, type};
     const json& w = spec.water;
     if (auto ok = only(err, w, "water", {"rivers", "lakes", "calm_m", "banks_m", "wetness", "dry_m"}); !ok) {
@@ -405,9 +405,9 @@ Result<procgen::HydrologySettings> hydrology_of(const ErosionRegionSpec& spec, c
         if (!l.is_object()) {
             return err("'water.lakes' must be an object");
         }
-        if (auto ok = only(err, l, "water.lakes",
-                           {"count", "radius_m", "depth_m", "rise_m", "on", "spacing_m", "min_depth_m", "min_area_m2",
-                            "border"});
+        if (auto ok = only(
+                err, l, "water.lakes",
+                {"count", "radius_m", "depth_m", "rise_m", "on", "spacing_m", "min_depth_m", "min_area_m2", "border"});
             !ok) {
             return std::unexpected(ok.error());
         }
@@ -445,18 +445,15 @@ namespace {
 /// point on three rings out to that distance is open sea (`ocean`: below sea level and reaching the ocean; a dry basin
 /// below sea level is land), so the region's rivers leave through its border, not into the sea: the best place that
 /// passes, trying places in order of score.
-Result<std::optional<dvec3>> place_of(const RegionError& err, const PlanetTerrain& input, const RealizedBody& body,
-                                      const std::string& feature, const std::vector<std::string>& avoid,
-                                      double inland_m, double coast_m, double max_latitude, double area_m,
+Result<std::optional<dvec3>> place_of(const PlanetTerrain& input, const RealizedBody& body, const std::string& feature,
+                                      const std::vector<std::string>& avoid, double inland_m, double coast_m,
+                                      double max_latitude, double area_m,
                                       const std::function<bool(const dvec3&, double)>& ocean) {
     const auto names = input.features();
     if (std::find(names.begin(), names.end(), feature) == names.end()) {
-        std::string list;
-        for (const std::string& n : names) {
-            list += (list.empty() ? "" : ", ") + n;
-        }
-        return err(std::format("'at' names '{}', which this body's terrain does not have", feature),
-                   std::format("its features are {}", list));
+        // A project's biome without the feature (its features replaced, ADR 0149): no region, as where the feature
+        // shapes no dry ground.
+        return std::nullopt;
     }
     const auto direction = [](double lat, double lon) {
         return dvec3{dmath::cos(lat) * dmath::cos(lon), dmath::sin(lat), -dmath::cos(lat) * dmath::sin(lon)};
@@ -717,19 +714,19 @@ Result<std::vector<ErodedRegion>> erode_regions(const StarSystem& system, const 
             detail_key["cliffs"] = true;
         }
         json spec_json = {{"id", spec.id},
-                                {"at", spec.at},
-                                {"size", spec.size},
-                                {"nodes", spec.nodes},
-                                {"blend", spec.blend},
-                                {"input", spec.input},
-                                {"erosion", spec.erosion},
-                                {"strata", strata_shape(spec)},
-                                {"detail", detail_key},
-                                {"exclude", spec.exclude},
-                                {"avoid", spec.avoid},
-                                {"inland", spec.inland},
-                                {"max_latitude", spec.max_latitude},
-                                {"seek", spec.seek_area ? "area" : "point"}};
+                          {"at", spec.at},
+                          {"size", spec.size},
+                          {"nodes", spec.nodes},
+                          {"blend", spec.blend},
+                          {"input", spec.input},
+                          {"erosion", spec.erosion},
+                          {"strata", strata_shape(spec)},
+                          {"detail", detail_key},
+                          {"exclude", spec.exclude},
+                          {"avoid", spec.avoid},
+                          {"inland", spec.inland},
+                          {"max_latitude", spec.max_latitude},
+                          {"seek", spec.seek_area ? "area" : "point"}};
         // Rivers and lakes (ADR 0149) and the coast condition only when set: regions without them keep their keys.
         if (spec.coast > 0.0) {
             spec_json["coast"] = spec.coast;
@@ -780,13 +777,14 @@ Result<std::vector<ErodedRegion>> erode_regions(const StarSystem& system, const 
                 }
                 return ocean->kind[ocean->cell_of(p)] == water::OceanMask::ocean;
             };
-            auto found = place_of(err, input, body, spec.at, spec.avoid, spec.inland * relief, spec.coast * relief,
+            auto found = place_of(input, body, spec.at, spec.avoid, spec.inland * relief, spec.coast * relief,
                                   spec.max_latitude, spec.seek_area ? size_m : 0.0, open_sea);
             if (!found) {
                 return std::unexpected(found.error());
             }
             if (!*found) {
-                log::info("space", "{}: {} shapes no dry ground on {}; no region there", name, spec.at, body.name);
+                log::info("space", "{}: {} is not on {} or shapes no dry ground there; no region", name, spec.at,
+                          body.name);
                 continue;
             }
             const dvec3* at = &**found;
@@ -845,8 +843,8 @@ Result<std::vector<ErodedRegion>> erode_regions(const StarSystem& system, const 
                 log::info("space", "{}: {} lakes ({} dug), {} river and {} lake nodes in {:.0f} ms", name,
                           water->lake_count, water->dug, water->river_nodes, water->lake_nodes, water->milliseconds);
             }
-            auto map = map_of(chart, spec, ground, *eroded, water ? &*water : nullptr, *look,
-                              sea_level ? sea_m : 0.0, cell_m);
+            auto map =
+                map_of(chart, spec, ground, *eroded, water ? &*water : nullptr, *look, sea_level ? sea_m : 0.0, cell_m);
             if (!map) {
                 return std::unexpected(map.error());
             }

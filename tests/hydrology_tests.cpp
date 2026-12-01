@@ -107,10 +107,10 @@ TEST_CASE("[lakes-rivers.AC1] hydrology: a hollow fills to its spill level, a ri
     CHECK(pg::hydrology_hash(*again) == pg::hydrology_hash(*r));
     MESSAGE("hydrology " << hex(pg::hydrology_hash(*r)) << ", " << r->lake_count << " lakes, " << r->river_nodes
                          << " river nodes");
-    CHECK(hex(pg::hydrology_hash(*r)) == "0x9299835bf631aa6f");
+    CHECK(hex(pg::hydrology_hash(*r)) == "0xf3891ca23ae6418a");
 }
 
-TEST_CASE("[lakes-rivers.AC2] hydrology: basins dug behind dams on valley floors hold lakes; bad settings fail") {
+TEST_CASE("[lakes-rivers.AC2] hydrology: basins dug behind dams on valley floors hold lakes, bad settings fail") {
     constexpr std::uint32_t n = 160;
     constexpr double cell = 10.0;
     std::vector<float> ground = valley_with_hollow(n, cell);
@@ -224,7 +224,7 @@ TEST_CASE("[lakes-rivers.AC3] a region's rivers and lakes: canonical queries, th
     CHECK(patch.key == map.hash());
 
     MESSAGE("map " << hex(map.hash()) << ", terrain " << hex((*terrain)->terrain_hash()));
-    CHECK(hex(map.hash()) == "0xf543f5440b76a873");
+    CHECK(hex(map.hash()) == "0xb6984f22ebc074b6");
 }
 
 TEST_CASE("[lakes-rivers.AC4] the coast is one line: no sandbars or islets off home's beaches, no puddles behind") {

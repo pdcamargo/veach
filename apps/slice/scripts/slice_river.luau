@@ -15,5 +15,7 @@ veach.spawn("universe"):set(c.Universe, {
 veach.spawn("slice"):set(c.Slice, {
 	start = "ground",
 	site = "river",
+	latitude = -40.296,
+	longitude = 131.706,
 	local_time = 12.5,
 })

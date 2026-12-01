@@ -1266,10 +1266,10 @@ private:
         return std::nullopt;
     }
 
-    /// On the bank of a river or the shore of a lake (ADR 0149), facing the water: the widest reach of the body's rivers
-    /// that runs at a walking pace or more (`lake` false), or the deepest lake, then the dry ground nearest it a few
-    /// meters past the water's edge. Nullopt when the body has no inland water.
-    [[nodiscard]] std::optional<std::pair<dvec3, dvec3>> water_site(bool lake) const {
+    /// On the bank of a river or the shore of a lake (ADR 0149), facing the water: the widest reach of the body's
+    /// rivers that runs at a walking pace or more (`lake` false), or the deepest lake, then the dry ground nearest it a
+    /// few meters past the water's edge. Nullopt when the body has no inland water.
+    [[nodiscard]] std::optional<std::pair<dvec3, dvec3>> water_site(bool lake, std::optional<dvec3> near = {}) const {
         const auto planet = universe_->planet(body_->index);
         if (!planet) {
             return std::nullopt;
@@ -1286,8 +1286,8 @@ private:
             const std::vector<float>& fn = channel("flow_n");
             const std::vector<float>& level = channel("level");
             const std::uint32_t w = chart.width;
-            // The water nodes, deepest first (a river's shallower than 6 m: deeper is a pool under a dam), where the
-            // region is whole, away from the sea.
+            // The water nodes, deepest first (a river's shallower than 6 m: deeper is a pool under a dam; the widest
+            // first), where the region is whole, away from the sea.
             std::vector<std::pair<float, std::size_t>> candidates;
             for (std::size_t k = 0; k < water.size(); ++k) {
                 const double t = weight[k];
@@ -1298,7 +1298,33 @@ private:
                 if (lake ? speed > 0.0 : speed < 0.4) {
                     continue;
                 }
-                candidates.emplace_back(-water[k], k);
+                // A river wide enough to see from the bank: the water nodes around it count most.
+                float wide = 0.0f;
+                if (!lake) {
+                    const auto ki = static_cast<std::int64_t>(k % w);
+                    const auto kj = static_cast<std::int64_t>(k / w);
+                    for (std::int64_t y = -3; y <= 3; ++y) {
+                        for (std::int64_t x = -3; x <= 3; ++x) {
+                            const std::int64_t ii = ki + x;
+                            const std::int64_t jj = kj + y;
+                            if (ii >= 0 && jj >= 0 && ii < static_cast<std::int64_t>(w) &&
+                                jj < static_cast<std::int64_t>(chart.height) &&
+                                water[static_cast<std::size_t>(jj) * w + static_cast<std::size_t>(ii)] > 0.0f) {
+                                const auto kk = static_cast<std::size_t>(jj) * w + static_cast<std::size_t>(ii);
+                                // River water only: by a lake's inlet the lake would count.
+                                wide += std::hypot(fe[kk], fn[kk]) > 0.3 ? 1.0f : -2.0f;
+                            }
+                        }
+                    }
+                }
+                candidates.emplace_back(-(water[k] + wide), k);
+            }
+            if (near) {
+                // Near a place asked for: the nearest water first.
+                for (auto& [score, k] : candidates) {
+                    const auto d = chart.node_direction(static_cast<double>(k % w), static_cast<double>(k / w));
+                    score = static_cast<float>(-math::dot(dvec3{d[0], d[1], d[2]}, *near));
+                }
             }
             std::sort(candidates.begin(), candidates.end());
             const auto node = [&](double i, double j) {
@@ -1487,6 +1513,9 @@ private:
         double lat = o.latitude * deg;
         double lon = o.longitude * deg;
         double canyon_size = 0.0;
+        // "river" and "lake" near `latitude`, `longitude` when given (else the widest river, the deepest lake).
+        const std::optional<dvec3> asked =
+            o.latitude != 0.0 || o.longitude != 0.0 ? std::optional<dvec3>(vs::local_frame(lat, lon).up) : std::nullopt;
         if (what == "auto" || (what == "coast" && o.latitude == 0.0 && o.longitude == 0.0)) {
             lat = dmath::asin(std::clamp(site_up_.y, -1.0, 1.0));
             lon = dmath::atan2(-site_up_.z, site_up_.x);
@@ -1504,7 +1533,7 @@ private:
             lon = r.longitude_deg * deg;
             canyon_size = r.size_m;
         } else if (what == "river" || what == "lake") {
-            if (const auto bank = water_site(what == "lake")) {
+            if (const auto bank = water_site(what == "lake", asked)) {
                 lat = dmath::asin(std::clamp(bank->first.y, -1.0, 1.0));
                 lon = dmath::atan2(-bank->first.z, bank->first.x);
             }
@@ -1564,7 +1593,7 @@ private:
             up = rim.first;
             facing = rim.second;
         } else if (what == "river" || what == "lake") {
-            const auto bank = water_site(what == "lake");
+            const auto bank = water_site(what == "lake", asked);
             if (!bank) {
                 veach::log::warn("slice", "site '{}': {} has no inland water; the default site", what, body_->name);
                 return;

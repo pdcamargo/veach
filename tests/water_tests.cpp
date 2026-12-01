@@ -508,9 +508,9 @@ TEST_CASE("[seas.AC2] Earth-like worlds' seas cover a third to three quarters of
     std::printf("seas.AC2 ocean shares %.2f to %.2f, hash %016llx\n", shares.front(), shares.back(),
                 static_cast<unsigned long long>(h));
     CHECK(shares.back() - shares.front() > 0.1);  // it varies by body
-    // Regenerate only on purpose: the temperate type, its features, the draw or procgen changed (last: temperate 7,
-    // canyons@4's joint blocks, ADR 0142).
-    CHECK(h == 0xd0ec0d3d064dba58ULL);
+    // Regenerate only on purpose: the temperate type, its features, the draw or procgen changed (last: temperate 8,
+    // the coast kept one line, ADR 0149).
+    CHECK(h == 0xfc70a0e9288b0c56ULL);
 }
 
 TEST_CASE("[seas.AC3] altitude is measured from sea level, coasts are sandy and flattened toward it") {

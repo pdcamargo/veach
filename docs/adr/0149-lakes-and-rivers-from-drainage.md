@@ -27,8 +27,10 @@ query for it and no way to draw a surface off the sea's level.
 ## Decision
 
 1. **The coastline is the contour of the ground under the meter band.** `space:detail@1` takes `shore` (a height)
-   and `shore_keep`: within `shore` meters of the sea level the band fades to `shore_keep`, and it never moves ground
-   across the waterline (land keeps at least half its height above the sea, the seabed half its depth below). A new
+   and `shore_keep`: the band grows from `shore_keep` at the sea level to its whole strength `shore` meters above or
+   below it, and never moves ground across the waterline: on land it lowers the ground by at most half its height
+   over the sea, under it raises the seabed by at most half its depth (the other side is bounded at 2.5 times the
+   height: an unbounded or steep bound's interval kept deep boxes from proving solid). A new
    feature, `space:shore@1` (`rise`, `band`), steps the ground away from the sea level: `rise × (2 smoothstep(-band,
    band, height - sea) - 1)`, a beach rising out of the water and a shelf dropping under it, the waterline left where
    it is. The coast biome (v5) uses it with a gentler pull toward the level; the temperate type (v8) sets the band's
@@ -67,7 +69,7 @@ query for it and no way to draw a surface off the sea's level.
   is the next step; a river leaving a region through its border fades out over the border band.
 - Inland water is visual-only for physics today: nothing floats or swims in it (buoyancy is VCH-155 phase 4, for the
   sea and for this water alike).
-- Coastal plains within 14 m of the sea are smooth (no hummocks): beaches and flats.
+- Coastal plains within 14 m of the sea are smoother (hummocks grow with the height over the sea): beaches and flats.
 
 ## Alternatives considered
 

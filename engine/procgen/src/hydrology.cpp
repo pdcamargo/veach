@@ -435,7 +435,9 @@ Result<HydrologyResult> hydrology(std::span<const float> height, const Hydrology
         for (std::int64_t y = std::max<std::int64_t>(y0, 0); y <= std::min<std::int64_t>(y1, g.h - 1); ++y) {
             for (std::int64_t x = std::max<std::int64_t>(x0, 0); x <= std::min<std::int64_t>(x1, g.w - 1); ++x) {
                 const auto [dist, t] = to_segment(static_cast<double>(x), static_cast<double>(y), ax, ay, bx, by);
-                const double half = 0.5 * (wa + (wb - wa) * t);
+                // At least a cell and a quarter each side: a channel narrower than the grid would be smoothed away by
+                // the map's B-spline, its bed drawn above its water.
+                const double half = std::max(0.5 * (wa + (wb - wa) * t), 1.25 * cell);
                 const double edge = dist * cell - half;
                 Near& n = near[static_cast<std::size_t>(y) * g.w + static_cast<std::size_t>(x)];
                 if (edge < n.edge) {

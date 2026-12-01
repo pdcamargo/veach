@@ -242,8 +242,8 @@ void InlandWaterSurface::record_transparent(RenderGraph& graph, const FrameConte
     k.time = {static_cast<float>(std::fmod(water->seconds, 1000.0)), math::length(water->wind), 0.0f, 0.0f};
     k.look = {water->look.foam, water->look.ripples, water->look.clarity, 0.0f};
     k.tint = math::vec4(water->look.tint, 0.0f);
-    k.lake_absorption = {0.55f, 0.16f, 0.22f, 1.0f};
-    k.lake_backscatter = {0.010f, 0.020f, 0.016f, 0.0f};
+    k.lake_absorption = {0.50f, 0.13f, 0.12f, 1.0f};
+    k.lake_backscatter = {0.004f, 0.011f, 0.013f, 0.0f};
     k.river_absorption = {0.65f, 0.32f, 0.36f, 0.0f};
     k.river_backscatter = {0.045f, 0.042f, 0.026f, 0.0f};
     if (void* mapped = s.device->map(s.constants[slot]); mapped != nullptr) {

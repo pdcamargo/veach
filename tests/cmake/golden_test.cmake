@@ -14,12 +14,12 @@
 # per-backend override tests/golden/<name>.<RHI>.png exists.
 # LAB_ENV is a |-separated list of VAR=value the lab runs with (both runs).
 #   cmake -DLAB=... -DIMGDIFF=... -DRHI=metal -DSCRIPT=... -DGOLDEN=... -DOUT=... -DMAX_MEAN=... [-DFRAMES=3]
-#         [-DMAX_P999=...] [-DMAX_OUTLIERS=...] [-DNO_RAY_TRACING=1] [-DTAA=1] [-DLAB_TIMEOUT=105]
+#         [-DMAX_P999=...] [-DMAX_OUTLIERS=...] [-DNO_RAY_TRACING=1] [-DTAA=1] [-DLAB_TIMEOUT=285]
 #         [-DLAB_ENV=A=1|B=2]
 #         -P golden_test.cmake
 
 if(NOT DEFINED LAB_TIMEOUT)
-    set(LAB_TIMEOUT 105)
+    set(LAB_TIMEOUT 285)
 endif()
 if(NOT DEFINED FRAMES)
     set(FRAMES 3)

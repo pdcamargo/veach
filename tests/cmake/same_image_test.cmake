@@ -4,8 +4,13 @@
 # veach-cli) the images need only agree within that mean FLIP: scenes that differ in float rounding (taa.AC4).
 # ENV_B (VAR=value) sets one variable for the second run only: the same script rendered another way (rscale.AC5).
 #   cmake -DLAB=... -DRHI=metal -DSCRIPT_A=... -DSCRIPT_B=... -DOUT=<prefix> [-DFRAMES=3] [-DIMGDIFF=... -DMAX_MEAN=x]
-#         [-DMAX_P999=x] [-DMAX_OUTLIERS=n] [-DENV_B=VAR=value] -P same_image_test.cmake
+#         [-DMAX_P999=x] [-DMAX_OUTLIERS=n] [-DENV_B=VAR=value] [-DLAB_TIMEOUT=285] -P same_image_test.cmake
+# Each lab run gets LAB_TIMEOUT seconds, under CTest's limit for the test (tests/CMakeLists.txt: at least 300 s, for a
+# cold shader cache), so a hang ends here with a message.
 
+if(NOT DEFINED LAB_TIMEOUT)
+    set(LAB_TIMEOUT 285)
+endif()
 if(NOT DEFINED FRAMES)
     set(FRAMES 3)
 endif()
@@ -18,7 +23,7 @@ foreach(which A B)
     execute_process(
         COMMAND ${env_prefix} "${LAB}" --rhi ${RHI} --headless --frames ${FRAMES} --script "${SCRIPT_${which}}"
                 --screenshot "${OUT}.${which}.png"
-        TIMEOUT 100
+        TIMEOUT ${LAB_TIMEOUT}
         RESULT_VARIABLE render_result
         OUTPUT_VARIABLE render_output
         ERROR_VARIABLE render_output)

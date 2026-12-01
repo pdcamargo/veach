@@ -7,6 +7,7 @@ veach_add_engine_library(render
         src/clouds.cpp
         src/gpu_scene.cpp
         src/grass.cpp
+        src/impostors.cpp
         src/instance_batches.cpp
         src/lightning.cpp
         src/mesh_store.cpp

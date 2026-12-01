@@ -271,6 +271,10 @@ void batch_expand(uint3 group_id: SV_GroupID, uint3 thread: SV_GroupThreadID) {
             rec.grass_reach += 0.5 * rec.sphere.w;  // blades follow the ground's slope across the tile
             rec.grass_wind = h.wind_response;
             rec.flags |= only;
+        } else if ((rec.flags & instance_impostor) != 0) {
+            // Impostor quads (veach/impostor.slang) turn toward the camera this frame's GrassFrame holds.
+            rec.grass = params.grass;
+            rec.flags |= only;
         } else {
             rec.flags |= instance_cone_culling | only;
         }

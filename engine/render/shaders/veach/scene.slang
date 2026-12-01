@@ -5,6 +5,7 @@
 
 import veach.bindless;
 import veach.grass;
+import veach.impostor;
 import veach.material;
 import veach.materials_generated;  // evaluateSurface(kind, c), evaluateAlpha(kind, c)
 import veach.random;
@@ -84,6 +85,8 @@ static const uint instance_camera_only = 16;  ///< the camera's views alone draw
 static const uint instance_shadow_only = 32;  ///< ...whose shadow comes from this coarser one (ADR 0133)
 static const uint instance_weathers = 128;  ///< snow settles on it: an instance batch's plant or rock (VCH-224)
 static const uint instance_grass = 64;        ///< a tile of grass blades: vertices are blade data (veach/grass.slang)
+static const uint instance_impostor = 256;    ///< impostor quads: vertices are impostor data (veach/impostor.slang)
+static const uint instance_bake = 512;        ///< drawn by an impostor bake alone: no view culls or draws it
 
 static const uint light_directional = 0;
 static const uint light_point = 1;
@@ -270,8 +273,44 @@ void grass_triangle(InstanceRecord inst, uint3 vertices, out Corner c0, out Corn
     c2 = grass_object_corner(inst, grass_blade_vertex(b, f.camera.xyz, push, uv2), uv2);
 }
 
+/// Which way impostor quads face (ADR 0149): toward the camera (GrassFrame::camera) when zero, else toward this
+/// render-space direction: a shadow caster's quad faces the sun (realtime_visibility.slang's shadow entry points set it).
+static float3 veach_impostor_light = float3(0.0, 0.0, 0.0);
+
+/// An impostor vertex (instance_impostor, veach/impostor.slang) made into its quad's corner, in object space: the
+/// position, the model's up as the normal and its x axis as the tangent (NatureImpostor turns the atlas's normals
+/// with them), and the uv carrying the frame coordinates and the corner.
+Corner impostor_vertex(InstanceRecord inst, uint vertex) {
+    const Corner rest = fetch_rest(inst, vertex);
+    const ImpostorFrame frame = impostor_frame_of(rest.normal, rest.tangent.xyz);
+    // Stored as an upright square's corner (render::impostor_quad): its center back from the corner.
+    const float3 center = rest.position - (frame.x * (rest.uv.x * 2.0 - 1.0) + frame.y * (rest.uv.y * 2.0 - 1.0)) *
+                                              rest.tangent.w;
+    float3 toward;
+    if (dot(veach_impostor_light, veach_impostor_light) > 0.0) {
+        toward = veach_impostor_light;
+    } else {
+        const GrassFrame f = nonuniform(inst.grass)[0];
+        toward = f.camera.xyz - to_world(inst.object_to_world, center, 1.0);
+    }
+    // Into object space (the inverse of the linear part is the transpose of normal_to_world's rows).
+    float3 t = inst.normal_to_world[0].xyz * toward.x + inst.normal_to_world[1].xyz * toward.y +
+               inst.normal_to_world[2].xyz * toward.z;
+    t = normalize(t + float3(0.0, 1e-9, 0.0));
+    Corner c;
+    c.position = impostor_corner(frame, center, rest.tangent.w, t, rest.uv, c.uv);
+    c.normal = frame.y;
+    c.tangent = float4(frame.x, 1.0);
+    return c;
+}
+
 /// A vertex's object-space positions this frame and last frame (motion vectors), its blade built once for both.
 void vertex_positions(InstanceRecord inst, uint vertex, out float3 now, out float3 before) {
+    if ((inst.flags & instance_impostor) != 0) {
+        now = impostor_vertex(inst, vertex).position;
+        before = now;  // a quad turning with a camera kilometers away moves by a fraction of a pixel
+        return;
+    }
     if ((inst.flags & instance_grass) != 0) {
         const Corner rest = fetch_rest(inst, vertex);
         const GrassFrame f = nonuniform(inst.grass)[0];
@@ -293,6 +332,9 @@ void vertex_positions(InstanceRecord inst, uint vertex, out float3 now, out floa
 /// A vertex's object-space position this frame (`before`: with last frame's wind; `rigid`: without the wind's sway;
 /// `shadow`: as a shadow caster, which a far grass blade is not).
 float3 vertex_position(InstanceRecord inst, uint vertex, bool before, bool rigid, bool shadow) {
+    if ((inst.flags & instance_impostor) != 0) {
+        return impostor_vertex(inst, vertex).position;
+    }
     if ((inst.flags & instance_grass) != 0) {
         return grass_corner(inst, vertex, before, rigid, shadow).position;
     }
@@ -303,12 +345,23 @@ float3 vertex_position(InstanceRecord inst, uint vertex, bool before, bool rigid
 
 /// A vertex where it is this frame: bent by the wind (sway_position), or made into its blade (grass).
 Corner fetch(InstanceRecord inst, uint vertex) {
+    if ((inst.flags & instance_impostor) != 0) {
+        return impostor_vertex(inst, vertex);
+    }
     if ((inst.flags & instance_grass) != 0) {
         return grass_corner(inst, vertex, false, false, false);
     }
     Corner c = fetch_rest(inst, vertex);
     c.position = sway_position(inst, vertex, c.position, inst.wind);
     return c;
+}
+
+/// A vertex's uv as a pass draws it: an impostor's carries its frame coordinates (impostor_vertex).
+float2 vertex_uv(InstanceRecord inst, uint vertex) {
+    if ((inst.flags & instance_impostor) != 0) {
+        return impostor_vertex(inst, vertex).uv;
+    }
+    return float2(vertex_float(inst, vertex * 12 + 10), vertex_float(inst, vertex * 12 + 11));
 }
 
 struct TriangleHit {

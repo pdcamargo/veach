@@ -98,7 +98,8 @@ Sphere world_sphere(InstanceRecord inst, float4 s) {
     const float3 y = float3(inst.object_to_world[0].y, inst.object_to_world[1].y, inst.object_to_world[2].y);
     const float3 z = float3(inst.object_to_world[0].z, inst.object_to_world[1].z, inst.object_to_world[2].z);
     // A grass tile's vertices are its blades' roots: they stand, lean and sit on the ground up to grass_reach away.
-    const float reach = (inst.flags & instance_grass) != 0 ? inst.grass_reach : 0.0;
+    // An impostor's are its captures' centers: its squares reach as far (veach/impostor.slang).
+    const float reach = (inst.flags & (instance_grass | instance_impostor)) != 0 ? inst.grass_reach : 0.0;
     out.radius = (s.w + reach) * sqrt(max(max(dot(x, x), dot(y, y)), dot(z, z)));
     return out;
 }
@@ -330,8 +331,8 @@ void cull_instances(uint3 group: SV_GroupID, uint3 thread: SV_GroupThreadID) {
         index = params.recheck_instances[i];
     }
     const InstanceRecord inst = params.instances[index];
-    if (inst.meshlet_count == 0) {
-        return;
+    if (inst.meshlet_count == 0 || (inst.flags & instance_bake) != 0) {
+        return;  // nothing to draw, or an impostor bake's model (scene_renderer.cpp)
     }
     const bool shadow_view = (v.flags & cull_shadow_view) != 0;
     if ((inst.flags & (shadow_view ? instance_camera_only : instance_shadow_only)) != 0) {

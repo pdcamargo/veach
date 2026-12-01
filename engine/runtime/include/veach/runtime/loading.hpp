@@ -12,9 +12,9 @@
 //
 // What "ready" means is a list of checks (LoadingChecks, a service): the engine's own are the terrain (every body's
 // selection final and drawn, no hole, at full detail, its far field map baked) and the scatter (every cell near the
-// viewers placed, the far canopies built); the space toolbox adds the universe's genesis, the clouds' weather maps and
-// the shores; a game adds its own (the slice: colliders under the craft). Headless runs stream synchronously, so a
-// loading screen there is deterministic: what is ready after n frames never depends on timing.
+// viewers placed, the far regions and tree impostors built); the space toolbox adds the universe's genesis, the clouds'
+// weather maps and the shores; a game adds its own (the slice: colliders under the craft). Headless runs stream
+// synchronously, so a loading screen there is deterministic: what is ready after n frames never depends on timing.
 //
 // SimulationHolds is the mechanism underneath: named holds the Engine checks before every fixed step. A recording
 // keeps the steps each frame ran, so a replay repeats a held start exactly.

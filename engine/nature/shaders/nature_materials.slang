@@ -12,6 +12,7 @@
 //   NatureRock   rock from object-space noise: two colors, banding, grit, moss on top, cavities (uv.x) and height
 //                (uv.y) baked by the generator; a scan is projected triplanar.
 import veach.bindless;  // every DescriptorHandle dereference is checked in debug builds (ADR 0027)
+import veach.impostor;
 import veach.material;
 
 static const float nature_pi = 3.14159265;
@@ -531,4 +532,84 @@ struct NatureRock : IMaterial {
         const float cavity = saturate(c.surface.uv.x);
         return float2(0.0, lerp(c.record.roughness, 1.0, cavity * 0.5));
     }
+};
+
+// ---- impostors (ADR 0149, veach/impostor.slang) -------------------------------------------------------------------
+// A far tree as one quad facing the viewer: its three nearest baked frames blended, from the atlas's albedo and
+// coverage (base_color_texture) and its normal and light transmission (normal_texture), at the mip the pixel's
+// footprint asks (custom0.x: texels per frame; custom0.y: the coarsest mip, which keeps each frame apart). The quad's
+// normal and tangent are the model's up and x axis (scene.slang's impostor_vertex): the baked normals turn with them.
+
+struct ImpostorTaps {
+    float3 color;
+    float alpha;
+    float3 normal;  ///< the model's space; zero unless asked
+    float share;
+};
+
+ImpostorTaps impostor_taps(MaterialContext c, bool with_normal) {
+    float2 local;
+    const float2 grid = impostor_decode_uv(c.surface.uv, local);
+    uint2 frames[3];
+    float3 weights;
+    impostor_blend(grid, frames, weights);
+    const float3 d = impostor_decode(grid / float(impostor_frames - 1));
+    const float footprint = max(length(c.surface.uv_dx), length(c.surface.uv_dy)) * c.record.custom0.x;
+    const float lod = clamp(log2(max(footprint, 1e-6)), 0.0, c.record.custom0.y);
+    ImpostorTaps t;
+    t.color = float3(0.0, 0.0, 0.0);
+    t.alpha = 0.0;
+    t.normal = float3(0.0, 0.0, 0.0);
+    t.share = 0.0;
+    for (uint k = 0; k < 3; ++k) {
+        if (weights[k] <= 0.0) {
+            continue;
+        }
+        const float2 uv = impostor_atlas_uv(frames[k], impostor_frame_local(frames[k], d, local));
+        const float4 a = nonuniform(c.record.base_color_texture)->SampleLevel(nonuniform(c.record.sampler), uv, lod);
+        const float w = weights[k] * a.a;
+        t.color += w * a.rgb;
+        t.alpha += w;
+        if (with_normal) {
+            const float4 n = nonuniform(c.record.normal_texture)->SampleLevel(nonuniform(c.record.sampler), uv, lod);
+            t.normal += w * (n.xyz * 2.0 - 1.0);
+            t.share += w * n.w;
+        }
+    }
+    if (t.alpha > 1e-4) {
+        t.color /= t.alpha;
+        t.share /= t.alpha;
+    }
+    return t;
+}
+
+struct NatureImpostor : IMaterial {
+    override float4 evalBaseColor(MaterialContext c) {
+        const ImpostorTaps t = impostor_taps(c, false);
+        return float4(t.color, t.alpha);
+    }
+    override SurfaceSample evalSurface(MaterialContext c) {
+        const ImpostorTaps t = impostor_taps(c, true);
+        SurfaceSample s;
+        s.base_color = t.color;
+        s.alpha = t.alpha;
+        const float3 y = normalize(c.surface.normal);
+        float3 x = c.surface.tangent.xyz - y * dot(c.surface.tangent.xyz, y);
+        x = dot(x, x) > 1e-12 ? normalize(x) : normalize(cross(y, float3(0.0, 0.0, 1.0)) + float3(1e-5, 0.0, 0.0));
+        const float3 z = cross(x, y);
+        float3 n = x * t.normal.x + y * t.normal.y + z * t.normal.z;
+        n = dot(n, n) > 1e-8 ? normalize(n) : c.surface.geometric_normal;
+        // A baked normal turned away from the viewer (a leaf seen edge-on in its frame) is brought back to its side.
+        const float facing = dot(n, c.surface.geometric_normal);
+        if (facing < 0.05) {
+            n = normalize(n + c.surface.geometric_normal * (0.05 - facing));
+        }
+        s.normal = n;
+        s.metallic = 0.0;
+        s.roughness = c.record.roughness;
+        s.emission = float3(0.0, 0.0, 0.0);
+        s.transmission = nature_transmission(t.color, t.share);
+        return s;
+    }
+    override float2 evalMetallicRoughness(MaterialContext c) { return float2(0.0, c.record.roughness); }
 };

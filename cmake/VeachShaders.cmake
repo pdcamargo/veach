@@ -163,6 +163,7 @@ function(veach_add_nature_materials target)
     veach_add_material(${target} NatureGrass "${file}")
     veach_add_material(${target} NatureRock "${file}")
     veach_add_material(${target} NatureBlade "${file}")
+    veach_add_material(${target} NatureImpostor "${file}")
 endfunction()
 
 # The engine's hard-surface part material (ADR 0135 decision 8, docs/guides/ships.md): ShipHull, drawn by
@@ -243,6 +244,7 @@ ${kinds}}};
     veach_add_shader(${target} "${PROJECT_SOURCE_DIR}/engine/render/shaders/realtime_visibility.slang"
         ENTRIES vis_vs:vertex vis_fs:fragment vis_fs_masked:fragment shadow_vs:vertex shadow_vs_opaque:vertex shadow_fs:fragment
             shadow_fs_masked:fragment ground_vs:vertex ground_albedo_vs:vertex ground_albedo_fs:fragment
+            impostor_bake_vs:vertex impostor_bake_fs:fragment
             INCLUDES ${include_dirs})
     veach_shade_bins("${gen_dir}" ${kind} shade_entries)
     veach_add_shader(${target} "${gen_dir}/realtime_shade_bins.slang" ENTRIES ${shade_entries} INCLUDES ${include_dirs})

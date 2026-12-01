@@ -706,42 +706,6 @@ void extract_inland_water(const World& world, const UniverseWorld& u, InlandExtr
                 it = x.patches.emplace(m.map->hash(), inland_water_patch(*m.map, radius, m.datum_m)).first;
                 log::info("space", "inland water: {} triangles over a {:.0f} m square",
                           it->second.mesh ? it->second.mesh->indices.size() / 3 : 0, it->second.size_m);
-                if (it->second.mesh) {  // DEBUG(remove)
-                    std::size_t lakes = 0;
-                    float lo = 1e9f, hi = -1e9f;
-                    for (std::size_t v = 0; v < it->second.mesh->vertices.size(); v += 3) {
-                        if (it->second.mesh->vertices[v + 2].w == 0.0f && it->second.mesh->vertices[v].w > 0.0f) {
-                            ++lakes;
-                            lo = std::min(lo, it->second.mesh->vertices[v].w);
-                            hi = std::max(hi, it->second.mesh->vertices[v].w);
-                        }
-                    }
-                    log::info("space", "DEBUG lake vertices {} depth {} .. {}", lakes, lo, hi);
-                    double rlo = 1e30, rhi = -1e30;
-                    for (std::size_t v = 0; v < it->second.mesh->vertices.size(); v += 3) {
-                        const double r = math::length(it->second.origin + math::dvec3(math::vec3(it->second.mesh->vertices[v]))) - radius;
-                        rlo = std::min(rlo, r);
-                        rhi = std::max(rhi, r);
-                    }
-                    log::info("space", "DEBUG surface heights {} .. {}", rlo, rhi);
-                    const auto& mv = it->second.mesh->vertices;
-                    const auto& mi = it->second.mesh->indices;
-                    double worst = 0.0;
-                    std::size_t bad = 0;
-                    for (std::size_t t = 0; t < mi.size(); t += 3) {
-                        float hl = 1e9f, hh = -1e9f;
-                        for (std::size_t q = 0; q < 3; ++q) {
-                            const math::vec3 pv = math::vec3(mv[mi[t + q] * 3]);
-                            const math::vec3 up = math::vec3(mv[mi[t + q] * 3 + 1]);
-                            const float hgt = math::dot(pv, up);
-                            hl = std::min(hl, hgt);
-                            hh = std::max(hh, hgt);
-                        }
-                        worst = std::max(worst, double(hh - hl));
-                        bad += hh - hl > 20.0f ? 1 : 0;
-                    }
-                    log::info("space", "DEBUG worst triangle span {} m, {} over 20 m", worst, bad);
-                }
             }
             const InlandWaterPatch& patch = it->second;
             if (patch.mesh == nullptr || math::length(body_fixed - patch.origin) > patch.size_m + 40000.0) {
@@ -749,7 +713,8 @@ void extract_inland_water(const World& world, const UniverseWorld& u, InlandExtr
             }
             frame.patches.push_back({.key = patch.key,
                                      .mesh = patch.mesh,
-                                     .origin = math::vec3(pose->rotation * (patch.origin - body_fixed)),
+                                     // Render space is relative to the space's origin, not to the camera.
+                                     .origin = view.position + math::vec3(pose->rotation * (patch.origin - body_fixed)),
                                      .render_from_body = math::mat3(pose->rotation)});
         }
         if (frame.patches.empty()) {

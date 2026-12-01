@@ -15,5 +15,6 @@ veach.spawn("universe"):set(c.Universe, {
 veach.spawn("slice"):set(c.Slice, {
 	start = "ground",
 	site = "lake",
-	local_time = 14,
+	local_time = 12,
+	camera_yaw = -35,
 })

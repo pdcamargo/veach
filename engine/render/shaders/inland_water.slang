@@ -101,22 +101,30 @@ float3 noise_d(float2 p) {
     return float3(a + k1 * u.x + k2 * u.y + k4 * u.x * u.y, du * float2(k1 + k4 * u.y, k2 + k4 * u.x));
 }
 
-/// The ripples' slope (d height / d x, d y) at chart meters `x`: octaves turned from each other, from `wavelength`
-/// down; `stretch` lengthens them along +x (the current's direction in a river's chart).
-float2 ripple_slope(float2 x, float wavelength, float stretch, float time, float speed) {
+/// The ripples' slope (d height / d x, d y) at chart meters `x`: octaves from `wavelength` down, each faded before
+/// its waves are smaller than a few pixels (`footprint`, m) so they never alias; `stretch` lengthens them along +x
+/// (the current's direction in a river's chart). w of the result's z: the share of the slopes left out (roughness).
+float3 ripple_slope(float2 x, float wavelength, float stretch, float time, float speed, float footprint) {
     float2 slope = float2(0.0, 0.0);
     float scale = 1.0 / wavelength;
     float amplitude = 1.0;
-    const float2x2 turn = float2x2(0.8, -0.6, 0.6, 0.8);
-    float2 q = float2(x.x / stretch, x.y);
+    float total = 0.0;
+    float drawn = 0.0;
+    const float2 q = float2(x.x / stretch, x.y);
     for (uint o = 0; o < 4; ++o) {
-        const float3 n = noise_d(q * scale + float2(time * speed * scale * 0.7, -time * speed * scale * 0.4) + float(o) * 17.3);
-        slope += n.yz * amplitude * scale * float2(1.0 / stretch, 1.0);
-        q = mul(turn, q);
+        const float seen = 1.0 - smoothstep(0.12, 0.45, footprint * scale);
+        const float weight = amplitude * scale;
+        total += weight;
+        if (seen > 0.0) {
+            const float2 drift = float2(time * speed * scale * 0.7, -time * speed * scale * 0.4);
+            const float3 n = noise_d(q * scale + drift + float2(17.3, 5.1) * float(o));
+            slope += n.yz * weight * seen * float2(1.0 / stretch, 1.0);
+            drawn += weight * seen;
+        }
         scale *= 2.03;
         amplitude *= 0.45;
     }
-    return slope;
+    return float3(slope, 1.0 - drawn / total);
 }
 
 /// Schlick's Fresnel for water (F0 = 0.02).
@@ -275,12 +283,15 @@ InlandOut inland_fs(InlandVertex in) {
     const float wind = c.time.y;
     const float fine = 1.0 - smoothstep(0.02, 0.12, footprint);
     float2 slope = float2(0.0, 0.0);
+    float unseen = 0.0;  // the share of the ripples' slopes too small to draw here: roughness instead
     {
         // The wind's ripples, everywhere, in the wind's direction.
         const float2 w = patch.wind.xy;
         const float2 along = length(w) > 1e-4 ? normalize(w) : float2(1.0, 0.0);
         const float2 wx = float2(dot(x, along), dot(x, float2(-along.y, along.x)));
-        const float2 s = ripple_slope(wx, 1.6, 1.8, time, 0.25 + 0.05 * wind);
+        const float3 r3 = ripple_slope(wx, 1.6, 1.4, time, 0.25 + 0.05 * wind, footprint);
+        const float2 s = r3.xy;
+        unseen = r3.z;
         const float lake_strength = (0.012 + 0.01 * min(wind, 8.0)) * (1.0 - 0.6 * river);
         slope += float2(s.x * along.x - s.y * along.y, s.x * along.y + s.y * along.x) * lake_strength;
     }
@@ -295,7 +306,7 @@ InlandOut inland_fs(InlandVertex in) {
             const float phase = k == 0 ? phase0 : phase1;
             const float2 moved = x - f * (phase * flow_period) + float(k) * float2(7.1, 3.3);
             const float2 rx = float2(dot(moved, along), dot(moved, float2(-along.y, along.x)));
-            const float2 sk = ripple_slope(rx, 0.9, 1.5, 0.0, 0.0);
+            const float2 sk = ripple_slope(rx, 0.9, 1.5, 0.0, 0.0, footprint).xy;
             s += float2(sk.x * along.x - sk.y * along.y, sk.x * along.y + sk.y * along.x) *
                  (k == 0 ? w0 : 1.0 - w0);
         }
@@ -323,7 +334,7 @@ InlandOut inland_fs(InlandVertex in) {
     const float n_dot_v = max(dot(normal, view), 1e-3);
     const float fresnel = water_fresnel(n_dot_v);
     const float variance = 0.002 + 0.0012 * min(wind, 10.0) + 0.004 * river * min(speed, 3.0) + rain_variance +
-                           0.01 * (1.0 - fine);
+                           0.012 * unseen;
 
     // ---- what is behind the surface: the opaque image, refracted, through the water.
     const bool have_copy = (params.flags & inland_opaque_copy) != 0;
@@ -397,7 +408,11 @@ InlandOut inland_fs(InlandVertex in) {
     const float3 through = exp(-attenuation * min(path + bottom_depth, 1e3));
     const float3 along = exp(-attenuation * min(path, 1e3));
     const float3 deep = 0.33 * backscatter / (absorption + backscatter) * down * c.tint.xyz;
-    const float3 inside = bottom * 0.55 * through + deep * (1.0 - along);
+    // Under water the bottom is silt and mud, whatever grows on the land around: its own color fades to a grey-brown
+    // over the first meter.
+    const float3 silted = dot(bottom, float3(0.2126, 0.7152, 0.0722)) * float3(1.15, 1.0, 0.72);
+    const float3 floor_seen = lerp(bottom, silted, smoothstep(0.05, 0.9, bottom_depth)) * 0.55;
+    const float3 inside = floor_seen * through + deep * (1.0 - along);
 
     // ---- foam where the current runs fast, carried along it.
     float foam = 0.0;

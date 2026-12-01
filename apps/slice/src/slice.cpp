@@ -1150,72 +1150,112 @@ private:
             const std::vector<float>& fn = channel("flow_n");
             const std::vector<float>& level = channel("level");
             const std::uint32_t w = chart.width;
-            // The water node: deepest, where the region is whole, away from the sea.
-            double best = 0.0;
-            std::size_t at = 0;
+            // The water nodes, deepest first (a river's shallower than 6 m: deeper is a pool under a dam), where the
+            // region is whole, away from the sea.
+            std::vector<std::pair<float, std::size_t>> candidates;
             for (std::size_t k = 0; k < water.size(); ++k) {
                 const double t = weight[k];
-                if (t < 0.999 || water[k] <= 0.0f || level[k] < 12.0f) {
+                if (t < 0.999 || water[k] <= 0.0f || level[k] < (lake ? 12.0f : 25.0f) || (!lake && water[k] > 6.0f)) {
                     continue;
                 }
                 const double speed = std::hypot(fe[k], fn[k]);
                 if (lake ? speed > 0.0 : speed < 0.4) {
                     continue;
                 }
-                if (water[k] > best) {
-                    best = water[k];
-                    at = k;
-                }
+                candidates.emplace_back(-water[k], k);
             }
-            if (!(best > 0.0)) {
-                continue;
-            }
+            std::sort(candidates.begin(), candidates.end());
             const auto node = [&](double i, double j) {
                 const auto d = chart.node_direction(i, j);
                 return dvec3{d[0], d[1], d[2]};
             };
-            const double i0 = static_cast<double>(at % w);
-            const double j0 = static_cast<double>(at / w);
-            // Out across the flow (a river) or every way (a lake), node by node, to the first dry node; the nearest
-            // shore wins; then a few meters farther.
-            std::vector<std::pair<double, double>> ways;
-            if (lake) {
-                for (int k = 0; k < 16; ++k) {
-                    ways.emplace_back(dmath::cos(2.0 * pi * k / 16.0), dmath::sin(2.0 * pi * k / 16.0));
-                }
-            } else {
-                const double s = std::hypot(fe[at], fn[at]);
-                ways.emplace_back(-fn[at] / s, fe[at] / s);
-                ways.emplace_back(fn[at] / s, -fe[at] / s);
-            }
             const auto sample = [&](double i, double j) {
                 const auto d = node(i, j);
                 return map.sample(static_cast<std::size_t>(map.find("water")), {d.x, d.y, d.z});
             };
-            double nearest = 1e30;
-            std::optional<std::pair<dvec3, dvec3>> out;
-            for (const auto& [di, dj] : ways) {
-                for (double r = 0.5; r < 200.0; r += 0.25) {
-                    if (sample(i0 + di * r, j0 + dj * r) < -0.4) {
-                        const double cell_m = chart.cell * body_->radius;
+            const double cell_m = chart.cell * body_->radius;
+            std::vector<std::size_t> tried;
+            for (const auto& [negative, at] : candidates) {
+                const double i0 = static_cast<double>(at % w);
+                const double j0 = static_cast<double>(at / w);
+                if (tried.size() >= 120) {
+                    break;
+                }
+                if (std::any_of(tried.begin(), tried.end(), [&](std::size_t o) {
+                        return std::hypot(static_cast<double>(o % w) - i0, static_cast<double>(o / w) - j0) * cell_m <
+                               250.0;
+                    })) {
+                    continue;
+                }
+                tried.push_back(at);
+                const double surface = m.datum_m + static_cast<double>(level[at]);
+                // A lake's middle: the mean of its nodes within 500 m (the shore faces it).
+                double ci = i0;
+                double cj = j0;
+                if (lake) {
+                    const auto reach = static_cast<std::int64_t>(500.0 / cell_m);
+                    double si = 0.0, sj = 0.0, n = 0.0;
+                    for (std::int64_t y = -reach; y <= reach; ++y) {
+                        for (std::int64_t x = -reach; x <= reach; ++x) {
+                            const std::int64_t ii = static_cast<std::int64_t>(i0) + x;
+                            const std::int64_t jj = static_cast<std::int64_t>(j0) + y;
+                            if (ii < 0 || jj < 0 || ii >= static_cast<std::int64_t>(w) ||
+                                jj >= static_cast<std::int64_t>(chart.height)) {
+                                continue;
+                            }
+                            const auto kk = static_cast<std::size_t>(jj) * w + static_cast<std::size_t>(ii);
+                            if (water[kk] > 0.0f && fe[kk] == 0.0f && fn[kk] == 0.0f) {
+                                si += static_cast<double>(ii);
+                                sj += static_cast<double>(jj);
+                                n += 1.0;
+                            }
+                        }
+                    }
+                    if (n > 0.0) {
+                        ci = si / n;
+                        cj = sj / n;
+                    }
+                }
+                // Out across the flow (a river) or every way (a lake), to the water's edge; the nearest edge with
+                // gentle dry ground a few meters past it, no lower than the water, wins.
+                std::vector<std::pair<double, double>> ways;
+                if (lake) {
+                    for (int k = 0; k < 16; ++k) {
+                        ways.emplace_back(dmath::cos(2.0 * pi * k / 16.0), dmath::sin(2.0 * pi * k / 16.0));
+                    }
+                } else {
+                    const double s = std::hypot(fe[at], fn[at]);
+                    ways.emplace_back(-fn[at] / s, fe[at] / s);
+                    ways.emplace_back(fn[at] / s, -fe[at] / s);
+                }
+                double nearest = 1e30;
+                std::optional<std::pair<dvec3, dvec3>> out;
+                for (const auto& [di, dj] : ways) {
+                    for (double r = 0.5; r < 200.0; r += 0.25) {
+                        if (sample(i0 + di * r, j0 + dj * r) >= -0.4) {
+                            continue;
+                        }
                         const double past = r + 6.0 / cell_m;
-                        if (r < nearest) {
+                        const dvec3 bank = node(i0 + di * past, j0 + dj * past);
+                        const double ground = ground_radius(bank) - body_->radius;
+                        if (r < nearest && ground > surface - 1.0 && ground < surface + 5.0 &&
+                            slope_at(frame_at(bank)) < 0.3) {
                             nearest = r;
                             // A river: facing downstream along it (the camera behind stays on the open bank); a
                             // lake: facing its deepest water.
                             const double ahead = lake ? 0.0 : 150.0 / cell_m;
                             const double s = std::hypot(fe[at], fn[at]);
-                            const dvec3 look = lake ? node(i0, j0)
+                            const dvec3 look = lake ? node(ci, cj)
                                                     : node(i0 + fe[at] / s * ahead + di * (past - r) * 0.5,
                                                            j0 + fn[at] / s * ahead + dj * (past - r) * 0.5);
-                            out = std::pair{node(i0 + di * past, j0 + dj * past), look};
+                            out = std::pair{bank, look};
                         }
                         break;
                     }
                 }
-            }
-            if (out) {
-                return out;
+                if (out) {
+                    return out;
+                }
             }
         }
         return std::nullopt;

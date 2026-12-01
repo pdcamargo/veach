@@ -230,11 +230,10 @@ Result<HydrologyResult> hydrology(std::span<const float> height, const Hydrology
             ax /= al;
             ay /= al;
             const double stretch = 1.0 + 0.6 * unit(hash(key, 3));
-            // The water stands `rise` over the valley floor at the basin's center, held by a dam across the valley
-            // on its downstream side (a moraine or a landslide); inside, the basin falls `depth` under that.
+            // The water stands about `rise` over the valley floor at the basin's center, held by a dam across the
+            // valley on its downstream side (a moraine or a landslide); the floor inside is dug `depth` deeper.
             const double rise = s.lake_rise_m[0] + (s.lake_rise_m[1] - s.lake_rise_m[0]) * unit(hash(key, 4));
-            const double surface = z[k] + rise;
-            const double crest = surface + 1.0;
+            const double crest = z[k] + rise + 1.0;
             const auto r = static_cast<std::int64_t>(std::ceil(radius * stretch * 1.7)) + 1;
             for (std::int64_t y = static_cast<std::int64_t>(j) - r; y <= static_cast<std::int64_t>(j) + r; ++y) {
                 for (std::int64_t x = static_cast<std::int64_t>(i) - r; x <= static_cast<std::int64_t>(i) + r; ++x) {
@@ -249,7 +248,7 @@ Result<HydrologyResult> hydrology(std::span<const float> height, const Hydrology
                     const double q = (along * along + across * across) / (radius * radius);
                     double& zz = z[static_cast<std::size_t>(y) * g.w + static_cast<std::size_t>(x)];
                     if (q < 1.0) {
-                        zz = std::min(zz, surface - depth * (1.0 - q) * (1.0 - q));
+                        zz -= depth * (1.0 - q) * (1.0 - q);  // the valley floor dug, its slopes kept (no walls)
                     }
                     // The dam: a ridge on the ring just outside, on the downstream half.
                     const double ring = std::sqrt(q);
@@ -548,7 +547,11 @@ Result<HydrologyResult> hydrology(std::span<const float> height, const Hydrology
         const auto u = static_cast<std::size_t>(src);
         // Near the water its level, never above the ground; farther than dry_reach_m from any, well under it.
         const double away = std::sqrt(dist2[k]) * cell;
-        out.level[k] = static_cast<float>(away < s.dry_reach_m ? std::min(level[u], z[k] - s.dry_m) : z[k] - 5.0);
+        // A bank above the water: the water's level, under it (a surface drawn there meets the bank at the
+        // shoreline). Ground below the nearest water (a hollow beside a river, a floodplain under a lake's level
+        // beyond its dam): well under the ground, so no surface drawn there shows through it.
+        const bool bank = level[u] <= z[k] - s.dry_m;
+        out.level[k] = static_cast<float>(away < s.dry_reach_m && bank ? level[u] : z[k] - 5.0);
         out.distance[k] = static_cast<float>(std::sqrt(dist2[k]) * cell);
         out.flow_x[k] = out.flow_x[u];
         out.flow_y[k] = out.flow_y[u];

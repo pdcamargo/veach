@@ -35,7 +35,7 @@ using nlohmann::json;
 /// The generator's version: part of every cache key. Bump it when the erosion, the sampling or the channels change.
 constexpr std::string_view generator = "space:erosion@2";
 /// The rivers and lakes' version (ADR 0148): part of the key of a region with water.
-constexpr std::string_view hydrology_generator = "space:hydrology@1";
+constexpr std::string_view hydrology_generator = "space:hydrology@3";
 
 constexpr double pi = 3.141592653589793238462643383279502884;
 

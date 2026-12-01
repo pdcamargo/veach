@@ -71,8 +71,8 @@ struct HydrologySettings {
 struct HydrologyResult {
     enum Kind : std::uint8_t { dry = 0, river = 1, lake = 2, outlet = 3 };
     std::vector<float> ground;  ///< the ground after: channels and dug basins cut, small hollows filled, meters
-    /// The water's surface, meters. On dry nodes the nearest water's, at most dry_m under the node's ground (or
-    /// dry_m under it with no water anywhere).
+    /// The water's surface, meters. On dry nodes the nearest water's where that lies at least dry_m under the
+    /// node's ground (a bank) and within dry_reach_m; elsewhere 5 m under the ground.
     std::vector<float> level;
     std::vector<float> flow_x;    ///< the water's velocity along +x, m/s (dry nodes: the nearest water's)
     std::vector<float> flow_y;    ///< along +y

@@ -49,6 +49,9 @@ agrees across machines. VCH-159, VCH-184, VCH-181, VCH-177, VCH-178, VCH-180 (fa
 - Mesh blending and contact shadows MUST be components usable on any entity or camera.
 - Bodies drawn in palette colors SHOULD grow alien flora (`"colors": "palette"` sets), Earth-like ones Earth-like flora.
 - The far tier SHOULD show forests and clearings from 2 km; from orbit the terrain's color carries them.
+- Far trees MUST be drawn as impostors baked from their own models and materials, per item variant
+  ([ADR 0149](../../adr/0149-far-trees-are-impostors-baked-from-their-models.md)): the mid tier hands a tree over to its
+  impostor with the LOD dither, the far tier draws the same impostors, and the bake keeps each mip's coverage.
 
 ## API sketch
 
@@ -98,10 +101,13 @@ camera.set(veach::ContactShadows{.length_m = 0.6f});
   and on steep ground; the hash is committed.
 - **scatter.AC12** — A `collides` rock gets its mesh as a collider: a ray down meets its top within 0.15 to 0.45 of its
   size over its center, a 2 t box dropped on it comes to rest on it; a rock under `min_size_m` gets none.
+- **scatter.AC13** — Impostor frames lie on the hemi-octahedral grid (straight up at its center, the horizon on its
+  border); an impostor quad carries its model's frame and radius; an atlas keeps the share of texels passing the alpha
+  cutoff within a quarter in every mip and carries the model's color into the texels around it.
 
 ## Out of scope
 
-- Octahedral impostors (VCH-180), the disk cache of models and canopies (VCH-153), handmade models in scatter sets
+- The disk cache of models and impostor atlases (VCH-153), handmade models in scatter sets
   (VCH-159 follow-up), a GPU grass generator, player interaction with grass, seabed and cave sets, a forest tint on the
   terrain seen from orbit, and the performance pass (VCH-170).
 
@@ -111,7 +117,7 @@ None.
 
 ## Links
 
-- ADRs: [0124](../../adr/0124-scatter-as-data-in-tiers.md), [0117](../../adr/0117-procedural-nature-parametric-skeletons.md),
+- ADRs: [0124](../../adr/0124-scatter-as-data-in-tiers.md), [0149](../../adr/0149-far-trees-are-impostors-baked-from-their-models.md), [0117](../../adr/0117-procedural-nature-parametric-skeletons.md),
   [0103](../../adr/0103-biomes-and-terrain-features.md), [0093](../../adr/0093-gpu-driven-core.md)
 - Backlog: VCH-159, VCH-184, VCH-181, VCH-177, VCH-178, VCH-180, VCH-153
 - Guides: [scatter](../../guides/scatter.md), [procedural nature](../../guides/procedural-nature.md),

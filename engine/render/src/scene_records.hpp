@@ -91,6 +91,10 @@ constexpr std::uint32_t instance_grass = 1u << 6;
 /// InstanceRecord::flags: snow settles on it (veach/surface_weather.slang): an instance batch's plants and rocks. The
 /// ground and grass always take it; other draws (characters, craft) never (VCH-224).
 constexpr std::uint32_t instance_weathers = 1u << 7;
+/// InstanceRecord::flags: impostor quads, vertices are impostor data (shaders/veach/impostor.slang, ADR 0149).
+constexpr std::uint32_t instance_impostor = 1u << 8;
+/// InstanceRecord::flags: drawn by an impostor bake alone; no view culls or draws it.
+constexpr std::uint32_t instance_bake = 1u << 9;
 
 /// InstanceRecord::id for a draw's entity: 24 bits of a hash, never 0xFFFFFF (temporal AA's id of the sky, taa.slang).
 [[nodiscard]] constexpr std::uint32_t surface_id(std::uint64_t entity) {

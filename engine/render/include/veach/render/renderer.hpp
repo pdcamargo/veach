@@ -21,6 +21,7 @@
 #include <veach/render/atmosphere.hpp>
 #include <veach/render/backdrop.hpp>
 #include <veach/render/camera.hpp>
+#include <veach/render/impostors.hpp>
 #include <veach/render/mesh_store.hpp>
 #include <veach/render/png.hpp>
 #include <veach/render/readback.hpp>
@@ -410,6 +411,8 @@ public:
     std::vector<InstanceBatch> batches;  ///< instances without entities (the scatter), drawn after `meshes`
     SceneWind wind;                      ///< what swaying draws bend in
     std::vector<GrassInteraction> grass_bodies;  ///< what flattens the grass this frame (the trample map)
+    /// Models to bake into impostor atlases (ADR 0149): the renderer bakes those not yet submitted, a few a frame.
+    std::vector<ImpostorBake> impostor_bakes;
     std::vector<RenderLight> lights;
     ResolvedSky sky;
     /// The MeshStore's meshes and materials this frame (runtime meshes in `meshes` name them by id).

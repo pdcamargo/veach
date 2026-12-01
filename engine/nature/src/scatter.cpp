@@ -727,6 +727,11 @@ std::vector<CanopyBlob> place_canopy(const ScatterGrid& regions, const ScatterCe
                 blob.radius_m = 0.34 * size * std::min(widen, 2.0);
                 blob.layer = l;
                 blob.item = item;
+                blob.variant = choice.variants > 1
+                                   ? static_cast<std::uint32_t>(mix64(h ^ 0x53u) % std::uint64_t{choice.variants})
+                                   : 0u;
+                blob.yaw = 2.0 * pi * unit_double(mix64(h ^ 0x54u));
+                blob.widen = std::max(1.0, expected);
                 out.push_back(blob);
             }
         }

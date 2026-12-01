@@ -2,6 +2,7 @@
 
 #include <veach/runtime/scatter.hpp>
 
+#include <veach/core/env.hpp>
 #include <veach/core/hash.hpp>
 #include <veach/core/jobs.hpp>
 #include <veach/core/log.hpp>
@@ -16,7 +17,9 @@
 #include <veach/nature/model.hpp>
 #include <veach/physics/module.hpp>
 #include <veach/platform/platform.hpp>
+#include <veach/render/impostors.hpp>
 #include <veach/render/mesh_store.hpp>
+#include <veach/render/png.hpp>
 #include <veach/render/renderer.hpp>
 #include <veach/render/scene.hpp>
 #include <veach/runtime/grass.hpp>
@@ -29,6 +32,7 @@
 #include <bit>
 #include <chrono>
 #include <cmath>
+#include <filesystem>
 #include <format>
 #include <unordered_map>
 #include <unordered_set>
@@ -80,12 +84,35 @@ struct MergedCells {
     std::vector<std::pair<nature::ScatterCell, std::uint64_t>> members;  ///< the cells and versions it was made of
 };
 
-/// The far tier (HLOD): a region's canopy as one merged mesh of crowns.
+/// The far tier (HLOD): a region's trees as one merged mesh of impostors (ADR 0149).
 constexpr double region_m = 256.0;
+
+/// Items this tall and up are trees: baked into impostors, drawn by the far tier.
+constexpr double tall_m = 5.0;
+
+/// A tree model's impostor (ADR 0149): its bake, then its atlas's material and the one-quad mesh the mid tier hands
+/// over to.
+struct Impostor {
+    std::shared_ptr<render::ImpostorBakeState> state;
+    render::ImpostorBake bake;
+    math::vec4 sphere{0.0f};  ///< model space: the capture's center and radius
+    float extent = 1.0f;      ///< the model's largest bound (ScatterModel::extent)
+    std::optional<AssetId> material;
+    std::optional<AssetId> quad;
+    std::uint32_t attempts = 0;
+    bool failed = false;
+};
+
+/// What a far region's job needs of a model's impostor.
+struct FarModel {
+    std::uint32_t slot = 0;
+    math::vec4 sphere{0.0f};
+    float extent = 1.0f;
+};
 
 struct FarRegion {
     math::dvec3 origin{0.0};      ///< body frame: the mesh's origin (the region's center on the datum)
-    std::optional<AssetId> mesh;  ///< none: the region has no canopy
+    std::optional<AssetId> mesh;  ///< none: the region has no trees
 };
 
 struct FarJob {
@@ -149,8 +176,9 @@ struct ScatterBodies::Body {
     std::unordered_map<nature::ScatterCell, FarRegion, nature::ScatterCellHash> far;
     std::unique_ptr<TaskGroup> far_group;
     std::vector<std::unique_ptr<FarJob>> far_jobs;
-    std::map<std::uint64_t, std::uint32_t> far_slots;  ///< model_key(layer, item, 0) -> material slot
+    std::map<std::uint64_t, FarModel> far_slots;  ///< model_key(layer, item, variant) -> its impostor's slot
     std::vector<AssetId> far_materials;
+    std::map<std::uint64_t, Impostor> impostors;  ///< by model_key: every tall item's variants
     // The drawn batches, merged per square.
     nature::ScatterGrid merges;
     std::unordered_map<nature::ScatterCell, MergedCells, nature::ScatterCellHash> merged;
@@ -170,6 +198,7 @@ struct ScatterBodies::Body {
         far.clear();  // their meshes stay in the store until the module's next sweep (harmless)
         far_slots.clear();
         far_materials.clear();
+        impostors.clear();
         source = std::move(s);
         grid = nature::ScatterGrid(source->radius_m(), cell_m);
         regions = nature::ScatterGrid(source->radius_m(), region_m);
@@ -205,56 +234,36 @@ struct ScatterBodies::Body {
 
 namespace {
 
-/// A region's canopy as one mesh: each crown a spinning top (a cone up, a cone down, six sides), in the region's
-/// frame, a material slot per tall item. Runs on a job.
-std::shared_ptr<const render::RuntimeMesh> canopy_mesh(std::span<const nature::CanopyBlob> blobs,
-                                                       const math::dvec3& origin,
-                                                       const std::map<std::uint64_t, std::uint32_t>& slots,
-                                                       const std::vector<AssetId>& materials) {
+/// A region's trees as one mesh of impostor quads (ADR 0149), in the region's frame: each blob the impostor of its
+/// item's variant, turned by its yaw, a little larger where it stands for more than one tree. Runs on a job.
+std::shared_ptr<const render::RuntimeMesh> far_mesh(std::span<const nature::CanopyBlob> blobs,
+                                                    const math::dvec3& origin,
+                                                    const std::map<std::uint64_t, FarModel>& models,
+                                                    const std::vector<AssetId>& materials) {
     if (blobs.empty()) {
         return nullptr;
     }
     render::MeshData data;
     data.materials = materials;
-    const auto vertex = [&](const math::vec3& p, const math::vec3& n) {
-        MeshVertex v{};
-        v.position = {p.x, p.y, p.z};
-        v.normal = {n.x, n.y, n.z};
-        const math::vec3 t =
-            math::normalize(math::cross(std::abs(n.y) < 0.9f ? math::vec3(0, 1, 0) : math::vec3(1, 0, 0), n));
-        v.tangent = {t.x, t.y, t.z, 1.0f};
-        data.vertices.push_back(v);
-        return static_cast<std::uint32_t>(data.vertices.size() - 1);
-    };
     for (const nature::CanopyBlob& b : blobs) {
-        const auto slot = slots.find(model_key(b.layer, b.item, 0));
-        if (slot == slots.end()) {
+        const auto found = models.find(model_key(b.layer, b.item, b.variant));
+        if (found == models.end()) {
             continue;
         }
-        const math::vec3 up(b.up);
+        const FarModel& m = found->second;
+        const math::vec3 up = math::normalize(math::vec3(b.up));
         const math::vec3 e1 =
             math::normalize(math::cross(std::abs(up.y) < 0.9f ? math::vec3(0, 1, 0) : math::vec3(1, 0, 0), up));
         const math::vec3 e2 = math::cross(up, e1);
+        const auto yaw = static_cast<float>(b.yaw);
+        const math::vec3 x = e1 * std::cos(yaw) + e2 * std::sin(yaw);
+        const math::vec3 z = math::cross(x, up);
+        // Where one blob stands for more than one tree, its tree grows a little: the forest's cover from afar.
+        const float scale =
+            static_cast<float>(b.height_m) / m.extent * static_cast<float>(std::pow(std::min(b.widen, 2.0), 0.25));
         const math::vec3 base(b.base - origin);
-        const auto h = static_cast<float>(b.height_m);
-        const auto r = static_cast<float>(b.radius_m);
-        const math::vec3 top = base + up * h;
-        const math::vec3 middle = base + up * (0.55f * h);
-        const math::vec3 bottom = base + up * (0.2f * h);
-        const std::uint32_t t = vertex(top, up);
-        const std::uint32_t d = vertex(bottom, -up);
-        std::array<std::uint32_t, 6> ring{};
-        for (std::uint32_t k = 0; k < 6; ++k) {
-            const float a = static_cast<float>(k) * (6.2831853f / 6.0f);
-            const math::vec3 out = e1 * std::cos(a) + e2 * std::sin(a);
-            ring.at(k) = vertex(middle + out * r, math::normalize(out + up * 0.9f));  // lit like a crown of leaves
-        }
-        for (std::uint32_t k = 0; k < 6; ++k) {
-            const std::uint32_t a = ring.at(k);
-            const std::uint32_t c = ring.at((k + 1) % 6);
-            data.indices.insert(data.indices.end(), {t, a, c, d, c, a});
-            data.triangle_slots.insert(data.triangle_slots.end(), {slot->second, slot->second});
-        }
+        const math::vec3 center = base + (x * m.sphere.x + up * m.sphere.y + z * m.sphere.z) * scale;
+        render::impostor_quad(data, center, up, x, m.sphere.w * scale, m.slot);
     }
     if (data.indices.empty()) {
         return nullptr;
@@ -429,6 +438,123 @@ ScatterModel& model_of(ScatterBodies::Body& b, NatureModels& natures, std::uint3
     }
     m.trunk_radius = model.branches.empty() ? 0.0f : model.branches.front().radius;
     return m;
+}
+
+/// Asks for every tall item's variants' impostors once their models exist, and turns finished bakes into a material
+/// and the one-quad mesh (main thread: the MeshStore). Returns whether every one is made (or has failed for good).
+bool update_impostors(ScatterBodies::Body& b, NatureModels& natures, render::MeshStore& store) {
+    bool all = true;
+    for (std::uint32_t l = 0; l < b.layers.size(); ++l) {
+        if (b.layers[l].cover) {
+            continue;
+        }
+        for (std::uint32_t i = 0; i < b.layers[l].items.size(); ++i) {
+            if (b.layers[l].items[i].size_m[1] < tall_m) {
+                continue;
+            }
+            for (std::uint32_t v = 0; v < std::max(b.layers[l].items[i].variants, 1u); ++v) {
+                const std::uint64_t key = model_key(l, i, v);
+                Impostor& imp = b.impostors[key];
+                if (imp.quad || imp.failed) {
+                    continue;
+                }
+                all = false;
+                if (!imp.state) {
+                    const ScatterModel& m = model_of(b, natures, l, i, v);
+                    if (m.failed) {
+                        imp.failed = true;
+                        continue;
+                    }
+                    if (!m.entry || m.entry->meshes.empty()) {
+                        continue;
+                    }
+                    // The capture's sphere: around the bounds' center, out to the farthest vertex (a crown leaves its
+                    // box's corners empty: the box's half diagonal wasted a third of every frame's texels).
+                    const std::shared_ptr<const render::RuntimeMesh> mesh = store.find(m.entry->meshes.front());
+                    if (!mesh || mesh->mesh.vertices.empty()) {
+                        continue;
+                    }
+                    const math::vec3 center = 0.5f * (mesh->mesh.bounds_min + mesh->mesh.bounds_max);
+                    float radius = 0.0f;
+                    for (const MeshVertex& vertex : mesh->mesh.vertices) {
+                        radius = std::max(radius, math::length(math::vec3(vertex.position[0], vertex.position[1],
+                                                                          vertex.position[2]) -
+                                                               center));
+                    }
+                    imp.sphere = math::vec4(center, radius * 1.03f);
+                    imp.extent = m.extent;
+                    imp.state = std::make_shared<render::ImpostorBakeState>();
+                    imp.bake = {.mesh = m.entry->meshes.front(),
+                                .materials = m.entry->materials,
+                                .sphere = imp.sphere,
+                                .state = imp.state};
+                    continue;
+                }
+                if (!imp.state->done()) {
+                    continue;
+                }
+                std::optional<Result<render::ImpostorAtlas>> atlas = imp.state->take();
+                if (!atlas || !*atlas) {
+                    imp.state.reset();  // asked again next frame (a dropped readback), a few times
+                    if (++imp.attempts >= 3) {
+                        imp.failed = true;
+                        if (atlas) {
+                            log::error("scatter", atlas->error());
+                        }
+                    }
+                    continue;
+                }
+                if (const std::optional<std::string> dump = env("VEACH_IMPOSTOR_DUMP")) {
+                    // The atlases' finest mips as PNGs, to look at a bake (docs/guides/scatter.md).
+                    for (const auto& [texture, what] :
+                         {std::pair{&(*atlas)->albedo, "albedo"}, std::pair{&(*atlas)->normal, "normal"}}) {
+                        const auto& bytes = texture->mips.front();
+                        const auto* data = reinterpret_cast<const std::uint8_t*>(bytes.data());
+                        const std::filesystem::path path =
+                            std::filesystem::path(*dump) / std::format("impostor_{:016x}_{}.png", key, what);
+                        if (Result<> written =
+                                render::write_png(path, texture->width, texture->height, std::span(data, bytes.size()));
+                            !written) {
+                            log::warn("scatter", "{}", written.error().to_string());
+                        }
+                    }
+                }
+                Result<AssetId> albedo = store.add_texture(std::move((*atlas)->albedo));
+                Result<AssetId> normal = store.add_texture(std::move((*atlas)->normal));
+                if (!albedo || !normal) {
+                    imp.failed = true;
+                    log::error("scatter", !albedo ? albedo.error() : normal.error());
+                    continue;
+                }
+                MaterialAsset asset;
+                asset.name = std::format("impostor {}", b.source->layers()[l].name);
+                asset.kind = "NatureImpostor";
+                asset.base_color = math::vec4(1.0f);
+                asset.metallic = 0.0f;
+                asset.roughness = 0.8f;
+                asset.alpha_mode = AlphaMode::mask;
+                asset.alpha_cutoff = 0.5f;
+                asset.base_color_texture = *albedo;
+                asset.normal_texture = *normal;
+                asset.custom = math::vec4(static_cast<float>(render::impostor_frame_texels),
+                                          static_cast<float>(render::impostor_mips - 1), 0.0f, 0.0f);
+                imp.material = store.add_material(std::move(asset));
+                render::MeshData quad;
+                quad.materials = {*imp.material};
+                render::impostor_quad(quad, math::vec3(imp.sphere), math::vec3(0.0f, 1.0f, 0.0f),
+                                      math::vec3(1.0f, 0.0f, 0.0f), imp.sphere.w, 0);
+                Result<AssetId> mesh = store.add(std::move(quad));
+                if (!mesh) {
+                    imp.failed = true;
+                    log::error("scatter", mesh.error());
+                    continue;
+                }
+                imp.quad = *mesh;
+                imp.state.reset();
+            }
+        }
+    }
+    return all;
 }
 
 /// The batches of a cell: its instances grouped by model, in batch space (the cell's origin, the body's axes).
@@ -828,6 +954,8 @@ ScatterModule::ScatterModule(World& world) {
         .member(&Scatter::near_m, "near_m")
         .member(&Scatter::mid_m, "mid_m")
         .member(&Scatter::far_m, "far_m")
+        .member(&Scatter::impostors, "impostors")
+        .member(&Scatter::impostor_screen, "impostor_screen")
         .member(&Scatter::density, "density")
         .member(&Scatter::lod_scale, "lod_scale")
         .member(&Scatter::promote_m, "promote_m")
@@ -846,6 +974,7 @@ ScatterModule::ScatterModule(World& world) {
         .member(&ScatterReadout::batches, "batches")
         .member(&ScatterReadout::promoted, "promoted")
         .member(&ScatterReadout::regions, "regions")
+        .member(&ScatterReadout::impostors, "impostors")
         .member(&ScatterReadout::removed, "removed")
         .member(&ScatterReadout::colliders, "colliders")
         .member(&ScatterReadout::error, "error")
@@ -884,7 +1013,7 @@ ScatterModule::ScatterModule(World& world) {
             e.remove<ScatterHarvest>();
         });
 
-    // A windowed run takes placements and canopies when their jobs are done (VCH-170: a frame never waits on them);
+    // A windowed run takes placements and far regions when their jobs are done (VCH-170: a frame never waits on them);
     // a headless one waits for the last frame's, so what it places after n frames does not depend on timing.
     const Platform* platform = find_services(world) ? find_services(world)->find<Platform>() : nullptr;
     const bool wait_for_jobs = platform == nullptr || platform->backend() == PlatformBackend::headless;
@@ -1045,7 +1174,7 @@ ScatterModule::ScatterModule(World& world) {
                 }
             }
             promote(w, frame, b, *natures, at, settings.promote_m, physics);
-            // The far tier: canopy meshes of the regions out to far_m, built on jobs, a few per frame.
+            // The far tier: meshes of impostors of the regions out to far_m, built on jobs, a few per frame.
             if (auto* store = registry.find<render::MeshStore>(); store != nullptr && settings.far_m > settings.mid_m) {
                 if (b.far_group && (wait_for_jobs || b.far_group->done())) {
                     b.far_group->wait();
@@ -1059,36 +1188,14 @@ ScatterModule::ScatterModule(World& world) {
                     }
                     b.far_jobs.clear();
                 }
-                if (b.far_slots.empty()) {
-                    // A material per tall item: its leaves' color, flat (a crown seen from a kilometer away).
-                    for (std::uint32_t l = 0; l < b.layers.size(); ++l) {
-                        if (b.layers[l].cover) {
-                            continue;
-                        }
-                        for (std::uint32_t i = 0; i < b.layers[l].items.size(); ++i) {
-                            if (b.layers[l].items[i].size_m[1] < 5.0) {
-                                continue;
-                            }
-                            const ScatterModel& m = model_of(b, *natures, l, i, 0);
-                            if (!m.entry) {
-                                continue;
-                            }
-                            math::vec3 color(0.05f, 0.09f, 0.03f);
-                            for (const nature::Material& mat : m.entry->model->materials) {
-                                if (mat.masked) {
-                                    color = math::vec3(mat.base_color[0], mat.base_color[1], mat.base_color[2]);
-                                    break;
-                                }
-                            }
-                            MaterialAsset asset;
-                            asset.name = std::format("far canopy {}", b.source->layers()[l].name);
-                            // Brighter than the leaves' color: the crowns it stands for also let the sun through
-                            // their leaves (ADR 0133), which a solid canopy cannot.
-                            asset.base_color = math::vec4(color * 1.5f, 1.0f);
-                            asset.metallic = 0.0f;
-                            asset.roughness = 0.95f;
-                            b.far_slots[model_key(l, i, 0)] = static_cast<std::uint32_t>(b.far_materials.size());
-                            b.far_materials.push_back(store->add_material(std::move(asset)));
+                // Every tall model's impostor first (ADR 0149): the far tier's regions are built once all are made.
+                const bool impostors_made = settings.impostors && update_impostors(b, *natures, *store);
+                if (b.far_slots.empty() && impostors_made) {
+                    for (const auto& [key, imp] : b.impostors) {
+                        if (imp.material && imp.quad) {
+                            b.far_slots[key] =
+                                FarModel{static_cast<std::uint32_t>(b.far_materials.size()), imp.sphere, imp.extent};
+                            b.far_materials.push_back(*imp.material);
                         }
                     }
                 }
@@ -1108,7 +1215,11 @@ ScatterModule::ScatterModule(World& world) {
                                return item.size_m[1] >= 5.0;
                            }));
                 }
-                b.far_left = tall ? static_cast<std::uint32_t>(missing.size() + b.far_jobs.size()) : 0u;
+                const auto baking = static_cast<std::uint32_t>(std::ranges::count_if(
+                    b.impostors, [](const auto& e) { return !e.second.quad && !e.second.failed; }));
+                b.far_left = tall && settings.impostors
+                                 ? static_cast<std::uint32_t>(missing.size() + b.far_jobs.size()) + baking
+                                 : 0u;
                 for (auto r = b.far.begin(); r != b.far.end();) {
                     if (wanted_regions.contains(r->first)) {
                         ++r;
@@ -1135,7 +1246,7 @@ ScatterModule::ScatterModule(World& world) {
                         b.far_group->run("scatter: far region", [j, body] {
                             const std::vector<nature::CanopyBlob> blobs = nature::place_canopy(
                                 body->regions, j->region, body->layers, *body->source, body->source->seed());
-                            j->mesh = canopy_mesh(blobs, j->origin, body->far_slots, body->far_materials);
+                            j->mesh = far_mesh(blobs, j->origin, body->far_slots, body->far_materials);
                         });
                     }
                 }
@@ -1160,10 +1271,13 @@ ScatterModule::ScatterModule(World& world) {
             b.readout.regions = static_cast<std::uint32_t>(
                 std::ranges::count_if(b.far, [](const auto& r) { return r.second.mesh.has_value(); }));
             b.readout.removed = static_cast<std::uint32_t>(b.journal.size());
+            b.readout.impostors = static_cast<std::uint32_t>(
+                std::ranges::count_if(b.impostors, [](const auto& e) { return e.second.quad.has_value(); }));
             frame.set(b.readout);
         }
     });
-    // A loading screen waits for the cells around the viewers to be placed and the far canopies built (ADR 0127).
+    // A loading screen waits for the cells around the viewers to be placed and the far regions and the impostors built
+    // (ADR 0127).
     if (auto* checks = find_services(world) ? find_services(world)->find<LoadingChecks>() : nullptr) {
         checks->add("scatter", "Trees and rocks", [bodies](World& w) {
             LoadingProgress p;
@@ -1246,6 +1360,23 @@ ScatterModule::ScatterModule(World& world) {
                             ib.lods.at(k) = m.entry->meshes[k];
                             ib.lod_end_m.at(k) = m.lod_end.at(k) * settings.lod_scale;
                         }
+                        // A tree's impostor (ADR 0149) takes over where the tree fills impostor_screen of the view's
+                        // height, in place of the mesh LODs that would start below it (the coarsest keeps one leaf in
+                        // fourteen: thinner and paler than the tree); the far tier draws the same impostors.
+                        if (const auto imp = b.impostors.find(model_key(batch.layer, batch.item, batch.variant));
+                            settings.impostors && settings.impostor_screen > 0.0f && imp != b.impostors.end() &&
+                            imp->second.quad && m.lods >= 1) {
+                            const auto& lods = m.entry->model->lods;
+                            std::uint32_t meshes = std::min(m.lods, render::batch_max_lods - 1);
+                            while (meshes > 1 && lods[meshes - 2].min_screen <= settings.impostor_screen * 1.001f) {
+                                --meshes;
+                            }
+                            const float before = meshes >= 2 ? ib.lod_end_m.at(meshes - 2) : 0.0f;
+                            ib.lods.at(meshes) = *imp->second.quad;
+                            ib.lod_end_m.at(meshes - 1) = std::max(
+                                m.extent / (1.1547f * settings.impostor_screen) * settings.lod_scale, before * 1.1f);
+                            ib.lod_count = meshes + 1;
+                        }
                         const bool cover = b.layers[batch.layer].cover;
                         const bool tiles = b.layers[batch.layer].tiles;
                         if (tiles && !grass.enabled) {
@@ -1281,7 +1412,13 @@ ScatterModule::ScatterModule(World& world) {
                     }
                 }
                 b.readout.batches = drawn;
-                // The far tier's canopies, dithering in past the mid distance and out toward far_m.
+                // Impostor bakes not yet recorded (the renderer takes a few a frame).
+                for (const auto& [key, imp] : b.impostors) {
+                    if (imp.state && !imp.state->submitted()) {
+                        out.impostor_bakes.push_back(imp.bake);
+                    }
+                }
+                // The far tier's impostors, dithering in past the mid distance and out toward far_m.
                 for (const auto& [c, region] : b.far) {
                     if (!region.mesh) {
                         continue;
@@ -1292,7 +1429,7 @@ ScatterModule::ScatterModule(World& world) {
                     if (!at || !out.runtime_assets || mesh == out.runtime_assets->meshes.end()) {
                         continue;
                     }
-                    // How far the region's ground is: the canopy's origin lies on the datum, under it.
+                    // How far the region's ground is: the mesh's origin lies on the datum, under it.
                     const math::vec3 center =
                         math::vec3(axes *
                                    math::vec3(0.5f * (mesh->second->mesh.bounds_min + mesh->second->mesh.bounds_max))) +

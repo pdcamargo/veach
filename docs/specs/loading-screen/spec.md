@@ -29,8 +29,8 @@ VCH-197; ADR 0127.
 - `LoadingChecks` (a service) MUST hold named checks, each answering ready or not, a fraction and a detail. The
   engine's: the terrain (every body's selection settled: drawn, nothing missing or deferred, no classification in
   flight, at its target lambda, its far field map baked) and the scatter (every cell near the viewers placed, the far
-  canopies built). The space toolbox's: the universe's genesis, the clouds' weather maps, the shore bake. A game MAY
-  add its own (the slice: the colliders under the craft).
+  regions and tree impostors built). The space toolbox's: the universe's genesis, the clouds' weather maps, the shore
+  bake. A game MAY add its own (the slice: the colliders under the craft).
 - The screen MUST be ready after every check answered ready on three frames in a row, or after `timeout_s` (wall
   clock in a window, fixed frames headless) with a warning naming what was still loading.
 - While loading, the screen MUST draw a `ScreenFill` cover over everything (layer 1,000,000) and a centered

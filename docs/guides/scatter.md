@@ -61,7 +61,8 @@ Set on the body's frame entity (`Scatter`, Scriptable; the toolbox writes its `w
 |---|---|---|
 | `near_m` | 150 | fine LODs, swaying in the wind |
 | `mid_m` | 1500 | coarse LODs, still; LODs and the window dither in and out |
-| `far_m` | 5000 | each 256 m region's canopy as one merged mesh of crowns; past it, the terrain's color |
+| `far_m` | 5000 | each 256 m region's trees as one merged mesh of impostors; past it, the terrain's color |
+| `impostors`, `impostor_screen` | true, 0.06 | trees (items 5 m and up) baked into impostors; a tree's impostor takes over from its meshes where it fills this share of the view's height |
 | `cover_m` | 150 | ground cover placed and drawn out to here, thinning in three tiers (grass tiles: their blades thin, [grass](grass.md)) |
 | `promote_m` | 30 | `collides` instances near a viewer become entities (with colliders where the frame has a `PhysicsScene` and no `ScatterCollision`) |
 | `density`, `lod_scale`, `sway`, `cells_per_frame` | 1, 1, 1, 32 | look and budget knobs |
@@ -76,8 +77,20 @@ camera moves ([ADR 0133](../adr/0133-foliage-that-holds-still-and-reads-green.md
 `ScatterReadout` on the same entity reports cells, pending cells, instances, models, batches, far regions, promoted
 entities and edits. Cells are placed and built one by one, but drawn merged: one `InstanceBatch` per model and
 thinning tier over each 256 m square of cells (about 2,000 batches around the ground start instead of 20,000), remade
-when one of its cells changes (VCH-170). A windowed run takes placements and canopies when their jobs finish; a
+when one of its cells changes (VCH-170). A windowed run takes placements and far regions when their jobs finish; a
 headless one waits for them, frame-exact. Over MCP: `get_component universe::system::b1::fixed ScatterReadout`.
+
+## Far trees: impostors
+
+Every tree model (each variant of every item 5 m tall and up) is baked once into an impostor ([ADR 0149](../adr/0149-far-trees-are-impostors-baked-from-their-models.md)):
+the renderer draws the model with its own materials from 8 x 8 directions over the upper hemisphere into an atlas of its
+color, coverage, normals and light transmission, which the far tier and the mid tier's farthest trees draw as one quad
+each, turned toward the camera (toward the sun in the shadow maps) and blending the three nearest views. So a forest
+past a few hundred meters is made of its own trees, species by species, lit like them. `ScatterReadout.impostors`
+counts the models baked; the loading screen waits for them. `VEACH_IMPOSTOR_DUMP=<folder>` writes every atlas's
+finest mip as PNGs when it arrives. Over MCP, `set_component universe::system::b1::fixed Scatter {"impostor_screen": 0}`
+keeps the meshes out to `mid_m` (a side-by-side), and `render::impostor_quad` and `RenderWorld::impostor_bakes` give
+any module impostors of its own models.
 
 ## Collisions
 
@@ -128,4 +141,4 @@ harvestable) and a static collider. Add `ScatterHarvest` to remove it for good: 
 
 Implement `ScatterSource` (`radius_m`, `seed`, `layers`, and the canonical sampler: `radii` along directions,
 `weights` per layer at points) and `ScatterBodies::add(frame, source)`. `veach::nature::place`, `place_cover` and
-`place_canopy` are pure functions a server can run.
+`place_canopy` (the far tier's trees) are pure functions a server can run.

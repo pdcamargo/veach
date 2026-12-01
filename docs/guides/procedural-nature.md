@@ -4,7 +4,7 @@ How to put generated trees, bushes, alien flora, rocks and grass in a world, ste
 iterate on them in the plant lab. Decision: [ADR 0117](../adr/0117-procedural-nature-parametric-skeletons.md); spec:
 [procedural models](../specs/procedural-models/spec.md); survey: [research](../research/vegetation-and-rocks.md).
 
-Placed by the thousand on a planet's ground, from biome scatter sets, with wind, LODs and far canopies: see
+Placed by the thousand on a planet's ground, from biome scatter sets, with wind, LODs and far impostors: see
 [scatter](scatter.md).
 
 ## Drawing one

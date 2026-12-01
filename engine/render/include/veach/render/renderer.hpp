@@ -186,12 +186,18 @@ struct DynamicScale {
     std::uint32_t skip = 0;
     std::vector<double> samples;
     std::uint64_t camera = 0;
+    int pending = 0;            ///< the last window's verdict: -1 down, +1 up, 0 hold; a step needs two in a row
+    int last_step = 0;          ///< the direction of the last step
+    std::uint32_t windows = 0;  ///< windows decided since the last step
 };
 inline constexpr float render_scale_step = 0.025f;
 inline constexpr std::uint32_t dynamic_scale_latency = 3;  ///< samples discarded after a change (frames in flight)
-inline constexpr std::uint32_t dynamic_scale_window = 8;   ///< samples a decision takes the median of
-inline constexpr float dynamic_scale_raise_below = 0.8f;   ///< steps up while under this share of the target
-inline constexpr float dynamic_scale_aim = 0.92f;          ///< a step aims at this share of the target
+inline constexpr std::uint32_t dynamic_scale_window = 20;  ///< samples a decision takes the median of
+inline constexpr float dynamic_scale_raise_below = 0.7f;   ///< steps up while under this share of the target
+/// Windows after a step before the opposite step (VCH-223: never alternating; about 4 s at 60 Hz). A step always
+/// needs two windows in a row that agree.
+inline constexpr std::uint32_t dynamic_scale_reverse_windows = 12;
+inline constexpr float dynamic_scale_aim = 0.92f;  ///< a step aims at this share of the target
 /// The scale for the next frame. `gpu_ms` is the last finished frame's (0 when unknown: no sample); `cap` is
 /// render_scale_cap's.
 [[nodiscard]] float next_dynamic_scale(DynamicScale& state, const RenderScale& settings, float cap, double gpu_ms);

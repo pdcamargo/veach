@@ -159,3 +159,4 @@ An ADR records one decision: the context, what we chose, what it costs, and what
 | 0146 | [Moons are reached by patched conics between bodies with terrain and a travel drive](0146-moons-are-reached-by-patched-conics-and-a-travel-drive.md) | Accepted |
 | 0147 | [Far shadow cascades are redrawn a strip a frame into a second layer and swapped in when whole](0147-far-shadow-cascades-drawn-a-strip-a-frame.md) | Accepted |
 | 0148 | [Steered flight: any attitude, the nose turning toward a reticle, coupled or drifting](0148-steered-flight-any-attitude-toward-a-reticle.md) | Accepted |
+| 0150 | [Fog is a layer over the valley floors, marched into its own froxel slices beside the air](0150-fog-is-a-layer-over-the-valley-floors-in-its-own-froxel-slices.md) | Accepted |

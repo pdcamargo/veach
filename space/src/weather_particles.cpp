@@ -2,6 +2,7 @@
 
 #include <veach/space/weather_particles.hpp>
 
+#include <veach/render/fog.hpp>
 #include <veach/space/lightning.hpp>
 
 #include <veach/space/universe.hpp>
@@ -11,7 +12,9 @@
 #include "clouds_internal.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <map>
 #include <optional>
 #include <set>
 #include <tuple>
@@ -463,6 +466,152 @@ private:
     math::dvec3 ground_{0.0};
 };
 
+/// The fog (veach::Fog, ADR 0150) at the camera: how foggy from the hour (radiation fog forms through the night,
+/// peaks around dawn, burns off by late morning and starts again at dusk), the air's humidity, rain and wind, and the
+/// canonical weather's own fog; its floor the valley floors around the camera (or the sea), anchored on the body.
+class FogWeatherSource final : public FogSource {
+public:
+    FogWeatherSource(const UniverseWorld& universe, Weather& weather) : universe_(&universe), weather_(&weather) {}
+
+    [[nodiscard]] std::optional<FogInput> sample(const World& world) override {
+        Entity camera;
+        world.each([&](Entity e, const Camera& c, const FrameTransform&) {
+            if (!camera && c.active) {
+                camera = e;
+            }
+        });
+        if (!camera) {
+            return std::nullopt;
+        }
+        const std::optional<BodyPlace> place = place_of(world, *universe_, frame_of(world, camera));
+        if (!place || !place->body->atmosphere) {
+            return std::nullopt;
+        }
+        const std::uint32_t body = place->body->index;
+        const math::dvec3 p = place->fixed_from_frame.point(camera.get<FrameTransform>().translation);
+        const double r = math::length(p);
+        if (r <= 0.0) {
+            return std::nullopt;
+        }
+        const RealizedBody& b = *place->body;
+        if (body != body_) {
+            nodes_.clear();
+        }
+        const math::dvec3 up = p / r;
+        const double ground = weather_->ground_radius(body, p);
+        const std::int64_t tick = universe_->tick();
+        const double s_a = universe_->system().scale.s_a;
+        const WeatherSample w = weather_under_clouds(world, *weather_, body, up * ground, 2.0, tick, s_a);
+        const UniverseWorld::LocalSun sun = universe_->local_sun(body, p, tick);
+
+        FogInput in;
+        const double humid = std::clamp((w.humidity - 0.3) / 0.5, 0.0, 1.0);
+        const double rain = w.precipitation_kind == Precipitation::none ? 0.0 : smoothstep(0.3, 6.0, w.precipitation);
+        const double calm = smoothstep(14.0, 5.0, math::length(w.wind_10m));
+        double amount = hour_fog(sun.local_solar_time) * (0.2 + 0.8 * humid) * calm + 0.35 * rain;
+        amount = std::max(amount, w.fog);
+        in.amount = static_cast<float>(std::clamp(amount, 0.0, 1.0));
+        // The floor: high above the ground the last one stays (from orbit the layer is a film either way).
+        if (r - ground < 20000.0) {
+            floor_m_ = floor_at(body, b, up);
+        }
+        in.floor_m = static_cast<float>(floor_m_);
+        in.jump = !started_ || body != body_ || std::abs(tick - tick_) > std::int64_t{3600} * 60 ||
+                  math::length(p - position_) > 20000.0;
+        started_ = true;
+        body_ = body;
+        tick_ = tick;
+        position_ = p;
+        return in;
+    }
+
+private:
+    static double smoothstep(double a, double b, double x) {
+        const double t = std::clamp((x - a) / (b - a), 0.0, 1.0);
+        return t * t * (3.0 - 2.0 * t);
+    }
+
+    /// How foggy the hour makes it (local solar time, hours), 0 to 1: building through the night, thickest from about
+    /// 05:00 to 07:00, gone by late morning, starting again from 17:00.
+    static double hour_fog(double t) {
+        const auto lerp = [](double a, double b, double k) {
+            return a + (b - a) * k;
+        };
+        if (t < 4.0) {
+            return lerp(0.45, 0.75, smoothstep(0.0, 4.0, t));
+        }
+        if (t < 7.0) {
+            return lerp(0.75, 1.0, smoothstep(4.0, 6.0, t));
+        }
+        if (t < 11.0) {
+            return lerp(1.0, 0.05, smoothstep(7.0, 10.5, t));
+        }
+        if (t < 17.0) {
+            return 0.05;
+        }
+        return lerp(0.05, 0.45, smoothstep(17.0, 21.5, t));
+    }
+
+    /// The layer's floor (m above the radius) under the camera: trilinear over a lattice anchored on the body, each
+    /// node's value the valley floors around it (the mean of the lowest samples of two rings), never below the sea.
+    double floor_at(std::uint32_t body, const RealizedBody& b, const math::dvec3& up) {
+        const math::dvec3 g = up * b.radius / node_m;
+        const math::dvec3 base = math::floor(g);
+        const math::dvec3 f = g - base;
+        double sum = 0.0;
+        for (int k = 0; k < 8; ++k) {
+            const std::array<std::int64_t, 3> key{static_cast<std::int64_t>(base.x) + (k & 1),
+                                                  static_cast<std::int64_t>(base.y) + ((k >> 1) & 1),
+                                                  static_cast<std::int64_t>(base.z) + (k >> 2)};
+            const double w = ((k & 1) != 0 ? f.x : 1.0 - f.x) * (((k >> 1) & 1) != 0 ? f.y : 1.0 - f.y) *
+                             ((k >> 2) != 0 ? f.z : 1.0 - f.z);
+            auto it = nodes_.find(key);
+            if (it == nodes_.end()) {
+                if (nodes_.size() > 4096) {
+                    nodes_.clear();
+                }
+                const math::dvec3 at(static_cast<double>(key[0]), static_cast<double>(key[1]),
+                                     static_cast<double>(key[2]));
+                it = nodes_.emplace(key, valley_floor(body, b, math::normalize(at))).first;
+            }
+            sum += w * it->second;
+        }
+        return sum;
+    }
+
+    /// The valley floors around `up`: the mean of the lowest quarter of the ground over two rings (600 m and 1.4 km)
+    /// and the center, in m above the radius; the sea's level where it is higher.
+    double valley_floor(std::uint32_t body, const RealizedBody& b, const math::dvec3& up) const {
+        const math::dvec3 e1 =
+            math::normalize(math::cross(std::abs(up.y) < 0.9 ? math::dvec3(0, 1, 0) : math::dvec3(1, 0, 0), up));
+        const math::dvec3 e2 = math::cross(up, e1);
+        std::array<double, 17> h{};
+        h[0] = weather_->ground_radius(body, up * b.radius) - b.radius;
+        for (int i = 0; i < 16; ++i) {
+            const double a = static_cast<double>(i) * (2.0 * 3.141592653589793 / 8.0) + (i >= 8 ? 0.39 : 0.0);
+            const double d = i < 8 ? 600.0 : 1400.0;
+            const math::dvec3 dir = math::normalize(up * b.radius + (e1 * std::cos(a) + e2 * std::sin(a)) * d);
+            h.at(static_cast<std::size_t>(i) + 1) = weather_->ground_radius(body, dir * b.radius) - b.radius;
+        }
+        std::ranges::sort(h);
+        const double low = (h[0] + h[1] + h[2] + h[3]) / 4.0;
+        const auto planet = universe_->planet(body);
+        const std::optional<double> sea = planet ? planet->sea_level_m() : std::nullopt;
+        return sea ? std::max(low, *sea) : low;
+    }
+
+    static constexpr double node_m = 800.0;  ///< the floor lattice's spacing
+
+    const UniverseWorld* universe_;
+    Weather* weather_;
+    std::map<std::array<std::int64_t, 3>, double> nodes_;
+    double floor_m_ = 0.0;
+    bool started_ = false;
+    std::uint32_t body_ = 0;
+    std::int64_t tick_ = 0;
+    math::dvec3 position_{0.0};
+};
+
 }  // namespace
 
 WeatherParticlesModule::WeatherParticlesModule(World& world) {
@@ -509,6 +658,9 @@ WeatherParticlesModule::WeatherParticlesModule(World& world) {
     }
     if (auto* ground = registry.find<SurfaceWeatherSystem>()) {
         ground->set_source(std::make_shared<GroundWeatherSource>(*universe, *weather));
+    }
+    if (auto* fog = registry.find<FogSystem>()) {
+        fog->set_source(std::make_shared<FogWeatherSource>(*universe, *weather));
     }
 
     // Lightning: the storms' strokes around the camera, and their thunder.

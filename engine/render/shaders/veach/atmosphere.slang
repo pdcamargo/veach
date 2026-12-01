@@ -103,6 +103,15 @@ struct SkyFrame {
     float4 weather_origin;  ///< xyz = render space's origin, wrapped (weather_world_period); w = 1: on
     float4 flash;           ///< xyz = a lightning flash's illuminance at the camera (lux, rgb); w = rain haze (0 to 1)
     float4 flash_position;  ///< xyz = where the flash's light comes from (from the camera, m), w = its spread (m)
+    // The fog (render::FogFrame, ADR 0150; fog_extinction below). fog.w = 0: none.
+    float4 fog;        ///< x = extinction at the floor (1/km), y = e-folding height (km), z = the floor (km above the
+                       ///< ground radius, atmosphere.planet.x), w = 1: on
+    float4 fog_mist;   ///< x = mist (0 to 1), y = the banks' size (km), z = the haze's extinction at the floor (1/km),
+                       ///< w = its e-folding height (km)
+    float4 fog_color;  ///< xyz = albedo, w = phase g
+    DescriptorHandle<Texture3D<float4>> fog_volume;  ///< per aerial cell and fog slice (fog_read, aerial_volume.slang)
+    uint fog_slices;
+    uint fog_pad;
 };
 
 // ---- spheres ---------------------------------------------------------------------------------------------------
@@ -553,10 +562,10 @@ float4 aerial_read(SkyFrame s, float2 uv, float x) {
     return w < first ? lerp(float4(0.0, 0.0, 0.0, 1.0), v, w / first) : v;
 }
 
-/// Light added (nits) and transmittance (in .a) between the camera and a surface `distance_m` meters along `direction`
-/// (world, unit), seen at screen position `uv` (0..1, y down). Identity when the sky is not physical or aerial
-/// perspective is off. Both renderers call it on every surface.
-float4 aerial_perspective(SkyFrame s, float3 direction, float2 uv, float distance_m) {
+/// The air alone (aerial_perspective without the fog): light added (nits) and transmittance (in .a) between the
+/// camera and a surface `distance_m` meters along `direction` (world, unit), seen at screen position `uv` (0..1, y down).
+/// Identity when the sky is not physical or aerial perspective is off.
+float4 aerial_air(SkyFrame s, float3 direction, float2 uv, float distance_m) {
     if (s.mode != sky_physical || s.aerial_on == 0) {
         return float4(0.0, 0.0, 0.0, 1.0);
     }
@@ -596,6 +605,118 @@ float4 aerial_perspective(SkyFrame s, float3 direction, float2 uv, float distanc
         v += weight.x * weight.y * aerial_read(s, cell_uv, x);
     }
     return float4(v.rgb * sun, v.a);
+}
+
+// ---- fog (ADR 0150) --------------------------------------------------------------------------------------------
+//
+// A layer over the low ground: full below its floor (an altitude: the valley floors around the camera, the sea), thinning
+// exponentially above it, broken into banks by a value noise anchored on the body (planet-centered km, which render
+// space's axes keep fixed on the ground), over a thin haze that reaches a few hundred meters up. The aerial-perspective
+// volume integrates it with the air (aerial_volume.slang), so whatever reads the volume reads the fog.
+
+uint fog_hash(int3 p) {
+    uint x = uint(p.x) * 73856093u ^ uint(p.y) * 19349663u ^ uint(p.z) * 83492791u;
+    x ^= x >> 16;
+    x *= 0x7feb352du;
+    x ^= x >> 15;
+    x *= 0x846ca68bu;
+    x ^= x >> 16;
+    return x;
+}
+
+/// Value noise in [0, 1] at `p` (lattice units).
+float fog_noise(float3 p) {
+    const float3 f = floor(p);
+    const float3 t = p - f;
+    const float3 w = t * t * (3.0 - 2.0 * t);
+    const int3 i = int3(f);
+    float v[8];
+    [unroll]
+    for (uint k = 0; k < 8; ++k) {
+        const int3 o = int3(int(k & 1u), int((k >> 1) & 1u), int(k >> 2));
+        v[k] = float(fog_hash(i + o) & 0xffffu) / 65535.0;
+    }
+    const float x0 = lerp(lerp(v[0], v[1], w.x), lerp(v[2], v[3], w.x), w.y);
+    const float x1 = lerp(lerp(v[4], v[5], w.x), lerp(v[6], v[7], w.x), w.y);
+    return lerp(x0, x1, w.z);
+}
+
+/// The layer's floor is the valley floors around the camera (Fog::floor_m), a guess that holds for a few kilometers:
+/// farther, lower ground would drown in it and higher ground lose it, so the layer gives way to its haze between these
+/// distances from the camera (km).
+static const float fog_layer_near_km = 1.5;
+static const float fog_layer_far_km = 5.0;
+
+/// The fog's extinction (1/km, grey) at `p` (km from the planet's center), `height` km above the ground radius,
+/// `distance` km from the camera.
+float fog_extinction(SkyFrame s, float3 p, float height, float distance) {
+    if (s.fog.w < 0.5) {
+        return 0.0;
+    }
+    const float above = max(height - s.fog.z, 0.0);
+    const float haze = s.fog_mist.z * exp(-above / s.fog_mist.w);
+    const float near = 1.0 - smoothstep(fog_layer_near_km, fog_layer_far_km, distance);
+    if (above > 12.0 * s.fog.y || near <= 0.0) {
+        return haze;
+    }
+    // Banks: two octaves, stretched horizontally (banks are wider than tall); denser banks also stand taller.
+    float bank = 0.5;
+    if (s.fog_mist.x > 0.0) {
+        const float3 q = p / s.fog_mist.y;
+        const float3 up = p / max(length(p), 1e-6);
+        const float3 flat = q + up * (dot(q, up) * 2.0);  // a third as tall as wide
+        const float n = 0.68 * fog_noise(flat) + 0.32 * fog_noise(flat * 2.71 + 17.3);
+        bank = smoothstep(0.28, 0.72, n);
+    }
+    const float m = s.fog_mist.x;
+    // Below the floor it thins too, more slowly: lower ground nearby is rare (the floor is its lowest quarter), and
+    // lower ground farther off (a lake, the next valley) gets a mist over it rather than drowning.
+    const float below = max(s.fog.z - height, 0.0);
+    const float layer = s.fog.x * lerp(1.0, 2.0 * bank, m) * exp(-above / (s.fog.y * lerp(1.0, 0.5 + bank, m))) *
+                        exp(-below / (3.0 * s.fog.y));
+    return layer * near + haze;
+}
+
+/// The fog volume's slices (render::fog_slices) cover its own range by distance, not the air's span: d = range x w^3,
+/// so a fog bank reads alike on either side of the horizon (where the air's spans jump) and the first hundred meters
+/// get a third of the slices. Each texel holds the optical depth from the camera (a) and the mean light the fog
+/// scatters over that path (rgb, per lux of sun.w): depth interpolates linearly where transmittance would not.
+static const float fog_range_km = 30.0;
+
+float fog_slice_distance(float w) {
+    return fog_range_km * w * w * w;
+}
+
+float fog_slice_w(float distance_km) {
+    return pow(saturate(distance_km / fog_range_km), 1.0 / 3.0);
+}
+
+/// The fog between the camera and `distance_km` along the ray through screen position `uv` (rgb: nits per lux of
+/// sun.w, a: transmittance); past the range, the whole range. Identity without fog.
+float4 fog_read(SkyFrame s, float2 uv, float distance_km) {
+    if (s.fog.w < 0.5 || s.mode != sky_physical || s.aerial_on == 0) {
+        return float4(0.0, 0.0, 0.0, 1.0);
+    }
+    const float first = 0.5 / float(s.fog_slices);
+    const float w = fog_slice_w(distance_km);
+    const float4 v = s.fog_volume.SampleLevel(s.linear_clamp, float3(uv, max(w, first)), 0.0);
+    // Nearer than the first slice's center: its depth in proportion to the distance.
+    const float depth = w < first ? v.a * (distance_km / max(fog_slice_distance(first), 1e-9)) : v.a;
+    const float t = exp(-depth);
+    return float4(v.rgb * (s.sun.w * (1.0 - t)), t);
+}
+
+/// Light added (nits) and transmittance (in .a) between the camera and a surface `distance_m` meters along `direction`
+/// (world, unit), seen at screen position `uv` (0..1, y down): the air, and the fog in front of it (the fog lies low
+/// and near; the air's light spreads over the whole path). Identity when the sky is not physical or aerial
+/// perspective is off. Both renderers call it on every surface.
+float4 aerial_perspective(SkyFrame s, float3 direction, float2 uv, float distance_m) {
+    const float4 air = aerial_air(s, direction, uv, distance_m);
+    if (s.fog.w < 0.5) {
+        return air;
+    }
+    const float4 fog = fog_read(s, uv, distance_m * 0.001);
+    return float4(fog.rgb + fog.a * air.rgb, fog.a * air.a);
 }
 
 // ---- a planet around any center, from the ground to orbit (ADR 0063, 0076) ---------------------------------------

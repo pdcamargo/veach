@@ -222,6 +222,25 @@ export type DirectionalLight = {
 	illuminance: number,
 	angle: number,
 }
+export type Fog = {
+	enabled: boolean,
+	amount: number,
+	floor_m: number,
+	visibility_m: number,
+	height_m: number,
+	density: number,
+	mist: number,
+	mist_m: number,
+	haze: number,
+	color: vector,
+	glow: number,
+	speed: number,
+}
+export type FogState = {
+	amount: number,
+	floor_m: number,
+	started: boolean,
+}
 export type dquat = {
 	x: number,
 	y: number,
@@ -620,6 +639,8 @@ export type Veach = {
 		read ContactShadows: Component<ContactShadows>,
 		read DarkAdaptation: Component<DarkAdaptation>,
 		read DirectionalLight: Component<DirectionalLight>,
+		read Fog: Component<Fog>,
+		read FogState: Component<FogState>,
 		read FrameSpin: Component<FrameSpin>,
 		read Grass: Component<Grass>,
 		read GrassInteractor: Component<GrassInteractor>,

@@ -185,6 +185,7 @@ struct WeatherSample {
     double storm = 0.0;  ///< 0 to 1
     Storm storm_kind = Storm::none;
     double visibility = 0.0;   ///< m
+    double fog = 0.0;          ///< 0 to 1: radiation fog (saturated, calm air by night and at dawn); in visibility too
     double air_density = 0.0;  ///< kg/m³ at the height
 };
 

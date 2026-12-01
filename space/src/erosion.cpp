@@ -34,7 +34,7 @@ using nlohmann::json;
 
 /// The generator's version: part of every cache key. Bump it when the erosion, the sampling or the channels change.
 constexpr std::string_view generator = "space:erosion@2";
-/// The rivers and lakes' version (ADR 0148): part of the key of a region with water.
+/// The rivers and lakes' version (ADR 0149): part of the key of a region with water.
 constexpr std::string_view hydrology_generator = "space:hydrology@3";
 
 constexpr double pi = 3.141592653589793238462643383279502884;
@@ -592,7 +592,7 @@ Result<std::shared_ptr<const procgen::FieldMap>> map_of(const procgen::MapChart&
     if (cliffs) {
         ch[4].name = "slope";
     }
-    // Rivers and lakes (ADR 0148): the water's surface over the region's ground (positive: its depth; at most
+    // Rivers and lakes (ADR 0149): the water's surface over the region's ground (positive: its depth; at most
     // -dry_m on land; outside -1), the surface above the datum (the sea level: what the drawn water's mesh reads),
     // the water's velocity along the chart's east and north, where the meter band calms near the water (outside 1),
     // and the banks' wetness (outside 0).
@@ -730,7 +730,7 @@ Result<std::vector<ErodedRegion>> erode_regions(const StarSystem& system, const 
                                 {"inland", spec.inland},
                                 {"max_latitude", spec.max_latitude},
                                 {"seek", spec.seek_area ? "area" : "point"}};
-        // Rivers and lakes (ADR 0148) and the coast condition only when set: regions without them keep their keys.
+        // Rivers and lakes (ADR 0149) and the coast condition only when set: regions without them keep their keys.
         if (spec.coast > 0.0) {
             spec_json["coast"] = spec.coast;
         }
@@ -842,28 +842,6 @@ Result<std::vector<ErodedRegion>> erode_regions(const StarSystem& system, const 
                     return err(ran.error().message, ran.error().hint);
                 }
                 water = std::move(*ran);
-                if (const auto dump = env("VEACH_HYDRO_DUMP"); dump && !dump->empty()) {  // DEBUG(remove)
-                    std::FILE* fp = std::fopen((*dump + "/" + spec.id + ".ppm").c_str(), "wb");
-                    if (fp != nullptr) {
-                        const std::uint32_t nn = spec.nodes;
-                        std::fprintf(fp, "P6 %u %u 255\n", nn, nn);
-                        const auto [glo, ghi] = std::minmax_element(water->ground.begin(), water->ground.end());
-                        for (std::uint32_t jj = nn; jj-- > 0;) {
-                            for (std::uint32_t ii = 0; ii < nn; ++ii) {
-                                const std::size_t kk = std::size_t{jj} * nn + ii;
-                                unsigned char px[3];
-                                const double v = (water->ground[kk] - *glo) / std::max(*ghi - *glo, 1.0f);
-                                const auto gray = static_cast<unsigned char>(40 + 200 * v);
-                                px[0] = px[1] = px[2] = gray;
-                                if (water->kind[kk] == 1) { px[0] = 0; px[1] = 220; px[2] = 255; }
-                                if (water->kind[kk] == 2) { px[0] = 0; px[1] = 60; px[2] = 255; }
-                                if (water->kind[kk] == 3) { px[0] = 0; px[1] = 0; px[2] = 90; }
-                                std::fwrite(px, 1, 3, fp);
-                            }
-                        }
-                        std::fclose(fp);
-                    }
-                }
                 log::info("space", "{}: {} lakes ({} dug), {} river and {} lake nodes in {:.0f} ms", name,
                           water->lake_count, water->dug, water->river_nodes, water->lake_nodes, water->milliseconds);
             }

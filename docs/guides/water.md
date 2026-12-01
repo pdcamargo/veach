@@ -6,7 +6,7 @@ looks), specs [water](../specs/water/spec.md) and
 [visual-ocean](../specs/visual-ocean/spec.md), the owner's decisions in
 [ADR 0106](../adr/0106-water-and-weather-owner-decisions.md). Today: sea level, the ocean mask, tides, the long waves
 from the weather's wind, height queries, and the visual ocean (reflections, refraction, color from where it is, foam,
-surf, swash, wet sand). Not yet: underwater, currents, wakes, buoyancy, lakes (VCH-155), flooding (VCH-164).
+surf, swash, wet sand). Lakes and rivers: [below](#lakes-and-rivers). Not yet: underwater, currents, wakes, buoyancy, flooding (VCH-164).
 
 ## A sea on a planet
 
@@ -105,3 +105,46 @@ with caustics. The shore needs the ground: the toolbox bakes it from the planet 
 and 16 km squares, on the job system); beaches look like beaches where the terrain has them (a biome with sand at the
 sea level, like the built-in `space:coast`). `OceanBody` seas have no shore map: the depth fade still meets the
 land without a line, but there is no surf or swash.
+
+## Lakes and rivers
+
+Inland water comes from an eroded region's drainage ([ADR 0149](../adr/0149-lakes-and-rivers-from-drainage.md),
+[spec](../specs/lakes-and-rivers/spec.md)): a region with a `"water"` block ([biomes guide](biomes.md#erosion)) runs
+`veach::procgen::hydrology` on its eroded ground once, when the body is generated, and caches the result with the
+region's map. Lakes stand at their spill level in basins deep and large enough, and in `lakes.count` basins dug behind
+dams on gentle valley floors (the water fills the valley's contours up its side valleys); rivers follow the drainage
+where its area passes `rivers.area` of the region, as wide and deep as their area says, cut into the ground, down to
+the sea, a lake or the region's border. The slice's home has one such region by the sea (`space:temperate/erosion.rivers`):
+
+```sh
+build/release/apps/slice/veach-slice --window --script scripts/slice_river.luau   # on a river's bank
+build/release/apps/slice/veach-slice --window --script scripts/slice_lake.luau    # on a lake's shore
+```
+
+Queries are canonical, like the sea's:
+
+```cpp
+const std::vector<space::InlandWater> w = planet->inland_water(points);  // body-fixed positions
+// w[i].water(), w[i].depth_m (negative on land), w[i].level_m (above the radius), w[i].flow (m/s), w[i].bank
+```
+
+MCP's `planet_point` returns the same as `inland_water`. The meter band is calm at the water, so the ground drawn and
+collided with is the ground the water was computed over; nothing scattered stands in it or on its nearest banks.
+
+The surface draws in the transparent stage after the sea (`render::InlandWaterSurface`, fed an `InlandWaterFrame` by
+the toolbox): one mesh per region at the water's level, reaching under the banks, where the terrain hides it, so the
+shoreline is wherever the ground meets the water. `InlandWaterLook` on any entity tunes it:
+
+```lua
+veach.spawn("look"):set(c.InlandWaterLook, {
+    enabled = true,            -- draw lakes and rivers
+    clarity = 1, ripples = 1,  -- how far one sees in; the wind's ripples on lakes, the current's on rivers
+    foam = 1,                  -- on water running faster than about 1 m/s
+    tint = vector.one,         -- the water's own color, times this
+})
+```
+
+Lakes are clear and green-blue, rivers carry silt; the bottom turns to silt over the first meter; the sky and what
+stands on the banks are mirrored where a short march through the screen finds them. Inland water does not float
+anything yet (buoyancy is VCH-155's phase 4), and rivers run only in regions with water (a whole-planet drainage is
+VCH-233).

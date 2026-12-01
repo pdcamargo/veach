@@ -192,7 +192,7 @@ struct ErosionRegionSpec {
     /// How far from the sea the region's center must be, in reliefs (ADR 0122): canyon country inland, whose rivers
     /// leave through the region's border rather than drown in the sea. 0: anywhere on dry ground.
     double inland = 0.0;
-    /// Open sea within this many reliefs of the region's center (ADR 0148): a coastal region whose rivers run into the
+    /// Open sea within this many reliefs of the region's center (ADR 0149): a coastal region whose rivers run into the
     /// sea inside it. 0: no condition.
     double coast = 0.0;
     /// The farthest from the equator the region's center may be, degrees (90: anywhere): canyon country under a high
@@ -204,7 +204,7 @@ struct ErosionRegionSpec {
     nlohmann::json erosion = nlohmann::json::object();  ///< rates (docs/guides/biomes.md#erosion)
     nlohmann::json strata = nlohmann::json::object();   ///< the rock column
     nlohmann::json detail = nlohmann::json::object();   ///< fine beds and joints over the eroded ground
-    /// Rivers and lakes on the eroded ground (ADR 0148, docs/guides/water.md); empty: none.
+    /// Rivers and lakes on the eroded ground (ADR 0149, docs/guides/water.md); empty: none.
     nlohmann::json water = nlohmann::json::object();
 };
 
@@ -345,7 +345,7 @@ struct TerrainPoint {
     double cave_m = 0.0;  ///< the cave output (positive inside a tunnel), 0 without caves
 };
 
-/// Rivers and lakes at a point (ADR 0148): canonical, from the eroded regions' water (none elsewhere yet).
+/// Rivers and lakes at a point (ADR 0149): canonical, from the eroded regions' water (none elsewhere yet).
 struct InlandWater {
     double depth_m = -1.0;  ///< of the water over the ground; zero or less: dry (how far below the ground it is)
     double level_m = 0.0;   ///< the water's surface above the radius (the ground less depth_m when dry)
@@ -386,7 +386,7 @@ public:
     [[nodiscard]] std::vector<ScatterSet> scatter_sets() const;
     /// The body's radius, the datum heights are measured from.
     [[nodiscard]] double radius_m() const;
-    /// Whether any eroded region has rivers and lakes (ADR 0148).
+    /// Whether any eroded region has rivers and lakes (ADR 0149).
     [[nodiscard]] bool has_inland_water() const;
     /// Rivers and lakes at many body-fixed positions (canonical: the terrain's height there plus the regions' water
     /// over it), on `jobs` when given.

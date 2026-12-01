@@ -259,7 +259,7 @@ struct OceanLook {
     bool shore = true;        ///< bake the ground near the camera for the shore effects (false: none)
 };
 
-/// On any one entity: how lakes and rivers look (docs/guides/water.md, ADR 0148). Visual only: where the water is,
+/// On any one entity: how lakes and rivers look (docs/guides/water.md, ADR 0149). Visual only: where the water is,
 /// how deep and how fast it runs are the generator's. None means the defaults. Scriptable.
 struct InlandWaterLook {
     bool enabled = true;    ///< draw lakes and rivers

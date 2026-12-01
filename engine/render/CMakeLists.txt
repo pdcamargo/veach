@@ -92,7 +92,7 @@ veach_add_shader(veach_render shaders/transparent_copy.slang ENTRIES transparent
 veach_add_shader(veach_render shaders/ocean.slang
     ENTRIES ocean_rows:compute ocean_columns:compute ocean_foam:compute ocean_displace:compute ocean_probe:compute ocean_visible:compute ocean_gate:compute ocean_vs:vertex ocean_fs:fragment
     INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/shaders/default_materials")
-# Lakes and rivers: fresh water's surface (ADR 0148, inland_water.cpp).
+# Lakes and rivers: fresh water's surface (ADR 0149, inland_water.cpp).
 veach_add_shader(veach_render shaders/inland_water.slang ENTRIES inland_vs:vertex inland_fs:fragment
     INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/shaders/default_materials")
 # Volumetric clouds and the aurora (docs/specs/clouds/spec.md, clouds.cpp).

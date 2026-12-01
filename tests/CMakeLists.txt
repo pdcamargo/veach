@@ -22,6 +22,7 @@ add_executable(veach-tests
     procgen_stage_tests.cpp
     procgen_tests.cpp
     erosion_tests.cpp  # VCH-175: erosion at generation, field maps, cached regions
+    hydrology_tests.cpp  # VCH-155: lakes and rivers from drainage, the coastline
     realtime_tests.cpp
     render_tests.cpp
     rhi_tests.cpp

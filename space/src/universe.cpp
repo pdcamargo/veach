@@ -675,7 +675,7 @@ struct InlandExtraction {
     std::map<std::uint64_t, InlandWaterPatch> patches;  ///< by map hash
 };
 
-/// Lakes and rivers (ADR 0148): the water maps of the body whose fixed frame the camera is in, those within reach of
+/// Lakes and rivers (ADR 0149): the water maps of the body whose fixed frame the camera is in, those within reach of
 /// the camera, for render::InlandWaterSurface.
 void extract_inland_water(const World& world, const UniverseWorld& u, InlandExtraction& x, render::RenderWorld& out) {
     if (!u.ready() || out.views.empty()) {
@@ -1189,7 +1189,7 @@ UniverseModule::UniverseModule(World& world) {
             extract_ocean(w, *state, *extraction, out);
         });
         renderer->add_feature(std::make_unique<render::OceanSurface>());
-        // Lakes and rivers (ADR 0148): the eroded regions' water, drawn after the sea.
+        // Lakes and rivers (ADR 0149): the eroded regions' water, drawn after the sea.
         auto inland = std::make_shared<InlandExtraction>();
         renderer->add_extractor("universe_inland_water", [state, inland](const World& w, render::RenderWorld& out) {
             extract_inland_water(w, *state, *inland, out);

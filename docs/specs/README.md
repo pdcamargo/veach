@@ -55,6 +55,7 @@ acceptance criteria (`[area.ACn] ...`) → status Implemented.
 | [The canonical weather: wind, precipitation, storms and the forecast on every body with air](weather/spec.md) | space, script, runtime, apps | Implemented (phase 1) |
 | [Seas and tides from generation: moons by formation, oceans by cover](seas-and-tides/spec.md) | space | Implemented |
 | [Erosion at generation: regions eroded once, cached, read by the terrain as maps](erosion/spec.md) | procgen, space | Implemented (spike) |
+| [Lakes and rivers from drainage; a coastline that stays one line](lakes-and-rivers/spec.md) | procgen, space, render, apps | Implemented (first pass, VCH-155) |
 | [Procedural models: plants, rocks and ground cover from a generator, parameters and a seed; the plant lab](procedural-models/spec.md) | nature, runtime, render, apps | Implemented (prototype, VCH-152) |
 | [Ships from generated parts: records, sockets, the hard-surface mesher, styles, space:ship@1, the ship lab](ships/spec.md) | parts, runtime, space, apps | Implemented (spike SP-ship-1, VCH-206) |
 | [Particles: components on the GPU, a CPU path for gameplay](particles/spec.md) | render, runtime, space, apps | Implemented |

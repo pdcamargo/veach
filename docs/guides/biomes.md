@@ -95,7 +95,7 @@ over the built-ins).
 |---|---|---|
 | `space:continents@1` | continents and ridged ranges (planet types only) | `continent_wavelength`, `mountain_wavelength`, `amplitude` |
 | `space:basins@1` | rolling basins, a moon's planetary band (planet types only) | `wavelength`, `octaves`, `amplitude` |
-| `space:detail@1` | the meter band: rocks and hummocks (planet types only, usually in `finish`) | `wavelength`, `octaves`, `amplitude` |
+| `space:detail@1` | the meter band: rocks and hummocks (planet types only, usually in `finish`); with `shore` (a height) it fades to `shore_keep` within that height of the sea level and never moves ground across the waterline ([ADR 0149](../adr/0149-lakes-and-rivers-from-drainage.md): no islets or puddles on a flat coast) | `wavelength`, `octaves`, `amplitude`, `shore`, `shore_keep` |
 | `space:volcanoes@1` | cones with a caldera, scattered | `cell`, `chance`, `radius`, `height`, `caldera`, `caldera_depth`, `variation` |
 | `space:craters@1` | bowls with a raised rim, scattered | `cell`, `chance`, `radius`, `depth`, `rim` |
 | `space:canyons@2` | a deep meandering gorge: walls of rock layers (cliffs over benches), an inner gorge, side canyons and amphitheaters, buttes; or (`"valley"`) a smooth river valley | `profile`, `wavelength` (the course's meanders), `octaves`, `width` (rim to rim), `depth`, `widening`, `gorge`, `gorge_width`, `rim`, `buttes`, `tributaries`, `reach`, `layers`, `cliff`, `bench` |
@@ -110,6 +110,7 @@ over the built-ins).
 | `space:mesas@1` | stepped table-tops where a noise is high | `wavelength`, `octaves`, `threshold`, `height`, `steps`, `sharpness` |
 | `space:dunes@1` | ridged waves | `wavelength`, `octaves`, `height` |
 | `space:flats@1` | ground pulled toward a level: beaches, salt pans, swamps, sea ice; `level` may be an altitude, `{"altitude": 0}` (the sea level) | `level`, `strength`, `reach` |
+| `space:shore@1` | ground stepped away from the sea level: `rise` × (2 smoothstep(-`band`, `band`, height - sea) - 1), a beach rising out of the water and a shelf under it, the waterline where it was | `rise`, `band` |
 | `space:caves@2` | cave systems: passages and chambers on rock-bed levels, opening where a slope, valley or canyon wall cuts a level | `cell`, `chance`, `radius` (the systems), `spacing` (between levels), `height`, `width`, `wavelength`, `undulation`, `chambers`, `chamber_height` |
 | `space:caves@1` | phase 1's tunnels anywhere in the band (superseded: the band cannot be proven solid) | `wavelength`, `octaves`, `width`, `size` |
 | `space:graph@1` | your own field-graph nodes ([procgen guide](procgen.md)) | `nodes`, `output` |
@@ -207,7 +208,8 @@ talus. The result is cached and the terrain reads it as maps; noise still adds t
   the side. `inland` ({"relief": 8}) keeps the center that far from open sea (the ocean mask: a dry basin below sea
   level is land), so canyon country is dry and its rivers leave through the region's border; `max_latitude` (degrees)
   keeps it out of the polar winter; `"seek": "area"` centers it where the feature changes the most ground over the
-  square rather than at its deepest point.
+  square rather than at its deepest point. `coast` ({"relief": 3}) asks the opposite of `inland`: open sea within
+  that distance, so the region's rivers run into the sea inside it.
 - **The ground it starts from**: the terrain with `input` params for the named features (inside the region the terrain
   uses them too: a canyon starts as a smooth valley network and the erosion cuts its walls), without the `exclude`d
   features (fine detail, added back over the eroded ground at `detail.keep` of its strength).
@@ -234,6 +236,15 @@ talus. The result is cached and the terrain reads it as maps; noise still adds t
   blocks that move the beds up or down), `beds_m`, `cliff`, `bench` (thin beds that break a wall into ledges)).
 - **Rivers end at the sea**: ground below the body's sea level where the ocean mask has open sea is held; a basin below
   sea level cut off from it erodes like land.
+- **`water`** (rivers and lakes, [ADR 0149](../adr/0149-lakes-and-rivers-from-drainage.md), [water guide](water.md#lakes-and-rivers)):
+  `rivers` (`area`: the share of the region's area draining through a node where a river starts; `full`: the share at
+  which it is `width_m[1]` wide and `depth_m[1]` deep; `width_m`, `depth_m` [lo, hi]; `bank_m`: its surface under the
+  ground it crosses; `bank_slope`; `manning`; `smoothing`), `lakes` (`count` basins dug behind dams on valley floors
+  draining `on` [lo, hi] of the region, `radius_m`, `depth_m`, `rise_m` (the water over the valley floor),
+  `spacing_m`, `border`; `min_depth_m`, `min_area_m2`: natural depressions this deep and large hold lakes, smaller
+  ones fill), `calm_m` [lo, hi] (the meter band is off within the first of the water, whole past the second),
+  `banks_m` and `wetness` (wet, greener banks; nothing scattered within about two thirds of `banks_m`), `dry_m`. The
+  map gains channels `water`, `level`, `flow_e`, `flow_n`, `calm`, `bank`.
 - **Cached** under the project's `.veach/cache/erosion/` (`VEACH_CACHE_DIR` overrides), one file per region keyed by
   everything it is made from: the first build of a body generates it (seconds), later ones read it. Switch a region off
   like a feature: `disabled_features = "space:temperate/erosion.canyon"`. Each region is also a feature of the query

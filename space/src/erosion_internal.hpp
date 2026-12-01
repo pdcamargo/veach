@@ -47,7 +47,7 @@ struct StrataColors {
     return "erosion/" + spec.id + "/beds";
 }
 
-/// How a region's rivers and lakes (its "water", ADR 0148) touch the terrain around them: where the meter band calms
+/// How a region's rivers and lakes (its "water", ADR 0149) touch the terrain around them: where the meter band calms
 /// near the water, how far the banks are wet and how much wetter they make the ground. Part of the cache key (the
 /// water's channels are made from it).
 struct WaterLook {

@@ -246,6 +246,13 @@ export type GrassInteractor = {
 	reach_m: number,
 	downwash: boolean,
 }
+export type InlandWaterLook = {
+	enabled: boolean,
+	clarity: number,
+	ripples: number,
+	foam: number,
+	tint: vector,
+}
 export type Lightning = {
 	cloud_to_ground: boolean,
 	height_m: number,
@@ -623,6 +630,7 @@ export type Veach = {
 		read FrameSpin: Component<FrameSpin>,
 		read Grass: Component<Grass>,
 		read GrassInteractor: Component<GrassInteractor>,
+		read InlandWaterLook: Component<InlandWaterLook>,
 		read Lightning: Component<Lightning>,
 		read LoadingScreen: Component<LoadingScreen>,
 		read MeshBlend: Component<MeshBlend>,

@@ -237,7 +237,7 @@ Result<McpToolOutput> planet_point(World& world, const json& args) {
     out["body"] = b->name;
     out["position"] = json::array({at.x, at.y, at.z});
     if (planet.has_inland_water()) {
-        // Lakes and rivers (ADR 0148): canonical, like the sea's queries.
+        // Lakes and rivers (ADR 0149): canonical, like the sea's queries.
         const InlandWater w = planet.inland_water(std::span(&at, 1)).front();
         out["inland_water"] = {{"water", w.water()},
                                {"depth_m", w.depth_m},

@@ -77,7 +77,7 @@ private:
                                                              const RealizedBody& body, const PlanetTerrain& terrain,
                                                              std::shared_ptr<const water::WindField> wind,
                                                              const SeaSettings& settings, JobSystem* jobs = nullptr);
-/// Lakes and rivers drawn (ADR 0148): the surface of one water map (PlanetTerrain::water_maps) as a mesh around its
+/// Lakes and rivers drawn (ADR 0149): the surface of one water map (PlanetTerrain::water_maps) as a mesh around its
 /// center, built once. Visual tier.
 struct InlandWaterPatch {
     std::shared_ptr<const render::InlandWaterMesh> mesh;  ///< null: no water in the map

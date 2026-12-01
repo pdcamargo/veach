@@ -1,6 +1,6 @@
 #pragma once
 
-// Lakes and rivers on the GPU (docs/adr/0148-lakes-and-rivers-from-drainage.md, docs/guides/water.md): surfaces of
+// Lakes and rivers on the GPU (docs/adr/0149-lakes-and-rivers-from-drainage.md, docs/guides/water.md): surfaces of
 // fresh water drawn in the transparent stage after the sea, from meshes a module builds once per patch of water (the
 // toolbox: one per eroded region with rivers and lakes). Each mesh lies at the water's surface (its level per vertex,
 // flat over a lake, falling along a river) and reaches a little under the banks: the terrain hides it there, so the

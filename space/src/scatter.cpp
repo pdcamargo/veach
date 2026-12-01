@@ -127,7 +127,7 @@ void PlanetScatter::weights(const nature::ScatterCell& /*cell*/, std::span<const
         at[i] = points[i].direction * points[i].radius_m;
     }
     const std::vector<TerrainPoint> ground = planet_->query(at);
-    // In lakes and rivers, on the last meter of their banks and near them (ADR 0148: open banks, the trees standing
+    // In lakes and rivers, on the last meter of their banks and near them (ADR 0149: open banks, the trees standing
     // back) nothing grows either.
     const std::vector<InlandWater> water =
         planet_->has_inland_water() ? planet_->water_over(at) : std::vector<InlandWater>(points.size());

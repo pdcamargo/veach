@@ -1,6 +1,6 @@
 --!strict
 -- Bookmark: a river (docs/guides/playing-the-slice.md).
--- Landed on the bank of the widest river of home's river country (ADR 0148),
+-- Landed on the bank of the widest river of home's river country (ADR 0149),
 -- facing the water: the current's ripples, wet green banks, the river running
 -- down its valley to the sea.
 local veach = require("@veach")

@@ -1266,7 +1266,7 @@ private:
         return std::nullopt;
     }
 
-    /// On the bank of a river or the shore of a lake (ADR 0148), facing the water: the widest reach of the body's rivers
+    /// On the bank of a river or the shore of a lake (ADR 0149), facing the water: the widest reach of the body's rivers
     /// that runs at a walking pace or more (`lake` false), or the deepest lake, then the dry ground nearest it a few
     /// meters past the water's edge. Nullopt when the body has no inland water.
     [[nodiscard]] std::optional<std::pair<dvec3, dvec3>> water_site(bool lake) const {

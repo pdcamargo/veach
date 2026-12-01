@@ -104,8 +104,10 @@ set(_DOCTEST_DISCOVER_TESTS_SCRIPT "${_veach_doctest_discovery}")
 # A GPU test gets at least _veach_gpu_min_timeout seconds: after a shader change, the first run of a scene compiles its
 # pipelines from a cold Metal cache (the driver turns each metallib into GPU code once, then caches it), and with four
 # tests at a time competing for the compiler that took a golden about 106 s, past the 120 s it had (they passed on a
-# retry). A hang still ends at the limit, with the lab's log (golden_test.cmake).
-set(_veach_gpu_min_timeout 300)
+# retry). On a loaded machine (other builds running) a golden's run with Metal's shader validation, which compiles its
+# own variants, took over 280 s, and GPU unit tests up to 370 s: as long as the unit tests get. A hang still ends at the
+# limit, with the lab's log (golden_test.cmake).
+set(_veach_gpu_min_timeout 900)
 function(veach_gpu_test)
     set_property(TEST ${ARGN} APPEND PROPERTY LABELS gpu)
     foreach(_test IN LISTS ARGN)

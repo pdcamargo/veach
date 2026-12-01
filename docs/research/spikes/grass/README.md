@@ -137,10 +137,10 @@ Alien carpet after: ![](patches_after_alien.jpg); looking down at one's feet aft
   and the wild patches, so meshlets at the screen's edge no longer drop blades.
 - **Farther.** `Scatter::cover_m` 110 to 150 m, the ground map 256 to 320 m across (640 texels, 0.5 m as before) so
   every blade still sits on the drawn ground and fades into its albedo.
-- **GPU** (approximate: the machine's load was 42 to 62 with other engineers' builds and renders; same binary
-  conditions A/B at the meadow bookmark, last 120 of 420 frames): visibility 5.8 to 9.1 ms while unrelated passes
-  (clouds, TAA) rose by 40 to 70 % in the same runs, so the grass's share cannot be told apart from the load here;
-  the ground albedo pass grows with its area (256² to 320² texels). The performance pass (VCH-170) should remeasure
-  on an idle machine.
+- **GPU** (approximate: other engineers' builds and renders kept the load at 29 to 61): the open meadow bookmark
+  (`slice_meadow_open.luau`), before and after interleaved twice, mean of the last 120 of 420 frames at 75 %: the whole
+  frame 14.4 and 14.3 ms before, 21.2 and 17.7 after, but the clouds' march (untouched) rose 20 to 30 % in the same
+  runs. Against it, the visibility pass grew about 5 to 13 % (0.2 to 0.4 ms of 2.7), the ground map and its albedo
+  about 0.2 ms together (a larger area). The performance pass (VCH-170) should remeasure on an idle machine.
 - **Left:** the ground under bare patches is the terrain's grass layer (a short lawn) on Earth-like bodies, not soil;
   fresher green near water and in shade needs moisture or occlusion at the blade (neither reaches the vertex today).

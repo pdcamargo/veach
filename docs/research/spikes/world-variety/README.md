@@ -64,3 +64,18 @@ spots (flowers past 80 m are not drawn, where they would be a pixel).
 - Leaf litter and twigs as ground decals (the terrain's material, not meshes), vines and creepers on trunks.
 - Tints are per variant (3 to 5 a set), not per instance: a per-instance tint needs a value in the batch record.
 - Mushrooms under 0.5 m disappear in tall grass; they show where the grass is short or thin.
+
+## The bookmarks with everything merged (2026-12-01)
+
+Grass patches (VCH-225), far-tree impostors (VCH-226), fog (ADR 0150) and this variety together, release build,
+headless at 2560 x 1440, 75 %, before (main at 07d1cb3) and after: `slice_meadow_open.luau` (open meadow),
+`slice_alien.luau`, `slice_dawn_fog.luau` (dawn: before has no fog), `foliage_forest.luau`, and `foliage_far.luau`
+after (far trees as impostors).
+
+| | Before | After |
+|---|---|---|
+| Open meadow | ![](bookmark_open_meadow_before.jpg) | ![](bookmark_open_meadow_after.jpg) |
+| Alien | ![](bookmark_alien_before.jpg) | ![](bookmark_alien_after.jpg) |
+| Dawn | ![](bookmark_dawn_before.jpg) | ![](bookmark_dawn_after.jpg) |
+| Forest | ![](bookmark_forest_before.jpg) | ![](bookmark_forest_after.jpg) |
+| Far trees | | ![](bookmark_far_after.jpg) |

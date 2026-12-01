@@ -10,6 +10,7 @@
 #include <veach/space/gen/stages.hpp>
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <format>
@@ -290,6 +291,39 @@ double surface_radius(const voxel::ProgramDensity& density, const math::dvec3& n
     for (int i = 0; i < 40; ++i) {
         const double mid = 0.5 * (lo + hi);
         (density.distance(n.x * mid, n.y * mid, n.z * mid) < 0.0 ? lo : hi) = mid;
+    }
+    // The bisection finds a crossing, not the top one: under a cave's roof it lands on the floor (the slice read
+    // "169 m above ground" standing on a hill over caves, VCH-235). Rock up to 48 m over it is a roof: bisect again
+    // between there and the top, until none is left.
+    if (density.settings().cave_output.empty()) {
+        return lo;
+    }
+    constexpr int probes = 16;
+    constexpr double step = 3.0;
+    std::array<std::array<double, 3>, probes> points{};
+    std::array<double, probes> d{};
+    for (int round = 0; round < 8; ++round) {
+        for (int k = 0; k < probes; ++k) {
+            const double r = lo + step * (k + 1);
+            points[static_cast<std::size_t>(k)] = {n.x * r, n.y * r, n.z * r};
+        }
+        density.distances(points, d);
+        int roof = -1;
+        for (int k = probes - 1; k >= 0; --k) {
+            if (d[static_cast<std::size_t>(k)] < 0.0) {
+                roof = k;
+                break;
+            }
+        }
+        if (roof < 0) {
+            break;
+        }
+        lo = lo + step * (roof + 1);
+        hi = top;
+        for (int i = 0; i < 40; ++i) {
+            const double mid = 0.5 * (lo + hi);
+            (density.distance(n.x * mid, n.y * mid, n.z * mid) < 0.0 ? lo : hi) = mid;
+        }
     }
     return lo;
 }

@@ -108,7 +108,22 @@ vx::ChunkPayload render_payload(std::vector<AssetId> materials, std::shared_ptr<
                 math::cross(std::abs(n.y) < 0.9f ? math::vec3(0.0f, 1.0f, 0.0f) : math::vec3(1.0f, 0.0f, 0.0f), n));
             out.tangent = {t.x, t.y, t.z, 1.0f};
         }
-        data.indices = m.indices;
+        // Sealed cavities (VCH-240): closed surfaces facing in, air no path reaches. Neither drawn nor shadow-cast;
+        // the colliders and the canonical mesh keep them. A dig that opens one remeshes the chunk.
+        const std::vector<bool> sealed = vx::sealed_cavity_triangles(m);
+        if (sealed.empty()) {
+            data.indices = m.indices;
+        } else {
+            for (std::size_t t = 0; t < sealed.size(); ++t) {
+                if (!sealed[t]) {
+                    data.indices.insert(data.indices.end(), m.indices.begin() + static_cast<std::ptrdiff_t>(3 * t),
+                                        m.indices.begin() + static_cast<std::ptrdiff_t>(3 * t + 3));
+                }
+            }
+            if (data.indices.empty()) {
+                return nullptr;  // nothing but cavities: nothing to draw
+            }
+        }
         if (surface) {
             data.materials = {materials.empty() ? AssetId{} : materials.front()};
             Result<render::RuntimeMesh> built = render::build_runtime_mesh(std::move(data));
@@ -118,12 +133,13 @@ vx::ChunkPayload render_payload(std::vector<AssetId> materials, std::shared_ptr<
             }
             return std::make_shared<const render::RuntimeMesh>(std::move(*built));
         }
-        const std::size_t triangles = m.indices.size() / 3;
+        const std::vector<std::uint32_t>& ix = data.indices;
+        const std::size_t triangles = ix.size() / 3;
         const std::uint32_t last = materials.empty() ? 0 : static_cast<std::uint32_t>(materials.size() - 1);
         data.triangle_slots.resize(triangles);
         for (std::size_t t = 0; t < triangles; ++t) {
-            const std::uint32_t slot = std::max(
-                {m.material[m.indices[3 * t]], m.material[m.indices[3 * t + 1]], m.material[m.indices[3 * t + 2]]});
+            const std::uint32_t slot =
+                std::max({m.material[ix[3 * t]], m.material[ix[3 * t + 1]], m.material[ix[3 * t + 2]]});
             data.triangle_slots[t] = std::min(slot, last);
         }
         data.materials = materials;

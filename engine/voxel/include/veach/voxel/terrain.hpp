@@ -187,6 +187,12 @@ struct WeldReport {
 [[nodiscard]] WeldReport weld_check(std::span<const ChunkMesh* const> meshes,
                                     const std::optional<LatticeBox>& domain = std::nullopt);
 
+/// The triangles of a chunk's mesh that are sealed cavities (VCH-240): surfaces closed within the chunk (every edge,
+/// by lattice position, shared by two of its triangles) whose normals face in, so they enclose air no path from the
+/// open air reaches. A coarse level samples a passage a few meters wide as a chain of such bubbles. One flag per
+/// triangle; empty when there are none. Display only: what the renderer may skip; colliders and hashes keep them.
+[[nodiscard]] std::vector<bool> sealed_cavity_triangles(const ChunkMesh& mesh);
+
 class TerrainBody {
 public:
     TerrainBody(std::shared_ptr<const DensitySource> source, TerrainSettings settings);

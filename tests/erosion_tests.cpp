@@ -318,7 +318,7 @@ TEST_CASE("[erosion.AC5] a planet type's erosion region: eroded once, cached on 
     CHECK(out_e == out_p);
     MESSAGE("map " << hex(info.map_hash) << ", terrain " << hex((*eroded)->terrain_hash()));
     CHECK(hex(info.map_hash) == "0xb9a936ccbd3be2c2");
-    CHECK(hex((*eroded)->terrain_hash()) == "0xa27708522c289a57");
+    CHECK(hex((*eroded)->terrain_hash()) == "0x6336b3d120536fea");  // caves that follow the ground (ADR 0152)
 }
 
 namespace {

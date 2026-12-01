@@ -155,9 +155,9 @@ TEST_CASE("[biomes.AC3] terrain with features is canonical: committed shape hash
     // Changed on purpose: canyon systems and mountain chains (VCH-160), the temperate seas (ADR 0115), the temperate
     // erosion regions (VCH-175, ADR 0118), the canyon inland with multiple-flow side canyons (VCH-185, ADR 0122), walls
     // broken into joint blocks and the region's cliffs (VCH-185, ADR 0142), the coast kept one line and the river
-    // country's region (VCH-155, ADR 0151).
-    constexpr Expected expected[] = {{0.01, 0x44be5acc32ec8d5cULL, 0xb15b432923650765ULL},
-                                     {1.0, 0x48728a0fb8c9ef2cULL, 0xe730c7d5ddd21015ULL}};
+    // country's region (VCH-155, ADR 0151), caves that follow the ground (VCH-235, ADR 0152).
+    constexpr Expected expected[] = {{0.01, 0x0be83c845383deb0ULL, 0xf26e13725156bcc0ULL},
+                                     {1.0, 0xe0f77ef1f9ad7618ULL, 0xc8fe1f3a27500632ULL}};
     for (const Expected& e : expected) {
         const vs::StarSystem s = realized(e.scale);
         const vs::RealizedBody& home = *s.home();
@@ -572,6 +572,53 @@ TEST_CASE(
     REQUIRE(phase1);
     const auto t1 = terrain_of(s, home, *phase1);
     CHECK(t1->density()->classify(box_around(c)) == voxel::BoxClass::surface);
+}
+
+TEST_CASE(
+    "[biomes.AC17] caves follow the ground: passages within 40 m of it, opening at mouths, the scatter kept off") {
+    // The grassland's space:caves@3 (ADR 0152) over AC11's patch: some columns hold passages, every one of them within
+    // 40 m of the ground (`depth` 30 m, a chamber's half height and the walls' roughness), some open at the ground,
+    // and there the query's cave_open says so (what the scatter keeps off).
+    const vs::StarSystem s = realized(0.01);
+    const vs::RealizedBody& home = *s.home();
+    const auto t = terrain_of(s, home, builtin());
+    const voxel::ProgramDensity& d = *t->density();
+    int columns = 0, with_tunnels = 0, mouths = 0, deep = 0, open_marked = 0;
+    for (int i = 0; i < 40; ++i) {
+        for (int j = 0; j < 40; ++j) {
+            const math::dvec3 n = direction(13.2 + 0.025 * i, -170.4 + 0.035 * j);
+            const vs::TerrainPoint p = t->query(n * home.radius);
+            if (p.biome != "space:grassland" && p.biome != "space:seabed") {
+                continue;
+            }
+            ++columns;
+            const double ground = ground_at(*t, n, home.radius);
+            int open = 0;
+            bool mouth = false;
+            for (double depth = 1.0; depth < 120.0; depth += 1.0) {
+                const math::dvec3 q = n * (ground - depth);
+                if (d.distance(q.x, q.y, q.z) > 0.0) {
+                    ++open;
+                    mouth = mouth || depth < 4.0;
+                    deep += depth > 40.0 ? 1 : 0;
+                }
+            }
+            with_tunnels += open > 0 ? 1 : 0;
+            mouths += mouth ? 1 : 0;
+            if (mouth) {
+                const vs::TerrainPoint g = t->query(n * ground);
+                open_marked += g.cave_open_m > -1.5 ? 1 : 0;
+            }
+        }
+    }
+    INFO("columns " << columns << ", with passages " << with_tunnels << ", mouths " << mouths << ", marked open "
+                    << open_marked << ", air deeper than 40 m " << deep);
+    REQUIRE(columns > 200);
+    CHECK(with_tunnels > 0);
+    CHECK(with_tunnels < columns / 2);
+    CHECK(mouths > 0);
+    CHECK(deep == 0);
+    CHECK(open_marked * 2 >= mouths);
 }
 
 TEST_CASE("[biomes.AC12] a canyon system: a deep gorge with layered walls (cliffs over benches) and side canyons") {

@@ -55,8 +55,14 @@ auto density = vx::ProgramDensity::make(std::move(*program), {
   positive inside a tunnel, and `cave_depth_m` (500) the band below the generated surface it may carve:
   `d = max(d, min(cave, min(-d, cave_depth_m + d)))`. Tunnels open where they reach the surface, nothing below the
   band is carved, and classification carries the band through its bounds: a box in the band proves solid where the
-  cave output's local range is closed. The space toolbox's `space:caves@2` scatters cave systems, so away from one
-  the band proves solid and only systems near a viewer are sampled ([biomes guide](biomes.md)).
+  cave output's local range is closed. The space toolbox's `space:caves@3` scatters cave systems that follow the
+  ground (passages at most 30 m below it), so away from one, and under one below its passages, the band proves solid
+  and only systems near a viewer are sampled ([biomes guide](biomes.md), [ADR 0152](../adr/0152-caves-follow-the-ground-and-sealed-cavities-are-not-drawn.md)).
+- **Sealed cavities are not drawn** (ADR 0152): `voxel::sealed_cavity_triangles(mesh)` flags a chunk's surfaces closed
+  within it whose normals face in (air no path reaches: what a coarse level makes of a narrow passage). `TerrainModule`
+  leaves them out of the chunk's render mesh, so neither the view nor the shadow cascades draw them; colliders and
+  hashes keep them. `veach-bench-planet enclosed --lat .. --lon ..` counts what the drawn set holds in sealed
+  cavities, across chunks too.
 - `distance(x, y, z)` gives the unquantized field at any point, for tools and flight (find the ground by bisection).
 
 Any other source implements `vx::DensitySource` (`sample`, `classify`, `encoding`); `vx::FieldSource` wraps a C++

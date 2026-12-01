@@ -15,6 +15,7 @@
 #include <fstream>
 #include <map>
 #include <set>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace veach::voxel {
@@ -113,6 +114,119 @@ WeldReport weld_check(std::span<const ChunkMesh* const> meshes, const std::optio
         i = j;
     }
     return report;
+}
+
+std::vector<bool> sealed_cavity_triangles(const ChunkMesh& mesh) {
+    const std::size_t triangles = mesh.indices.size() / 3;
+    if (triangles == 0) {
+        return {};
+    }
+    // Weld the vertices by lattice position (a mesh may repeat a position), then join each triangle's corners.
+    std::vector<std::uint32_t> weld(mesh.fixed.size());
+    {
+        std::vector<std::uint32_t> order(mesh.fixed.size());
+        for (std::uint32_t i = 0; i < order.size(); ++i) {
+            order[i] = i;
+        }
+        std::ranges::sort(order, [&](std::uint32_t a, std::uint32_t b) {
+            return mesh.fixed[a] != mesh.fixed[b] ? mesh.fixed[a] < mesh.fixed[b] : a < b;
+        });
+        for (std::size_t k = 0; k < order.size(); ++k) {
+            weld[order[k]] = k > 0 && mesh.fixed[order[k]] == mesh.fixed[order[k - 1]] ? weld[order[k - 1]] : order[k];
+        }
+    }
+    std::vector<std::uint32_t> parent(mesh.fixed.size());
+    for (std::uint32_t i = 0; i < parent.size(); ++i) {
+        parent[i] = i;
+    }
+    const auto find = [&](std::uint32_t x) {
+        while (parent[x] != x) {
+            parent[x] = parent[parent[x]];
+            x = parent[x];
+        }
+        return x;
+    };
+    for (std::size_t t = 0; t < triangles; ++t) {
+        const std::uint32_t a = find(weld[mesh.indices[3 * t]]);
+        for (std::size_t k = 1; k < 3; ++k) {
+            const std::uint32_t b = find(weld[mesh.indices[3 * t + k]]);
+            if (a != b) {
+                parent[b] = a;
+            }
+        }
+    }
+    // Per component: whether every edge is used twice (closed), and how its normals face its centroid.
+    struct Edge {
+        std::uint32_t lo, hi;
+        auto operator<=>(const Edge&) const = default;
+    };
+    std::vector<Edge> edges;
+    edges.reserve(3 * triangles);
+    for (std::size_t t = 0; t < triangles; ++t) {
+        for (std::size_t k = 0; k < 3; ++k) {
+            const std::uint32_t a = weld[mesh.indices[3 * t + k]];
+            const std::uint32_t b = weld[mesh.indices[3 * t + (k + 1) % 3]];
+            if (a != b) {
+                edges.push_back({std::min(a, b), std::max(a, b)});
+            }
+        }
+    }
+    std::ranges::sort(edges);
+    std::unordered_set<std::uint32_t> open;  // components with an edge not used twice
+    for (std::size_t i = 0; i < edges.size();) {
+        std::size_t j = i;
+        while (j < edges.size() && edges[j] == edges[i]) {
+            ++j;
+        }
+        if (j - i != 2) {
+            open.insert(find(edges[i].lo));
+        }
+        i = j;
+    }
+    struct Facing {
+        double x = 0.0, y = 0.0, z = 0.0, n = 0.0;
+        double facing = 0.0;
+    };
+    std::unordered_map<std::uint32_t, Facing> comps;
+    const auto at = [&](std::uint32_t v, std::size_t a) {
+        return static_cast<double>(mesh.position[v][a]);
+    };
+    for (std::size_t i = 0; i < 3 * triangles; ++i) {
+        const std::uint32_t v = mesh.indices[i];
+        const std::uint32_t c = find(weld[v]);
+        if (open.contains(c)) {
+            continue;
+        }
+        Facing& f = comps[c];
+        f.x += at(v, 0);
+        f.y += at(v, 1);
+        f.z += at(v, 2);
+        f.n += 1.0;
+    }
+    if (comps.empty()) {
+        return {};
+    }
+    for (std::size_t i = 0; i < 3 * triangles; ++i) {
+        const std::uint32_t v = mesh.indices[i];
+        const auto it = comps.find(find(weld[v]));
+        if (it == comps.end()) {
+            continue;
+        }
+        Facing& f = it->second;
+        f.facing += static_cast<double>(mesh.normal[v][0]) * (at(v, 0) - f.x / f.n) +
+                    static_cast<double>(mesh.normal[v][1]) * (at(v, 1) - f.y / f.n) +
+                    static_cast<double>(mesh.normal[v][2]) * (at(v, 2) - f.z / f.n);
+    }
+    std::vector<bool> sealed(triangles, false);
+    bool any = false;
+    for (std::size_t t = 0; t < triangles; ++t) {
+        const auto it = comps.find(find(weld[mesh.indices[3 * t]]));
+        if (it != comps.end() && it->second.facing < 0.0) {
+            sealed[t] = true;
+            any = true;
+        }
+    }
+    return any ? sealed : std::vector<bool>{};
 }
 
 struct TerrainBody::Job {

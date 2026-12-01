@@ -268,6 +268,9 @@ GrassBlade grass_blade(GrassFrame f, float4 rows[3], GrassTile tile, float3 p, f
     // 1. On the ground as drawn; its slope from two more texels (half a meter).
     float3 ground_normal = up;
     float h0;
+    // 0 on a ledge: where the map's height steps by more than a meter within 0.6 m (a cave mouth's lip, a skylight's
+    // rim, an overhang's edge), its filtered height is between the top and the bottom, in the air (VCH-235).
+    float ledge = 1.0;
     if (grass_ground_height(f, root, h0)) {
         root += up * (h0 - dot(root, up));
         float hx;
@@ -276,6 +279,13 @@ GrassBlade grass_blade(GrassFrame f, float4 rows[3], GrassTile tile, float3 p, f
         const float3 e2 = f.ground_e2.xyz;
         if (grass_ground_height(f, root + e1 * 0.6, hx) && grass_ground_height(f, root + e2 * 0.6, hz)) {
             ground_normal = normalize(up * 0.6 - e1 * (hx - h0) - e2 * (hz - h0));
+            float hxn;
+            float hzn;
+            float step = max(abs(hx - h0), abs(hz - h0));
+            if (grass_ground_height(f, root - e1 * 0.6, hxn) && grass_ground_height(f, root - e2 * 0.6, hzn)) {
+                step = max(step, max(abs(hxn - h0), abs(hzn - h0)));
+            }
+            ledge = saturate((1.4 - step) / 0.4);
         }
     }
     b.ground_normal = ground_normal;
@@ -297,7 +307,7 @@ GrassBlade grass_blade(GrassFrame f, float4 rows[3], GrassTile tile, float3 p, f
     // Blades cast shadows near the camera only (the nearest cascades): farther, a blade's shadow is a speck of a
     // texel on its neighbors and the ground, darker than the terrain the field fades into.
     const float casts = shadow ? saturate((grass_shadow_m - d) / (0.3 * grass_shadow_m)) : 1.0;
-    b.length_m = t.y * tall * (b.flower ? 1.2 : 1.0) * grow * end * (0.35 + 0.65 * end) * casts;
+    b.length_m = t.y * tall * (b.flower ? 1.2 : 1.0) * grow * end * (0.35 + 0.65 * end) * casts * ledge;
     // Survivors widen as blades thin, so the field keeps its coverage in fewer, wider blades.
     const float widen = clamp(1.0 / max(thin, 1e-3), 1.0, 5.0);
     b.width = t.x * widen * lerp(0.6, 1.0, grow);

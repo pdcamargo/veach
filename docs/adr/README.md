@@ -162,3 +162,4 @@ An ADR records one decision: the context, what we chose, what it costs, and what
 | 0149 | [Far trees are impostors baked from their own models, per species and variant](0149-far-trees-are-impostors-baked-from-their-models.md) | Accepted |
 | 0150 | [Fog is a layer over the valley floors, marched into its own froxel slices beside the air](0150-fog-is-a-layer-over-the-valley-floors-in-its-own-froxel-slices.md) | Accepted |
 | 0151 | [Lakes and rivers come from an eroded region's drainage; the coast is one line](0151-lakes-and-rivers-from-drainage.md) | Accepted |
+| 0152 | [Caves follow the ground and come up to the air; sealed cavities are neither built nor drawn](0152-caves-follow-the-ground-and-sealed-cavities-are-not-drawn.md) | Accepted |

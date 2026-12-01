@@ -347,6 +347,9 @@ struct TerrainPoint {
     };
     std::vector<Contribution> features;
     double cave_m = 0.0;  ///< the cave output (positive inside a tunnel), 0 without caves
+    /// The caves that follow the ground (space:caves@3, ADR 0152) here: positive where one opens, about meters from its
+    /// wall where it does not; -60 without them. The scatter grows nothing within 1.5 m of an opening.
+    double cave_open_m = -60.0;
 };
 
 /// Rivers and lakes at a point (ADR 0151): canonical, from the eroded regions' water (none elsewhere yet).

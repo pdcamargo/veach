@@ -177,6 +177,7 @@ picked when it starts, from the planet and the weather at that moment, so it is 
 | `slice_coast.luau` | 50 m inland of the nearest shore, facing the open sea, partly cloudy with a sea breeze | one continuous beach, palms, waves and glint to the horizon; fly out over the sea |
 | `slice_river.luau` | On a river's bank in home's river country, facing downstream, 12:30 local | the river winding through wooded hills to the sea, its current's ripples; fly low along it |
 | `slice_lake.luau` | On a lake's shore in home's river country, 12:00 local | a lake filling a valley behind a dam, the far shore mirrored; walk down to the water |
+| `slice_cave.luau` | At a cave mouth in the grassland north of the meadow, 16:00 local | an entrance pit leading into an arched passage under the hill (caves follow the ground, ADR 0152); X, then walk in |
 | `slice_storm.luau` | Where rain falls hardest on land now, in daylight (a thunderstorm) | a dark storm base overhead, heavy rain around you, brighter clouds past the storm's edge |
 | `slice_snow.luau` | Where snow or sleet falls on land, in daylight (the clock skips ahead a day and a half to find it) | snow-covered ground in the far north |
 | `slice_canyon.luau` | In the eroded canyon country, 10:00 local (the clock skips ahead) | banded cliffs and mesas; fly low along the canyons |

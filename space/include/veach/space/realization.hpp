@@ -130,7 +130,8 @@ struct StarSystem {
 [[nodiscard]] Result<std::shared_ptr<const voxel::ProgramDensity>> terrain_density(const StarSystem& system,
                                                                                    const RealizedBody& body);
 
-/// The surface radius along unit direction `n` (bisection on the field, 40 halvings: 1e-8 m at s = 1). Canonical.
+/// The surface radius along unit direction `n` (bisection on the field, 40 halvings: 1e-8 m at s = 1): the top
+/// crossing, over any cave's roof within 48 m of the one found. Canonical.
 [[nodiscard]] double surface_radius(const voxel::ProgramDensity& density, const math::dvec3& n);
 
 }  // namespace veach::space

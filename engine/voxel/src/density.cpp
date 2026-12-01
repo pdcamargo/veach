@@ -162,8 +162,9 @@ Result<std::shared_ptr<const ProgramDensity>> ProgramDensity::make(procgen::Fiel
                                                  static_cast<std::size_t>(density), material);
     made->cave_index_ = cave;
     if (cave >= 0) {
+        // Not in the extent's margin: a cave only ever raises d (carves air), so it never takes rock past the shape.
+        // (A cave that reads the depth below the ground carries the height's whole-body rounding bound, VCH-235.)
         made->cave_bound_ = procgen::lattice_bounds(made->program_)[static_cast<std::size_t>(cave)];
-        made->margin_ += 2.0 * made->cave_bound_.error;
     }
     return std::shared_ptr<const ProgramDensity>(std::move(made));
 }
@@ -442,10 +443,9 @@ BoxClass ProgramDensity::classify_fine(const std::array<std::int64_t, 3>& lo, co
     const Range shape = shape_range(mlo, mhi);
     const double s = settings_.density_scale;
     // The margin from the local rounding bounds: a quantum, twice each output's error, the shape's double rounding.
-    double margin = local_margin_ + 2.0 * std::fabs(s) * v.error;
-    if (cave_index_ >= 0) {
-        margin += 2.0 * ranges[static_cast<std::size_t>(cave_index_)].error;
-    }
+    // (The cave's error widens the cave's own range below, not d's: a cave reading the depth below the ground carries
+    // the height's rounding bound, which on a big box high over the ground kept it from proving empty. VCH-235.)
+    const double margin = local_margin_ + 2.0 * std::fabs(s) * v.error;
     double dlo = shape.lo + std::min(s * v.lo, s * v.hi) - margin;
     double dhi = shape.hi + std::max(s * v.lo, s * v.hi) + margin;
     if (cave_index_ >= 0) {

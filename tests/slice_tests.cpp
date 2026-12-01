@@ -53,10 +53,10 @@ struct Expected {
 // region's cliffs, ADR 0142: the weather and the ocean mask read the new ground), VCH-207 (the craft is the generated
 // industrial shuttle: its mass, hull collider, per-axis authority and slope-settling; the autopilot brakes by its
 // lift; the state hash includes its record), VCH-155 (the coast kept one line, the river country's region, nothing
-// scattered on the banks, ADR 0151).
+// scattered on the banks, ADR 0151), VCH-235 (caves that follow the ground, ADR 0152).
 constexpr Expected expected[] = {
-    {0.01, "scripts/slice_s0.01.luau", 0x1dbc8fb4d63cb071ULL, 0x2604bb931a24f2a8ULL},
-    {1.0, "scripts/slice_s1.luau", 0xdce6b56be3041249ULL, 0xb8f9de2013a95bbcULL},
+    {0.01, "scripts/slice_s0.01.luau", 0x94d615fd042db487ULL, 0xefb2b99058d8fe4dULL},
+    {1.0, "scripts/slice_s1.luau", 0xf96ee52ca93362ebULL, 0x478c03c8be3f3a2dULL},
 };
 
 std::string hex(std::uint64_t v) {
@@ -421,8 +421,8 @@ Route ground_orbit_ground(const char* script, slice::Slice options = {}) {
             }
         }
         FAIL(std::string(what) << " not reached in " << max << " frames: mode " << r.mode << ", altitude " << r.altitude
-                               << " m, height " << r.height << " m, speed " << r.speed
-                               << " m/s; errors: " << run.logs.errors());
+                               << " m, height " << r.height << " m, speed " << r.speed << " m/s at " << r.latitude
+                               << ", " << r.longitude << "; errors: " << run.logs.errors());
     };
     const auto press = [&](slice::Controls c, bool slice::Controls::* button) {
         c.*button = true;
@@ -591,17 +591,22 @@ Route ground_orbit_ground(const char* script, slice::Slice options = {}) {
     descend.engine = one;
     descend.lift = -one;
     const std::int64_t descent_start = frames;
-    double fastest_low = 0.0;
+    double fastest_low = 0.0, touchdown = 0.0;
     until(
         descend,
         [&](const slice::SliceReadout& s) {
             if (s.height < 5.0) {
                 fastest_low = std::max(fastest_low, -s.v_up);
             }
-            return s.scene == "surface" && s.height < 1.0;
+            if (s.height < 1.5) {
+                touchdown = std::max(touchdown, -s.v_up);
+            }
+            // Down: within a meter of the ground under its center, or at rest on a slope (the level craft's uphill
+            // edge on the ground holds its center higher: 1.04 m on s = 0.1's 20-degree landing since VCH-235).
+            return s.scene == "surface" &&
+                   (s.height < 1.0 || (s.height < 2.5 && std::abs(s.v_up) < 0.01 && s.speed < 0.01));
         },
         60 * 900, "the descent");
-    const double touchdown = -r.v_up;
     MESSAGE("s = " << r.scale << ": down from orbit in " << static_cast<double>(frames - descent_start) / 60.0
                    << " s, at most " << fastest_low << " m/s down in the last 5 m, " << touchdown
                    << " m/s at the ground");

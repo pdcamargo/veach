@@ -435,6 +435,7 @@
               "space:shore@1",
               "space:caves@1",
               "space:caves@2",
+              "space:caves@3",
               "space:graph@1"
             ],
             "type": "string"
@@ -483,6 +484,7 @@
               "space:shore@1",
               "space:caves@1",
               "space:caves@2",
+              "space:caves@3",
               "space:graph@1"
             ],
             "type": "string"

@@ -18,6 +18,7 @@
 #include <bit>
 #include <cmath>
 #include <format>
+#include <functional>
 #include <limits>
 
 namespace veach::space {
@@ -66,7 +67,11 @@ constexpr std::array<std::string_view, 7> escarpment_params{"wavelength", "octav
 constexpr std::array<std::string_view, 10> cave2_params{
     "cell", "chance", "radius", "spacing", "height", "width", "wavelength", "undulation", "chambers", "chamber_height"};
 
-constexpr std::array<FeatureKindInfo, 20> kinds{{
+constexpr std::array<std::string_view, 13> cave3_params{"cell",           "chance",    "radius", "height", "width",
+                                                        "wavelength",     "depth",     "dive",   "roof",   "chambers",
+                                                        "chamber_height", "roughness", "mouth"};
+
+constexpr std::array<FeatureKindInfo, 21> kinds{{
     {"space:continents@1", "continents and ridged ranges in planet meters (the planetary band; fixed node ids)",
      continents_params, true},
     {"space:basins@1", "rolling basins in planet meters (a moon's planetary band; fixed node ids)", basins_params,
@@ -120,6 +125,10 @@ constexpr std::array<FeatureKindInfo, 20> kinds{{
      "cave systems: passages along rock-bed levels that open where a slope or cliff cuts them, chambers on the "
      "levels, in scattered systems (the rest of the band provably solid)",
      cave2_params, false},
+    {"space:caves@3",
+     "cave systems that follow the ground (ADR 0152): rounded passages at a depth below the surface that dives and "
+     "rises, coming up to the air at mouths, chambers swelling along them; never sealed under the ground",
+     cave3_params, false},
     {"space:graph@1",
      "your own field-graph nodes: inputs p, q, height (and temperature, moisture, altitude in a "
      "biome); output: the new height",
@@ -275,6 +284,10 @@ struct Lowered {
     std::string delta;      ///< what it adds to the height (its own range only: biomes blend deltas, not heights)
     std::string cave;       ///< the cave node: meters, positive inside a tunnel
     double cave_min = 0.0;  ///< its lowest value (closed rock)
+    /// A cave that follows the ground (space:caves@3): builds its cave node from the node of the depth below the
+    /// generated surface (meters, positive in rock), once the whole height is known.
+    std::function<std::string(Builder&, const std::string& depth)> cave_at_depth = {};
+    [[nodiscard]] bool is_cave() const { return !cave.empty() || static_cast<bool>(cave_at_depth); }
 };
 
 /// The names a raw graph fragment may read.
@@ -881,6 +894,120 @@ Result<Lowered> lower_caves(Builder& g, const Ctx& ctx, const json& params, cons
     return Lowered{{}, {}, g.min(s + "cave", s + "tight", s + "gate"), -60.0};
 }
 
+/// space:caves@3 (ADR 0152): cave systems that follow the ground. Inside a system (veach:spots@1 on the sphere),
+/// passages run along a noise's zero lines, as @2's, but at a depth below the generated surface instead of on
+/// altitude levels: a second noise sets the passage's depth, from `mouth` meters above the ground where it is zero (a
+/// mouth: the passage comes up into the air) to `depth` (the deepest it dives), and every passage climbs out of the
+/// ground toward its system's edge. A passage is a rounded tunnel (an ellipse `width` by `height`, its floor flat),
+/// chambers swell on it where a third noise is high (a dome `chamber_height` tall), its walls are rough, and a roof
+/// thinner than `roof` opens to the sky instead of standing as a shell. Below `depth` and a passage's height the field
+/// is closed rock, so the band under it proves solid. The depth is the final ground's, so the cave node is built once
+/// the whole height is known (Lowered::cave_at_depth). Meters, positive inside, clamped to +-8 m, -60 m outside a
+/// system.
+Result<Lowered> lower_caves3(const Ctx& ctx, const json& params, const std::string& s) {
+    VEACH_TRY(cell, horizontal(ctx, params, "cell", {{"m", 2400}}));
+    VEACH_TRY(chance, number(ctx, params, "chance", 0.5, 0.0, 1.0));
+    VEACH_TRY(radius, range(ctx, params, "radius", {0.25, 0.45}));
+    VEACH_TRY(tall, height(ctx, params, "height", {{"m", 5}}));
+    VEACH_TRY(wide, height(ctx, params, "width", {{"m", 6}}));
+    VEACH_TRY(w, horizontal(ctx, params, "wavelength", {{"m", 160}}));
+    VEACH_TRY(deep, height(ctx, params, "depth", {{"m", 30}}));
+    VEACH_TRY(dive, horizontal(ctx, params, "dive", {{"m", 400}}));
+    VEACH_TRY(roof, height(ctx, params, "roof", {{"m", 3}}));
+    VEACH_TRY(chambers, number(ctx, params, "chambers", 0.3, 0.0, 1.0));
+    VEACH_TRY(chamber_tall, height(ctx, params, "chamber_height", {{"m", 14}}));
+    VEACH_TRY(rough, height(ctx, params, "roughness", {{"m", 0.6}}));
+    VEACH_TRY(mouth, height(ctx, params, "mouth", {{"m", 2}}));
+    if (!((*radius)[0] > 0.0 && (*radius)[0] <= (*radius)[1] && (*radius)[1] <= 0.5)) {
+        return invalid(ctx, "'radius' must be [lo, hi] with 0 < lo <= hi <= 0.5 (fractions of the cell)");
+    }
+    if (!(*tall > 0.5 && *wide > 0.5 && *chamber_tall > *tall)) {
+        return invalid(ctx, "'height' and 'width' must be above 0.5 m and 'chamber_height' above 'height'",
+                       "a passage is an ellipse width by height; a chamber is a dome taller than the passage");
+    }
+    if (!(*deep > *roof + 0.5 * *tall && *roof >= 0.0 && *mouth >= 0.0)) {
+        return invalid(ctx, "'depth' must be more than 'roof' plus half the 'height'; 'roof' and 'mouth' at least 0",
+                       "a passage dives from `mouth` above the ground to `depth` below it; a roof thinner than `roof` "
+                       "opens");
+    }
+    // Plan noises on the sphere (a heightfield: the passages' plan is the same at every depth); roughness in 3D.
+    const auto on_sphere = [](const std::string& at) {
+        return at == "q" ? std::string("qs") : std::string("ps");
+    };
+    const double L = magnitude(w->first);
+    const double half_w = 0.5 * *wide, half_h = 0.5 * *tall;
+    const double r_edge = magnitude(cell->first) * (*radius)[0];  // a system's radius at least, in the cell's unit
+    const double rise_to = half_h + *roof + 2.0;                  // a passage's center this far up is out of the rock
+    Lowered out{{}, {}, {}, -60.0, {}};
+    out.cave_at_depth = [=, cell = *cell, w = *w, dive = *dive, chance = *chance, radius = *radius, deep = *deep,
+                         roof = *roof, chambers = *chambers, chamber_tall = *chamber_tall, rough = *rough,
+                         mouth = *mouth](Builder& g, const std::string& depth) {
+        // Systems: 1 - d / r inside, 0 outside. The gate is -60 m outside (the band proves solid) and open from 0.1 in;
+        // `edge` is meters in from the rim (at least: r is the smallest system's).
+        g.node(s + "systems", "veach:spots@1", {{"p", on_sphere(cell.second)}},
+               {{"cell", cell.first}, {"chance", chance}, {"radius", {radius[0], radius[1]}}});
+        g.remap(s + "gate", s + "systems", 0.05, 0.1, 0.0, 60.0);
+        const std::string edge = g.scale(s + "edge", s + "systems", r_edge);
+        // The course: meters from a noise's zero line, about.
+        const std::string at = on_sphere(w.second);
+        g.fbm(s + "course", at, w.first, 2);
+        g.abs(s + "course_d", s + "course");
+        const std::string b = g.scale(s + "b", s + "course_d", L / 1.2);
+        // The passage's depth: from `mouth` above the ground at the dive noise's zero lines down to `deep`, and up out
+        // of the rock toward the system's rim (half a meter a meter), so a passage never ends sealed at the rim.
+        g.fbm(s + "dive_n", on_sphere(dive.second), dive.first, 2);
+        g.abs(s + "dive_a", s + "dive_n");
+        g.ramp(s + "center_dive", s + "dive_a", 0.0, 0.5, -mouth, deep);
+        g.remap(s + "center_rim", edge, 0.0, 1.0, -rise_to, 0.5 - rise_to);
+        const std::string center = g.min(s + "center", s + "center_dive", s + "center_rim");
+        // a: meters below the passage's center.
+        // Clamped first: the depth's range over the whole body is the altitude's (tens of kilometers), and its square
+        // would carry that into the bounds (and their rounding error into every box's margin).
+        const std::string near_depth = g.clamp(s + "depth", depth, -40.0, deep + 40.0);
+        g.add(s + "a_raw", near_depth, g.scale(s + "center_up", center, -1.0));
+        const std::string a = g.clamp(s + "a", s + "a_raw", -60.0, 60.0);
+        // The tunnel: an ellipse, (1 - (b / half_w)^2 - (a / half_h)^2) half_w / 2 (about meters at its wall).
+        g.scale(s + "bn", b, 1.0 / half_w);
+        g.mul(s + "bn2", s + "bn", s + "bn");
+        g.scale(s + "an", a, 1.0 / half_h);
+        g.mul(s + "an2", s + "an", s + "an");
+        g.add(s + "q", s + "bn2", s + "an2");
+        std::string open = g.remap(s + "passage", s + "q", 0.0, 1.0, 0.5 * half_w, 0.0);
+        // Its floor: flat, 0.6 of the half height under the center; a chamber's lower, at 0.35 of its height.
+        std::string floor_at = g.constant(s + "floor_at", 0.6 * half_h);
+        if (chambers > 0.0) {
+            // Chambers on the passages: where a noise is high and near the course, a dome whose half height grows as
+            // the square root of the way in, up to half of chamber_height (rc = chamber_height / 8).
+            const double c0 = 0.6 - 0.9 * chambers;
+            const double rc_max = chamber_tall / 8.0;
+            g.fbm(s + "room_n", at, times(w.first, 0.5), 2);
+            g.remap(s + "room", s + "room_n", c0, c0 + 1.0, 0.0, 0.5 * L / 1.2);
+            g.remap(s + "near", b, 0.0, 1.0, 2.0 * half_w, 2.0 * half_w - 1.0);
+            g.min(s + "rc_raw", s + "room", s + "near");
+            const std::string rc = g.clamp(s + "rc", s + "rc_raw", -60.0, rc_max);
+            g.mul(s + "a2", a, a);
+            g.scale(s + "dome", s + "a2", -1.0 / (2.0 * chamber_tall));
+            g.add(s + "chamber", rc, s + "dome");
+            open = g.max(s + "open", open, s + "chamber");
+            floor_at = g.ramp(s + "rc01", rc, 0.0, rc_max, 0.6 * half_h, 0.35 * chamber_tall);
+        }
+        g.add(s + "floor", floor_at, g.scale(s + "a_down", a, -1.0));
+        open = g.min(s + "floored", open, s + "floor");
+        if (rough > 0.0) {
+            g.fbm(s + "rough", "q", {{"m", 9.0}}, 2, 0.5, rough);
+            open = g.add(s + "rough_walls", open, s + "rough");
+        }
+        // A roof thinner than `roof` opens: max(0, roof - depth) more, so rock thinner than that between the passage
+        // and the sky is air (a skylight, a mouth's lip) instead of a shell.
+        g.remap(s + "thin_raw", near_depth, 0.0, 1.0, roof, roof - 1.0);
+        g.max(s + "thin", s + "thin_raw", g.constant(s + "zero", 0.0));
+        open = g.add(s + "opened", open, s + "thin");
+        g.clamp(s + "tight", open, -8.0, 8.0);
+        return g.min(s + "cave", s + "tight", s + "gate");
+    };
+    return out;
+}
+
 Result<Lowered> lower_feature(Builder& g, const Ctx& ctx, const FeatureSpec& f, const std::string& s,
                               const std::string& h, const FragmentInputs& climate) {
     const json& params = f.params;
@@ -1030,6 +1157,9 @@ Result<Lowered> lower_feature(Builder& g, const Ctx& ctx, const FeatureSpec& f, 
     }
     if (f.kind == "space:caves@2") {
         return lower_caves(g, ctx, params, s);
+    }
+    if (f.kind == "space:caves@3") {
+        return lower_caves3(ctx, params, s);
     }
     if (f.kind == "space:mesas@1") {
         VEACH_TRY(w, horizontal(ctx, params, "wavelength", {{"planet_m", 150000}}));
@@ -1324,6 +1454,7 @@ struct PlanetTerrain::Impl {
     };
     std::vector<Feature> features;
     bool caves = false;
+    bool open_caves = false;  ///< a cave that follows the ground (space:caves@3): the query has "cave_open"
     double relief = 1.0;
     std::map<std::string, math::vec3, std::less<>> palette;
     std::string body_name;
@@ -1542,7 +1673,7 @@ Result<std::shared_ptr<const PlanetTerrain>> build_terrain(const StarSystem& sys
                     continue;
                 }
                 auto own = lower_feature(g, ctx, f, scope, before, inputs);
-                if (!own || !own->cave.empty()) {
+                if (!own || own->is_cave()) {
                     return own;
                 }
                 const double keep = std::clamp(r.spec->detail.value("keep", 0.3), 0.0, 1.0);
@@ -1576,7 +1707,7 @@ Result<std::shared_ptr<const PlanetTerrain>> build_terrain(const StarSystem& sys
         if (!mine || erosion.input) {
             return mine;
         }
-        if (!mine->cave.empty()) {
+        if (mine->is_cave()) {
             return invalid(ctx,
                            std::format("erosion region '{}' sets input params of a cave feature", it->second.spec->id),
                            "erosion reshapes the ground; caves are carved after it");
@@ -1595,6 +1726,15 @@ Result<std::shared_ptr<const PlanetTerrain>> build_terrain(const StarSystem& sys
     json query_outputs = json::object();
     std::string h;  // the height so far (empty: 0)
     std::vector<std::string> caves;
+    // Caves that follow the ground (space:caves@3): built from the depth below the final height, after it.
+    struct DeferredCave {
+        std::function<std::string(Builder&, const std::string&)> make;
+        std::string mask;  ///< its biome's (empty: everywhere)
+        double closed = 0.0;
+        std::string scope;
+        std::string query;  ///< its query output's name
+    };
+    std::vector<DeferredCave> deferred;
     std::string material;
     const auto run_planet = [&](const std::vector<FeatureSpec>& list) -> Result<> {
         for (const FeatureSpec& f : list) {
@@ -1609,7 +1749,13 @@ Result<std::shared_ptr<const PlanetTerrain>> build_terrain(const StarSystem& sys
             if (!lowered) {
                 return std::unexpected(lowered.error());
             }
-            if (!lowered->cave.empty()) {
+            if (lowered->cave_at_depth) {
+                deferred.push_back({lowered->cave_at_depth,
+                                    {},
+                                    lowered->cave_min,
+                                    scope,
+                                    std::format("f{:02}", impl->features.size())});
+            } else if (!lowered->cave.empty()) {
                 caves.push_back(lowered->cave);
                 query_outputs[std::format("f{:02}", impl->features.size())] = lowered->cave;
             } else {
@@ -1731,7 +1877,10 @@ Result<std::shared_ptr<const PlanetTerrain>> build_terrain(const StarSystem& sys
             if (!lowered) {
                 return std::unexpected(lowered.error());
             }
-            if (!lowered->cave.empty()) {
+            if (lowered->cave_at_depth) {
+                deferred.push_back({lowered->cave_at_depth, mask, lowered->cave_min, fs,
+                                    std::format("f{:02}", impl->features.size())});
+            } else if (!lowered->cave.empty()) {
                 // Outside its biome a tunnel is closed: blend toward solid by the mask.
                 std::string cave = lowered->cave;
                 if (!mask.empty()) {
@@ -1884,6 +2033,21 @@ Result<std::shared_ptr<const PlanetTerrain>> build_terrain(const StarSystem& sys
         field_moisture = g.clamp("erosion/climate/moisture", m, 0.0, 1.0);
     }
     const std::string density = g.scale("density", h, -1.0);
+    std::string open_cave;  // the caves that follow the ground: positive where one opens (the scatter keeps off it)
+    if (!deferred.empty()) {
+        // The depth below the generated surface, meters (positive in rock): what the cave band's carve sees as -d.
+        g.node("caves/altitude", "veach:altitude@1", {{"p", "q"}}, {{"range", {-30000.0, 30000.0}}});
+        const std::string depth = g.add("caves/depth", h, g.scale("caves/below", "caves/altitude", -1.0));
+        for (const DeferredCave& d : deferred) {
+            std::string cave = d.make(g, depth);
+            query_outputs[d.query] = cave;
+            if (!d.mask.empty()) {
+                cave = g.blend(d.scope + "masked", g.constant(d.scope + "closed", d.closed), cave, d.mask);
+            }
+            caves.push_back(cave);
+            open_cave = open_cave.empty() ? cave : g.max(d.scope + "open_max", open_cave, cave);
+        }
+    }
     std::string cave;
     for (std::size_t i = 0; i < caves.size(); ++i) {
         cave = i == 0 ? caves[i] : g.node(std::format("caves/max{}", i), "veach:max@1", {{"a", cave}, {"b", caves[i]}});
@@ -1961,6 +2125,10 @@ Result<std::shared_ptr<const PlanetTerrain>> build_terrain(const StarSystem& sys
     query_outputs["moisture"] = moisture;
     if (!cave.empty()) {
         query_outputs["cave"] = cave;
+    }
+    impl->open_caves = !open_cave.empty();
+    if (!open_cave.empty()) {
+        query_outputs["cave_open"] = open_cave;
     }
     json group = json::object();
     const auto flush = [&]() -> Result<> {
@@ -2168,6 +2336,7 @@ TerrainPoint PlanetTerrain::point_of(const Impl& m, std::map<std::string, double
     out.temperature_c = v["temperature"];
     out.moisture = v["moisture"];
     out.cave_m = m.caves ? v["cave"] : 0.0;
+    out.cave_open_m = m.open_caves ? v["cave_open"] : -60.0;
     // Weights: each biome's mask, attenuated by every biome blended over it.
     const std::size_t n = m.biome_ids.size();
     std::vector<double> mask(n), weight(n);

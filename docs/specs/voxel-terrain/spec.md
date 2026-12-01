@@ -146,6 +146,10 @@ camera.add<veach::TerrainViewer>();
   checkpoint with a 19-octave procgen planet, against SP-09's 129 / 457 / 1,678 (measured, not a test). Measured on
   the M5 Max, release preset: 213 / 824 / 2,786 chunks/s on 1 / 4 / 17 threads, 2,438 chunks selected (23 % without
   triangles), 4.6 ms sampling and 0.07 ms meshing per chunk on one thread.
+- **voxel.AC12** — `sealed_cavity_triangles` flags a chunk mesh's surfaces closed within it whose normals face in (a
+  sealed cavity), never a closed surface facing out (a floating rock) nor an open one (the ground), and gives nothing
+  when there are none; the terrain's render payload leaves them out ([ADR 0152](../../adr/0152-caves-follow-the-ground-and-sealed-cavities-are-not-drawn.md),
+  VCH-240).
 
 ## Out of scope
 

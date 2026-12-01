@@ -122,6 +122,12 @@ Components (planet lab): `PlanetLab {planet_type, disabled_biomes, disabled_feat
   and every face) in parts specialized again from the chunk's program (`ProgramDensitySettings::tile`, VCH-198) as
   with the chunk's program over the whole grid; `ProgramDensity::distances` (one batch, specialized to the points'
   ball) gives every distance bit-equal to `distance()` one point at a time on 400 points around each place.
+- **biomes.AC17** — Caves that follow the ground (`space:caves@3`, the grassland's and the desert's since VCH-235,
+  [ADR 0152](../../adr/0152-caves-follow-the-ground-and-sealed-cavities-are-not-drawn.md)): over AC11's patch some
+  columns hold passages and most do not, none has air deeper than 40 m under the ground, passages open at the ground
+  somewhere, and at those mouths the query's `cave_open` is above -1.5 m (the scatter grows nothing there). The terrain
+  hashes of `[biomes.AC3]` changed with it; `veach-bench-planet enclosed` measures the sealed cavities left (0.3 % of
+  the drawn triangles at the slice's default start and meadow, from 24 % and 18 %).
 
 ## Out of scope
 

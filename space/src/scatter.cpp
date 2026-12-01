@@ -138,9 +138,10 @@ void PlanetScatter::weights(const nature::ScatterCell& /*cell*/, std::span<const
     for (std::size_t i = 0; i < points.size(); ++i) {
         const TerrainPoint& g = ground[i];
         const double altitude = points[i].radius_m - radius_;
-        // Under the sea (ADR 0115) nothing of the land grows: seabed sets are a later kind (VCH-155).
+        // Under the sea (ADR 0115) nothing of the land grows: seabed sets are a later kind (VCH-155). Nor at a cave
+        // that follows the ground where it opens, or within 1.5 m of it (ADR 0152): a mouth's lip, a skylight's rim.
         if (const std::optional<double> sea = planet_->sea_level_m();
-            (sea && altitude < *sea - 0.2) || water[i].depth_m > -1.0 || water[i].bank > 0.11) {
+            (sea && altitude < *sea - 0.2) || water[i].depth_m > -1.0 || water[i].bank > 0.11 || g.cave_open_m > -1.5) {
             for (std::size_t l = 0; l < layer_count; ++l) {
                 out[i * layer_count + l] = 0.0;
             }

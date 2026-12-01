@@ -26,6 +26,12 @@
 // in that thread's CPU time (a busy machine changes it far less than wall time), best of five, and the hash of every
 // sample they hold: a faster interpreter must leave the hash alone.
 //
+//   build/release/tests/veach-bench-planet enclosed [--scale S] (--find F | --lat D --lon D)
+//   build/release/tests/veach-bench-planet probe    [--scale S] --lat D --lon D   (the ground on a 7x7 grid, 3 m apart)
+//
+// enclosed: VCH-240's measure. The drawn set around a viewer standing at a place, split into connected surfaces: the
+// ground, sealed cavities (closed surfaces facing in: air no path reaches) and floating rock; triangles and chunks.
+//
 // mouths: where cave passages open at the ground and where chambers are, near a place (for screenshots).
 //
 // preview: a shaded relief of a square of ground (the canonical heights, sun from the north-west, tinted by height)
@@ -59,8 +65,10 @@
 #include <fstream>
 #include <map>
 #include <memory>
+#include <set>
 #include <sstream>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace {
@@ -978,6 +986,253 @@ void mouths(const Args& a) {
     std::printf("%d mouths, %d chambers in %d columns\n", found_mouths, found_rooms, n * n);
 }
 
+/// enclosed (VCH-240): the drawn set around a viewer standing at a place, its triangles split into connected surfaces
+/// (welded by lattice position across chunks). The one with the most triangles is the ground; a closed surface whose
+/// normals face in is a sealed cavity (air no path reaches), one whose normals face out a floating rock.
+void enclosed(const Args& a) {
+    Planet p = make_planet(a);
+    const auto [lat, lon] = place_of(p, a);
+    const dvec3 up = direction(lat, lon);
+    double lo = p.home->radius - 2.0 * p.home->relief - 1000.0, hi = p.home->radius + 2.0 * p.home->relief + 1000.0;
+    for (int i = 0; i < 80; ++i) {
+        const double mid = 0.5 * (lo + hi);
+        (p.density->distance(up.x * mid, up.y * mid, up.z * mid) < 0.0 ? lo : hi) = mid;
+    }
+    const dvec3 viewer = up * (lo + 2.0);
+    const auto bound = procgen::lattice_bounds(p.density->program());
+    for (std::size_t o = 0; o < bound.size(); ++o) {
+        std::printf("output %s: [%.0f, %.0f] m, error %.3g m; ", p.density->program().outputs[o].name.c_str(),
+                    bound[o].lo, bound[o].hi, bound[o].error);
+    }
+    std::printf("max extent %.0f m over the radius\n", p.density->max_extent() - p.home->radius);
+    voxel::TerrainSettings settings;
+    settings.octree = voxel::OctreeBounds::around_origin(p.density->max_extent() + 16.0);
+    settings.lambda = 4.0;
+    settings.budget.jobs_per_frame = 1'000'000;
+    settings.asynchronous = false;
+    JobSystem jobs(0);
+    voxel::TerrainBody body(p.density, settings);
+    const std::array<double, 3> v{viewer.x, viewer.y, viewer.z};
+    body.set_viewers(std::span(&v, 1));
+    const double t0 = now_ms();
+    double sample_ms = 0.0;
+    std::uint32_t launched = 0;
+    for (int i = 0; i < 64; ++i) {
+        const voxel::StreamStats st = body.update(jobs);
+        sample_ms += st.sample_ms;
+        launched += st.launched;
+        if (st.launched == 0 && i > 2) {
+            break;
+        }
+    }
+    const double stream_ms = now_ms() - t0;
+
+    // Union-find over welded vertices.
+    struct Key {
+        std::array<std::int64_t, 3> f;
+        bool operator==(const Key&) const = default;
+    };
+    struct KeyHash {
+        std::size_t operator()(const Key& k) const {
+            std::uint64_t h = 1469598103934665603ull;
+            for (const std::int64_t x : k.f) {
+                h = (h ^ static_cast<std::uint64_t>(x)) * 1099511628211ull;
+                h ^= h >> 29;
+            }
+            return static_cast<std::size_t>(h);
+        }
+    };
+    std::unordered_map<Key, std::uint32_t, KeyHash> ids;
+    std::vector<std::uint32_t> parent;
+    const auto find = [&](std::uint32_t x) {
+        while (parent[x] != x) {
+            parent[x] = parent[parent[x]];
+            x = parent[x];
+        }
+        return x;
+    };
+    struct Tri {
+        std::uint32_t v[3];
+        std::uint32_t chunk;
+    };
+    std::vector<Tri> tris;
+    std::vector<dvec3> pos, nrm;
+    const std::span<const voxel::ChunkRef> drawn = body.drawn();
+    for (std::uint32_t c = 0; c < drawn.size(); ++c) {
+        const voxel::ChunkMesh& m = drawn[c]->mesh;
+        std::vector<std::uint32_t> local(m.fixed.size());
+        for (std::size_t i = 0; i < m.fixed.size(); ++i) {
+            auto [it, fresh] = ids.try_emplace(Key{m.fixed[i]}, static_cast<std::uint32_t>(parent.size()));
+            if (fresh) {
+                parent.push_back(it->second);
+                pos.push_back(dvec3(static_cast<double>(m.fixed[i][0]), static_cast<double>(m.fixed[i][1]),
+                                    static_cast<double>(m.fixed[i][2])) *
+                                  (voxel::lod0_cell_meters / static_cast<double>(voxel::fixed_one)) -
+                              viewer);
+                nrm.push_back(dvec3(m.normal[i][0], m.normal[i][1], m.normal[i][2]));
+            }
+            local[i] = it->second;
+        }
+        for (std::size_t t = 0; t + 2 < m.indices.size(); t += 3) {
+            Tri tri{{local[m.indices[t]], local[m.indices[t + 1]], local[m.indices[t + 2]]}, c};
+            tris.push_back(tri);
+            for (int k = 1; k < 3; ++k) {
+                const std::uint32_t ra = find(tri.v[0]), rb = find(tri.v[k]);
+                if (ra != rb) {
+                    parent[rb] = ra;
+                }
+            }
+        }
+    }
+    struct Comp {
+        std::size_t triangles = 0;
+        dvec3 center{0.0};
+        double facing = 0.0;
+        double nearest = 1e30;
+        std::set<std::uint32_t> chunks;
+    };
+    std::map<std::uint32_t, Comp> comps;
+    for (const Tri& t : tris) {
+        Comp& c = comps[find(t.v[0])];
+        ++c.triangles;
+        c.center += (pos[t.v[0]] + pos[t.v[1]] + pos[t.v[2]]) / 3.0;
+        c.chunks.insert(t.chunk);
+    }
+    std::uint32_t ground = 0;
+    std::size_t most = 0;
+    for (auto& [root, c] : comps) {
+        c.center /= static_cast<double>(c.triangles);
+        if (c.triangles > most) {
+            most = c.triangles;
+            ground = root;
+        }
+    }
+    for (const Tri& t : tris) {
+        Comp& c = comps[find(t.v[0])];
+        for (const std::uint32_t k : t.v) {
+            c.facing += math::dot(nrm[k], pos[k] - c.center);
+            c.nearest = std::min(c.nearest, length(pos[k]));
+        }
+    }
+    std::size_t cavity_tris = 0, island_tris = 0, cavities = 0, islands = 0, one_chunk_tris = 0, one_chunk = 0;
+    std::size_t near_cavity_tris = 0, near_tris = 0;
+    std::map<int, std::array<std::size_t, 3>> by_level;  // level: triangles, cavity triangles, chunks all cavity
+    std::vector<std::size_t> chunk_cavity(drawn.size(), 0), chunk_tris(drawn.size(), 0);
+    for (const Tri& t : tris) {
+        const std::uint32_t r = find(t.v[0]);
+        ++chunk_tris[t.chunk];
+        const bool near = length(pos[t.v[0]]) < 500.0;
+        near_tris += near ? 1 : 0;
+        if (r != ground && comps[r].facing < 0.0) {
+            ++chunk_cavity[t.chunk];
+            near_cavity_tris += near ? 1 : 0;
+        }
+    }
+    for (const auto& [root, c] : comps) {
+        if (root == ground) {
+            continue;
+        }
+        (c.facing < 0.0 ? cavity_tris : island_tris) += c.triangles;
+        (c.facing < 0.0 ? cavities : islands) += 1;
+        if (c.facing < 0.0 && c.chunks.size() == 1) {
+            one_chunk_tris += c.triangles;
+            ++one_chunk;
+        }
+    }
+    std::size_t cavity_chunks = 0, pure_cavity_chunks = 0, total_chunks = 0;
+    for (std::size_t c = 0; c < drawn.size(); ++c) {
+        auto& row = by_level[drawn[c]->slot.key.level];
+        row[0] += chunk_tris[c];
+        row[1] += chunk_cavity[c];
+        if (chunk_tris[c] == 0) {
+            continue;
+        }
+        ++total_chunks;
+        cavity_chunks += chunk_cavity[c] > 0 ? 1 : 0;
+        if (chunk_cavity[c] == chunk_tris[c]) {
+            ++pure_cavity_chunks;
+            ++row[2];
+        }
+    }
+    std::printf(
+        "%.4f, %.4f: ground %.0f m above the radius; %zu chunks drawn (%zu with triangles), %u jobs, %.0f ms (sample "
+        "%.0f ms CPU)\n",
+        lat, lon, lo - p.home->radius, drawn.size(), total_chunks, launched, stream_ms, sample_ms);
+    std::printf(
+        "triangles %zu: the ground %zu, sealed cavities %zu (%.1f %%) in %zu surfaces, floating rock %zu in %zu\n",
+        tris.size(), most, cavity_tris, 100.0 * static_cast<double>(cavity_tris) / static_cast<double>(tris.size()),
+        cavities, island_tris, islands);
+    std::printf("within 500 m: %zu triangles, %zu in sealed cavities\n", near_tris, near_cavity_tris);
+    std::printf("sealed inside one chunk: %zu surfaces, %zu triangles\n", one_chunk, one_chunk_tris);
+    {
+        // What the renderer draws: each chunk without its sealed cavities (voxel::sealed_cavity_triangles).
+        std::size_t drawn_tris = 0, left = 0, t = 0;
+        for (std::uint32_t c = 0; c < drawn.size(); ++c) {
+            const std::vector<bool> sealed = voxel::sealed_cavity_triangles(drawn[c]->mesh);
+            const std::size_t n = drawn[c]->mesh.indices.size() / 3;
+            for (std::size_t k = 0; k < n; ++k, ++t) {
+                if (!sealed.empty() && sealed[k]) {
+                    continue;
+                }
+                ++drawn_tris;
+                const std::uint32_t r = find(tris[t].v[0]);
+                left += r != ground && comps[r].facing < 0.0 ? 1 : 0;
+            }
+        }
+        std::printf(
+            "the renderer draws %zu triangles (the chunks' own sealed cavities skipped); sealed among them %zu\n",
+            drawn_tris, left);
+    }
+    std::printf("chunks with cavity triangles %zu, chunks of nothing but cavities %zu\n", cavity_chunks,
+                pure_cavity_chunks);
+    // Where the chunks without triangles are: their centers' depth below the ground (the field's, along the radius).
+    std::map<int, int> empty_depth;  // bucket of 50 m: count
+    for (std::size_t c = 0; c < drawn.size(); ++c) {
+        if (chunk_tris[c] != 0) {
+            continue;
+        }
+        const auto o = voxel::chunk_origin(drawn[c]->slot.key);
+        const double half = 0.5 * static_cast<double>(voxel::chunk_units(drawn[c]->slot.key.level));
+        const dvec3 at = dvec3(static_cast<double>(o[0]) + half, static_cast<double>(o[1]) + half,
+                               static_cast<double>(o[2]) + half) *
+                         voxel::lod0_cell_meters;
+        const double ground_r = vs::surface_radius(*p.density, math::normalize(at));
+        const double dd = ground_r - length(at);
+        ++empty_depth[dd < -1000.0 ? -2 : dd < 0.0 ? -1 : dd < 100.0 ? 0 : dd < 600.0 ? 1 : 2];
+    }
+    std::printf("chunks without triangles by the depth of their center below the ground (50 m buckets):");
+    for (const auto& [bucket, count] : empty_depth) {
+        std::printf(" %s %d;",
+                    bucket == -2   ? "over 1 km up"
+                    : bucket == -1 ? "up to 1 km up"
+                    : bucket == 0  ? "0-100 m down"
+                    : bucket == 1  ? "100-600 m down"
+                                   : "deeper",
+                    count);
+    }
+    std::printf("\n");
+    std::printf("| Level | Triangles | In cavities | Chunks all cavity |\n|---|---|---|---|\n");
+    for (const auto& [level, row] : by_level) {
+        std::printf("| %d | %zu | %zu | %zu |\n", level, row[0], row[1], row[2]);
+    }
+    // The biggest cavities, nearest first.
+    std::vector<const Comp*> list;
+    for (const auto& [root, c] : comps) {
+        if (root != ground && c.facing < 0.0) {
+            list.push_back(&c);
+        }
+    }
+    std::sort(list.begin(), list.end(), [](const Comp* x, const Comp* y) { return x->nearest < y->nearest; });
+    for (std::size_t i = 0; i < std::min<std::size_t>(list.size(), 12); ++i) {
+        const Comp& c = *list[i];
+        const dvec3 at = viewer + c.center;
+        const dvec3 n = math::normalize(at);
+        std::printf("  cavity %.5f, %.5f  %zu triangles in %zu chunks, nearest %.0f m, %.0f m below the viewer\n",
+                    std::asin(n.y) / deg, std::atan2(-n.z, n.x) / deg, c.triangles, c.chunks.size(), c.nearest,
+                    length(viewer) - length(at));
+    }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1046,8 +1301,22 @@ int main(int argc, char** argv) {
         stream(a);
     } else if (a.mode == "chunks") {
         chunks(a);
+    } else if (a.mode == "probe") {
+        Planet pl = make_planet(a);
+        const dvec3 up = direction(a.lat, a.lon);
+        const dvec3 east = math::normalize(math::cross(dvec3(0.0, 1.0, 0.0), up));
+        const dvec3 north = math::cross(up, east);
+        for (int j = 3; j >= -3; --j) {
+            for (int col = -3; col <= 3; ++col) {
+                const dvec3 n = math::normalize(up * pl.home->radius + east * (3.0 * col) + north * (3.0 * j));
+                std::printf("%8.2f", vs::surface_radius(*pl.density, n) - pl.home->radius);
+            }
+            std::printf("\n");
+        }
+    } else if (a.mode == "enclosed") {
+        enclosed(a);
     } else {
-        fail("the mode is stream, chunks, preview, mouths or views");
+        fail("the mode is stream, chunks, preview, mouths, views or enclosed");
     }
     return 0;
 }

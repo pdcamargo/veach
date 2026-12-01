@@ -682,3 +682,48 @@ TEST_CASE("[voxel.AC9] a body in a reference frame streams around a TerrainViewe
     CHECK(meshes.mesh_count() <= bodies.stats(ground)->cached);
     engine.shutdown();
 }
+
+TEST_CASE("[voxel.AC12] a chunk's sealed cavities are found: closed surfaces facing in, not the ground nor a rock") {
+    // Three surfaces in one chunk mesh: a closed octahedron whose normals face in (air no path reaches), the same
+    // facing out (a floating rock) and an open quad (the ground, reaching the chunk's faces).
+    ChunkMesh m;
+    const auto vertex = [&](std::array<std::int64_t, 3> at, std::array<float, 3> normal) {
+        m.fixed.push_back({at[0] * fixed_one, at[1] * fixed_one, at[2] * fixed_one});
+        m.position.push_back({static_cast<float>(at[0]), static_cast<float>(at[1]), static_cast<float>(at[2])});
+        m.normal.push_back(normal);
+        m.material.push_back(0);
+        return static_cast<std::uint32_t>(m.fixed.size() - 1);
+    };
+    const auto octahedron = [&](std::array<std::int64_t, 3> c, float facing) {
+        std::array<std::uint32_t, 6> v{};
+        const std::array<std::array<std::int64_t, 3>, 6> axes{
+            {{2, 0, 0}, {-2, 0, 0}, {0, 2, 0}, {0, -2, 0}, {0, 0, 2}, {0, 0, -2}}};
+        for (std::size_t i = 0; i < 6; ++i) {
+            const auto& a = axes[i];
+            v[i] = vertex({c[0] + a[0], c[1] + a[1], c[2] + a[2]},
+                          {facing * static_cast<float>(a[0]) / 2.0f, facing * static_cast<float>(a[1]) / 2.0f,
+                           facing * static_cast<float>(a[2]) / 2.0f});
+        }
+        for (const std::uint32_t x : {v[0], v[1]}) {
+            for (const std::uint32_t y : {v[2], v[3]}) {
+                for (const std::uint32_t z : {v[4], v[5]}) {
+                    m.indices.insert(m.indices.end(), {x, y, z});
+                }
+            }
+        }
+    };
+    octahedron({8, 8, 8}, -1.0f);  // triangles 0-7: a cavity
+    octahedron({20, 8, 8}, 1.0f);  // 8-15: a rock
+    const std::uint32_t a = vertex({0, 2, 0}, {0, 1, 0}), b = vertex({32, 2, 0}, {0, 1, 0});
+    const std::uint32_t c = vertex({32, 2, 32}, {0, 1, 0}), d = vertex({0, 2, 32}, {0, 1, 0});
+    m.indices.insert(m.indices.end(), {a, b, c, a, c, d});  // 16-17: the ground
+    const std::vector<bool> sealed = sealed_cavity_triangles(m);
+    REQUIRE(sealed.size() == 18);
+    for (std::size_t t = 0; t < 18; ++t) {
+        INFO("triangle " << t);
+        CHECK(sealed[t] == (t < 8));
+    }
+    // Without the cavity, nothing is flagged (an empty answer).
+    m.indices.erase(m.indices.begin(), m.indices.begin() + 24);
+    CHECK(sealed_cavity_triangles(m).empty());
+}

@@ -847,6 +847,7 @@ ShadowRenderer::Output ShadowRenderer::record(RenderGraph& graph, const FrameCon
               .distance = settings.distance,
               .valid = true};
     stats.shadow_meshlets_drawn.resize(layers);
+    std::uint32_t complete_layers = 0;  ///< a bit per cascade whose map holds every caster (ShadowFrame::view_axis.w)
     for (std::uint32_t light = 0; light < lights.size(); ++light) {
         shadow.lights.at(light) = lights[light];
         const math::vec3 toward = towards.at(light);
@@ -875,6 +876,10 @@ ShadowRenderer::Output ShadowRenderer::record(RenderGraph& graph, const FrameCon
             std::optional<Draw> draw;
             CascadeFit used = fit;
             std::uint32_t used_layer = layer;
+            // Whether the map read this frame holds every caster in its sphere, not only those of this frame's
+            // receivers: a kept far cascade (drawn whole, or swapped in whole from its strips). The sky occlusion
+            // looks points the camera does not see up in it (sky_sunlit, sky_occlusion.slang).
+            bool complete = !masked;
             if (!cacheable) {
                 draw = Draw{.fit = fit, .map_layer = layer};
             } else {
@@ -949,20 +954,22 @@ ShadowRenderer::Output ShadowRenderer::record(RenderGraph& graph, const FrameCon
                                               cycle.edges.at(cycle.strip) * cycle.fit.radius);
                 }
                 if (!(cache.valid && cascade_covers(cache.fit, need, toward, receiver_margin_texels + 1.0f))) {
-                    // Nothing kept covers the slice (the first frames, the camera turned or moved past the margin):
-                    // drawn whole now, by this frame's receivers on a frame the view changed.
+                    // Nothing kept covers the slice (the first frames, the view changed, the camera turned or moved
+                    // past the margin): drawn whole now, and kept. On a frame the view changed it was drawn for this
+                    // frame's receivers alone and drawn whole again on the next: the sky occlusion, which looks up
+                    // points the camera does not see, lit a cave's chamber on that first frame (VCH-223).
                     if (log_cache) {
                         log::info("render", "shadow {}: drawn whole: view {} kept {} (a cycle at strip {} of {})",
                                   layer, same_view, cache.valid, cycle.active ? cycle.strip : 0,
                                   cycle.active ? cycle.strips : 0);
                     }
                     cycle.active = false;
-                    draw = Draw{.fit = fit, .map_layer = cache.map_layer, .whole = same_view};
+                    draw = Draw{.fit = fit, .map_layer = cache.map_layer, .whole = !no_cache};
                     cache = {.fit = fit,
                              .toward = toward,
                              .camera = view.position,
                              .map_layer = cache.map_layer,
-                             .valid = same_view};
+                             .valid = !no_cache};
                     used_layer = cache.map_layer;
                 } else {
                     used = cache.fit;
@@ -1082,6 +1089,10 @@ ShadowRenderer::Output ShadowRenderer::record(RenderGraph& graph, const FrameCon
                         }
                     }
                 }
+                complete = complete || cache.valid;
+            }
+            if (complete) {
+                complete_layers |= 1u << layer;
             }
             shadow.cascades.at(layer) = {
                 .clip_from_render = used.clip_from_render,
@@ -1162,6 +1173,7 @@ ShadowRenderer::Output ShadowRenderer::record(RenderGraph& graph, const FrameCon
                                 .visible = s.import(graph, b.visible, "shadow draw lists")});
         }
     }
+    shadow.view_axis.w = static_cast<float>(complete_layers);  // at most 8 bits: exact in a float
     for (std::uint32_t k = map_layers; k < s.previous.size(); ++k) {
         s.previous.at(k).valid = false;
     }

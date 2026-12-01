@@ -472,9 +472,9 @@ TEST_CASE("[shadows.AC9] a still scene keeps its far cascades until something mo
         const auto drawn = [&] {
             return stats.shadow_meshlets_drawn[2];
         };
-        const render::Image first = capture();  // no frame before: culled by its receivers
-        CHECK(drawn() > 0);
-        capture();  // still since the frame before: drawn whole, kept
+        // No frame before: drawn whole at once and kept (VCH-223: drawn for its receivers alone, the sky occlusion
+        // read no roof over what the camera does not see on the first frame).
+        const render::Image first = capture();
         CHECK(drawn() > 0);
         capture();
         CHECK(drawn() == 0);  // kept
@@ -578,8 +578,7 @@ TEST_CASE("[shadows.AC12] a far cascade is redrawn a strip a frame, then swapped
         const auto drawn = [&] {
             return stats.shadow_meshlets_drawn[2];
         };
-        capture();  // by its receivers
-        capture();  // whole
+        capture();  // whole, from the first frame (VCH-223)
         const std::uint32_t whole = drawn();
         capture();
         CHECK(drawn() == 0);  // kept
@@ -607,7 +606,6 @@ TEST_CASE("[shadows.AC12] a far cascade is redrawn a strip a frame, then swapped
         camera.set(SunShadows{.distance = 999.0f});
         capture();
         camera.set(SunShadows{});
-        capture();  // by its receivers
         capture();  // whole
         CHECK(drawn() > 0);
         const render::Image redrawn = capture();

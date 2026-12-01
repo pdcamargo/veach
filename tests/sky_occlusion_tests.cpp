@@ -284,13 +284,11 @@ TEST_CASE("[skyocc.AC7] SP-14's cave with its roof in the sun is lit within a st
         f.camera.set(Camera{.fov_y = math::radians(60.0f), .near_plane = 0.1f, .ev100 = ev100});
         return f.capture(on);
     };
-    // The occlusion is resolved per pixel over frames (VCH-223: about ten frames' average) and starts from the first
-    // frame's, which sees the open sky: it is measured once it has settled, a second of frames in.
-    for (int i = 0; i < 60; ++i) {
-        (void)exposed(10.0f);
-    }
-    const render::Image brighter = exposed(9.0f);
+    // The first frame, darker: the occlusion is resolved per pixel over frames (VCH-223) from the first frame's, which
+    // must already be right. It lit the chamber when the far shadow cascades were drawn for the visible pixels alone on
+    // the first frame (no roof over the cave seen from inside), and the resolve carried that for a second.
     const render::Image darker = exposed(11.0f);
+    const render::Image brighter = exposed(9.0f);
     // The reference at the stop between: 256 samples a pixel.
     f.camera.set(Camera{.fov_y = math::radians(60.0f), .near_plane = 0.1f, .ev100 = 10.0f});
     f.camera.set(PhotoMode{.samples_per_frame = 64, .max_bounces = 8});
